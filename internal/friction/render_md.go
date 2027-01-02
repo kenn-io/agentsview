@@ -196,8 +196,15 @@ func code(s string) string {
 	if s == "" {
 		return ""
 	}
-	// Masked before line breaks go, because a private key block needs them.
-	return wrapCodeSpan(SanitizeDisplay(secrets.Redact(s)))
+	// Mask before removing line breaks (multiline private keys need them),
+	// then mask again if display sanitization changed the string and joined
+	// adjacent tokens (such as "--password\n<secret>").
+	masked := secrets.Redact(s)
+	sanitized := SanitizeDisplay(masked)
+	if sanitized != masked {
+		sanitized = secrets.Redact(sanitized)
+	}
+	return wrapCodeSpan(sanitized)
 }
 
 func wrapCodeSpan(s string) string {

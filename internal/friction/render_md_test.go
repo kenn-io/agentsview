@@ -156,6 +156,61 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.Contains(t, reorderedGot, "- ``worker`1``: `api-2  | [redacted private key block]` x2\n")
 	assert.Contains(t, reorderedGot, "- `s1` / ``my`tool``: `` `cmd` api-2  | [redacted private key block] ``\n")
 	assert.Equal(t, 2, strings.Count(reorderedGot, "- `s1` / : `web-1  | [redacted private key block]`\n"))
+
+	// Regression 1: signal order must beat exact-over-redacted lookup when a
+	// 200-rune v11 frustration signal precedes a shorter signal whose raw text
+	// matches the v11-rendered bullet.
+	const synthPass = "harbor-orchid-velvet-otter"
+	msg1 := "wtf --password " + synthPass + " " + key + " " + strings.Repeat("q", 117) + " --password shortval"
+	msg2 := "wtf --password " + synthPass + " AKIA…3R2Q " + strings.Repeat("q", 117) + " --password shortval"
+	orderMD := "## Frustration\n\n- `s1` — `" + msg2 + "`\n- `s1` — `" + msg2 + "`\n"
+	orderSigs := []Signal{
+		{Kind: KindFrustration, SubjectID: "s1", Text: msg1},
+		{Kind: KindFrustration, SubjectID: "s1", Text: msg2},
+	}
+	orderGot := RedactMarkdownWithSignals(orderMD, orderSigs)
+	assert.NotContains(t, orderGot, "shortval")
+	assert.NotContains(t, orderGot, synthPass)
+	assert.Equal(t, 2, strings.Count(orderGot, "--password …`"))
+
+	// Regression 2: a newline between "--password" and its value must still be
+	// masked after display sanitization and never restore the secret into a
+	// sibling already-masked diagnostic bullet.
+	diagNewlineMD := string(RenderMarkdown(DigestSnapshot{
+		Date: "2026-09-15",
+		Signals: []Signal{
+			{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password\n" + synthPass + " " + key},
+			{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password …tter AKIA…3R2Q"},
+			{Kind: KindDiagnostic, SubjectID: "diagnostic:3", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password …tter AKIA…3R2Q"},
+		},
+	}))
+	diagNewlineGot := RedactMarkdownWithSignals(diagNewlineMD, []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password\n" + synthPass + " " + key},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password …tter AKIA…3R2Q"},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:3", SubjectKind: SubjectDiagnostic, Label: "worker", Text: "--password …tter AKIA…3R2Q"},
+	})
+	assert.NotContains(t, diagNewlineMD, synthPass)
+	assert.NotContains(t, diagNewlineGot, synthPass)
+	assert.Contains(t, diagNewlineGot, "- `worker`: `--password …tter AKIA…3R2Q` x2\n")
+
+	// Regression 3: clean snapshot signals stay indexed so an unmasked
+	// backtick-bounded flag value still matches via redacted lookup.
+	cleanSigMD := "## Errors\n\n- `s1` / `Bash`: `--password " + synthPass + "`\n"
+	cleanSigGot := RedactMarkdownWithSignals(cleanSigMD, []Signal{
+		{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: "--password …tter"},
+	})
+	assert.NotContains(t, cleanSigGot, synthPass)
+	assert.Contains(t, cleanSigGot, "- `s1` / `Bash`: `--password …tter`\n")
+
+	// Regression 4: a v11 diagnostic with a secret in its unmasked source still
+	// matches and masks both the source and flattened prefixed private key.
+	v11DiagSrcMD := "## Diagnostics\n\n- `worker --password " + synthPass + "`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
+	v11DiagSrcGot := RedactMarkdownWithSignals(v11DiagSrcMD, []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker --password " + synthPass, Text: prefixedPEM},
+	})
+	assert.NotContains(t, v11DiagSrcGot, synthPass)
+	assert.NotContains(t, v11DiagSrcGot, pemBody)
+	assert.Contains(t, v11DiagSrcGot, "- `worker --password …tter`: `web-1  | [redacted private key block]` x1\n")
 }
 
 func TestCode(t *testing.T) {
@@ -184,11 +239,12 @@ func BenchmarkRedactMarkdownWithSignals(b *testing.B) {
 		name     string
 		errors   int
 		sessions int
-		secrets  bool
+		mode     string
 	}{
 		{name: "500_errors_1_session", errors: 500, sessions: 1},
 		{name: "500_errors_20_sessions", errors: 500, sessions: 20},
-		{name: "500_secret_errors_1_session", errors: 500, sessions: 1, secrets: true},
+		{name: "500_secret_errors_1_session", errors: 500, sessions: 1, mode: "pem"},
+		{name: "500_colliding_redacted_1_session", errors: 500, sessions: 1, mode: "colliding"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			sigs := make([]Signal, tc.errors)
@@ -198,10 +254,14 @@ func BenchmarkRedactMarkdownWithSignals(b *testing.B) {
 			for i := range tc.errors {
 				subj := fmt.Sprintf("session-%02d", i%tc.sessions)
 				var raw, rendered string
-				if tc.secrets {
+				switch tc.mode {
+				case "pem":
 					raw = fmt.Sprintf("web-%d  | -----BEGIN PRIVATE KEY-----\nweb-%d  | %s\nweb-%d  | -----END PRIVATE KEY-----", i, i, pemBody, i)
 					rendered = fmt.Sprintf("web-%d  | -----BEGIN PRIVATE KEY----- web-%d  | %s web-%d  | -----END PRIVATE KEY-----", i, i, pemBody, i)
-				} else {
+				case "colliding":
+					raw = fmt.Sprintf("--password\nharbor-orchid-%05d-velvet-otter AKIA9X8W7V6U5T4S3R2Q", i)
+					rendered = fmt.Sprintf("--password harbor-orchid-%05d-velvet-otter AKIA…3R2Q", i)
+				default:
 					raw = fmt.Sprintf("command exited with status %d while running build step %d", i%127+1, i)
 					rendered = raw
 				}
