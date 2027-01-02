@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -452,6 +453,24 @@ func TestVectorPushNewGenerationSendsEveryChunk(t *testing.T) {
 	assert.Equal(t, 4, chtest.Count(t, conn, "vector_chunks", "generation_fingerprint = ?", vectorFixtureFP))
 }
 
+func seedOwnedMirrorSessions(t *testing.T, ctx context.Context, conn *sql.DB, archiveID string, sessionIDs ...string) {
+	t.Helper()
+	if len(sessionIDs) == 0 {
+		return
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx,
+		"INSERT INTO sessions (id, project, source_archive_id, push_version) VALUES (?, ?, ?, ?)")
+	require.NoError(t, err)
+	defer func() { _ = stmt.Close() }()
+	for _, id := range sessionIDs {
+		_, err := stmt.ExecContext(ctx, id, "p", archiveID, uint64(1))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tx.Commit())
+}
+
 // TestVectorStatementsFindSessionsWithUnusualIDs pins that the flush and
 // eviction statements still reach every row of a session whose id holds
 // characters DocKey escapes or a query parameter value would decode
@@ -465,6 +484,7 @@ func TestVectorStatementsFindSessionsWithUnusualIDs(t *testing.T) {
 	conn := chtest.Open(t, target.URL, target.Database)
 	odd := `a\b` + "\t" + `'c:%3A#`
 	neighbor := `a\b`
+	seedOwnedMirrorSessions(t, ctx, conn, s.archiveID, odd, neighbor)
 	flush := func(sessionID string, docs ...storage.VectorPushDoc) {
 		t.Helper()
 		b := s.newVectorBatch(vectorFixtureFP)
@@ -513,6 +533,7 @@ func TestVectorStatementsHandleBatchSizes(t *testing.T) {
 			batch.add(survivor, "hash", []storage.VectorPushDoc{
 				vdoc(survivor, fixtureDocKey(survivor, "kept"), 0, "kept", "h0", vecAlpha0a),
 			})
+			seedOwnedMirrorSessions(t, ctx, conn, s.archiveID, append(slices.Clone(ids), survivor)...)
 			require.NoError(t, s.flushVectorBatch(ctx, batch))
 			require.Equal(t, size+1, chtest.Count(t, conn, "vector_chunks", ""))
 
@@ -544,6 +565,7 @@ func TestVectorFlushHandlesKeysOverOneStatementsLimit(t *testing.T) {
 		docCount = 4000
 		bigDoc   = 2000
 	)
+	seedOwnedMirrorSessions(t, ctx, conn, s.archiveID, session)
 	docKey := func(i int) string { return fixtureDocKey(session, fmt.Sprintf("d%04d", i)) }
 	docs := func(dropped func(int) bool, bigChunks int) []storage.VectorPushDoc {
 		var out []storage.VectorPushDoc
@@ -730,6 +752,71 @@ func TestVectorPushFollowsMirrorResidency(t *testing.T) {
 	assert.Equal(t, 0, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureBetaID))
 	assert.Equal(t, 0, chtest.Count(t, conn, "vector_push_state", "session_id = ?", fixtureBetaID))
 	assert.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID))
+}
+
+// TestVectorPushStaleStateReplacedAfterForeignPublishAndExclude pins that a
+// pre-upgrade stale vector_push_state row left behind by archive A does not
+// cause A to skip uploading its own vectors after archive B published and
+// excluded the session with different vector text.
+func TestVectorPushStaleStateReplacedAfterForeignPublishAndExclude(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	localB := seedFixtureArchive(t)
+	_, err := localB.RawWriter().ExecContext(ctx,
+		"UPDATE archive_metadata SET value = ? WHERE key = ?",
+		"archive-b-stale-vec-test", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	conn := chtest.Open(t, target.URL, target.Database)
+
+	sourceA := newFixtureVectorSource()
+	sourceB := newFixtureVectorSource()
+	sourceB.hashes[fixtureAlphaID] = "b-alpha-v1"
+	sourceB.docs[fixtureAlphaID] = []storage.VectorPushDoc{
+		vdoc(fixtureAlphaID, fixtureDocKey(fixtureAlphaID, "b0"), 0, "archive B private text", "h-b0", vecBeta0),
+	}
+
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{VectorSource: sourceA})
+	syncB := newTestSync(t, localB, target, storage.PusherOptions{VectorSource: sourceB})
+	require.NotEqual(t, syncA.archiveID, syncB.archiveID)
+
+	// Initial push by A records A's vectors and vector_push_state.
+	_, err = syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	var savedHash string
+	var savedVer uint64
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT doc_agg_hash, push_version FROM vector_push_state FINAL WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id = ?",
+		syncA.archiveID, vectorFixtureFP, fixtureAlphaID,
+	).Scan(&savedHash, &savedVer))
+
+	// A excludes alpha with vectors disabled, then simulate a pre-upgrade
+	// mirror where A's stale vector_push_state row remained behind.
+	narrowA := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"beta"}})
+	_, err = narrowA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, insertRows(ctx, conn, "vector_push_state", [][]any{
+		{syncA.archiveID, vectorFixtureFP, fixtureAlphaID, savedHash, savedVer},
+	}))
+
+	// B publishes alpha with B's text, then excludes alpha (A's stale state row
+	// keeps B's vector_documents in the mirror during B's deletion).
+	_, err = syncB.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
+	require.NoError(t, err)
+	narrowB := newTestSync(t, localB, target, storage.PusherOptions{Projects: []string{"beta"}, VectorSource: sourceB})
+	_, err = narrowB.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "session_id = ? AND content = ?", fixtureAlphaID, "archive B private text"))
+
+	// A restores alpha: newly acquiring mirror ownership must invalidate A's
+	// stale vector_push_state so A re-uploads its own vectors and replaces B's.
+	restoreA := newTestSync(t, localA, target, storage.PusherOptions{VectorSource: sourceA})
+	res, err := restoreA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Vectors.SessionsPushed)
+	assert.Zero(t, chtest.Count(t, conn, "vector_documents", "session_id = ? AND content = ?", fixtureAlphaID, "archive B private text"),
+		"restoring session must replace foreign archive vector document text")
+	assert.Equal(t, 2, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID))
 }
 
 // TestArchiveResidentSessionIDsMatchesFinalRows pins the residency answer for

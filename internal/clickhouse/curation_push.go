@@ -199,18 +199,11 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if err != nil {
 		return err
 	}
-	var maxStarVer, maxPinVer uint64
-	if err := s.conn.QueryRowContext(ctx,
-		"SELECT max(push_version) FROM starred_sessions FINAL",
-	).Scan(&maxStarVer); err != nil {
-		return fmt.Errorf("reading clickhouse starred_sessions version: %w", err)
+	maxOwnedVer, err := s.maxOwnedCurationVersionToReplace(ctx, snap)
+	if err != nil {
+		return err
 	}
-	if err := s.conn.QueryRowContext(ctx,
-		"SELECT max(push_version) FROM pinned_messages FINAL",
-	).Scan(&maxPinVer); err != nil {
-		return fmt.Errorf("reading clickhouse pinned_messages version: %w", err)
-	}
-	curationVersion := max(newPushVersion(), pendingVersion+1, maxStarVer+1, maxPinVer+1)
+	curationVersion := max(newPushVersion(), pendingVersion+1, maxOwnedVer+1)
 	written, err := s.replaceCuration(ctx, snap, curationVersion)
 	if err != nil {
 		return err
@@ -220,6 +213,141 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 		localKey: localFP,
 	}, curationVersion+1)
 	return err
+}
+
+// maxOwnedCurationVersionToReplace returns the highest push_version among
+// mirror starred_sessions and pinned_messages rows effectively owned by this
+// archive that need removal or replacement under snap. Scoping the version
+// floor to this archive's own changing rows preserves clock-rollback cleanup
+// without letting another archive's ahead-of-wall-clock stars or pins advance
+// this archive's pin versions.
+func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curationSnapshot) (uint64, error) {
+	rows, err := s.conn.QueryContext(ctx,
+		"SELECT DISTINCT session_id FROM ("+
+			"SELECT session_id FROM starred_sessions FINAL "+
+			"UNION ALL "+
+			"SELECT session_id FROM pinned_messages FINAL"+
+			") WHERE session_id IN ("+
+			"SELECT id FROM sessions FINAL WHERE source_archive_id = ? OR source_archive_id = '' "+
+			"UNION ALL "+
+			"SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE source_archive_id = ? "+
+			"UNION ALL "+
+			"SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) AS id "+
+			"FROM sync_metadata FINAL "+
+			"WHERE startsWith(key, ?) AND value != '' AND splitByChar('\\t', value)[1] = ?"+
+			")",
+		s.archiveID, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
+	if err != nil {
+		return 0, fmt.Errorf("listing owned clickhouse curation sessions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var candidates []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return 0, fmt.Errorf("scanning owned clickhouse curation session: %w", err)
+		}
+		candidates = append(candidates, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	owned, foreign, err := s.classifyResidentSessions(ctx, candidates)
+	if err != nil {
+		return 0, err
+	}
+	var ownedIDs []string
+	for _, id := range candidates {
+		if owned[id] && !foreign[id] {
+			ownedIDs = append(ownedIDs, id)
+		}
+	}
+	if len(ownedIDs) == 0 {
+		return 0, nil
+	}
+	desiredStars := make(map[string]bool, len(snap.starred))
+	for _, id := range snap.starred {
+		desiredStars[id] = true
+	}
+	type pinKey struct {
+		id        int64
+		messageID int64
+		ordinal   int64
+		hasNote   bool
+		note      string
+	}
+	desiredPins := make(map[string]map[pinKey]bool, len(snap.pinsBySession))
+	for sessID, pins := range snap.pinsBySession {
+		m := make(map[pinKey]bool, len(pins))
+		for _, p := range pins {
+			k := pinKey{id: p.ID, messageID: p.MessageID, ordinal: int64(p.Ordinal)}
+			if p.Note != nil {
+				k.hasNote = true
+				k.note = *p.Note
+			}
+			m[k] = true
+		}
+		desiredPins[sessID] = m
+	}
+	var maxVer uint64
+	for batch := range idBatches(ownedIDs) {
+		placeholders, args := inArgs(batch)
+		if err := func() error {
+			starRows, err := s.conn.QueryContext(ctx,
+				"SELECT session_id, push_version FROM starred_sessions FINAL WHERE session_id IN ("+placeholders+")",
+				args...)
+			if err != nil {
+				return fmt.Errorf("reading owned clickhouse starred_sessions versions: %w", err)
+			}
+			defer func() { _ = starRows.Close() }()
+			for starRows.Next() {
+				var id string
+				var ver uint64
+				if err := starRows.Scan(&id, &ver); err != nil {
+					return fmt.Errorf("scanning owned clickhouse starred_sessions version: %w", err)
+				}
+				if !desiredStars[id] && ver > maxVer {
+					maxVer = ver
+				}
+			}
+			return starRows.Err()
+		}(); err != nil {
+			return 0, err
+		}
+		if err := func() error {
+			pinRows, err := s.conn.QueryContext(ctx,
+				"SELECT session_id, id, message_id, ordinal, note, push_version FROM pinned_messages FINAL WHERE session_id IN ("+placeholders+")",
+				args...)
+			if err != nil {
+				return fmt.Errorf("reading owned clickhouse pinned_messages versions: %w", err)
+			}
+			defer func() { _ = pinRows.Close() }()
+			for pinRows.Next() {
+				var sessID string
+				var id, messageID, ordinal int64
+				var note *string
+				var ver uint64
+				if err := pinRows.Scan(&sessID, &id, &messageID, &ordinal, &note, &ver); err != nil {
+					return fmt.Errorf("scanning owned clickhouse pinned_messages version: %w", err)
+				}
+				k := pinKey{id: id, messageID: messageID, ordinal: ordinal}
+				if note != nil {
+					k.hasNote = true
+					k.note = *note
+				}
+				if !desiredPins[sessID][k] && ver > maxVer {
+					maxVer = ver
+				}
+			}
+			return pinRows.Err()
+		}(); err != nil {
+			return 0, err
+		}
+	}
+	return maxVer, nil
 }
 
 func (s *Sync) replaceCuration(

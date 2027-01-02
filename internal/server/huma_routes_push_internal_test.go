@@ -159,6 +159,43 @@ func TestPGPushConfigRequestOverrideSkipsDaemonEnvResolution(t *testing.T) {
 	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
+func TestReplicaPushTargetBlankFilterNormalizationOnlyForClickHouse(t *testing.T) {
+	t.Parallel()
+	s := testServerWithConfig(config.Config{
+		PG:         config.PGConfig{URL: "postgres://user:pass@host/db", Projects: []string{"alpha"}},
+		ClickHouse: config.ClickHouseConfig{URL: "clickhouse://from-config", Projects: []string{"alpha"}},
+	})
+
+	// PostgreSQL preserves explicit blank project filters so daemon pushes
+	// match direct PostgreSQL pushes (which filter for project == "").
+	pgExplicit, err := s.replicaPushTarget(postgres.Backend{}, daemonPushRequest{
+		Replica:  &daemonReplicaTarget{URL: "postgres://user:pass@host/db"},
+		Projects: []string{""},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{""}, pgExplicit.Projects)
+
+	pgDefault, err := s.replicaPushTarget(postgres.Backend{}, daemonPushRequest{
+		Projects: []string{""},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{""}, pgDefault.Projects)
+
+	// ClickHouse drops blank-only filter entries to match ClickHouse direct push.
+	chExplicit, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{
+		Replica:  &daemonReplicaTarget{URL: "clickhouse://from-request"},
+		Projects: []string{""},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, chExplicit.Projects)
+
+	chDefault, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{
+		Projects: []string{""},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha"}, chDefault.Projects)
+}
+
 func TestClickHousePushTargetRequestOverride(t *testing.T) {
 	t.Parallel()
 	s := testServerWithConfig(config.Config{
@@ -1032,7 +1069,7 @@ func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
 		{"configured target", daemonPushRequest{}, nil, []string{"private"}},
 		{"request narrows the configured target", daemonPushRequest{Projects: []string{"a"}}, []string{"a"}, nil},
 		{"request excludes other projects", daemonPushRequest{ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
-		{"blank request projects keep configured exclude", daemonPushRequest{Projects: []string{"", "  "}}, nil, []string{"private"}},
+		{"blank request projects preserved for pg", daemonPushRequest{Projects: []string{""}}, []string{""}, nil},
 		{"target in the request", daemonPushRequest{Replica: explicit}, nil, nil},
 		{"target and filter in the request", daemonPushRequest{Replica: explicit, ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
 	} {
@@ -1142,6 +1179,21 @@ type stubReplica struct {
 }
 
 func (r stubReplica) NewPusher(
+	_ context.Context, _ storage.ReplicaTarget, _ *archivedb.DB, opts storage.PusherOptions,
+) (storage.Pusher, error) {
+	if r.gotOptions != nil {
+		*r.gotOptions = opts
+	}
+	return r.newPusher()
+}
+
+type clickhouseStubReplica struct {
+	clickhouse.Backend
+	newPusher  func() (storage.Pusher, error)
+	gotOptions *storage.PusherOptions
+}
+
+func (r clickhouseStubReplica) NewPusher(
 	_ context.Context, _ storage.ReplicaTarget, _ *archivedb.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	if r.gotOptions != nil {
@@ -1332,19 +1384,19 @@ func TestReplicaPushIgnoresBlankProjectFilterBeforeValidation(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 	var capturedOpts storage.PusherOptions
-	replica := stubReplica{
+	chReplica := clickhouseStubReplica{
 		gotOptions: &capturedOpts,
 		newPusher:  func() (storage.Pusher, error) { return failingPusher{}, nil },
 	}
-	target := &daemonReplicaTarget{
-		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+	chTarget := &daemonReplicaTarget{
+		URL: "clickhouse://127.0.0.1:9000/agentsview", MachineName: "test",
 	}
 
-	// Blank include entry alongside nonblank exclude entry is accepted and
-	// ignores the blank include entry.
-	stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{
+	// For ClickHouse, blank include entries alongside nonblank exclude entries
+	// are stripped before validation, matching ClickHouse direct push.
+	stream, err := f.srv.humaReplicaPush(t.Context(), chReplica, &daemonPushInput{
 		Body: daemonPushRequest{
-			Replica:         target,
+			Replica:         chTarget,
 			Projects:        []string{"", "   "},
 			ExcludeProjects: []string{"private"},
 			NoSourceSync:    true,
@@ -1352,20 +1404,40 @@ func TestReplicaPushIgnoresBlankProjectFilterBeforeValidation(t *testing.T) {
 	})
 	require.NoError(t, err)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/clickhouse", nil)
 	request.Header.Set("Accept", "text/event-stream")
 	stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
 	require.NotContains(t, recorder.Body.String(), "event: error", recorder.Body.String())
 	assert.Empty(t, capturedOpts.Projects)
 	assert.Equal(t, []string{"private"}, capturedOpts.ExcludeProjects)
 
-	// Nonblank entries in both include and exclude are still rejected.
-	_, err = f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{
+	// Nonblank entries in both include and exclude are still rejected for ClickHouse.
+	_, err = f.srv.humaReplicaPush(t.Context(), chReplica, &daemonPushInput{
 		Body: daemonPushRequest{
-			Replica:         target,
+			Replica:         chTarget,
 			Projects:        []string{"alpha"},
 			ExcludeProjects: []string{"private"},
 		},
 	})
 	require.Error(t, err)
+
+	// For PostgreSQL, blank project filters are preserved rather than stripped,
+	// so pairing projects:[""] with exclude_projects:["private"] is rejected
+	// just as direct PostgreSQL push rejects it.
+	pgReplica := stubReplica{
+		gotOptions: &capturedOpts,
+		newPusher:  func() (storage.Pusher, error) { return failingPusher{}, nil },
+	}
+	pgTarget := &daemonReplicaTarget{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+	}
+	_, err = f.srv.humaReplicaPush(t.Context(), pgReplica, &daemonPushInput{
+		Body: daemonPushRequest{
+			Replica:         pgTarget,
+			Projects:        []string{""},
+			ExcludeProjects: []string{"private"},
+		},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mutually exclusive")
 }

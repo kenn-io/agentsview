@@ -232,14 +232,16 @@ func (s *Server) replicaPushVectorSource(
 }
 
 // replicaPushTarget resolves the target a replica push writes to: the one in
-// the request, else the daemon's own default configured target. Nonblank
-// project filters in the request replace the ones configured for that target,
-// as the CLI's flags do; blank-only filters leave configured filters intact.
+// the request, else the daemon's own default configured target. Project filters
+// in the request replace the ones configured for that target, as the CLI's
+// flags do; for ClickHouse, blank-only filter entries are ignored to match
+// ClickHouse's direct push normalization while preserving PostgreSQL's literal
+// empty-project filter behavior.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
 ) (storage.ConfiguredReplica, error) {
-	reqProjects := nonBlankFilterValues(req.Projects)
-	reqExclude := nonBlankFilterValues(req.ExcludeProjects)
+	reqProjects := normalizeReplicaProjectFilters(replica, req.Projects)
+	reqExclude := normalizeReplicaProjectFilters(replica, req.ExcludeProjects)
 	requested := storage.ConfiguredReplica{
 		Projects: reqProjects, ExcludeProjects: reqExclude,
 	}
@@ -255,6 +257,13 @@ func (s *Server) replicaPushTarget(
 		configured.Projects, configured.ExcludeProjects = reqProjects, reqExclude
 	}
 	return configured, nil
+}
+
+func normalizeReplicaProjectFilters(replica storage.Replica, values []string) []string {
+	if replica.Name() == "clickhouse" {
+		return nonBlankFilterValues(values)
+	}
+	return values
 }
 
 func nonBlankFilterValues(values []string) []string {
@@ -645,8 +654,8 @@ func (s *Server) humaReplicaPush(
 ) (*huma.StreamResponse, error) {
 	name := replica.Name()
 	if err := storage.ValidateProjectFilters(
-		nonBlankFilterValues(in.Body.Projects),
-		nonBlankFilterValues(in.Body.ExcludeProjects),
+		normalizeReplicaProjectFilters(replica, in.Body.Projects),
+		normalizeReplicaProjectFilters(replica, in.Body.ExcludeProjects),
 	); err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}

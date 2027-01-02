@@ -233,7 +233,16 @@ func (s *Sync) pushVectors(
 	if err := s.evictVectorSessions(ctx, gen.Fingerprint, evict); err != nil {
 		return res, err
 	}
+	evictedSet := make(map[string]struct{}, len(evict))
+	for _, id := range evict {
+		evictedSet[id] = struct{}{}
+	}
 	res.SessionsEvicted += len(evict)
+	for id := range s.evictedVectorSessions[gen.Fingerprint] {
+		if _, already := evictedSet[id]; !already {
+			res.SessionsEvicted++
+		}
+	}
 	if scope == nil && res.SessionsDeferred == 0 {
 		if err := insertRows(ctx, s.conn, "vector_push_state", [][]any{{
 			s.archiveID, gen.Fingerprint, vectorCompleteMarker, "", newPushVersion(),
@@ -460,15 +469,16 @@ func (s *Sync) readVectorPushState(
 // The filter cannot use the sessions sorting key, and a batch of ids in map
 // order spreads over nearly every granule, so each batched read scans almost
 // the whole table. When ids need more than one batch, as on a
-// generation-wide pass, one read of the archive's ids costs about as much as
-// a single batch.
+// generation-wide pass, one read of the archive's ids and versions costs about
+// as much as a single batch, followed by one lightweight foreign snapshot/claim
+// check with no transcript summaries loaded.
 func (s *Sync) archiveResidentSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
 	ids = uniqueIDs(ids)
 	resident := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		return resident, nil
 	}
-	query, args := "SELECT id FROM sessions WHERE source_archive_id = ?", []any{s.archiveID}
+	query, args := "SELECT id, push_version FROM sessions FINAL WHERE source_archive_id = ?", []any{s.archiveID}
 	if len(ids) <= idBatchSize {
 		placeholders, idArgs := inArgs(ids)
 		query += " AND id IN (" + placeholders + ")"
@@ -482,14 +492,17 @@ func (s *Sync) archiveResidentSessionIDs(ctx context.Context, ids []string) (map
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
 	}
-	defer rows.Close()
-	var candidates []string
+	defer func() { _ = rows.Close() }()
+	sessVersions := make(map[string]uint64, len(ids))
+	candidates := make([]string, 0, len(ids))
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var sessVer uint64
+		if err := rows.Scan(&id, &sessVer); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse vector resident session: %w", err)
 		}
 		if wanted[id] {
+			sessVersions[id] = sessVer
 			candidates = append(candidates, id)
 		}
 	}
@@ -499,13 +512,77 @@ func (s *Sync) archiveResidentSessionIDs(ctx context.Context, ids []string) (map
 	if len(candidates) == 0 {
 		return resident, nil
 	}
-	mirrors, err := s.readMirrorSessions(ctx, candidates)
-	if err != nil {
+
+	// Check in one lightweight query whether any candidate has a higher-version
+	// foreign usage_session_snapshots row or sync_metadata write claim. Because
+	// sessions outranks snapshots and claims on equal push_version, only a
+	// strictly higher foreign push_version can override our sessions row.
+	var overrideQuery string
+	var overrideArgs []any
+	if len(candidates) <= idBatchSize {
+		placeholders, idArgs := inArgs(candidates)
+		keyPlaceholders, keyArgs := inArgs(claimKeys(candidates))
+		overrideQuery = "SELECT id, max(push_version) FROM (" +
+			"SELECT id, push_version FROM " + usageSessionSnapshotTable + " FINAL" +
+			" WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
+			" UNION ALL " +
+			"SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) AS id, push_version" +
+			" FROM sync_metadata FINAL" +
+			" WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?" +
+			") GROUP BY id"
+		overrideArgs = slices.Concat(idArgs, []any{s.archiveID}, keyArgs, []any{s.archiveID})
+	} else {
+		overrideQuery = "SELECT id, max(push_version) FROM (" +
+			"SELECT id, push_version FROM " + usageSessionSnapshotTable + " FINAL" +
+			" WHERE source_archive_id != '' AND source_archive_id != ?" +
+			" UNION ALL " +
+			"SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) AS id, push_version" +
+			" FROM sync_metadata FINAL" +
+			" WHERE startsWith(key, ?) AND value != '' AND splitByChar('\\t', value)[1] != ?" +
+			") GROUP BY id"
+		overrideArgs = []any{s.archiveID, sessionClaimKeyPrefix, s.archiveID}
+	}
+	foreignMaxVer := make(map[string]uint64)
+	if err := func() error {
+		ovRows, err := s.conn.QueryContext(ctx, overrideQuery, overrideArgs...)
+		if err != nil {
+			return fmt.Errorf("reading clickhouse vector foreign ownership overrides: %w", err)
+		}
+		defer func() { _ = ovRows.Close() }()
+		for ovRows.Next() {
+			var id string
+			var ver uint64
+			if err := ovRows.Scan(&id, &ver); err != nil {
+				return fmt.Errorf("scanning clickhouse vector foreign ownership override: %w", err)
+			}
+			if _, ok := sessVersions[id]; ok {
+				foreignMaxVer[id] = ver
+			}
+		}
+		return ovRows.Err()
+	}(); err != nil {
 		return nil, err
 	}
+
+	var maybeOverridden []string
 	for _, id := range candidates {
-		if m, ok := mirrors[id]; ok && m.hasSession && m.effectiveArchiveID() == s.archiveID {
-			resident[id] = true
+		if foreignVer, overridden := foreignMaxVer[id]; overridden && foreignVer > sessVersions[id] {
+			maybeOverridden = append(maybeOverridden, id)
+			continue
+		}
+		resident[id] = true
+	}
+	// Resolve any rare foreign-override candidates against the full precedence
+	// rules in case this archive also holds an even higher-version claim.
+	if len(maybeOverridden) > 0 {
+		owned, foreign, err := s.classifyResidentSessions(ctx, maybeOverridden)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range maybeOverridden {
+			if owned[id] && !foreign[id] {
+				resident[id] = true
+			}
 		}
 	}
 	return resident, nil
@@ -1176,18 +1253,15 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 func (s *Sync) vectorEvictionBounds(
 	ctx context.Context, fingerprint string, batch []string,
 ) (map[string]uint64, error) {
-	mirrors, err := s.readMirrorSessions(ctx, batch)
+	_, foreign, err := s.classifyResidentSessions(ctx, batch)
 	if err != nil {
 		return nil, err
 	}
 	eligible := make([]string, 0, len(batch))
 	for _, id := range batch {
-		if m, ok := mirrors[id]; ok {
-			if owner := m.effectiveArchiveID(); owner != "" && owner != s.archiveID {
-				continue
-			}
+		if !foreign[id] {
+			eligible = append(eligible, id)
 		}
-		eligible = append(eligible, id)
 	}
 	if len(eligible) == 0 {
 		return map[string]uint64{}, nil

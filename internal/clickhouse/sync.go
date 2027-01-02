@@ -66,6 +66,11 @@ type Sync struct {
 	// during dependent writes so curation refresh reconciles even if those pins
 	// are removed locally before the final curation pass.
 	pinsWritten bool
+	// evictedVectorSessions records per-generation session IDs whose
+	// vector_push_state rows were deleted by deleteMirrorSessions during the
+	// current push so pushVectors reports them in SessionsEvicted without
+	// double-counting.
+	evictedVectorSessions map[string]map[string]struct{}
 	// preparedUsageSpacing is how long after the last prepared usage refresh
 	// a push waits before it starts another for rows alone; see
 	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
@@ -107,6 +112,9 @@ type pushHooks struct {
 	// afterSnapshotInsert runs after usage_session_snapshots insertion and
 	// before sessions insertion.
 	afterSnapshotInsert func(batch []db.Session) error
+	// afterSessionInsert runs after sessions insertion and before post-write
+	// ownership and message-count verification.
+	afterSessionInsert func(batch []db.Session) error
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error

@@ -1348,6 +1348,47 @@ func writeMetadataVersion(
 	return nil
 }
 
+// readMetadataKey returns the current FINAL value and push_version for a single
+// sync_metadata key. found is false when the key has no row.
+func readMetadataKey(ctx context.Context, conn *sql.DB, key string) (string, uint64, bool, error) {
+	var value string
+	var version uint64
+	err := conn.QueryRowContext(ctx,
+		"SELECT value, push_version FROM sync_metadata FINAL WHERE key = ?",
+		key,
+	).Scan(&value, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, fmt.Errorf("reading clickhouse metadata %s: %w", key, err)
+	}
+	return value, version, true, nil
+}
+
+// replaceMetadataIfMatch updates key to newValue only while sync_metadata FINAL
+// still holds (wantValue, wantVersion), using a strictly higher push_version so
+// clock rollbacks still supersede wantVersion while never overwriting a newer
+// concurrent write.
+func replaceMetadataIfMatch(
+	ctx context.Context, conn *sql.DB, key, wantValue string, wantVersion uint64, newValue string,
+) (bool, uint64, error) {
+	ver := max(newPushVersion(), wantVersion+1)
+	if _, err := conn.ExecContext(ctx,
+		"INSERT INTO sync_metadata (key, value, push_version) "+
+			"SELECT key, ?, ? FROM sync_metadata FINAL "+
+			"WHERE key = ? AND value = ? AND push_version = ?",
+		newValue, ver, key, wantValue, wantVersion,
+	); err != nil {
+		return false, 0, fmt.Errorf("updating clickhouse metadata %s: %w", key, err)
+	}
+	curVal, curVer, found, err := readMetadataKey(ctx, conn, key)
+	if err != nil {
+		return false, 0, err
+	}
+	return found && curVer == ver && curVal == newValue, ver, nil
+}
+
 // readMetadata returns the values stored for the given keys; missing keys
 // are absent from the map.
 func readMetadata(ctx context.Context, conn *sql.DB, keys ...string) (map[string]string, error) {
