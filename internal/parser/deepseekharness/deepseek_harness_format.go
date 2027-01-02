@@ -426,7 +426,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 	if _, retired := fields["approvalPolicy"]; retired {
 		return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header uses retired approvalPolicy field")
 	}
-	id, err := deepSeekHarnessRequiredString(fields, "id")
+	id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 	if err != nil || id == "" {
 		return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid id")
 	}
@@ -459,7 +459,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 		header.HasCwd = true
 	}
 	if raw, ok := fields["parentSession"]; ok {
-		header.ParentSession, err = deepSeekHarnessString(raw)
+		header.ParentSession, err = deepSeekHarnessStrictString(raw)
 		if err != nil || header.ParentSession == "" {
 			return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid parentSession")
 		}
@@ -785,6 +785,24 @@ func deepSeekHarnessString(raw jsontext.Value) (string, error) {
 		return "", err
 	}
 	return value, nil
+}
+
+func deepSeekHarnessStrictString(raw jsontext.Value) (string, error) {
+	var value jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &value); err != nil {
+		return "", err
+	}
+	return string(value), nil
+}
+
+func deepSeekHarnessRequiredStrictString(
+	fields map[string]jsontext.Value, key string,
+) (string, error) {
+	raw, ok := fields[key]
+	if !ok {
+		return "", fmt.Errorf("missing %s", key)
+	}
+	return deepSeekHarnessStrictString(raw)
 }
 
 func deepSeekHarnessRequiredSafeInt(

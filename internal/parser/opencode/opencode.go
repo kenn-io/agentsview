@@ -2082,11 +2082,11 @@ func (t openCodeStorageTime) partSortTime() int64 {
 }
 
 type openCodeStorageSessionFile struct {
-	ID        string              `json:"id"`
-	Directory string              `json:"directory"`
-	ParentID  string              `json:"parentID"`
-	Title     string              `json:"title"`
-	Time      openCodeStorageTime `json:"time"`
+	ID        jsonutil.StrictString `json:"id"`
+	Directory string                `json:"directory"`
+	ParentID  jsonutil.StrictString `json:"parentID"`
+	Title     string                `json:"title"`
+	Time      openCodeStorageTime   `json:"time"`
 }
 
 type openCodeStorageSnapshot struct {
@@ -2129,7 +2129,7 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	msgs, err := loadOpenCodeStorageMessages(root, sf.ID)
+	msgs, err := loadOpenCodeStorageMessages(root, string(sf.ID))
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
@@ -2154,8 +2154,8 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 		fileSize:    int64(len(raw)),
 		fileMtime:   fileMtime,
 		session: openCodeSessionRow{
-			id:          sf.ID,
-			parentID:    sf.ParentID,
+			id:          string(sf.ID),
+			parentID:    string(sf.ParentID),
 			title:       sf.Title,
 			timeCreated: sf.Time.Created,
 			timeUpdated: sf.Time.Updated,
@@ -2203,11 +2203,11 @@ func (s openCodeStorageSnapshot) hasMaterializedMessages() bool {
 }
 
 type openCodeStorageMessageFile struct {
-	ID         string `json:"id"`
-	SessionID  string `json:"sessionID"`
-	Role       string `json:"role"`
-	ModelID    string `json:"modelID"`
-	ProviderID string `json:"providerID"`
+	ID         jsonutil.StrictString `json:"id"`
+	SessionID  jsonutil.StrictString `json:"sessionID"`
+	Role       string                `json:"role"`
+	ModelID    string                `json:"modelID"`
+	ProviderID string                `json:"providerID"`
 	Model      struct {
 		ModelID    string `json:"modelID"`
 		ProviderID string `json:"providerID"`
@@ -2216,10 +2216,10 @@ type openCodeStorageMessageFile struct {
 }
 
 type openCodeStoragePartFile struct {
-	ID        string              `json:"id"`
-	SessionID string              `json:"sessionID"`
-	MessageID string              `json:"messageID"`
-	Time      openCodeStorageTime `json:"time"`
+	ID        jsonutil.StrictString `json:"id"`
+	SessionID jsonutil.StrictString `json:"sessionID"`
+	MessageID jsonutil.StrictString `json:"messageID"`
+	Time      openCodeStorageTime   `json:"time"`
 }
 
 func loadOpenCodeStorageMessages(
@@ -2264,7 +2264,7 @@ func loadOpenCodeStorageMessages(
 			)
 		}
 		msgs = append(msgs, openCodeMessageRow{
-			id:          mf.ID,
+			id:          string(mf.ID),
 			data:        string(raw),
 			timeCreated: mf.Time.messageSortTime(),
 			fileMtime:   mustEntryMtime(entry),
@@ -2322,11 +2322,11 @@ func loadOpenCodeStorageParts(
 				)
 			}
 			if pf.MessageID == "" {
-				pf.MessageID = msg.id
+				pf.MessageID = jsonutil.StrictString(msg.id)
 			}
 			parts[msg.id] = append(parts[msg.id], openCodePartRow{
-				id:          pf.ID,
-				messageID:   pf.MessageID,
+				id:          string(pf.ID),
+				messageID:   string(pf.MessageID),
 				data:        string(raw),
 				timeCreated: pf.Time.partSortTime(),
 				fileMtime:   mustEntryMtime(entry),

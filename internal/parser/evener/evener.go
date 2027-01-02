@@ -79,17 +79,17 @@ type evenerContent struct {
 		Query string `json:"query"`
 	} `json:"web_search"`
 	ToolCall *struct {
-		ID              string         `json:"id"`
-		Name            string         `json:"name"`
-		Arguments       jsontext.Value `json:"arguments"`
-		ParsedArguments jsontext.Value `json:"parsed_arguments"`
+		ID              jsonutil.StrictString `json:"id"`
+		Name            string                `json:"name"`
+		Arguments       jsontext.Value        `json:"arguments"`
+		ParsedArguments jsontext.Value        `json:"parsed_arguments"`
 	} `json:"tool_call"`
 	ToolResult *struct {
-		ToolCallID string         `json:"tool_call_id"`
-		Content    jsontext.Value `json:"content"`
-		IsError    bool           `json:"is_error"`
-		ImageData  string         `json:"image_data"`
-		ToolState  jsontext.Value `json:"tool_state"`
+		ToolCallID jsonutil.StrictString `json:"tool_call_id"`
+		Content    jsontext.Value        `json:"content"`
+		IsError    bool                  `json:"is_error"`
+		ImageData  string                `json:"image_data"`
+		ToolState  jsontext.Value        `json:"tool_state"`
 	} `json:"tool_result"`
 }
 
@@ -214,27 +214,30 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 				continue
 			}
 			result := part.ToolResult
-			if location, ok := calls[result.ToolCallID]; ok {
+			callID := string(result.ToolCallID)
+			if location, ok := calls[callID]; ok {
 				status := "completed"
 				if result.IsError {
 					status = "error"
 				}
-				event := parser.ParsedToolResultEvent{ToolUseID: result.ToolCallID, Source: "tool_result", Status: status, Content: evenerResultText(part), Timestamp: turn.Timestamp}
+				event := parser.ParsedToolResultEvent{ToolUseID: callID, Source: "tool_result", Status: status, Content: evenerResultText(part), Timestamp: turn.Timestamp}
 				tc := &messages[location.message].ToolCalls[location.call]
 				if tc.ToolName == "delegate" || tc.ToolName == "delegate_send" || tc.ToolName == "job_status" {
 					var state struct {
-						Type          string `json:"type"`
-						TranscriptRef string `json:"transcript_ref"`
-						DelegateID    string `json:"delegate_id"`
-						Status        string `json:"status"`
+						Type          string                `json:"type"`
+						TranscriptRef jsonutil.StrictString `json:"transcript_ref"`
+						DelegateID    jsonutil.StrictString `json:"delegate_id"`
+						Status        string                `json:"status"`
 					}
-					if jsonutil.Unmarshal(result.ToolState, &state) == nil && state.Type == "delegate" {
-						if id, ok := strings.CutPrefix(state.TranscriptRef, "local:"); ok && id != "" && !strings.ContainsAny(id, "/\\:") {
+					if err := jsonutil.Unmarshal(result.ToolState, &state); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return nil, nil, fmt.Errorf("evener tool state: %w", err)
+					} else if err == nil && state.Type == "delegate" {
+						if id, ok := strings.CutPrefix(string(state.TranscriptRef), "local:"); ok && id != "" && !strings.ContainsAny(id, "/\\:") {
 							tc.Category = "Task"
 							tc.SubagentSessionID = "evener:" + id
 							event.SubagentSessionID = tc.SubagentSessionID
 						}
-						event.AgentID = state.DelegateID
+						event.AgentID = string(state.DelegateID)
 						if !result.IsError && state.Status != "" {
 							event.Status = state.Status
 						}
@@ -441,13 +444,13 @@ func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 				if len(args) == 0 {
 					args = call.ParsedArguments
 				}
-				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: call.ID, ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: jsonutil.SanitizeRawJSON(args)})
+				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: string(call.ID), ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: jsonutil.SanitizeRawJSON(args)})
 				content = append(content, "[Tool: "+call.Name+"]\n")
 			}
 		case "tool_result":
 			if part.ToolResult != nil {
 				text := evenerResultText(part)
-				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: part.ToolResult.ToolCallID, ContentLength: len(text), ContentRaw: stringutil.QuoteJSON(text)})
+				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: string(part.ToolResult.ToolCallID), ContentLength: len(text), ContentRaw: stringutil.QuoteJSON(text)})
 				// Result bodies must pass through the tool-category storage filter.
 				msg.ContentLength += len(text)
 			}

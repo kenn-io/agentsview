@@ -119,8 +119,8 @@ type vibeUnifiedRuntimeMetadata struct {
 type vibeUnifiedEntry struct {
 	Type               string                  `json:"type"`
 	Role               string                  `json:"role"`
-	ID                 string                  `json:"id"`
-	TurnID             string                  `json:"turnId"`
+	ID                 jsonutil.StrictString   `json:"id"`
+	TurnID             jsonutil.StrictString   `json:"turnId"`
 	Text               string                  `json:"text"`
 	Summary            []string                `json:"summary,omitempty"`
 	Content            jsontext.Value          `json:"content,omitempty"`
@@ -132,10 +132,10 @@ type vibeUnifiedEntry struct {
 }
 
 type vibeUnifiedEffect struct {
-	Kind           string         `json:"kind,omitempty"`
-	ToolName       string         `json:"toolName,omitempty"`
-	Input          jsontext.Value `json:"input,omitempty"`
-	ChildSessionID string         `json:"childSessionId,omitempty"`
+	Kind           string                `json:"kind,omitempty"`
+	ToolName       string                `json:"toolName,omitempty"`
+	Input          jsontext.Value        `json:"input,omitempty"`
+	ChildSessionID jsonutil.StrictString `json:"childSessionId,omitempty"`
 }
 
 type vibeUnifiedEffectState struct {
@@ -314,11 +314,11 @@ type vibeUnifiedJournalRecord struct {
 }
 
 type vibeUnifiedProjectionOp struct {
-	Op      string              `json:"op"`
-	ID      string              `json:"id"`
-	Entry   vibeUnifiedEntry    `json:"entry"`
-	Entries []vibeUnifiedEntry  `json:"entries"`
-	State   vibeUnifiedSnapshot `json:"state"`
+	Op      string                `json:"op"`
+	ID      jsonutil.StrictString `json:"id"`
+	Entry   vibeUnifiedEntry      `json:"entry"`
+	Entries []vibeUnifiedEntry    `json:"entries"`
+	State   vibeUnifiedSnapshot   `json:"state"`
 }
 
 var vibeUnifiedRecordDigestField = []byte(`,"record_sha256":"`)
@@ -578,7 +578,7 @@ func vibeUnifiedMessages(entries []vibeUnifiedEntry, model string) []parser.Pars
 		if entry.Type == "notice" || entry.Type == "checkpoint" {
 			continue
 		}
-		if thinking != "" && entry.TurnID != thinkingTurn {
+		if thinking != "" && string(entry.TurnID) != thinkingTurn {
 			flushThinking()
 		}
 		switch entry.Type {
@@ -593,7 +593,7 @@ func vibeUnifiedMessages(entries []vibeUnifiedEntry, model string) []parser.Pars
 			}
 			messages = append(messages, msg)
 		case "reasoning":
-			thinkingTurn = entry.TurnID
+			thinkingTurn = string(entry.TurnID)
 			thinkingCreatedAt = entry.CreatedAt
 			if entry.Text != "" {
 				thinking += entry.Text
@@ -637,7 +637,7 @@ func vibeUnifiedEntryMessage(entry vibeUnifiedEntry) parser.ParsedMessage {
 		Role:          parser.RoleType(entry.Role),
 		Content:       text,
 		ContentLength: len(text),
-		SourceUUID:    entry.ID,
+		SourceUUID:    string(entry.ID),
 	}
 	if entry.CreatedAt > 0 {
 		msg.Timestamp = time.UnixMilli(entry.CreatedAt)
@@ -685,13 +685,14 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 		inputJSON = "{}"
 	}
 
+	entryID := string(entry.ID)
 	call := &parser.ParsedMessage{
 		Ordinal:    ordinal,
 		Role:       parser.RoleAssistant,
 		HasToolUse: true,
-		SourceUUID: entry.ID,
+		SourceUUID: entryID,
 		ToolCalls: []parser.ParsedToolCall{{
-			ToolUseID: entry.ID,
+			ToolUseID: entryID,
 			ToolName:  toolName,
 			Category:  vibeToolCategory(toolName),
 			InputJSON: inputJSON,
@@ -702,7 +703,7 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 	}
 	if toolName == "subagent.spawn" {
 		if entry.Detail.ChildSessionID != "" {
-			call.ToolCalls[0].SubagentSessionID = "vibe:" + entry.Detail.ChildSessionID
+			call.ToolCalls[0].SubagentSessionID = "vibe:" + string(entry.Detail.ChildSessionID)
 		}
 	}
 
@@ -718,12 +719,12 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 			status = "errored"
 		}
 		if status == "running" || status == "completed" || status == "errored" || status == "cancelled" {
-			event := parser.ParsedToolResultEvent{ToolUseID: entry.ID, Source: "tool_execution", Status: status, Content: resultText}
+			event := parser.ParsedToolResultEvent{ToolUseID: entryID, Source: "tool_execution", Status: status, Content: resultText}
 			if entry.UpdatedAt > 0 {
 				event.Timestamp = time.UnixMilli(entry.UpdatedAt)
 			}
 			call.ToolCalls[0].ResultEvents = []parser.ParsedToolResultEvent{
-				{ToolUseID: entry.ID, Source: "tool_execution", Status: "started", Timestamp: call.Timestamp},
+				{ToolUseID: entryID, Source: "tool_execution", Status: "started", Timestamp: call.Timestamp},
 				event,
 			}
 		}

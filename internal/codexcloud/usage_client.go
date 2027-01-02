@@ -116,6 +116,14 @@ func QueryUsage(
 var decimalCredits = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 func decodeUsageReply(raw []byte) (UsageResponse, error) {
+	var strict struct {
+		Threads []struct {
+			ThreadID jsonutil.StrictString `json:"thread_id"`
+		} `json:"threads"`
+	}
+	if err := jsonutil.Unmarshal(raw, &strict); err != nil {
+		return UsageResponse{}, fmt.Errorf("%w: unreadable plan usage reply: %w", ErrProtocolChange, err)
+	}
 	var reply usageReply
 	if err := jsonutil.Unmarshal(raw, &reply); err != nil {
 		return UsageResponse{}, fmt.Errorf("%w: unreadable plan usage reply: %w", ErrProtocolChange, err)

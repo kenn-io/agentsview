@@ -2,6 +2,7 @@ package reasonix
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -116,7 +117,7 @@ func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage, timestamp t
 			ToolUseID: tc.ID,
 			ToolName:  tc.Name,
 			Category:  parser.NormalizeToolCategory(tc.Name),
-			InputJSON: tc.Arguments,
+			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(tc.Arguments)),
 		})
 	}
 

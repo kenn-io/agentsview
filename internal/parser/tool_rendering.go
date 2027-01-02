@@ -774,6 +774,7 @@ func ResolveReadPath(agent, input string) string {
 }
 
 func AntigravityToolCall(id, name, input string) ParsedToolCall {
+	input = jsonutil.SanitizeRawJSON(jsontext.Value(input))
 	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
 	call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
 	return call

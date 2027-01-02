@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"hash"
@@ -979,7 +980,7 @@ func decodeOmnigentItem(
 				ToolUseID: fc.CallID,
 				ToolName:  fc.Name,
 				Category:  parser.NormalizeToolCategory(fc.Name),
-				InputJSON: fc.Arguments,
+				InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(fc.Arguments)),
 			}},
 		})
 		if fc.CallID != "" {

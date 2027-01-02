@@ -3,6 +3,7 @@ package muse
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -527,6 +528,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 			input = args.Str
 		}
 	}
+	input = jsonutil.SanitizeRawJSON(jsontext.Value(input))
 	if input == "" {
 		input = "{}"
 	}

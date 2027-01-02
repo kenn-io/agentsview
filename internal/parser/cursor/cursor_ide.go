@@ -451,7 +451,7 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (parser.Par
 			ToolUseID: tfd.ToolCallID,
 			ToolName:  tfd.Name,
 			Category:  parser.NormalizeToolCategory(tfd.Name),
-			InputJSON: tfd.RawArgs,
+			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(tfd.RawArgs)),
 		}}
 		if text := cursorIDEToolResultText(tfd.Result); text != "" {
 			quoted, err := jsonutil.Marshal(text)

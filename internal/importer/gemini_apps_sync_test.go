@@ -806,3 +806,75 @@ func TestSyncGeminiAppsResponseLatency(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P50, 0)
 }
+
+func TestSyncGeminiAppsRejectsDamagedCandidateIDsBeforeMarshal(t *testing.T) {
+	listBody := geminiRPCBody(t, geminiListRPC, []any{nil, nil, []any{
+		[]any{geminiTestChat, "Trip plan", nil, nil, nil, []any{1_790_000_000, 0}},
+	}})
+
+	t.Run("double_escaped_lone_surrogate_draft_id", func(t *testing.T) {
+		d := testDB(t)
+		// Candidate 0 has rc-\ud83d while selected draft asks for rc-\ud83e;
+		// sanitizing before validation would alias both to rc-\ufffd and persist
+		// the wrong draft.
+		inner := `[[[["` + geminiTestChat + `","r_1"],null,[["Question"]],[[["rc_\ud83d",["Wrong draft"]],["rc_other",["Other"]]],null,null,"rc_\ud83e"],[1790000000,0]]],null]`
+		chunk, err := json.Marshal([]any{[]any{"wrb.fr", geminiDetailRPC, inner, nil, nil, nil, "generic"}})
+		require.NoError(t, err)
+		detailBody := []byte(")]}'\n\n999\n" + string(chunk) + "\n")
+
+		fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+			if path == geminiRequest(geminiListRequest, "", "") {
+				return BrowserResponse{Status: 200, Body: listBody}, nil
+			}
+			return BrowserResponse{Status: 200, Body: detailBody}, nil
+		}
+		stats, err := syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+		require.ErrorIs(t, err, ErrBrowserFormat)
+		assert.Zero(t, stats.Imported)
+		session, err := d.GetSessionFull(t.Context(), "gemini-apps:"+geminiTestChat)
+		require.NoError(t, err)
+		assert.Nil(t, session)
+	})
+
+	t.Run("raw_invalid_utf8_in_outer_rpc_payload_rejects_damaged_id", func(t *testing.T) {
+		d := testDB(t)
+		inner := `[[[["` + geminiTestChat + `","r_1"],null,[["Question"]],[[["rc_BAD1",["Wrong draft"]]],null,null,"rc_BAD2"],[1790000000,0]]],null]`
+		chunk, err := json.Marshal([]any{[]any{"wrb.fr", geminiDetailRPC, inner, nil, nil, nil, "generic"}})
+		require.NoError(t, err)
+		chunk = []byte(strings.ReplaceAll(string(chunk), "BAD1", "\xff"))
+		chunk = []byte(strings.ReplaceAll(string(chunk), "BAD2", "\xfe"))
+		detailBody := append([]byte(")]}'\n\n999\n"), append(chunk, '\n')...)
+
+		fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+			if path == geminiRequest(geminiListRequest, "", "") {
+				return BrowserResponse{Status: 200, Body: listBody}, nil
+			}
+			return BrowserResponse{Status: 200, Body: detailBody}, nil
+		}
+		stats, err := syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+		require.ErrorIs(t, err, ErrBrowserFormat)
+		assert.Zero(t, stats.Imported)
+	})
+
+	t.Run("raw_invalid_utf8_in_content_still_recovers_when_ids_clean", func(t *testing.T) {
+		d := testDB(t)
+		inner := `[[[["` + geminiTestChat + `","r_1"],null,[["Hi BADTEXT"]],[[["rc_1",["Reply BADTEXT"]]],null,null,"rc_1"],[1790000000,0]]],null]`
+		chunk, err := json.Marshal([]any{[]any{"wrb.fr", geminiDetailRPC, inner, nil, nil, nil, "generic"}})
+		require.NoError(t, err)
+		chunk = []byte(strings.ReplaceAll(string(chunk), "BADTEXT", "\xff"))
+		detailBody := append([]byte(")]}'\n\n999\n"), append(chunk, '\n')...)
+
+		fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+			if path == geminiRequest(geminiListRequest, "", "") {
+				return BrowserResponse{Status: 200, Body: listBody}, nil
+			}
+			return BrowserResponse{Status: 200, Body: detailBody}, nil
+		}
+		stats, err := syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stats.Imported)
+		msgs, err := d.GetAllMessages(t.Context(), "gemini-apps:"+geminiTestChat)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Hi \ufffd", "Reply \ufffd"}, messageContents(msgs))
+	})
+}

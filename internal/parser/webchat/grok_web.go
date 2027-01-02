@@ -60,6 +60,29 @@ func GrokWebTime(value string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// ValidateGrokWebResponses checks that raw is a valid Grok /responses payload
+// whose response and parent identifiers contain no raw invalid UTF-8 or lone
+// UTF-16 surrogates. Callers that re-marshal raw through jsonutil.Marshal
+// should call this first so tolerant marshaling cannot replace damaged IDs
+// before ParseGrokWebConversation validates them.
+func ValidateGrokWebResponses(raw jsontext.Value) error {
+	_, err := decodeGrokWebResponses(raw)
+	return err
+}
+
+func decodeGrokWebResponses(raw jsontext.Value) (grokWebResponses, error) {
+	var body grokWebResponses
+	if err := jsonutil.Unmarshal(raw, &body); err != nil || body.Responses == nil {
+		return body, ErrGrokWebFormat
+	}
+	for _, r := range *body.Responses {
+		if r.ResponseID == "" || r.Sender == "" {
+			return body, ErrGrokWebFormat
+		}
+	}
+	return body, nil
+}
+
 func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebResponses, error) {
 	var conv GrokWebConversation
 	if err := jsonutil.Unmarshal(data, &conv); err != nil {
@@ -68,14 +91,9 @@ func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebRespons
 	if !ValidGrokWebID(conv.ID) {
 		return conv, grokWebResponses{}, fmt.Errorf("%w: conversation ID %q", ErrGrokWebFormat, conv.ID)
 	}
-	var body grokWebResponses
-	if err := jsonutil.Unmarshal(conv.Responses, &body); err != nil || body.Responses == nil {
-		return conv, body, ErrGrokWebFormat
-	}
-	for _, r := range *body.Responses {
-		if r.ResponseID == "" || r.Sender == "" {
-			return conv, body, ErrGrokWebFormat
-		}
+	body, err := decodeGrokWebResponses(conv.Responses)
+	if err != nil {
+		return conv, body, err
 	}
 	return conv, body, nil
 }

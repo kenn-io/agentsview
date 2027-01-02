@@ -9,10 +9,11 @@ import (
 )
 
 func TestClinePatchEditPaths(t *testing.T) {
-	messages, _, _ := parseClineRawMessages(t.Context(), []clineRawMessage{
+	messages, _, _, err := parseClineRawMessages(t.Context(), []clineRawMessage{
 		{Role: "assistant", Content: []clineRawBlock{{Type: "tool_use", ID: "id", Name: "apply_patch", Input: jsontext.Value(parsertest.PatchInput)}}},
 		{Role: "user", Content: []clineRawBlock{{Type: "tool_result", ToolUseID: "id", Content: jsontext.Value(`"done"`)}}},
 	}, "", "")
+	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	parsertest.CheckPatchCalls(t, messages[0])
 }

@@ -1143,7 +1143,7 @@ func parseDeepSeekHarnessContent(
 			}
 			visible = append(visible, "["+blockType+"]")
 		case "tool-call":
-			id, idErr := deepSeekHarnessRequiredString(fields, "id")
+			id, idErr := deepSeekHarnessRequiredStrictString(fields, "id")
 			name, nameErr := deepSeekHarnessRequiredString(fields, "name")
 			arguments, argumentsErr := deepSeekHarnessRequiredString(fields, "arguments")
 			if idErr != nil || nameErr != nil || argumentsErr != nil || id == "" || name == "" {
@@ -1151,10 +1151,11 @@ func parseDeepSeekHarnessContent(
 			}
 			parsed.ToolCalls = append(parsed.ToolCalls, parser.ParsedToolCall{
 				ToolUseID: id, ToolName: name,
-				Category: parser.NormalizeToolCategory(name), InputJSON: arguments,
+				Category:  parser.NormalizeToolCategory(name),
+				InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(arguments)),
 			})
 		case "tool-result":
-			id, err := deepSeekHarnessRequiredString(fields, "toolCallId")
+			id, err := deepSeekHarnessRequiredStrictString(fields, "toolCallId")
 			if err != nil || id == "" {
 				return parser.ParsedMessage{}, errors.New("tool-result block has invalid toolCallId")
 			}

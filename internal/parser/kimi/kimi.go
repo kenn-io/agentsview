@@ -806,9 +806,9 @@ func kimiRawJSON(value gjson.Result) string {
 		return ""
 	}
 	if value.Type == gjson.String && parser.ValidJSONText(value.Str) {
-		return value.Str
+		return jsonutil.SanitizeRawJSON(jsontext.Value(value.Str))
 	}
-	return value.Raw
+	return jsonutil.SanitizeRawJSON(jsontext.Value(value.Raw))
 }
 
 func kimiJSONResult(value gjson.Result) gjson.Result {

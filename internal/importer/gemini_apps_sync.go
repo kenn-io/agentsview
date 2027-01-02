@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
@@ -71,12 +73,13 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 			if jsonutil.Unmarshal(entry, &fields) != nil || len(fields) < 3 {
 				continue
 			}
-			var kind, id, payload string
+			var kind, id string
 			if jsonutil.Unmarshal(fields[0], &kind) != nil || kind != "wrb.fr" ||
 				jsonutil.Unmarshal(fields[1], &id) != nil || id != rpc {
 				continue
 			}
-			if jsonutil.Unmarshal(fields[2], &payload) != nil || payload == "" {
+			payload, err := decodeGeminiRPCPayloadString(fields[2])
+			if err != nil || payload == "" {
 				// A null payload is Gemini refusing the call.
 				return nil, errGeminiRejected
 			}
@@ -88,6 +91,97 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 		}
 	}
 	return nil, platform.wrap(ErrBrowserFormat)
+}
+
+// decodeGeminiRPCPayloadString decodes the outer JSON string wrapping an inner
+// Gemini batchexecute JSON payload. When the outer string is clean UTF-8, it
+// decodes directly. When the outer string contains raw invalid UTF-8 bytes or
+// lone UTF-16 surrogates, each damaged unit is emitted as a JSON lone-surrogate
+// escape (\uD800) inside the inner JSON text so identifier validation still
+// rejects damaged IDs while tolerant content decoding still replaces damaged
+// text with U+FFFD.
+func decodeGeminiRPCPayloadString(raw jsontext.Value) (string, error) {
+	if raw.Kind() != '"' {
+		return "", errGeminiRejected
+	}
+	if raw.IsValid() {
+		var payload string
+		if err := jsonutil.Unmarshal(raw, &payload); err != nil {
+			return "", err
+		}
+		return payload, nil
+	}
+	if !jsonutil.IsValid(raw) || len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", errGeminiRejected
+	}
+	body := raw[1 : len(raw)-1]
+	var out strings.Builder
+	out.Grow(len(body))
+	for i := 0; i < len(body); {
+		c := body[i]
+		if c == '\\' && i+1 < len(body) {
+			switch body[i+1] {
+			case '"', '\\', '/':
+				out.WriteByte(body[i+1])
+				i += 2
+			case 'b':
+				out.WriteByte('\b')
+				i += 2
+			case 'f':
+				out.WriteByte('\f')
+				i += 2
+			case 'n':
+				out.WriteByte('\n')
+				i += 2
+			case 'r':
+				out.WriteByte('\r')
+				i += 2
+			case 't':
+				out.WriteByte('\t')
+				i += 2
+			case 'u':
+				if i+6 <= len(body) {
+					v, err := strconv.ParseUint(string(body[i+2:i+6]), 16, 16)
+					if err == nil {
+						r := rune(v)
+						if utf16.IsSurrogate(r) {
+							if r >= 0xD800 && r <= 0xDBFF && i+12 <= len(body) && body[i+6] == '\\' && body[i+7] == 'u' {
+								if low, err := strconv.ParseUint(string(body[i+8:i+12]), 16, 16); err == nil && low >= 0xDC00 && low <= 0xDFFF {
+									out.WriteRune(utf16.DecodeRune(r, rune(low)))
+									i += 12
+									continue
+								}
+							}
+							out.WriteString(`\uD800`)
+							i += 6
+							continue
+						}
+						out.WriteRune(r)
+						i += 6
+						continue
+					}
+				}
+				return "", errGeminiRejected
+			default:
+				return "", errGeminiRejected
+			}
+			continue
+		}
+		if c < utf8.RuneSelf {
+			out.WriteByte(c)
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(body[i:])
+		if r == utf8.RuneError && size == 1 {
+			out.WriteString(`\uD800`)
+			i++
+			continue
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String(), nil
 }
 
 // geminiPage reads the cursor at index 1 and the array at index items.
@@ -127,10 +221,11 @@ func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	if jsonutil.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatUpdated {
 		return geminiChat{}, false
 	}
-	var chat geminiChat
-	if jsonutil.Unmarshal(fields[geminiChatID], &chat.id) != nil || !webchat.ValidGeminiAppsChatID(chat.id) {
+	var rawID jsonutil.StrictString
+	if jsonutil.Unmarshal(fields[geminiChatID], &rawID) != nil || !webchat.ValidGeminiAppsChatID(string(rawID)) {
 		return geminiChat{}, false
 	}
+	chat := geminiChat{id: string(rawID)}
 	_ = jsonutil.Unmarshal(fields[geminiChatTitle], &chat.title)
 	// An unreadable update time leaves updatedAt zero instead of dropping the
 	// chat: freshness then cannot see list changes, and the pending rule
@@ -244,6 +339,9 @@ func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetc
 		turns, next, err := geminiPage(platform, payload, 0)
 		if err != nil {
 			return nil, err
+		}
+		if err := webchat.ValidateGeminiAppsWebTurns(turns); err != nil {
+			return nil, platform.wrap(ErrBrowserFormat)
 		}
 		if size += len(turns); size > BrowserResponseLimit {
 			return nil, platform.wrap(ErrBrowserResponseTooLarge)

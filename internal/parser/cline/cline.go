@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,17 +77,17 @@ type clineOriginObj struct {
 	Mode           string                `json:"mode,omitempty"`
 	SessionID      jsonutil.StrictString `json:"sessionId,omitempty"`
 	ParentThreadID jsonutil.StrictString `json:"parentThreadId,omitempty"`
-	Subagent       string                `json:"subagent,omitempty"`
+	Subagent       jsonutil.StrictString `json:"subagent,omitempty"`
 	Version        string                `json:"version,omitempty"`
 }
 
 type clineRawMessage struct {
-	ID        string          `json:"id"`
-	Role      string          `json:"role"` // "user" or "assistant"
-	Content   []clineRawBlock `json:"content"`
-	Timestamp int64           `json:"ts"` // epoch ms
-	ModelInfo *clineModelInfo `json:"modelInfo,omitempty"`
-	Metrics   *clineMetrics   `json:"metrics,omitempty"`
+	ID        jsonutil.StrictString `json:"id"`
+	Role      string                `json:"role"` // "user" or "assistant"
+	Content   []clineRawBlock       `json:"content"`
+	Timestamp int64                 `json:"ts"` // epoch ms
+	ModelInfo *clineModelInfo       `json:"modelInfo,omitempty"`
+	Metrics   *clineMetrics         `json:"metrics,omitempty"`
 }
 
 type clineModelInfo struct {
@@ -103,16 +104,16 @@ type clineMetrics struct {
 }
 
 type clineRawBlock struct {
-	Path      string         `json:"path,omitempty"`
-	Type      string         `json:"type"` // "text", "thinking", "tool_use", "tool_result"
-	Text      string         `json:"text,omitempty"`
-	Thinking  string         `json:"thinking,omitempty"`
-	ID        string         `json:"id,omitempty"`
-	Name      string         `json:"name,omitempty"`
-	Input     jsontext.Value `json:"input,omitempty"`
-	ToolUseID string         `json:"tool_use_id,omitempty"`
-	Content   jsontext.Value `json:"content,omitempty"`
-	IsError   bool           `json:"is_error,omitempty"`
+	Path      string                `json:"path,omitempty"`
+	Type      string                `json:"type"` // "text", "thinking", "tool_use", "tool_result"
+	Text      string                `json:"text,omitempty"`
+	Thinking  string                `json:"thinking,omitempty"`
+	ID        jsonutil.StrictString `json:"id,omitempty"`
+	Name      string                `json:"name,omitempty"`
+	Input     jsontext.Value        `json:"input,omitempty"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id,omitempty"`
+	Content   jsontext.Value        `json:"content,omitempty"`
+	IsError   bool                  `json:"is_error,omitempty"`
 }
 
 // clineUserInputRe and clineModeNoticeRe strip Cline harness envelopes and internal
@@ -458,8 +459,7 @@ func parseClineMessages(
 		rawFile.Messages = slice
 	}
 
-	parsedMessages, peakCtx, maxTS := parseClineRawMessages(ctx, rawFile.Messages, defaultModel, defaultProvider)
-	return parsedMessages, peakCtx, maxTS, nil
+	return parseClineRawMessages(ctx, rawFile.Messages, defaultModel, defaultProvider)
 }
 
 type clineToolCallLocation struct {
@@ -474,7 +474,7 @@ func parseClineRawMessages(
 	rawMessages []clineRawMessage,
 	defaultModel string,
 	defaultProvider string,
-) ([]parser.ParsedMessage, int, time.Time) {
+) ([]parser.ParsedMessage, int, time.Time, error) {
 	parsedMessages := make([]parser.ParsedMessage, 0, len(rawMessages))
 	ordinal := 0
 	peakCtx := 0
@@ -523,8 +523,16 @@ func parseClineRawMessages(
 					thinkingParts = append(thinkingParts, th)
 				}
 			case "tool_use":
+				if block.Name == "team_run_task" && len(block.Input) > 0 {
+					var teamInput struct {
+						AgentID jsonutil.StrictString `json:"agentId"`
+					}
+					if err := jsonutil.Unmarshal(block.Input, &teamInput); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return nil, 0, time.Time{}, fmt.Errorf("cline team_run_task agentId: %w", err)
+					}
+				}
 				tc := parser.ParsedToolCall{
-					ToolUseID: block.ID,
+					ToolUseID: string(block.ID),
 					ToolName:  block.Name,
 					Category:  parser.NormalizeToolCategory(block.Name),
 					InputJSON: jsonutil.SanitizeRawJSON(block.Input),
@@ -545,22 +553,23 @@ func parseClineRawMessages(
 			case "tool_result":
 				textContent, hasErr := parseClineToolResultContent(block.Content)
 				isErr := block.IsError || hasErr
+				toolUseID := string(block.ToolUseID)
 
 				tr := parser.ParsedToolResult{
-					ToolUseID:     block.ToolUseID,
+					ToolUseID:     toolUseID,
 					ContentLength: len(textContent),
 					ContentRaw:    jsonutil.SanitizeRawJSON(block.Content),
 				}
 				toolResults = append(toolResults, tr)
 
 				// Pair with preceding tool call
-				if target, ok := pendingToolCalls[block.ToolUseID]; ok &&
+				if target, ok := pendingToolCalls[toolUseID]; ok &&
 					target.messageIndex >= 0 &&
 					target.messageIndex < len(parsedMessages) &&
 					target.toolIndex >= 0 &&
 					target.toolIndex < len(parsedMessages[target.messageIndex].ToolCalls) {
 					toolCall := &parsedMessages[target.messageIndex].ToolCalls[target.toolIndex]
-					if toolCall.ToolUseID == block.ToolUseID {
+					if toolCall.ToolUseID == toolUseID {
 						status := "completed"
 						if isErr {
 							status = "errored"
@@ -609,7 +618,7 @@ func parseClineRawMessages(
 		// emit thinking as its own message first so tool grouping does not
 		// hide it in the UI (matching RooCode and Codebuff).
 		if role == parser.RoleAssistant && thinking != "" && len(toolCalls) > 0 {
-			thinkingUUID := rawMsg.ID
+			thinkingUUID := string(rawMsg.ID)
 			if thinkingUUID != "" {
 				thinkingUUID += ":thinking"
 			}
@@ -651,7 +660,7 @@ func parseClineRawMessages(
 			ToolResults:   toolResults,
 			Model:         model,
 			ProviderID:    msgProvider,
-			SourceUUID:    rawMsg.ID,
+			SourceUUID:    string(rawMsg.ID),
 		}
 
 		if role == parser.RoleUser && len(toolResults) > 0 && content == "" {
@@ -719,7 +728,7 @@ func parseClineRawMessages(
 	for i := range parsedMessages {
 		parsedMessages[i].ToolCalls = parser.ExpandPatchCalls(parsedMessages[i].ToolCalls, "input")
 	}
-	return parsedMessages, peakCtx, maxTS
+	return parsedMessages, peakCtx, maxTS, nil
 }
 
 // isValidClineTeammateSubagentName reports whether name is a safe, valid subagent
@@ -820,10 +829,10 @@ func parseClineTeammates(
 		}
 		var subagent string
 		if rawFile.Origin != nil && rawFile.Origin.Subagent != "" {
-			if !isValidClineTeammateSubagentName(rawFile.Origin.Subagent) {
+			if !isValidClineTeammateSubagentName(string(rawFile.Origin.Subagent)) {
 				continue
 			}
-			subagent = rawFile.Origin.Subagent
+			subagent = string(rawFile.Origin.Subagent)
 		} else {
 			parts := strings.Split(strings.TrimSuffix(filename, ".messages.json"), "__")
 			if len(parts) == 0 || !isValidClineTeammateSubagentName(parts[0]) {
@@ -836,9 +845,12 @@ func parseClineTeammates(
 		filesBySubagent[subagent]++
 		sessionBySubagent[subagent] = fullSessionID
 
-		parsedMessages, peakCtx, maxTS := parseClineRawMessages(
+		parsedMessages, peakCtx, maxTS, err := parseClineRawMessages(
 			ctx, rawFile.Messages, parentModel, parentProvider,
 		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parsing cline teammate %s: %w", teammatePath, err)
+		}
 		var startedAt time.Time
 		if len(parsedMessages) > 0 && !parsedMessages[0].Timestamp.IsZero() {
 			startedAt = parsedMessages[0].Timestamp
@@ -939,10 +951,10 @@ func extractClineAgentID(inputJSON string) string {
 		return ""
 	}
 	var input struct {
-		AgentID string `json:"agentId"`
+		AgentID jsonutil.StrictString `json:"agentId"`
 	}
 	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err == nil && input.AgentID != "" {
-		return input.AgentID
+		return string(input.AgentID)
 	}
 	return ""
 }

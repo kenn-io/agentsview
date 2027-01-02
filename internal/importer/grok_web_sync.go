@@ -44,8 +44,8 @@ func grokWebPlatform() BrowserPlatform {
 }
 
 type grokListPage struct {
-	Conversations *[]jsontext.Value `json:"conversations"`
-	NextPageToken string            `json:"nextPageToken"`
+	Conversations *[]jsontext.Value     `json:"conversations"`
+	NextPageToken jsonutil.StrictString `json:"nextPageToken"`
 }
 
 // grokListEntry is one chat in a list page. Only the ID must be readable;
@@ -146,7 +146,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 				return stats, err
 			}
 		}
-		next := strings.TrimSpace(list.NextPageToken)
+		next := strings.TrimSpace(string(list.NextPageToken))
 		if next == "" || len(*list.Conversations) == 0 {
 			break
 		}
@@ -173,6 +173,9 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 		return nil, err
 	}
 	if !jsonutil.IsValid(raw) {
+		return nil, platform.wrap(ErrBrowserFormat)
+	}
+	if err := webchat.ValidateGrokWebResponses(raw); err != nil {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
 	return jsonutil.Marshal(webchat.GrokWebConversation{

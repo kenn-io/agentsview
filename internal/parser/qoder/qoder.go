@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,10 +22,10 @@ import (
 const qoderIDPrefix = "qoder:"
 
 type qoderSessionMeta struct {
-	Title           string `json:"title"`
-	ParentSessionID string `json:"parent_session_id"`
-	ForkFrom        string `json:"fork_from"`
-	WorkingDir      string `json:"working_dir"`
+	Title           string                `json:"title"`
+	ParentSessionID jsonutil.StrictString `json:"parent_session_id"`
+	ForkFrom        jsonutil.StrictString `json:"fork_from"`
+	WorkingDir      string                `json:"working_dir"`
 }
 
 func DiscoverQoderSessions(projectsDir string) []parser.DiscoveredFile {
@@ -205,7 +206,10 @@ func ParseQoderSessionWithExclusions(
 		return nil, nil, fmt.Errorf("qoder parse %s: %w", path, err)
 	}
 
-	meta := readQoderSessionMeta(path)
+	meta, err := readQoderSessionMeta(path)
+	if err != nil {
+		return nil, nil, err
+	}
 	parentID, subagentID, isSubagent := qoderPathIDs(path, project)
 	fileStem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	for i := range results {
@@ -345,10 +349,10 @@ func applyQoderMeta(sess *parser.ParsedSession, meta qoderSessionMeta) {
 		sess.Cwd = meta.WorkingDir
 	}
 	if meta.ForkFrom != "" && !hasParserDiscoveredForkParent(sess) {
-		sess.ParentSessionID = qoderPrefixID(meta.ForkFrom)
+		sess.ParentSessionID = qoderPrefixID(string(meta.ForkFrom))
 		sess.RelationshipType = parser.RelFork
 	} else if sess.ParentSessionID == "" && meta.ParentSessionID != "" {
-		sess.ParentSessionID = qoderPrefixID(meta.ParentSessionID)
+		sess.ParentSessionID = qoderPrefixID(string(meta.ParentSessionID))
 	}
 }
 
@@ -356,17 +360,20 @@ func hasParserDiscoveredForkParent(sess *parser.ParsedSession) bool {
 	return sess.RelationshipType == parser.RelFork && sess.ParentSessionID != ""
 }
 
-func readQoderSessionMeta(path string) qoderSessionMeta {
+func readQoderSessionMeta(path string) (qoderSessionMeta, error) {
 	metaPath := strings.TrimSuffix(path, ".jsonl") + "-session.json"
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
-		return qoderSessionMeta{}
+		return qoderSessionMeta{}, nil
 	}
 	var meta qoderSessionMeta
 	if err := jsonutil.Unmarshal(data, &meta); err != nil {
-		return qoderSessionMeta{}
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return qoderSessionMeta{}, fmt.Errorf("qoder session metadata %s: %w", metaPath, err)
+		}
+		return qoderSessionMeta{}, nil
 	}
-	return meta
+	return meta, nil
 }
 
 func qoderPathIDs(path, _ string) (parentID, subagentID string, isSubagent bool) {

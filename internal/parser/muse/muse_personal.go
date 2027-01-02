@@ -468,7 +468,12 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 				msg.Content, msg.SourceSubtype, msg.DialogueText = item.Text, "commentary", &item.Text
 			case "function_call":
 				msg.HasToolUse = true
-				msg.ToolCalls = []parser.ParsedToolCall{{ToolUseID: item.CallID, ToolName: item.Name, Category: parser.NormalizeToolCategory(item.Name), InputJSON: item.Arguments}}
+				msg.ToolCalls = []parser.ParsedToolCall{{
+					ToolUseID: item.CallID,
+					ToolName:  item.Name,
+					Category:  parser.NormalizeToolCategory(item.Name),
+					InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(item.Arguments)),
+				}}
 				if item.CallID != "" {
 					pending[item.CallID] = append(pending[item.CallID], len(messages))
 				}

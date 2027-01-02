@@ -2,6 +2,8 @@ package commandcode
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,12 +17,12 @@ import (
 )
 
 type commandCodeMeta struct {
-	Title           string `json:"title"`
-	UserRenamed     bool   `json:"userRenamed"`
-	ProjectPath     string `json:"projectPath"`
-	Cwd             string `json:"cwd"`
-	ParentSessionID string `json:"parentSessionId"`
-	ForkedAt        string `json:"forkedAt"`
+	Title           string                `json:"title"`
+	UserRenamed     bool                  `json:"userRenamed"`
+	ProjectPath     string                `json:"projectPath"`
+	Cwd             string                `json:"cwd"`
+	ParentSessionID jsonutil.StrictString `json:"parentSessionId"`
+	ForkedAt        string                `json:"forkedAt"`
 }
 
 // parseSessionContext parses a Command Code JSONL transcript.
@@ -40,7 +42,10 @@ func (p *commandCodeProvider) parseSessionContext(
 
 	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
 	defer parser.ReleaseLineReader(lr)
-	meta := loadCommandCodeMeta(path)
+	meta, err := loadCommandCodeMeta(path)
+	if err != nil {
+		return nil, nil, err
+	}
 	var (
 		sessionID      string
 		cwd            string
@@ -54,7 +59,7 @@ func (p *commandCodeProvider) parseSessionContext(
 		messages       []parser.ParsedMessage
 		version        = "2"
 		sessionName    string
-		parentSession  = meta.ParentSessionID
+		parentSession  = string(meta.ParentSessionID)
 		forkTime       = parser.ParseTimestamp(meta.ForkedAt)
 		model          string
 	)
@@ -71,7 +76,11 @@ func (p *commandCodeProvider) parseSessionContext(
 
 		root := gjson.Parse(line)
 		if sessionID == "" {
-			sessionID = root.Get("sessionId").Str
+			sid, err := commandCodeStrictString(root.Get("sessionId"))
+			if err != nil {
+				return nil, nil, fmt.Errorf("command-code %s sessionId: %w", path, err)
+			}
+			sessionID = sid
 		}
 		if cwd == "" {
 			cwd = commandCodeCwd(root)
@@ -90,7 +99,11 @@ func (p *commandCodeProvider) parseSessionContext(
 				return nil, nil, fmt.Errorf("unsupported Command Code session format version %s", version)
 			}
 			if parentSession == "" {
-				parentSession = parser.PiPersistedPathSessionID(root.Get("parentSession").Str)
+				rawParent, err := commandCodeStrictString(root.Get("parentSession"))
+				if err != nil {
+					return nil, nil, fmt.Errorf("command-code %s parentSession: %w", path, err)
+				}
+				parentSession = parser.PiPersistedPathSessionID(rawParent)
 			}
 			if ts.After(forkTime) {
 				forkTime = ts
@@ -107,7 +120,10 @@ func (p *commandCodeProvider) parseSessionContext(
 		}
 		role := message.Get("role").Str
 		content := message.Get("content")
-		text, thinking, hasThinking, hasToolUse, toolCalls, toolResults := extractCommandCodeContent(content)
+		text, thinking, hasThinking, hasToolUse, toolCalls, toolResults, err := extractCommandCodeContent(content)
+		if err != nil {
+			return nil, nil, fmt.Errorf("command-code %s: %w", path, err)
+		}
 		text = strings.TrimSpace(text)
 
 		inherited := parentSession != "" && !ts.IsZero() && !ts.After(forkTime)
@@ -264,17 +280,31 @@ func applyCommandCodeUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 	pm.HasContextTokens = input.Exists() || read.Exists() || write.Exists()
 }
 
-func loadCommandCodeMeta(path string) commandCodeMeta {
+func loadCommandCodeMeta(path string) (commandCodeMeta, error) {
 	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
-		return commandCodeMeta{}
+		return commandCodeMeta{}, nil
 	}
 	var meta commandCodeMeta
 	if err := jsonutil.Unmarshal(data, &meta); err != nil {
-		return commandCodeMeta{}
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return commandCodeMeta{}, fmt.Errorf("command-code metadata %s: %w", metaPath, err)
+		}
+		return commandCodeMeta{}, nil
 	}
-	return meta
+	return meta, nil
+}
+
+func commandCodeStrictString(res gjson.Result) (string, error) {
+	if !res.Exists() || res.Type != gjson.String {
+		return "", nil
+	}
+	var s jsonutil.StrictString
+	if err := jsonutil.Unmarshal([]byte(res.Raw), &s); err != nil {
+		return "", err
+	}
+	return string(s), nil
 }
 
 func commandCodeCwd(root gjson.Result) string {
@@ -293,12 +323,12 @@ func commandCodeCwd(root gjson.Result) string {
 
 func extractCommandCodeContent(
 	content gjson.Result,
-) (string, string, bool, bool, []parser.ParsedToolCall, []parser.ParsedToolResult) {
+) (string, string, bool, bool, []parser.ParsedToolCall, []parser.ParsedToolResult, error) {
 	if content.Type == gjson.String {
-		return content.Str, "", false, false, nil, nil
+		return content.Str, "", false, false, nil, nil, nil
 	}
 	if !content.IsArray() {
-		return "", "", false, false, nil, nil
+		return "", "", false, false, nil, nil, nil
 	}
 
 	var (
@@ -308,6 +338,7 @@ func extractCommandCodeContent(
 		toolResults   []parser.ParsedToolResult
 		hasThinking   bool
 		hasToolUse    bool
+		idErr         error
 	)
 
 	content.ForEach(func(_, block gjson.Result) bool {
@@ -333,20 +364,29 @@ func extractCommandCodeContent(
 			if toolName == "" {
 				return true
 			}
+			toolUseID, err := blockID(block, "toolCallId", "id")
+			if err != nil {
+				idErr = err
+				return false
+			}
 			hasToolUse = true
 			input := block.Get("input")
-			inputJSON := input.Raw
+			inputJSON := jsonutil.SanitizeRawJSON(jsontext.Value(input.Raw))
 			if inputJSON == "" {
 				inputJSON = "{}"
 			}
 			toolCalls = append(toolCalls, parser.ParsedToolCall{
-				ToolUseID: blockID(block, "toolCallId", "id"),
+				ToolUseID: toolUseID,
 				ToolName:  toolName,
 				Category:  parser.NormalizeToolCategory(toolName),
 				InputJSON: inputJSON,
 			})
 		case "tool-result", "tool_result":
-			toolUseID := blockID(block, "toolCallId", "tool_use_id")
+			toolUseID, err := blockID(block, "toolCallId", "tool_use_id")
+			if err != nil {
+				idErr = err
+				return false
+			}
 			contentRaw, contentLen := commandCodeToolResultContent(block)
 			if toolUseID == "" || contentRaw == "" {
 				return true
@@ -359,10 +399,13 @@ func extractCommandCodeContent(
 		}
 		return true
 	})
+	if idErr != nil {
+		return "", "", false, false, nil, nil, idErr
+	}
 
 	return strings.Join(textParts, "\n"),
 		strings.Join(thinkingParts, "\n\n"),
-		hasThinking, hasToolUse, toolCalls, toolResults
+		hasThinking, hasToolUse, toolCalls, toolResults, nil
 }
 
 func commandCodeToolResultContent(block gjson.Result) (string, int) {
@@ -388,13 +431,18 @@ func commandCodeToolResultContent(block gjson.Result) (string, int) {
 	return "", 0
 }
 
-func blockID(block gjson.Result, keys ...string) string {
+func blockID(block gjson.Result, keys ...string) (string, error) {
 	for _, key := range keys {
-		if value := block.Get(key).Str; value != "" {
-			return value
+		res := block.Get(key)
+		value, err := commandCodeStrictString(res)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
+		if value != "" {
+			return value, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func commandCodeFirstNonEmpty(values ...string) string {

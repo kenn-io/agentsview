@@ -49,20 +49,56 @@ func IsVisualStudioCopilotVS2026SessionPath(path string) bool {
 }
 
 type vsCopilotSpan struct {
-	TraceID           string               `json:"traceId"`
-	SpanID            string               `json:"spanId"`
-	Name              string               `json:"name"`
-	StartTimeUnixNano string               `json:"startTimeUnixNano"`
-	EndTimeUnixNano   string               `json:"endTimeUnixNano"`
-	Attributes        []vsCopilotTraceAttr `json:"attributes"`
-	attrMap           map[string]string    `json:"-"`
-	start             time.Time            `json:"-"`
-	end               time.Time            `json:"-"`
+	TraceID           jsonutil.StrictString `json:"traceId"`
+	SpanID            jsonutil.StrictString `json:"spanId"`
+	Name              string                `json:"name"`
+	StartTimeUnixNano string                `json:"startTimeUnixNano"`
+	EndTimeUnixNano   string                `json:"endTimeUnixNano"`
+	Attributes        []vsCopilotTraceAttr  `json:"attributes"`
+	attrMap           map[string]string     `json:"-"`
+	start             time.Time             `json:"-"`
+	end               time.Time             `json:"-"`
 }
 
 type vsCopilotTraceAttr struct {
 	Key   string              `json:"key"`
 	Value vsCopilotTraceValue `json:"value"`
+}
+
+// UnmarshalJSONFrom decodes identifier attributes with jsonutil.StrictString so
+// distinct damaged conversation, request, or tool call IDs cannot collapse to
+// U+FFFD while content attributes remain tolerant.
+func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var raw struct {
+		Key   string `json:"key"`
+		Value struct {
+			StringValue jsontext.Value `json:"stringValue"`
+			IntValue    string         `json:"intValue"`
+			BoolValue   bool           `json:"boolValue"`
+		} `json:"value"`
+	}
+	if err := jsonutil.UnmarshalDecode(dec, &raw); err != nil {
+		return err
+	}
+	a.Key = raw.Key
+	a.Value.IntValue = raw.Value.IntValue
+	a.Value.BoolValue = raw.Value.BoolValue
+	if len(raw.Value.StringValue) > 0 {
+		switch raw.Key {
+		case "gen_ai.conversation.id", "gen_ai.tool.call.id",
+			"copilot_chat.root_request_id", "copilot_chat.client_id":
+			var strict jsonutil.StrictString
+			if err := jsonutil.Unmarshal(raw.Value.StringValue, &strict); err != nil {
+				return err
+			}
+			a.Value.StringValue = string(strict)
+		default:
+			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type vsCopilotTraceValue struct {
@@ -924,7 +960,7 @@ func visualStudioCopilotAppendChatOutput(
 // entry, keeping genuinely distinct turns separate.
 func visualStudioCopilotChatOutputIdentity(span vsCopilotSpan, content string) string {
 	if span.TraceID != "" || span.SpanID != "" {
-		return "id:" + span.TraceID + ":" + span.SpanID
+		return "id:" + string(span.TraceID) + ":" + string(span.SpanID)
 	}
 	return "content:" + content
 }
@@ -1168,7 +1204,7 @@ func visualStudioCopilotToolEmission(
 ) (vsCopilotSpan, string) {
 	if span.attrMap["gen_ai.tool.name"] == "" ||
 		span.attrMap["gen_ai.tool.call.id"] == "" {
-		return span, "span:" + span.TraceID + ":" + span.SpanID
+		return span, "span:" + string(span.TraceID) + ":" + string(span.SpanID)
 	}
 	id := span.attrMap["gen_ai.tool.call.id"]
 	if best, ok := preferred[id]; ok {
@@ -1612,11 +1648,11 @@ type vsCopilotChatMessage struct {
 }
 
 type vsCopilotChatPart struct {
-	Type      string         `json:"type"`
-	Content   string         `json:"content"`
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Arguments jsontext.Value `json:"arguments"`
+	Type      string                `json:"type"`
+	Content   string                `json:"content"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Arguments jsontext.Value        `json:"arguments"`
 }
 
 func visualStudioCopilotChatPrompt(span vsCopilotSpan) string {
@@ -1685,11 +1721,11 @@ func visualStudioCopilotChatOutput(
 				if part.Name == "" {
 					continue
 				}
-				if _, ok := executedToolIDs[part.ID]; ok {
+				if _, ok := executedToolIDs[string(part.ID)]; ok {
 					continue
 				}
 				call := parser.ParsedToolCall{
-					ToolUseID: part.ID,
+					ToolUseID: string(part.ID),
 					ToolName:  part.Name,
 					Category:  visualStudioCopilotToolCategory(part.Name),
 				}

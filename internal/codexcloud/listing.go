@@ -105,6 +105,9 @@ func listChanged(
 				// change, not a local file problem.
 				return ListingResult{}, fmt.Errorf("%w: thread/list row with id %q", ErrProtocolChange, rowID)
 			}
+			if err := validateThreadRecordIDs(raw); err != nil {
+				return ListingResult{}, fmt.Errorf("%w: thread/list row %q: %w", ErrProtocolChange, rowID, err)
+			}
 			updated := int64(math.Floor(*row.UpdatedAt))
 			if updated > previous {
 				return ListingResult{}, fmt.Errorf("%w: thread/list %s is not sorted by updatedAt", ErrProtocolChange, id)

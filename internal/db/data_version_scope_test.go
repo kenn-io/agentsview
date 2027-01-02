@@ -827,6 +827,34 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		strings.Repeat("a", 32*1024-18)+strings.Repeat(`\`, 18)+`ud83d\\ude00`+"tail\n",
 	), 0o644))
 
+	// Nested lone surrogate encoded via ASCII \u005c escape in Codex tool
+	// arguments (decodes to \ud83d inside ShellInputCommands) must be caught.
+	nestedU005cLonePath := filepath.Join(dir, "nested-u005c-lone.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cLonePath, []byte(
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo \u005cud83d\"}"}}`+"\n",
+	), 0o644))
+
+	nestedU005cU0075Path := filepath.Join(dir, "nested-u005c-u0075.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cU0075Path, []byte(
+		`{"arguments":"{\"cmd\":\"echo \u005c\u0075d83d\"}"}`+"\n",
+	), 0o644))
+
+	nestedU005cBoundaryPath := filepath.Join(dir, "nested-u005c-boundary.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cBoundaryPath, []byte(
+		strings.Repeat("a", 32*1024-3)+`\u005cud83d`+"tail\n",
+	), 0o644))
+
+	doubleNestedU005cPath := filepath.Join(dir, "double-nested-u005c.jsonl")
+	require.NoError(t, os.WriteFile(doubleNestedU005cPath, []byte(
+		`{"outer":"{\\"cmd\\":\\"echo \\u005cud83d\\"}"}`+"\n",
+	), 0o644))
+
+	// Valid surrogate pair encoded via \u005c must not trigger a false positive.
+	nestedU005cPairPath := filepath.Join(dir, "nested-u005c-pair.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cPairPath, []byte(
+		`{"arguments":"{\"cmd\":\"echo \u005cud83d\u005cude00\"}"}`+"\n",
+	), 0o644))
+
 	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
 	for _, tc := range []struct {
 		name  string
@@ -847,6 +875,11 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		{name: "doubly_nested_valid_surrogate_pair", agent: "codex", path: doublyNestedPairPath, want: false},
 		{name: "long_backslash_run_lone_surrogate_chunk_boundary", agent: "codex", path: longRunLonePath, want: true},
 		{name: "long_backslash_run_paired_surrogate_chunk_boundary", agent: "codex", path: longRunPairedPath, want: false},
+		{name: "nested_u005c_lone_surrogate_in_codex_arguments", agent: "codex", path: nestedU005cLonePath, want: true},
+		{name: "nested_u005c_u0075_lone_surrogate", agent: "codex", path: nestedU005cU0075Path, want: true},
+		{name: "nested_u005c_lone_surrogate_chunk_boundary", agent: "codex", path: nestedU005cBoundaryPath, want: true},
+		{name: "double_nested_u005c_lone_surrogate", agent: "codex", path: doubleNestedU005cPath, want: true},
+		{name: "nested_u005c_valid_surrogate_pair", agent: "codex", path: nestedU005cPairPath, want: false},
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

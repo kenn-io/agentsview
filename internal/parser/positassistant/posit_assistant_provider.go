@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -723,14 +724,14 @@ func positAssistantWorkspaceProject(wsDir string) (string, string) {
 type positAssistantConversation struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Root          struct {
-		ID        string `json:"id"`
-		Title     string `json:"title"`
-		Summary   string `json:"summary"`
-		Timestamp int64  `json:"timestamp"`
+		ID        jsonutil.StrictString `json:"id"`
+		Title     string                `json:"title"`
+		Summary   string                `json:"summary"`
+		Timestamp int64                 `json:"timestamp"`
 		Metadata  struct {
-			Kind         string `json:"kind"`
-			ParentTreeID string `json:"parentTreeId"`
-			Task         string `json:"task"`
+			Kind         string                `json:"kind"`
+			ParentTreeID jsonutil.StrictString `json:"parentTreeId"`
+			Task         string                `json:"task"`
 			// GitBranch is recorded by Posit Assistant releases that persist
 			// the workspace's checked-out branch; absent in older files.
 			GitBranch string `json:"gitBranch"`
@@ -740,11 +741,11 @@ type positAssistantConversation struct {
 }
 
 type positAssistantTreeNode struct {
-	ID           string `json:"id"`
-	ParentID     string `json:"parentId"`
-	IsActive     bool   `json:"isActive"`
-	LMMessageIDs []int  `json:"lmMessageIds"`
-	Timestamp    int64  `json:"timestamp"`
+	ID           jsonutil.StrictString `json:"id"`
+	ParentID     jsonutil.StrictString `json:"parentId"`
+	IsActive     bool                  `json:"isActive"`
+	LMMessageIDs []int                 `json:"lmMessageIds"`
+	Timestamp    int64                 `json:"timestamp"`
 }
 
 func parsePositAssistantConversation(
@@ -802,8 +803,8 @@ func parsePositAssistantConversation(
 					strings.ReplaceAll(msg.Content, "\n", " "), 300,
 				)
 			}
-			if _, ok := nodeOrdinals[node.ID]; !ok {
-				nodeOrdinals[node.ID] = msg.Ordinal
+			if _, ok := nodeOrdinals[string(node.ID)]; !ok {
+				nodeOrdinals[string(node.ID)] = msg.Ordinal
 			}
 			messages = append(messages, msg)
 		}
@@ -872,7 +873,7 @@ func parsePositAssistantConversation(
 		},
 	}
 	if conv.Root.Metadata.Kind == "subagent" && conv.Root.Metadata.ParentTreeID != "" {
-		sess.ParentSessionID = positAssistantIDPrefix + conv.Root.Metadata.ParentTreeID
+		sess.ParentSessionID = positAssistantIDPrefix + string(conv.Root.Metadata.ParentTreeID)
 		sess.RelationshipType = parser.RelSubagent
 	}
 	// Sidecar events are supplementary to per-message usage, so session
@@ -1137,15 +1138,16 @@ func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool) {
 		return parser.ParsedToolCall{}, false
 	}
 	input := part.Get("input")
+	inputJSON := jsonutil.SanitizeRawJSON(jsontext.Value(input.Raw))
 	tc := parser.ParsedToolCall{
 		ToolUseID: part.Get("toolCallId").Str,
 		ToolName:  name,
 		Category:  parser.NormalizeToolCategory(name),
-		InputJSON: input.Raw,
+		InputJSON: inputJSON,
 	}
 	switch tc.Category {
 	case "Read", "Edit", "Write":
-		tc.FilePath = parser.ResolveFilePathFromJSON(input.Raw)
+		tc.FilePath = parser.ResolveFilePathFromJSON(inputJSON)
 	}
 	if name == "skill" {
 		tc.SkillName = parser.FirstNonEmptyJSONLString(
@@ -1165,7 +1167,7 @@ func positAssistantToolResults(content gjson.Result) []parser.ParsedToolResult {
 		results = append(results, parser.ParsedToolResult{
 			ToolUseID:     part.Get("toolCallId").Str,
 			ContentLength: len(output.Get("value").Str),
-			ContentRaw:    output.Raw,
+			ContentRaw:    jsonutil.SanitizeRawJSON(jsontext.Value(output.Raw)),
 		})
 	}
 	return results

@@ -329,7 +329,7 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 	markerOverlap := max(0, 6*maxMarkerLen-1)
 	buf := make([]byte, readSize)
 	var utf8Tail []byte
-	var surrogateScanner loneSurrogateScanner
+	var surrogateScanner nestedLoneSurrogateScanner
 	var markerTail []byte
 	for {
 		n, err := f.Read(buf)
@@ -429,78 +429,85 @@ type loneSurrogateScanner struct {
 
 func (s *loneSurrogateScanner) Feed(b []byte) bool {
 	for _, c := range b {
-		switch s.state {
-		case surrogateScanNormal:
-			if c == '\\' {
-				s.bsCount++
-				continue
-			}
-			if c == 'u' && s.bsCount > 0 {
-				s.state = surrogateScanHex
-				s.hexLen = 0
-				continue
-			}
-			s.bsCount = 0
+		if s.FeedByte(c) {
+			return true
+		}
+	}
+	return false
+}
 
-		case surrogateScanHex:
-			if !isHexDigit(c) {
-				s.state = surrogateScanNormal
-				if c == '\\' {
-					s.bsCount = 1
-				} else {
-					s.bsCount = 0
-				}
-				continue
-			}
-			s.hex[s.hexLen] = c
-			s.hexLen++
-			if s.hexLen < 4 {
-				continue
-			}
-			switch surrogateHexKind(s.hex) {
-			case 1:
-				s.wantBS = s.bsCount & -s.bsCount
-				s.gotBS = 0
-				s.bsCount = 0
-				s.state = surrogateScanPairBS
-			case 2:
-				return true
-			default:
-				s.bsCount = 0
-				s.state = surrogateScanNormal
-			}
-
-		case surrogateScanPairBS:
-			if c != '\\' {
-				return true
-			}
-			s.gotBS++
-			if s.gotBS == s.wantBS {
-				s.state = surrogateScanPairU
-			}
-
-		case surrogateScanPairU:
-			if c != 'u' {
-				return true
-			}
+func (s *loneSurrogateScanner) FeedByte(c byte) bool {
+	switch s.state {
+	case surrogateScanNormal:
+		if c == '\\' {
+			s.bsCount++
+			return false
+		}
+		if c == 'u' && s.bsCount > 0 {
+			s.state = surrogateScanHex
 			s.hexLen = 0
-			s.state = surrogateScanLowHex
+			return false
+		}
+		s.bsCount = 0
 
-		case surrogateScanLowHex:
-			if !isHexDigit(c) {
-				return true
+	case surrogateScanHex:
+		if !isHexDigit(c) {
+			s.state = surrogateScanNormal
+			if c == '\\' {
+				s.bsCount = 1
+			} else {
+				s.bsCount = 0
 			}
-			s.hex[s.hexLen] = c
-			s.hexLen++
-			if s.hexLen < 4 {
-				continue
-			}
-			if surrogateHexKind(s.hex) != 2 {
-				return true
-			}
+			return false
+		}
+		s.hex[s.hexLen] = c
+		s.hexLen++
+		if s.hexLen < 4 {
+			return false
+		}
+		switch surrogateHexKind(s.hex) {
+		case 1:
+			s.wantBS = s.bsCount & -s.bsCount
+			s.gotBS = 0
+			s.bsCount = 0
+			s.state = surrogateScanPairBS
+		case 2:
+			return true
+		default:
 			s.bsCount = 0
 			s.state = surrogateScanNormal
 		}
+
+	case surrogateScanPairBS:
+		if c != '\\' {
+			return true
+		}
+		s.gotBS++
+		if s.gotBS == s.wantBS {
+			s.state = surrogateScanPairU
+		}
+
+	case surrogateScanPairU:
+		if c != 'u' {
+			return true
+		}
+		s.hexLen = 0
+		s.state = surrogateScanLowHex
+
+	case surrogateScanLowHex:
+		if !isHexDigit(c) {
+			return true
+		}
+		s.hex[s.hexLen] = c
+		s.hexLen++
+		if s.hexLen < 4 {
+			return false
+		}
+		if surrogateHexKind(s.hex) != 2 {
+			return true
+		}
+		s.bsCount = 0
+		s.state = surrogateScanNormal
 	}
 	return false
 }
@@ -509,6 +516,178 @@ func (s *loneSurrogateScanner) Finish() bool {
 	return s.state == surrogateScanPairBS ||
 		s.state == surrogateScanPairU ||
 		s.state == surrogateScanLowHex
+}
+
+type asciiUnescapeState uint8
+
+const (
+	unescapeNormal asciiUnescapeState = iota
+	unescapeBackslash
+	unescapeUnicodeHex
+)
+
+// jsonStringUnescaper streams one JSON string unescaping layer in O(1) memory:
+// "\\" becomes '\', ASCII "\u00XX" escapes become their byte value, and any
+// other simple or non-ASCII JSON escape becomes a neutral space so an outer
+// valid surrogate pair cannot synthesize a false positive at inner layers.
+type jsonStringUnescaper struct {
+	state  asciiUnescapeState
+	hexLen uint8
+	hex    [4]byte
+}
+
+func (u *jsonStringUnescaper) Feed(b []byte, emit func(byte) bool) bool {
+	for _, c := range b {
+		if u.FeedByte(c, emit) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *jsonStringUnescaper) FeedByte(c byte, emit func(byte) bool) bool {
+	switch u.state {
+	case unescapeNormal:
+		if c == '\\' {
+			u.state = unescapeBackslash
+			return false
+		}
+		return emit(c)
+
+	case unescapeBackslash:
+		switch c {
+		case '\\':
+			u.state = unescapeNormal
+			return emit('\\')
+		case 'u':
+			u.state = unescapeUnicodeHex
+			u.hexLen = 0
+			return false
+		case '"', '/', 'b', 'f', 'n', 'r', 't':
+			u.state = unescapeNormal
+			return emit(' ')
+		default:
+			u.state = unescapeNormal
+			if emit('\\') {
+				return true
+			}
+			return emit(c)
+		}
+
+	case unescapeUnicodeHex:
+		if isHexDigit(c) {
+			u.hex[u.hexLen] = c
+			u.hexLen++
+			if u.hexLen < 4 {
+				return false
+			}
+			u.state = unescapeNormal
+			if u.hex[0] == '0' && u.hex[1] == '0' {
+				if v, ok := hexByte(u.hex[2], u.hex[3]); ok && v < 0x80 {
+					return emit(v)
+				}
+			}
+			return emit(' ')
+		}
+		u.state = unescapeNormal
+		if emit('\\') || emit('u') {
+			return true
+		}
+		for i := range u.hexLen {
+			if emit(u.hex[i]) {
+				return true
+			}
+		}
+		if c == '\\' {
+			u.state = unescapeBackslash
+			return false
+		}
+		return emit(c)
+	}
+	return false
+}
+
+func (u *jsonStringUnescaper) Finish(emit func(byte) bool) bool {
+	switch u.state {
+	case unescapeBackslash:
+		u.state = unescapeNormal
+		return emit('\\')
+	case unescapeUnicodeHex:
+		u.state = unescapeNormal
+		if emit('\\') || emit('u') {
+			return true
+		}
+		for i := range u.hexLen {
+			if emit(u.hex[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hexByte(hi, lo byte) (byte, bool) {
+	h, ok1 := hexNibble(hi)
+	l, ok2 := hexNibble(lo)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return h<<4 | l, true
+}
+
+func hexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// nestedLoneSurrogateScanner checks raw transcript bytes plus two streamed JSON
+// string unescaping layers so lone surrogates encoded via ASCII escapes such as
+// \u005cud83d or \u005c\u0075d83d inside stringified tool inputs are caught in
+// O(1) memory across chunk boundaries.
+type nestedLoneSurrogateScanner struct {
+	raw    loneSurrogateScanner
+	level1 jsonStringUnescaper
+	scan1  loneSurrogateScanner
+	level2 jsonStringUnescaper
+	scan2  loneSurrogateScanner
+}
+
+func (s *nestedLoneSurrogateScanner) Feed(b []byte) bool {
+	if s.raw.Feed(b) {
+		return true
+	}
+	return s.level1.Feed(b, s.feedLevel1)
+}
+
+func (s *nestedLoneSurrogateScanner) feedLevel1(b1 byte) bool {
+	if s.scan1.FeedByte(b1) {
+		return true
+	}
+	return s.level2.FeedByte(b1, s.scan2.FeedByte)
+}
+
+func (s *nestedLoneSurrogateScanner) Finish() bool {
+	if s.raw.Finish() {
+		return true
+	}
+	if s.level1.Finish(s.feedLevel1) {
+		return true
+	}
+	if s.scan1.Finish() {
+		return true
+	}
+	if s.level2.Finish(s.scan2.FeedByte) {
+		return true
+	}
+	return s.scan2.Finish()
 }
 
 // surrogateHexKind returns 1 for a high surrogate (D800-DBFF), 2 for a low

@@ -74,6 +74,30 @@ func GeminiAppsTime(raw jsontext.Value) (time.Time, bool) {
 	return time.Unix(int64(seconds), int64(nanos)), true
 }
 
+// ValidateGeminiAppsWebTurns validates one page of raw Gemini Apps turns
+// before a caller re-marshals it through tolerant JSON encoding. It rejects
+// malformed turn structure as well as turn or candidate identifiers containing
+// raw invalid UTF-8 or lone UTF-16 surrogates.
+func ValidateGeminiAppsWebTurns(page jsontext.Value) error {
+	var pageTurns []jsontext.Value
+	if err := jsonutil.Unmarshal(page, &pageTurns); err != nil {
+		return ErrGeminiAppsWebFormat
+	}
+	for _, raw := range pageTurns {
+		var turn []jsontext.Value
+		if err := jsonutil.Unmarshal(raw, &turn); err != nil || len(turn) <= geminiTurnReply {
+			return ErrGeminiAppsWebFormat
+		}
+		if _, err := geminiStrictString(turn[geminiTurnIDs], 1); err != nil {
+			return fmt.Errorf("%w: %w", ErrGeminiAppsWebFormat, err)
+		}
+		if _, _, err := geminiSelectedReply(turn); err != nil {
+			return fmt.Errorf("%w: %w", ErrGeminiAppsWebFormat, err)
+		}
+	}
+	return nil
+}
+
 // ParseGeminiAppsWebConversation converts an assembled conversation into a
 // session. A conversation with no text yields an empty result, which browser
 // sync skips.

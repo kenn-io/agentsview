@@ -2,6 +2,7 @@ package workbuddy
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -241,9 +242,9 @@ func workBuddyContentText(content gjson.Result) string {
 
 func workBuddyInputJSON(arguments gjson.Result) string {
 	if arguments.Type == gjson.String {
-		return arguments.Str
+		return jsonutil.SanitizeRawJSON(jsontext.Value(arguments.Str))
 	}
-	return arguments.Raw
+	return jsonutil.SanitizeRawJSON(jsontext.Value(arguments.Raw))
 }
 
 func workBuddyResultRaw(output gjson.Result) string {

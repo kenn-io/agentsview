@@ -179,4 +179,21 @@ func TestFetchThreadRejectsDamagedIdentifiers(t *testing.T) {
 		require.NoError(t, validateThreadRecordIDs(jsontext.Value(`{"id":"t-1","source":"cli"}`)))
 		require.NoError(t, validateThreadRecordIDs(jsontext.Value(`{"id":"t-1","source":{"subAgent":"review"}}`)))
 	})
+
+	t.Run("damaged_list_parent_id_rejected_before_retry_persistence", func(t *testing.T) {
+		t.Parallel()
+		host := codexcloudtest.NewHost(t)
+		host.Handle("thread/list", func(jsontext.Value) (any, *codexcloudtest.Error) {
+			return jsontext.Value(`{"data":[{"id":"child-1","parentThreadId":"parent-\ud83d","updatedAt":1700000000,"status":{"type":"idle"}}],"nextCursor":null}`), nil
+		})
+		conn := listConn(t, host)
+		_, err := listChanged(t.Context(), conn, ListDefaultActive, 0, func(string) (int64, bool, error) { return 0, false, nil })
+		require.ErrorIs(t, err, ErrProtocolChange)
+	})
+
+	t.Run("damaged_plan_usage_thread_id", func(t *testing.T) {
+		t.Parallel()
+		_, err := decodeUsageReply([]byte(`{"data_as_of":"2026-01-01T00:00:00Z","threads":[{"thread_id":"t-\ud83d","credits":"1.0"}]}`))
+		require.ErrorIs(t, err, ErrProtocolChange)
+	})
 }

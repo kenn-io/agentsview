@@ -560,3 +560,24 @@ func TestSyncGrokCompletionFillsModel(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncGrokRejectsDamagedResponseIDsBeforeMarshal(t *testing.T) {
+	d := testDB(t)
+	listBody := `{"conversations":[{"conversationId":"` + grokTestChat + `","title":"Test","modifyTime":"2026-10-21T08:00:00Z"}]}`
+	detailBody := `{"responses":[` +
+		`{"responseId":"r-\ud83d","parentResponseId":"","sender":"human","message":"Prompt A","createTime":"2026-10-21T08:00:00Z"},` +
+		`{"responseId":"r-2","parentResponseId":"r-\ud83e","sender":"assistant","message":"Unrelated B","createTime":"2026-10-21T08:00:01Z"}` +
+		`]}`
+	fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+		if path == "/rest/app-chat/conversations?pageSize=100" {
+			return BrowserResponse{Status: 200, Body: []byte(listBody)}, nil
+		}
+		return BrowserResponse{Status: 200, Body: []byte(detailBody)}, nil
+	}
+	stats, err := syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
+	require.ErrorIs(t, err, ErrBrowserFormat)
+	assert.Zero(t, stats.Imported)
+	session, err := d.GetSessionFull(t.Context(), "grok-web:"+grokTestChat)
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
