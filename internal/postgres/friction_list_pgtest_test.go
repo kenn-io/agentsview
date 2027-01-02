@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -3118,4 +3119,217 @@ func TestPGWritableHubSanitizesAfterRestrictedPushReplacement(t *testing.T) {
 	_, err = filer.File(ctx, fp)
 	require.ErrorIs(t, err, filing.ErrPatternNotFound)
 	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+type hookKataClient struct {
+	filing.Kata
+	onFind func(ctx context.Context) error
+}
+
+func (h *hookKataClient) FindByMetadata(ctx context.Context, key, value string) ([]kata.Issue, error) {
+	if h.onFind != nil {
+		if err := h.onFind(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return h.Kata.FindByMetadata(ctx, key, value)
+}
+
+func TestPGAutoFileReloadsSanitizedDigestAfterRestrictedPush(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_pg_autofile_restricted_reload"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	local := testDB(t)
+	const (
+		sid          = "s-af-1"
+		date         = "2026-09-01"
+		sharedPrefix = "bash: shared-prefix-for-autofile-reconcile-cache-invalidation-beyond-title-limit: command not found "
+		liveErr      = sharedPrefix + "LIVE"
+		obsoleteErr  = sharedPrefix + "OBSOLETE"
+	)
+	t0 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: sid, Project: "proj", Machine: "machine-a", Agent: "claude",
+		FirstMessage: new("run commands"), StartedAt: new(t0.Format(time.RFC3339)),
+		EndedAt: new(t0.Add(time.Minute).Format(time.RFC3339)), MessageCount: 3,
+		UserMessageCount: 1,
+	}))
+	origMsgs := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "run commands", Timestamp: t0.Format(time.RFC3339)},
+		{
+			SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running", HasToolUse: true,
+			Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+			ToolCalls: []db.ToolCall{
+				{
+					SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+					InputJSON: `{"command":"foo"}`, ResultContent: liveErr, ResultContentLength: len(liveErr),
+				},
+				{
+					SessionID: sid, ToolUseID: "toolu_2", ToolName: "Bash", Category: "Bash",
+					InputJSON: `{"command":"foo"}`, ResultContent: obsoleteErr, ResultContentLength: len(obsoleteErr),
+				},
+			},
+		},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+	}
+	require.NoError(t, local.InsertMessages(ctx, origMsgs))
+
+	sessRow, err := local.GetSession(ctx, sid)
+	require.NoError(t, err)
+	storedMsgs, err := local.GetAllMessages(ctx, sid)
+	require.NoError(t, err)
+	sigs := db.DeriveDigestSignalsFromMessages(*sessRow, storedMsgs, config.ArchiveContentFull, friction.Dims{Agent: "claude", Machine: "machine-a"})
+	require.Len(t, sigs, 2)
+	fp := sigs[0].Fingerprint()
+	require.Equal(t, fp, sigs[1].Fingerprint(), "both errors must share a fingerprint")
+
+	var rows []db.FrictionFinding
+	for i, sig := range sigs {
+		rows = append(rows, db.FrictionFinding{
+			SessionID: sid, Kind: string(sig.Kind), Detector: sig.Detector,
+			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex, ToolName: sig.ToolName,
+			Label: sig.Label, Text: sig.Text, Evidence: sig.Evidence,
+			Title: sig.Title(), Fingerprint: fp, OccurredAt: new(t0.Add(time.Duration(i+1) * time.Second)),
+			Seq: i, RulesVersion: friction.RulesVersion,
+		})
+	}
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, local.DB, sid, rows, friction.RulesVersion, "h-af-v1"))
+
+	adminSyncer, err := New(ctx, pgURL, schema, local, "machine-a", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, adminSyncer.Close()) })
+	pushed, err := adminSyncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	hubStore, err := NewStore(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, hubStore.Close()) })
+	hubStore.DetectFrictionAvailability(ctx)
+	require.True(t, hubStore.FrictionAvailable())
+
+	snap := friction.StoredSnapshot{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: sigs,
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: sid}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, hubStore.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-af-1", RunID: "run-af-1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: sid, Date: date, SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: fp, Kind: "error", Title: sigs[1].Title(), Date: date,
+		SubjectID: sid, Ordinal: sigs[1].Ordinal, Occurrences: 2,
+	}}))
+
+	const (
+		roleName = "av_restricted_af_5506"
+		rolePass = "av-restricted-af-5506"
+	)
+	_, _ = adminSyncer.pg.ExecContext(ctx, "DROP OWNED BY "+roleName)
+	_, _ = adminSyncer.pg.ExecContext(ctx, "DROP ROLE IF EXISTS "+roleName)
+	_, err = adminSyncer.pg.ExecContext(ctx, "CREATE ROLE "+roleName+" LOGIN PASSWORD '"+rolePass+"'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = adminSyncer.pg.ExecContext(context.Background(), "DROP OWNED BY "+roleName)
+		_, _ = adminSyncer.pg.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleName)
+	})
+	_, err = adminSyncer.pg.ExecContext(ctx, `
+		GRANT USAGE ON SCHEMA `+schema+` TO `+roleName+`;
+		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA `+schema+` TO `+roleName+`;
+		GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA `+schema+` TO `+roleName+`;
+		REVOKE ALL ON `+schema+`.friction_digests, `+schema+`.friction_digest_sessions,
+			`+schema+`.friction_digest_skipped_sessions, `+schema+`.friction_patterns,
+			`+schema+`.friction_issue_links, `+schema+`.friction_filing_state,
+			`+schema+`.insights FROM `+roleName+`;`)
+	require.NoError(t, err)
+
+	roleURL, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	roleURL.User = url.UserPassword(roleName, rolePass)
+	rolePG, err := Open(ctx, roleURL.String(), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rolePG.Close()) })
+	restrictedSyncer := &Sync{pg: rolePG, local: local, machine: "machine-a", schema: schema, schemaDone: true}
+
+	// Put session into unbackfilled state before Reconcile starts.
+	_, err = local.Writer().ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = ?`, sid)
+	require.NoError(t, err)
+	_, err = local.Writer().ExecContext(ctx, `
+		UPDATE sessions
+		SET friction_count = 0, friction_rules_version = '', friction_hash = '',
+		    transcript_revision = CAST(transcript_revision AS INTEGER) + 1,
+		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?`, sid)
+	require.NoError(t, err)
+	pushed, err = adminSyncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	replacedDuringFind := false
+	filer := &filing.Filer{
+		Kata: &hookKataClient{
+			Kata: conn,
+			onFind: func(ctx context.Context) error {
+				if replacedDuringFind {
+					return nil
+				}
+				replacedDuringFind = true
+				updatedMsgs := []db.Message{
+					{SessionID: sid, Ordinal: 0, Role: "user", Content: "run commands", Timestamp: t0.Format(time.RFC3339)},
+					{
+						SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running", HasToolUse: true,
+						Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+						ToolCalls: []db.ToolCall{
+							{
+								SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+								InputJSON: `{"command":"foo"}`, ResultContent: liveErr, ResultContentLength: len(liveErr),
+							},
+							{
+								SessionID: sid, ToolUseID: "toolu_2", ToolName: "Bash", Category: "Bash",
+								InputJSON: `{"command":"foo"}`, ResultContent: "OK", ResultContentLength: 2,
+							},
+						},
+					},
+					{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+				}
+				if err := local.ReplaceSessionMessages(ctx, sid, updatedMsgs); err != nil {
+					return err
+				}
+				res, err := restrictedSyncer.Push(ctx, false, nil)
+				if err != nil {
+					return err
+				}
+				if res.Errors != 0 {
+					return fmt.Errorf("restricted push had %d errors", res.Errors)
+				}
+				return nil
+			},
+		},
+		Store:     hubStore,
+		PublicURL: "https://av.example.test/base",
+		Now:       func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) },
+	}
+
+	rep, err := filer.Reconcile(ctx, filing.Policy{
+		Kinds: friction.FileableKinds, Since: date, MinSessions: 1,
+	})
+	require.NoError(t, err)
+	assert.True(t, replacedDuringFind)
+	assert.Equal(t, 1, rep.Created)
+
+	reqs := ks.RequestsMatching(http.MethodPost, "/issues")
+	require.Len(t, reqs, 1)
+	assert.Contains(t, string(reqs[0].Body), "LIVE")
+	assert.NotContains(t, string(reqs[0].Body), "OBSOLETE", "Filer.Reconcile must not reuse stale cached digest signals after read-time sanitization")
 }

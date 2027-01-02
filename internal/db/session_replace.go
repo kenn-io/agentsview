@@ -102,14 +102,10 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = ?`, id); err != nil {
-		return "", fmt.Errorf("clearing replaced session friction findings: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET friction_count = 0, friction_hash = '', friction_rules_version = '' WHERE id = ?`, id); err != nil {
-		return "", fmt.Errorf("clearing replaced session friction metadata: %w", err)
-	}
-	if err := reconcileReplacedFrictionForSessionsTx(ctx, tx, []string{id}); err != nil {
-		return "", err
+	if write.Signals.Friction == nil {
+		if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, id); err != nil {
+			return "", err
+		}
 	}
 
 	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{id, copyID}); err != nil {

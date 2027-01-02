@@ -1583,10 +1583,6 @@ func reconcileFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []strin
 	return reconcileFrictionForSessionsWithSeatsTx(ctx, tx, ids, permanent, nil, config.ArchiveContentFull)
 }
 
-func reconcileReplacedFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
-	return friction.ReconcileSessionsWithOptions(ctx, &sqliteFrictionReconcileStore{tx: tx}, ids, true, true)
-}
-
 func reconcileStaleDigestSignalsTx(
 	ctx context.Context, tx *sql.Tx, allowedSignals map[string]map[friction.FindingSignature]int,
 ) error {

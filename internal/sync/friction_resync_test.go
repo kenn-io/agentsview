@@ -1617,3 +1617,169 @@ func TestClearSessionFrictionRewritePreservesSurvivingHistoricalFindings(t *test
 		assert.Equal(t, 1, pats[0].SessionCount)
 	})
 }
+
+func TestIncrementalToolResultUpdateScrubsObsoleteErrorBeforeBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const marker = "bash: INCR-RESULT-OBSOLETE-ERR: command not found"
+	path := filepath.Join(fx.claudeDir, "proj", "incr-result-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	initial := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-14T10:00:00Z", "run command").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_1", "name": "Bash",
+			"input": map[string]string{"command": "run-cmd"},
+		}}, "2026-09-14T10:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_1", marker, "2026-09-14T10:00:02Z")).
+		String()
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 15, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	origPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, origPats, 1)
+	fp := origPats[0].Fingerprint
+
+	insightID, err := fx.db.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", DateFrom: "2026-09-14", DateTo: "2026-09-14",
+		Agent: "claude", Model: new("m"), Content: "review mentioning " + marker,
+		Kind: "friction_review", SchemaVersion: "1", TemplateID: "tpl", TemplateVersion: "1",
+		AggregateHash: "h", CacheKey: "incr-result-cache", CacheStatus: "hit",
+		ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"1"}}`,
+		StructuredJSON: `{}`,
+	})
+	require.NoError(t, err)
+
+	// Append a successful tool_result for toolu_1 and run SyncAll without backfill.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeToolResultUserJSON("toolu_1", "OK", "2026-09-14T10:00:03Z") + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	future := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(path, future, future))
+
+	fx.engine.SyncAll(ctx, nil)
+
+	d, err := fx.db.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Zero(t, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), "INCR-RESULT-OBSOLETE-ERR")
+	assert.NotContains(t, string(d.Markdown), "INCR-RESULT-OBSOLETE-ERR")
+
+	findings, _, err := fx.db.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Date: "2026-09-14"})
+	require.NoError(t, err)
+	assert.Empty(t, findings)
+
+	pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	assert.Empty(t, pats)
+
+	ins, err := fx.db.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	assert.Nil(t, ins)
+	cached, err := fx.db.GetCachedInsight(ctx, "incr-result-cache")
+	require.NoError(t, err)
+	assert.Nil(t, cached)
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{Kata: conn, Store: fx.db, Now: func() time.Time { return time.Date(2026, 9, 15, 10, 0, 0, 0, time.UTC) }}
+	_, err = filer.File(ctx, fp)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestReplaceSessionKeepingTrashedCopyPreservesSurvivingHistoricalFindings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const sid = "claude-ai:browser-sync-1"
+	const keepErr = "bash: BROWSER-SYNC-KEEP-ERR: command not found"
+	t0 := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	makeWrite := func(prompt, toolResult string) db.SessionBatchWrite {
+		return db.SessionBatchWrite{
+			Session: db.Session{
+				ID: sid, Project: "claude-ai", Machine: "machine-a", Agent: "claude-ai",
+				FirstMessage: new(prompt), StartedAt: new(t0.Format(time.RFC3339)),
+				EndedAt:      new(t0.Add(time.Minute).Format(time.RFC3339)),
+				MessageCount: 3, UserMessageCount: 1,
+			},
+			Messages: []db.Message{
+				{SessionID: sid, Ordinal: 0, Role: "user", Content: prompt, Timestamp: t0.Format(time.RFC3339)},
+				{
+					SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running", HasToolUse: true,
+					Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+					ToolCalls: []db.ToolCall{{
+						SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+						InputJSON: `{"command":"run"}`, ResultContent: toolResult, ResultContentLength: len(toolResult),
+					}},
+				},
+				{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+			},
+			KeepTrashedCopyOnlyOnPinLoss: true,
+		}
+	}
+
+	_, err := fx.db.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{makeWrite("original prompt", keepErr)})
+	require.NoError(t, err)
+	_, err = fx.engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+
+	earlyRunner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err = earlyRunner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	// Replace only the opening prompt via ReplaceSessionKeepingTrashedCopy;
+	// backfill and run catch-up months later so March 1 is outside catch-up.
+	_, err = fx.db.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite("edited opening prompt", keepErr))
+	require.NoError(t, err)
+	_, err = fx.engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+
+	lateRunner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err = lateRunner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	d, err := fx.db.GetFrictionDigest(ctx, "2026-03-01")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Equal(t, 1, d.SessionsScanned)
+	assert.Contains(t, string(d.SnapshotJSON), "BROWSER-SYNC-KEEP-ERR")
+
+	pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, pats, 1)
+	assert.Equal(t, 1, pats[0].SessionCount)
+
+	// Replacing the failing result with OK must still scrub immediately before backfill.
+	_, err = fx.db.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite("edited opening prompt 2", "OK"))
+	require.NoError(t, err)
+
+	dAfter, err := fx.db.GetFrictionDigest(ctx, "2026-03-01")
+	require.NoError(t, err)
+	require.NotNil(t, dAfter)
+	assert.Zero(t, dAfter.SessionsScanned)
+	assert.NotContains(t, string(dAfter.SnapshotJSON), "BROWSER-SYNC-KEEP-ERR")
+
+	patsAfter, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	assert.Empty(t, patsAfter)
+}

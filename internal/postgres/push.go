@@ -1678,7 +1678,7 @@ func (s *Sync) pushBatchAttempt(
 		batchIDs = append(batchIDs, sess.ID)
 		batchByID[sess.ID] = sess
 	}
-	priorTrashed, priorFindings, err := loadPriorPushedSessionFrictionTx(ctx, tx, batchIDs, batchByID, rewriteTranscripts)
+	priorTrashed, priorFindings, err := loadPriorPushedSessionFrictionTx(ctx, tx, batchIDs, batchByID, comparisons, rewriteTranscripts)
 	if err != nil {
 		_ = tx.Rollback()
 		return batchResult{}, err
@@ -1839,22 +1839,37 @@ func (s *Sync) pushBatchAttempt(
 		n++
 	}
 
-	// Reconcile friction digests if any pushed session transitioned between
-	// live and trashed in PG (including locally live sessions that inherited
-	// a parent's remote trash scope during write).
-	var seatPatterns []friction.SeatPattern
-	if s.local != nil {
-		seatPatterns = s.local.FrictionSeatPatterns()
+	// Reconcile friction digests if any pre-existing pushed session
+	// transitioned between live and trashed in PG (including locally live
+	// sessions that inherited a parent's remote trash scope during write) or
+	// removed previously stored findings. Brand-new sessions that did not
+	// exist in PG before this batch cannot belong to existing digests or hold
+	// prior findings, so skip the per-batch reconciliation queries for them.
+	existingPushed := (*pushed)[pushedStart:]
+	if comparisons != nil {
+		filtered := make([]db.Session, 0, len(existingPushed))
+		for _, sess := range existingPushed {
+			if _, existed := comparisons.Friction[sess.ID]; existed {
+				filtered = append(filtered, sess)
+			}
+		}
+		existingPushed = filtered
 	}
-	if err := reconcilePushedSessionTrashTogglesTx(ctx, tx, priorTrashed, (*pushed)[pushedStart:], seatPatterns); err != nil {
-		_ = tx.Rollback()
-		*pushed = (*pushed)[:pushedStart]
-		return batchResult{}, err
-	}
-	if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, (*pushed)[pushedStart:], seatPatterns); err != nil {
-		_ = tx.Rollback()
-		*pushed = (*pushed)[:pushedStart]
-		return batchResult{}, err
+	if len(existingPushed) > 0 {
+		var seatPatterns []friction.SeatPattern
+		if s.local != nil {
+			seatPatterns = s.local.FrictionSeatPatterns()
+		}
+		if err := reconcilePushedSessionTrashTogglesTx(ctx, tx, priorTrashed, existingPushed, seatPatterns); err != nil {
+			_ = tx.Rollback()
+			*pushed = (*pushed)[:pushedStart]
+			return batchResult{}, err
+		}
+		if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, existingPushed, seatPatterns); err != nil {
+			_ = tx.Rollback()
+			*pushed = (*pushed)[:pushedStart]
+			return batchResult{}, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -3103,43 +3118,65 @@ type pgSessionQueryExecer interface {
 }
 
 func loadPriorPushedSessionFrictionTx(
-	ctx context.Context, tx *sql.Tx, batchIDs []string, batchByID map[string]db.Session, rewriteTranscripts bool,
+	ctx context.Context, tx *sql.Tx, batchIDs []string, batchByID map[string]db.Session,
+	comparisons *pushMessageComparison, rewriteTranscripts bool,
 ) (map[string]bool, map[string]map[friction.FindingSignature]int, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, deleted_at IS NOT NULL, friction_count, friction_rules_version, friction_hash
-		FROM sessions WHERE id = ANY($1)`, batchIDs)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
 	priorTrashed := map[string]bool{}
 	var changedFrictionIDs []string
-	for rows.Next() {
-		var (
-			id           string
-			trashed      bool
-			count        int
-			rulesVersion string
-			hash         string
-		)
-		if err := rows.Scan(&id, &trashed, &count, &rulesVersion, &hash); err != nil {
+	if comparisons != nil {
+		for _, id := range batchIDs {
+			prior, existed := comparisons.Friction[id]
+			if !existed {
+				continue
+			}
+			if prior.Trashed {
+				priorTrashed[id] = true
+				continue
+			}
+			incoming, ok := batchByID[id]
+			if !ok || prior.Count <= 0 {
+				continue
+			}
+			if rewriteTranscripts || incoming.FrictionHash != prior.Hash || incoming.FrictionCount != prior.Count ||
+				incoming.FrictionRulesVersion != prior.RulesVersion {
+				changedFrictionIDs = append(changedFrictionIDs, id)
+			}
+		}
+	} else {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, deleted_at IS NOT NULL, friction_count, friction_rules_version, friction_hash
+			FROM sessions WHERE id = ANY($1)`, batchIDs)
+		if err != nil {
 			return nil, nil, err
 		}
-		if trashed {
-			priorTrashed[id] = true
-			continue
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id           string
+				trashed      bool
+				count        int
+				rulesVersion string
+				hash         string
+			)
+			if err := rows.Scan(&id, &trashed, &count, &rulesVersion, &hash); err != nil {
+				return nil, nil, err
+			}
+			if trashed {
+				priorTrashed[id] = true
+				continue
+			}
+			incoming, ok := batchByID[id]
+			if !ok || count <= 0 {
+				continue
+			}
+			if rewriteTranscripts || incoming.FrictionHash != hash || incoming.FrictionCount != count ||
+				incoming.FrictionRulesVersion != rulesVersion {
+				changedFrictionIDs = append(changedFrictionIDs, id)
+			}
 		}
-		incoming, ok := batchByID[id]
-		if !ok || count <= 0 {
-			continue
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
 		}
-		if rewriteTranscripts || incoming.FrictionHash != hash || incoming.FrictionCount != count ||
-			incoming.FrictionRulesVersion != rulesVersion {
-			changedFrictionIDs = append(changedFrictionIDs, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
 	}
 	if len(changedFrictionIDs) == 0 {
 		return priorTrashed, nil, nil
@@ -3196,11 +3233,29 @@ func loadPGFindingSignaturesTx(
 // incremental push only touched unrelated sessions. Push roles that lack
 // review-table privileges skip cleanly so ingest-only pushes keep working.
 func (s *Sync) reconcilePGFrictionOnPush(ctx context.Context) error {
+	var hasAnyFrictionState bool
+	err := s.pg.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM friction_digests)
+		    OR EXISTS (SELECT 1 FROM friction_digest_sessions)
+		    OR EXISTS (SELECT 1 FROM friction_digest_skipped_sessions)
+		    OR EXISTS (SELECT 1 FROM friction_patterns)
+		    OR EXISTS (SELECT 1 FROM friction_findings)
+		    OR EXISTS (SELECT 1 FROM insights WHERE type = 'llm_canned' AND kind = 'friction_review')
+	`).Scan(&hasAnyFrictionState)
+	if err != nil {
+		if isUndefinedTable(err) || IsReadOnlyError(err) || isInsufficientPrivilege(err) {
+			return nil
+		}
+		return err
+	}
+	if !hasAnyFrictionState {
+		return nil
+	}
 	var seatPatterns []friction.SeatPattern
 	if s.local != nil {
 		seatPatterns = s.local.FrictionSeatPatterns()
 	}
-	err := reconcilePGFrictionOnDB(ctx, s.pg, s.pg.BeginTx, seatPatterns, false)
+	err = reconcilePGFrictionOnDB(ctx, s.pg, s.pg.BeginTx, seatPatterns, false)
 	if err != nil && (IsReadOnlyError(err) || isInsufficientPrivilege(err)) {
 		return nil
 	}

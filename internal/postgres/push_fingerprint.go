@@ -18,6 +18,7 @@ import (
 const pushComparisonBatchSize = 900
 
 type pushFrictionComparison struct {
+	Trashed      bool
 	Count        int
 	RulesVersion string
 	Hash         string
@@ -425,7 +426,7 @@ func pushFrictionComparisonQuery(
 ) pgBatchQuery {
 	return pgBatchQuery{
 		sql: `
-		SELECT id, machine, owner_marker, friction_count, friction_rules_version, friction_hash
+		SELECT id, machine, owner_marker, deleted_at IS NOT NULL, friction_count, friction_rules_version, friction_hash
 		FROM sessions WHERE id = ANY($1)`,
 		args: []any{sessionIDs},
 		scan: func(rows pgRows) error {
@@ -433,7 +434,7 @@ func pushFrictionComparisonQuery(
 				var id string
 				var machine, ownerMarker sql.NullString
 				var friction pushFrictionComparison
-				if err := rows.Scan(&id, &machine, &ownerMarker, &friction.Count, &friction.RulesVersion, &friction.Hash); err != nil {
+				if err := rows.Scan(&id, &machine, &ownerMarker, &friction.Trashed, &friction.Count, &friction.RulesVersion, &friction.Hash); err != nil {
 					return err
 				}
 				out[id] = friction

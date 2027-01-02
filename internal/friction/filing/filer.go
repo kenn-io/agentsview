@@ -504,9 +504,10 @@ func (f *Filer) lastSignal(ctx context.Context, p frictiondb.FrictionPattern, da
 type dailySignals map[string]dailyBuild
 
 type dailyBuild struct {
-	runID    string
-	revision int
-	signals  []friction.Signal
+	runID        string
+	revision     int
+	snapshotJSON string
+	signals      []friction.Signal
 }
 
 func (days dailySignals) load(ctx context.Context, store Store, date string) ([]friction.Signal, error) {
@@ -517,7 +518,7 @@ func (days dailySignals) load(ctx context.Context, store Store, date string) ([]
 	if d == nil {
 		return nil, fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, date)
 	}
-	if build, ok := days[date]; ok && build.runID == d.RunID && build.revision == d.Revision {
+	if build, ok := days[date]; ok && build.runID == d.RunID && build.revision == d.Revision && build.snapshotJSON == string(d.SnapshotJSON) {
 		return build.signals, nil
 	}
 	snap, err := review.DecodeSnapshot(d.SnapshotJSON)
@@ -525,7 +526,12 @@ func (days dailySignals) load(ctx context.Context, store Store, date string) ([]
 		return nil, err
 	}
 	if days != nil {
-		days[date] = dailyBuild{runID: d.RunID, revision: d.Revision, signals: snap.Signals}
+		days[date] = dailyBuild{
+			runID:        d.RunID,
+			revision:     d.Revision,
+			snapshotJSON: string(d.SnapshotJSON),
+			signals:      snap.Signals,
+		}
 	}
 	return snap.Signals, nil
 }

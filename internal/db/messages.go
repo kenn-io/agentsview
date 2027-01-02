@@ -2000,12 +2000,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		transcriptChanged = transcriptChanged || changed
 	}
 	insertedResultEvents := make(map[ToolCallPosition][]ToolResultEvent)
+	var mutatedToolOrdinals []int
 	for _, link := range update.SubagentLinks {
 		changed, err := db.applyToolCallSubagentLinkTx(ctx,
 			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(), insertedResultEvents,
 		)
 		if err != nil {
 			return false, err
+		}
+		if changed {
+			mutatedToolOrdinals = append(mutatedToolOrdinals, 0)
 		}
 		transcriptChanged = transcriptChanged || changed
 	}
@@ -2016,6 +2020,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		)
 		if err != nil {
 			return false, err
+		}
+		if changed {
+			mutatedToolOrdinals = append(mutatedToolOrdinals, resultUpdate.Position.MessageOrdinal)
 		}
 		transcriptChanged = transcriptChanged || changed
 		if len(inserted) > 0 {
@@ -2040,11 +2047,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		); err != nil {
 			return false, err
 		}
-		if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, nil, update.ReplaceFromOrdinal, false); err != nil {
+		if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutatedToolOrdinals, update.ReplaceFromOrdinal, false); err != nil {
 			return false, err
 		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
 	} else {
+		if len(mutatedToolOrdinals) > 0 {
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutatedToolOrdinals, nil, false); err != nil {
+				return false, err
+			}
+		}
 		// The append total includes each new message in full. Discount only
 		// snapshots in this append, using the same rule as suffix replacement.
 		for i := range msgs {
