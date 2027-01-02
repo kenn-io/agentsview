@@ -901,7 +901,7 @@ func forEachWindsurfRecordFromReader(
 	ctx context.Context, reader io.Reader, fallbackSessionID string,
 	yield func(windsurfSessionRecord) error,
 ) error {
-	dec := jsonutil.NewDecoder(reader)
+	dec := jsonutil.NewDecoder(reader, jsontext.AllowDuplicateNames(true))
 	delim, err := dec.ReadToken()
 	if err != nil {
 		return fmt.Errorf("parse windsurf chatdata: %w", err)

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -158,14 +159,14 @@ func (s omnigentSourceSet) Parse(
 			ForceReplace:      true,
 		}, nil
 	}
-	results, err := s.tracker.parseContainer(ctx, src, req)
+	results, sourceErrors, err := s.tracker.parseContainer(ctx, src, req)
 	if err != nil {
 		if omnigentSchemaUnsupported(err) {
 			return sourceset.UnsupportedMultiSessionOutcome(), nil
 		}
 		return parser.ParseOutcome{}, err
 	}
-	if len(results) == 0 {
+	if len(results) == 0 && len(sourceErrors) == 0 {
 		return s.SkipOutcome(src), nil
 	}
 	out := make([]parser.ParseResultOutcome, 0, len(results))
@@ -177,7 +178,8 @@ func (s omnigentSourceSet) Parse(
 	}
 	return parser.ParseOutcome{
 		Results:           out,
-		ResultSetComplete: true,
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
 		ForceReplace:      true,
 	}, nil
 }
@@ -883,14 +885,14 @@ func (t *omnigentChangeTracker) restoreCachedContainer(
 
 func (t *omnigentChangeTracker) parseContainer(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, error) {
-	results, schema, metas, itemRowID, itemTail, err := omnigentParseContainerData(
+) ([]parser.ParseResult, []parser.SourceError, error) {
+	results, sourceErrors, schema, metas, itemRowID, itemTail, err := omnigentParseContainerData(
 		ctx, src, req,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if parser.IsRegularFile(src.Container) {
+	if len(sourceErrors) == 0 && parser.IsRegularFile(src.Container) {
 		var conversationRowID int64
 		var conversationTail string
 		for _, meta := range metas {
@@ -909,7 +911,7 @@ func (t *omnigentChangeTracker) parseContainer(
 		}
 		t.mu.Unlock()
 	}
-	return results, nil
+	return results, sourceErrors, nil
 }
 
 func omnigentMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
@@ -955,56 +957,69 @@ func omnigentParseMember(
 
 func omnigentParseContainerData(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, omnigentSchema, []omnigentMeta, int64, string, error) {
+) ([]parser.ParseResult, []parser.SourceError, omnigentSchema, []omnigentMeta, int64, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, omnigentSchema{}, nil, 0, "", err
+		return nil, nil, omnigentSchema{}, nil, 0, "", err
 	}
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, omnigentSchema{}, nil, 0, "", nil
+			return nil, nil, omnigentSchema{}, nil, 0, "", nil
 		}
-		return nil, omnigentSchema{}, nil, 0, "",
+		return nil, nil, omnigentSchema{}, nil, 0, "",
 			fmt.Errorf("stat %s: %w", src.Container, err)
 	}
 	conn, err := openOmnigentDB(src.Container)
 	if err != nil {
-		return nil, omnigentSchema{}, nil, 0, "", err
+		return nil, nil, omnigentSchema{}, nil, 0, "", err
 	}
 	defer conn.Close()
 
 	schema, err := detectOmnigentSchema(ctx, conn)
 	if err != nil {
-		return nil, omnigentSchema{}, nil, 0, "", err
+		return nil, nil, omnigentSchema{}, nil, 0, "", err
 	}
 	metas, err := listOmnigentConversationMetas(ctx, conn, schema)
 	if err != nil {
-		return nil, omnigentSchema{}, nil, 0, "", err
+		return nil, nil, omnigentSchema{}, nil, 0, "", err
 	}
 	itemRowID, itemTail, err := omnigentLatestRowIdentity(
 		ctx, conn, omnigentItemsTable, omnigentItemIDExprs(schema),
 	)
 	if err != nil {
-		return nil, omnigentSchema{}, nil, 0, "", err
+		return nil, nil, omnigentSchema{}, nil, 0, "", err
 	}
 	results := make([]parser.ParseResult, 0, len(metas))
+	var sourceErrors []parser.SourceError
 	for i := range metas {
 		if err := ctx.Err(); err != nil {
-			return nil, omnigentSchema{}, nil, 0, "", err
+			return nil, nil, omnigentSchema{}, nil, 0, "", err
 		}
+		member := metas[i].member()
 		result, err := parseOmnigentConversationFromDB(
-			ctx, conn, schema, src.Container, metas[i].member(),
+			ctx, conn, schema, src.Container, member,
 			req.Machine, dbInfo,
 		)
 		if err != nil {
-			return nil, omnigentSchema{}, nil, 0, "", err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				key := member.key()
+				virtualPath := parser.VirtualSourcePath(src.Container, key)
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   virtualPath,
+					DisplayPath: virtualPath,
+					SessionID:   omnigentIDPrefix + key,
+					Err:         err,
+				})
+				continue
+			}
+			return nil, nil, omnigentSchema{}, nil, 0, "", err
 		}
 		if result == nil {
 			continue
 		}
 		results = append(results, *result)
 	}
-	return results, schema, metas, itemRowID, itemTail, nil
+	return results, sourceErrors, schema, metas, itemRowID, itemTail, nil
 }
 
 func omnigentSchemaUnsupported(err error) bool {

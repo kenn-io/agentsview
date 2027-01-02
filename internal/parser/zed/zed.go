@@ -301,8 +301,11 @@ func buildZedParseResult(
 		return parser.ParseResult{}, false, nil
 	}
 
-	if err := validateZedToolIDs(payload); errors.Is(err, jsonutil.ErrInvalidStrictString) {
-		return parser.ParseResult{}, false, err
+	if err := validateZedToolIDs(payload); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return parser.ParseResult{}, false, err
+		}
+		return parser.ParseResult{}, false, nil
 	}
 
 	doc, ok := unmarshalZedThreadDoc(payload)
@@ -507,7 +510,10 @@ const (
 // in ToolUse.id values and tool_results map keys before tolerant decoding maps
 // distinct damaged identifiers to U+FFFD and misattributes tool results.
 func validateZedToolIDs(payload []byte) error {
-	dec := jsonutil.NewDecoder(bytes.NewReader(payload))
+	dec := jsonutil.NewDecoder(
+		bytes.NewReader(payload),
+		jsontext.AllowDuplicateNames(true),
+	)
 	return walkZedToolIDs(dec, zedIDWalkNormal)
 }
 

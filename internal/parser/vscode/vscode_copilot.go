@@ -1134,7 +1134,7 @@ func markDamagedVSCodeResponseItem(raw jsontext.Value, val any) {
 }
 
 func walkVSCodeRawObject(raw jsontext.Value, visit func(name string, value jsontext.Value)) {
-	dec := jsonutil.NewDecoder(bytes.NewReader(raw))
+	dec := jsonutil.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
 		return
@@ -1154,7 +1154,7 @@ func walkVSCodeRawObject(raw jsontext.Value, visit func(name string, value jsont
 }
 
 func walkVSCodeRawArray(raw jsontext.Value, visit func(index int, value jsontext.Value)) {
-	dec := jsonutil.NewDecoder(bytes.NewReader(raw))
+	dec := jsonutil.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '[' {
 		return

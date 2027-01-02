@@ -1108,6 +1108,193 @@ func TestDamagedContainerAndSiblingIsolation(t *testing.T) {
 		assert.Equal(t, "Updated Zed reply", t2Msgs[1].Content)
 	})
 
+	t.Run("zed_colliding_input_keys_before_damaged_tool_ids_preserves_damaged_and_updates_sibling", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"full", "watch", "changed_path"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				zedDir := t.TempDir()
+				dbPath := filepath.Join(zedDir, "threads", "threads.db")
+				createZedThreadsDB(t, dbPath, []zedThreadFixture{
+					{
+						id:        "thread-1",
+						summary:   "Thread one",
+						updatedAt: "2026-10-01T10:00:00Z",
+						dataType:  "json",
+						data: []byte(`{"messages":[` +
+							`{"User":{"content":[{"Text":"Read file"}]}},` +
+							`{"Agent":{"content":[{"Text":"Original Zed reply"},{"ToolUse":{"id":"tc-clean","name":"read","input":{}}}],"tool_results":{"tc-clean":{"content":"ok"}}}}` +
+							`]}`),
+					},
+					{
+						id:        "thread-2",
+						summary:   "Thread two",
+						updatedAt: "2026-10-01T10:00:00Z",
+						dataType:  "json",
+						data: []byte(`{"messages":[` +
+							`{"User":{"content":[{"Text":"Second prompt"}]}},` +
+							`{"Agent":{"content":[{"Text":"Initial Zed reply"}]}}` +
+							`]}`),
+					},
+				})
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {zedDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				stats := eng.SyncAll(ctx, nil)
+				require.Equal(t, 0, stats.Failed)
+				require.Equal(t, 2, stats.Synced)
+
+				conn, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE threads SET updated_at = ?, data = ? WHERE id = ?`,
+					"2026-10-01T10:05:00Z",
+					[]byte(`{"messages":[`+
+						`{"User":{"content":[{"Text":"Read file"}]}},`+
+						`{"Agent":{"content":[`+
+						`{"Text":"Overwritten Zed reply"},`+
+						`{"ToolUse":{"id":"tc-0","name":"read","input":{"\ud83a":"first","\ud83b":"second"}}},`+
+						`{"ToolUse":{"id":"tc-\ud83d","name":"read","input":{}}},`+
+						`{"ToolUse":{"id":"tc-\ud83e","name":"read","input":{}}}`+
+						`],"tool_results":{"tc-0":{"content":"ok"}}}}`+
+						`]}`),
+					"thread-1",
+				)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE threads SET updated_at = ?, data = ? WHERE id = ?`,
+					"2026-10-01T10:05:00Z",
+					[]byte(`{"messages":[`+
+						`{"User":{"content":[{"Text":"Second prompt"}]}},`+
+						`{"Agent":{"content":[{"Text":"Updated Zed reply"}]}}`+
+						`]}`),
+					"thread-2",
+				)
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(dbPath, future, future))
+
+				switch mode {
+				case "full":
+					stats = eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{zedDir}, false)
+					require.Error(t, err)
+				case "changed_path":
+					eng.SyncPaths([]string{dbPath})
+				}
+
+				t1, err := archive.GetSessionFull(ctx, "zed:thread-1")
+				require.NoError(t, err)
+				require.NotNil(t, t1)
+				assert.Nil(t, t1.SourceMissingAt)
+				t1Msgs, err := archive.GetAllMessages(ctx, "zed:thread-1")
+				require.NoError(t, err)
+				require.Len(t, t1Msgs, 2)
+				assert.Contains(t, t1Msgs[1].Content, "Original Zed reply")
+				assert.NotContains(t, t1Msgs[1].Content, "Overwritten Zed reply")
+				require.Len(t, t1Msgs[1].ToolCalls, 1)
+				assert.Equal(t, "tc-clean", t1Msgs[1].ToolCalls[0].ToolUseID)
+
+				t2Msgs, err := archive.GetAllMessages(ctx, "zed:thread-2")
+				require.NoError(t, err)
+				require.Len(t, t2Msgs, 2)
+				assert.Equal(t, "Updated Zed reply", t2Msgs[1].Content)
+			})
+		}
+	})
+
+	t.Run("omnigent_damaged_call_id_preserves_damaged_and_updates_sibling", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"full", "watch", "cold_changed_path", "fresh_import"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				dbPath := writeOmnigentSplitSyncDB(t, root, 2)
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentOmnigent: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				if mode != "fresh_import" {
+					stats := eng.SyncAll(ctx, nil)
+					require.Equal(t, 0, stats.Failed)
+					require.Equal(t, 2, stats.Synced)
+				}
+
+				conn, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`INSERT INTO conversation_items
+					 (workspace_id, conversation_id, id, position, type, data, search_text)
+					 VALUES (0, 'conv_0000', 'conv_0000_1', 1, 2, ?, 'call')`,
+					`{"call_id":"call-\ud83d","name":"shell","arguments":"{}"}`,
+				)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`INSERT INTO conversation_items
+					 (workspace_id, conversation_id, id, position, type, data, search_text)
+					 VALUES (0, 'conv_0001', 'conv_0001_1', 1, 1, ?, 'updated')`,
+					`{"role":"assistant","content":[{"type":"output_text","text":"Updated Omnigent reply"}]}`,
+				)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE conversations SET updated_at = 1700000500 WHERE id IN ('conv_0000', 'conv_0001')`,
+				)
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(dbPath, future, future))
+
+				switch mode {
+				case "full", "fresh_import":
+					stats := eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{root}, false)
+					require.Error(t, err)
+				case "cold_changed_path":
+					coldEng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+						AgentDirs: map[parser.AgentType][]string{parser.AgentOmnigent: {root}},
+						Machine:   "local",
+					})
+					t.Cleanup(coldEng.Close)
+					coldEng.SyncPaths([]string{dbPath})
+				}
+
+				if mode == "fresh_import" {
+					c0, err := archive.GetSessionFull(ctx, "omnigent:0:conv_0000")
+					require.NoError(t, err)
+					assert.Nil(t, c0, "damaged conversation must not be imported")
+				} else {
+					c0, err := archive.GetSessionFull(ctx, "omnigent:0:conv_0000")
+					require.NoError(t, err)
+					require.NotNil(t, c0)
+					assert.Nil(t, c0.SourceMissingAt)
+					c0Msgs, err := archive.GetAllMessages(ctx, "omnigent:0:conv_0000")
+					require.NoError(t, err)
+					require.Len(t, c0Msgs, 1)
+					assert.Equal(t, "initial", c0Msgs[0].Content)
+				}
+
+				c1Msgs, err := archive.GetAllMessages(ctx, "omnigent:0:conv_0001")
+				require.NoError(t, err)
+				require.Len(t, c1Msgs, 2)
+				assert.Equal(t, "Updated Omnigent reply", c1Msgs[1].Content)
+			})
+		}
+	})
+
 	t.Run("shelley_damaged_tool_call_id_preserves_damaged_and_updates_sibling", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
