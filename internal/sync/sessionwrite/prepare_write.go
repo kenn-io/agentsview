@@ -155,10 +155,26 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if history.Action == ingest.HistoryPreserve &&
 		candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
-		if w.ArchiveStore != nil {
-			w.recordCopilotRebuildPromotion(candidate.Session.ID)
+		isSubagent := strings.Contains(candidate.Session.ID, ":subagent:")
+		upgradedLaunch := false
+		if isSubagent && candidate.Parsed.Session.SubagentLaunchCallID != "" {
+			upgraded, upErr := w.upgradePreservedCopilotLaunch(ctx, &history, candidate.Parsed.Session.SubagentLaunchCallID)
+			if upErr != nil {
+				return preparedSessionWrite{}, sessionWritePreserved, upErr
+			}
+			upgradedLaunch = upgraded
 		}
-		return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+		if !upgradedLaunch {
+			if !isSubagent {
+				if covErr := w.propagatePreservedCopilotParentShutdownCover(ctx, candidate.Session.ID); covErr != nil {
+					return preparedSessionWrite{}, sessionWritePreserved, covErr
+				}
+			}
+			if w.ArchiveStore != nil {
+				w.recordCopilotRebuildPromotion(candidate.Session.ID)
+			}
+			return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+		}
 	}
 	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
 		ingest.IsEmptiedTranscript(candidate) {
@@ -170,9 +186,13 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) &&
+		history.Action != ingest.HistoryPreserve &&
+		history.Action != ingest.HistoryMerge &&
 		len(history.Candidate.Messages) == 0 &&
 		len(history.Candidate.Parsed.UsageEvents) == 0 &&
-		history.Action != ingest.HistoryPreserve {
+		history.Candidate.Session.MessageCount == 0 &&
+		history.Candidate.Session.UserMessageCount == 0 &&
+		(history.Candidate.Session.SessionName == nil || *history.Candidate.Session.SessionName == "") {
 		return preparedSessionWrite{}, sessionWriteEmptyResolved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
@@ -318,6 +338,12 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		}
 		if len(childCosts) > 0 {
 			prepared.copilotChildReportedCosts = append(prepared.copilotChildReportedCosts, childCosts...)
+		}
+	} else if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		strings.Contains(prepared.Session.ID, ":subagent:") &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		if err := w.applyArchivedCopilotParentShutdownCover(ctx, &prepared.PreparedSession); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {

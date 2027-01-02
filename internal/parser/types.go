@@ -1801,6 +1801,7 @@ type CodexMessageOrigin struct {
 type CopilotChildRequestCost struct {
 	SessionID  string
 	Source     string
+	Model      string
 	DedupKey   string
 	OccurredAt string
 	NanoAIU    int64

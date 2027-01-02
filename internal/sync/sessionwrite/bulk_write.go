@@ -432,7 +432,7 @@ func (w *Writer) writeBatchWithResolver(
 		}
 		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
 			agent == parser.AgentQwenPaw && pw.Sess.SourceVersion == "qwenpaw-2" ||
-			agent == parser.AgentCopilot && pw.Sess.IsTruncated {
+			agent == parser.AgentCopilot && (pw.Sess.IsTruncated || pw.Sess.HasRotatedJournal) {
 			return true
 		}
 		if len(pw.Msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {

@@ -386,6 +386,54 @@ func TestKiroCompactionUsageOnlyToFullUpgradeDoesNotDuplicateRetainedTurn(t *tes
 	require.Equal(t, 2, result.Candidate.Session.UserMessageCount)
 }
 
+func TestReconcileCompactionKiroUsageOnlyCountsUntimestampedPostCompactionPrompt(t *testing.T) {
+	t.Parallel()
+	reply1 := compactionRow("assistant", "", 0)
+	reply1.Timestamp = "2026-06-01T10:00:02Z"
+	priorStart := "2026-06-01T10:00:01Z"
+	priorEnd := "2026-06-01T10:00:02Z"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:               "kiro:usage-only-untimestamped-prompt",
+			Agent:            string(parser.AgentKiro),
+			MessageCount:     2,
+			UserMessageCount: 1,
+			StartedAt:        &priorStart,
+			EndedAt:          &priorEnd,
+		},
+		Messages: []db.Message{reply1},
+	}
+
+	summary := compactionSummary("Compacted summary", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	// Kiro user turns carry no timestamp while assistant replies carry the turn timestamp.
+	newPrompt := compactionRow("user", "Follow up after compaction", 0)
+	newReply := compactionRow("assistant", "Done.", 0)
+	newReply.Timestamp = "2026-06-01T10:06:02Z"
+
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage}
+	cand := ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-only-untimestamped-prompt", Agent: string(parser.AgentKiro), MessageCount: 3, UserMessageCount: 1},
+		Messages: []db.Message{summary, newPrompt, newReply},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), cand, prior, opts)
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, result.Action)
+	require.Equal(t, 2, result.Candidate.Session.UserMessageCount, "untimestamped post-compaction Kiro prompt must be counted")
+	require.Equal(t, 5, result.Candidate.Session.MessageCount, "prior(2) + summary(1) + newPrompt(1) + newReply(1)")
+
+	// Re-syncing the identical post-compaction transcript must stay idempotent.
+	nextPrior := &ingest.PriorSession{
+		Session:  result.Candidate.Session,
+		Messages: []db.Message{reply1, summary, newReply},
+	}
+	repeat, err := ingest.ReconcileProviderHistory(t.Context(), cand, nextPrior, opts)
+	require.NoError(t, err)
+	require.Equal(t, 2, repeat.Candidate.Session.UserMessageCount)
+	require.Equal(t, 5, repeat.Candidate.Session.MessageCount)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {

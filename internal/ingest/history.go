@@ -1971,8 +1971,18 @@ func reconcileTruncatedCopilotHistory(
 		isMatchableCand[ci] = true
 	}
 
+	archivedSourceUUIDs := make(map[string]bool, len(updatedPrior))
+	for _, m := range updatedPrior {
+		if m.SourceUUID != "" {
+			archivedSourceUUIDs[m.SourceUUID] = true
+		}
+	}
+
 	shouldInsertCand := func(ci int) bool {
 		if matchedCand[ci] {
+			return false
+		}
+		if uuid := candidate.Messages[ci].SourceUUID; uuid != "" && archivedSourceUUIDs[uuid] {
 			return false
 		}
 		if usageOnly {
@@ -2086,37 +2096,102 @@ func reconcileTruncatedCopilotHistory(
 			lastAnchorCand = anchors[len(anchors)-1].candIdx
 		}
 		priorCountedStart := earlierSessionTime(prior.Session.StartedAt, priorStart)
-		for ci, m := range candidate.Messages {
-			if isMatchableCand[ci] {
-				continue
-			}
-			// Find the next matchable message (assistant / compact boundary) in
-			// this turn before any subsequent non-system user prompt.
-			nextMatchable := -1
+		priorOmittedMsgs := max(0, prior.Session.MessageCount-len(prior.Messages))
+		priorOmittedNonUser := max(0, priorOmittedMsgs-prior.Session.UserMessageCount)
+
+		findNextMatchable := func(ci int) int {
 			for k := ci + 1; k < len(candidate.Messages); k++ {
 				if isMatchableCand[k] {
-					nextMatchable = k
-					break
+					return k
 				}
 				if candidate.Messages[k].Role == "user" && !candidate.Messages[k].IsSystem {
 					break
 				}
 			}
+			return -1
+		}
+		replyAlreadyArchived := func(k int) bool {
+			if matchedCand[k] {
+				return true
+			}
+			uuid := candidate.Messages[k].SourceUUID
+			return uuid != "" && archivedSourceUUIDs[uuid]
+		}
+
+		// Measure how many matched-turn prompts at or after priorCountedStart
+		// appear in candidate so restored prompts preceding previously
+		// checkpoint-only replies (whose prompt was never counted in prior)
+		// are counted once and stay idempotent across repeat syncs/rebuilds.
+		matchedAtOrAfterUsers := 0
+		matchedAtOrAfterNonUser := 0
+		for ci, m := range candidate.Messages {
+			if isMatchableCand[ci] {
+				continue
+			}
+			nextMatchable := findNextMatchable(ci)
+			if nextMatchable < 0 || !replyAlreadyArchived(nextMatchable) {
+				continue
+			}
+			if priorCountedStart != nil && m.Timestamp != "" && SessionTimeAfter(priorCountedStart, &m.Timestamp) {
+				continue
+			}
+			if m.Role == "user" && !m.IsSystem {
+				matchedAtOrAfterUsers++
+			} else {
+				matchedAtOrAfterNonUser++
+			}
+		}
+		missingMatchedUsers := max(0, matchedAtOrAfterUsers-prior.Session.UserMessageCount)
+		missingMatchedNonUser := max(0, matchedAtOrAfterNonUser-priorOmittedNonUser)
+		pendingWindowUsers := 0
+		pendingWindowNonUser := 0
+		if len(anchors) == 0 {
+			pendingWindowUsers = prior.Session.UserMessageCount
+			pendingWindowNonUser = priorOmittedNonUser
+		}
+
+		for ci, m := range candidate.Messages {
+			if isMatchableCand[ci] {
+				continue
+			}
+			nextMatchable := findNextMatchable(ci)
+			isUserPrompt := m.Role == "user" && !m.IsSystem
 			countIt := false
 			switch {
-			case nextMatchable >= 0 && matchedCand[nextMatchable]:
-				// This prompt belongs to an assistant reply that was already
-				// archived and counted in prior.Session.
-				countIt = false
-			case nextMatchable >= 0 && !matchedCand[nextMatchable]:
-				// This prompt belongs to a newly inserted assistant reply.
-				// In the tail (after the last anchor), skip if the prompt was
-				// already counted as a pending prompt at/before priorEnd.
-				inTail := ci > lastAnchorCand && (len(anchors) > 0 || (priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(priorEnd, &m.Timestamp)))
-				if inTail && priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(&m.Timestamp, priorEnd) {
-					countIt = false
-				} else {
+			case nextMatchable >= 0 && replyAlreadyArchived(nextMatchable):
+				if priorCountedStart != nil && m.Timestamp != "" && SessionTimeAfter(priorCountedStart, &m.Timestamp) {
 					countIt = true
+				} else if isUserPrompt && missingMatchedUsers > 0 {
+					countIt = true
+					missingMatchedUsers--
+				} else if !isUserPrompt && missingMatchedNonUser > 0 {
+					countIt = true
+					missingMatchedNonUser--
+				}
+			case nextMatchable >= 0:
+				// This prompt belongs to a newly inserted assistant reply.
+				// Skip prompts already counted as pending before the reply
+				// arrived (either after the last anchor or inside the prior
+				// counted window when prior had no stored assistant rows yet).
+				if len(anchors) > 0 {
+					inTail := ci > lastAnchorCand
+					if inTail && priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(&m.Timestamp, priorEnd) {
+						countIt = false
+					} else {
+						countIt = true
+					}
+				} else {
+					inPriorWindow := priorEnd != nil && m.Timestamp != "" &&
+						!SessionTimeAfter(&m.Timestamp, priorEnd) &&
+						(priorCountedStart == nil || !SessionTimeAfter(priorCountedStart, &m.Timestamp))
+					switch {
+					case inPriorWindow && isUserPrompt && pendingWindowUsers > 0:
+						pendingWindowUsers--
+					case inPriorWindow && !isUserPrompt && pendingWindowNonUser > 0:
+						pendingWindowNonUser--
+					default:
+						countIt = true
+					}
 				}
 			default:
 				// Prompt-only turn with no following reply in candidate: count
@@ -2132,7 +2207,7 @@ func reconcileTruncatedCopilotHistory(
 			}
 			if countIt {
 				addedNonStoredMsgs++
-				if m.Role == "user" && !m.IsSystem {
+				if isUserPrompt {
 					addedUsers++
 				}
 			}

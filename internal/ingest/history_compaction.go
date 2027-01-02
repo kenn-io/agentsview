@@ -147,8 +147,17 @@ func reconcileCompactedArchive(
 			}
 		}
 		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
-		for _, m := range live {
-			if m.Timestamp == "" || priorEnd == nil || !SessionTimeAfter(&m.Timestamp, priorEnd) {
+		for i, m := range live {
+			ts := m.Timestamp
+			if ts == "" && !m.IsCompactBoundary {
+				for _, next := range live[i+1:] {
+					if next.Timestamp != "" {
+						ts = next.Timestamp
+						break
+					}
+				}
+			}
+			if ts == "" || priorEnd == nil || !SessionTimeAfter(&ts, priorEnd) {
 				if m.IsCompactBoundary && !history.knows(last) {
 					total++
 				}

@@ -2,6 +2,7 @@ package copilot
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json/jsontext"
 	"errors"
@@ -1447,25 +1448,20 @@ func (p *copilotProvider) parseJournalSegments(
 	skippedLines := 0
 	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
 	allowOrphanSubagents := incomplete || hasRotatedJournal
-	var seenIDs, seenKeys map[string]bool
-	hoistedPreChain := false
-	if len(chain) > 1 {
-		seenIDs = make(map[string]bool)
-		seenKeys = make(map[string]bool)
-		if incomplete {
-			var err error
-			hoistedPreChain, err = replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	for i := range chain {
-		skippedLines += chain[i].skippedLines
-		if err := replayJournalSegment(ctx, &chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0 || hoistedPreChain, i < len(chain)-1); err != nil {
+	if len(chain) == 1 {
+		skippedLines += chain[0].skippedLines
+		if err := chain[0].forEachLine(ctx, func(line string) {
+			b.processLine(ctx, line, allowOrphanSubagents)
+		}); err != nil {
 			return nil, err
 		}
-		chain[i].cleanup()
+		chain[0].cleanup()
+	} else if len(chain) > 1 {
+		var err error
+		skippedLines, err = replayCopilotJournalChain(ctx, chain, b, allowOrphanSubagents)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	compSize, compMtime := copilotCompositeFileStatSegments(path, chain)
@@ -1489,11 +1485,21 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	sessionID := "copilot:" + rawSessionID
 	b.name = readCopilotWorkspaceName(path)
 
+	var requests []copilotRequest
+	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) {
+		var err error
+		requests, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Filter: complete unrotated journals require at least one user or
-	// assistant message. Incomplete or rotated chains still flow through
-	// child/usage/shutdown/metadata processing so archive preservation keeps
-	// existing history and applies child-only continuations, late tool
-	// completions, workspace renames, or late shutdown costs.
+	// assistant message (or eligible session-store usage). Incomplete or
+	// rotated chains still flow through child/usage/shutdown/metadata
+	// processing so archive preservation keeps existing history and applies
+	// child-only continuations, late tool completions, workspace renames, or
+	// late shutdown costs.
 	hasContent := false
 	for _, m := range b.messages {
 		if m.Content != "" {
@@ -1502,22 +1508,14 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 		}
 	}
 	hasRotatedUpdate := hasRotatedJournal && (len(b.messages) > 0 || len(b.children) > 0 ||
-		len(b.usageRecords) > 0 || len(b.usageEvents) > 0 || b.name != "")
-	if !hasContent && !incomplete && !hasRotatedUpdate {
+		len(b.usageRecords) > 0 || len(b.usageEvents) > 0 || len(requests) > 0 || b.name != "")
+	if !hasContent && !incomplete && !hasRotatedUpdate && len(requests) == 0 {
 		return nil, nil
 	}
 	if !allowOrphanSubagents {
 		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
 			return len(child.messages) == 0
 		})
-	}
-	var requests []copilotRequest
-	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) {
-		var err error
-		requests, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if len(requests) == 0 {
 		requests = b.usageRecords
@@ -1603,158 +1601,141 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	return results, nil
 }
 
-// replayPreChainCheckpoints hoists uncovered checkpoint copies from segments
-// whose timestamps strictly precede chain[0]'s earliest live event, replaying
-// them in chronological order across segments. When an older rotated segment
-// (e.g. events.1.jsonl) is missing while an intermediate segment
-// (events.2.jsonl) and head (events.jsonl) are present, sorting pre-chain
-// checkpoints by timestamp prevents a later segment's checkpointed answer from
-// replaying before an earlier segment's checkpointed prompt.
-func replayPreChainCheckpoints(
+type copilotUncoveredCheckpoint struct {
+	line string
+	ts   time.Time
+}
+
+func copilotCheckpointDigest(line string) ([sha256.Size]byte, bool) {
+	key := copilotCheckpointKey(line)
+	if key == "" {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256([]byte(key)), true
+}
+
+// replayCopilotJournalChain replays a multi-segment rotated journal chain while
+// merging uncovered checkpoint copies into chronological order across all
+// segments. Keeping authoritative event IDs (cloned to free raw input lines)
+// separate from fixed-size digests for keyless events prevents both
+// out-of-order replay duplication on shortened/damaged predecessors and
+// payload-sized memory retention on large chains.
+func replayCopilotJournalChain(
 	ctx context.Context,
 	chain []copilotJournalSegment,
 	b *copilotSessionBuilder,
-	seenIDs, seenKeys map[string]bool,
-	incomplete bool,
-) (bool, error) {
-	var seg0MinTS time.Time
-	for i := 0; i < len(chain) && seg0MinTS.IsZero(); i++ {
+	allowOrphanSubagents bool,
+) (int, error) {
+	nonCheckpointIDs := make(map[string]bool)
+	nonCheckpointDigests := make(map[[sha256.Size]byte]bool)
+	for i := range chain {
 		err := chain[i].forEachLine(ctx, func(line string) {
 			if gjson.Get(line, "checkpoint").Bool() || gjson.Get(line, "type").Str == copilotEventJournalLink {
 				return
 			}
-			ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-			if !ts.IsZero() && (seg0MinTS.IsZero() || ts.Before(seg0MinTS)) {
-				seg0MinTS = ts
+			if eventID := gjson.Get(line, "id").Str; eventID != "" {
+				nonCheckpointIDs[strings.Clone(eventID)] = true
+			} else if digest, ok := copilotCheckpointDigest(line); ok {
+				nonCheckpointDigests[digest] = true
 			}
 		})
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 	}
-	if seg0MinTS.IsZero() {
-		return false, nil
-	}
-	type preChainCheckpoint struct {
-		line     string
-		ts       time.Time
-		eventID  string
-		eventKey string
-	}
-	var collected []preChainCheckpoint
-	collectedIDs := make(map[string]bool)
-	collectedKeys := make(map[string]bool)
-	hasLaterSegmentCheckpoint := false
+
+	var timed []copilotUncoveredCheckpoint
+	seenCheckpointIDs := make(map[string]bool)
+	seenCheckpointDigests := make(map[[sha256.Size]byte]bool)
 	for i := range chain {
 		err := chain[i].forEachLine(ctx, func(line string) {
 			if !gjson.Get(line, "checkpoint").Bool() {
 				return
 			}
 			ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-			if ts.IsZero() || !ts.Before(seg0MinTS) {
+			if ts.IsZero() {
 				return
 			}
-			eventID := gjson.Get(line, "id").Str
-			eventKey := copilotCheckpointKey(line)
-			if eventID != "" {
-				if collectedIDs[eventID] || seenIDs[eventID] {
+			if eventID := gjson.Get(line, "id").Str; eventID != "" {
+				if nonCheckpointIDs[eventID] || seenCheckpointIDs[eventID] {
 					return
 				}
-				collectedIDs[eventID] = true
-			} else if eventKey != "" {
-				if collectedKeys[eventKey] || seenKeys[eventKey] {
+				seenCheckpointIDs[strings.Clone(eventID)] = true
+			} else if digest, ok := copilotCheckpointDigest(line); ok {
+				if nonCheckpointDigests[digest] || seenCheckpointDigests[digest] {
 					return
 				}
-				collectedKeys[eventKey] = true
+				seenCheckpointDigests[digest] = true
 			}
-			if i > 0 {
-				hasLaterSegmentCheckpoint = true
-			}
-			collected = append(collected, preChainCheckpoint{
-				line:     line,
-				ts:       ts,
-				eventID:  eventID,
-				eventKey: eventKey,
+			timed = append(timed, copilotUncoveredCheckpoint{
+				line: strings.Clone(line),
+				ts:   ts,
 			})
 		})
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 	}
-	if !hasLaterSegmentCheckpoint {
-		return false, nil
-	}
-	slices.SortStableFunc(collected, func(a, b preChainCheckpoint) int {
+	slices.SortStableFunc(timed, func(a, b copilotUncoveredCheckpoint) int {
 		return a.ts.Compare(b.ts)
 	})
-	for _, entry := range collected {
-		b.processLine(ctx, entry.line, incomplete)
-		if entry.eventID != "" {
-			seenIDs[entry.eventID] = true
-		}
-		if entry.eventKey != "" {
-			seenKeys[entry.eventKey] = true
-		}
-	}
-	return true, nil
-}
 
-func replayJournalSegment(
-	ctx context.Context, seg *copilotJournalSegment, b *copilotSessionBuilder,
-	seenIDs, seenKeys map[string]bool, incomplete, checkPrev, recordForNext bool,
-) error {
-	var segIDs []string
-	var segKeys []string
-	err := seg.forEachLine(ctx, func(line string) {
-		var eventID, eventKey string
-		// Suppress checkpoint replay copies only when an earlier segment
-		// already covered that event; keep uncovered checkpoints if the
-		// predecessor was missing or only partially intact. When the event
-		// carries a non-empty ID, treat ID as authoritative so two distinct
-		// events sharing a timestamp never collide on fallback fields.
-		if checkPrev && gjson.Get(line, "checkpoint").Bool() {
-			eventID = gjson.Get(line, "id").Str
-			if eventID != "" {
-				if seenIDs[eventID] {
+	cpIdx := 0
+	skippedLines := 0
+	seenUntimedIDs := make(map[string]bool)
+	seenUntimedDigests := make(map[[sha256.Size]byte]bool)
+	for i := range chain {
+		skippedLines += chain[i].skippedLines
+		err := chain[i].forEachLine(ctx, func(line string) {
+			if gjson.Get(line, "checkpoint").Bool() {
+				if !parser.ParseTimestamp(gjson.Get(line, "timestamp").Str).IsZero() {
 					return
 				}
-			} else {
-				eventKey = copilotCheckpointKey(line)
-				if eventKey != "" && seenKeys[eventKey] {
-					return
+				if eventID := gjson.Get(line, "id").Str; eventID != "" {
+					if nonCheckpointIDs[eventID] || seenUntimedIDs[eventID] {
+						return
+					}
+					seenUntimedIDs[strings.Clone(eventID)] = true
+				} else if digest, ok := copilotCheckpointDigest(line); ok {
+					if nonCheckpointDigests[digest] || seenUntimedDigests[digest] {
+						return
+					}
+					seenUntimedDigests[digest] = true
+				}
+				b.processLine(ctx, line, allowOrphanSubagents)
+				return
+			}
+			kind := gjson.Get(line, "type").Str
+			if kind != copilotEventJournalLink && cpIdx < len(timed) {
+				if lineTS := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str); !lineTS.IsZero() {
+					strictBefore := kind == copilotEventSessionStart ||
+						kind == copilotEventModelChange ||
+						kind == copilotEventUserMessage
+					for cpIdx < len(timed) {
+						if strictBefore {
+							if !timed[cpIdx].ts.Before(lineTS) {
+								break
+							}
+						} else if timed[cpIdx].ts.After(lineTS) {
+							break
+						}
+						b.processLine(ctx, timed[cpIdx].line, allowOrphanSubagents)
+						cpIdx++
+					}
 				}
 			}
+			b.processLine(ctx, line, allowOrphanSubagents)
+		})
+		if err != nil {
+			return 0, err
 		}
-		b.processLine(ctx, line, incomplete)
-		if recordForNext {
-			if eventID == "" {
-				eventID = gjson.Get(line, "id").Str
-			}
-			if eventID != "" {
-				segIDs = append(segIDs, eventID)
-			}
-			if eventKey == "" {
-				eventKey = copilotCheckpointKey(line)
-			}
-			if eventKey != "" {
-				segKeys = append(segKeys, eventKey)
-			}
-		}
-	})
-	if err != nil {
-		return err
+		chain[i].cleanup()
 	}
-	if seenIDs != nil {
-		for _, id := range segIDs {
-			seenIDs[id] = true
-		}
+	for cpIdx < len(timed) {
+		b.processLine(ctx, timed[cpIdx].line, allowOrphanSubagents)
+		cpIdx++
 	}
-	if seenKeys != nil {
-		for _, k := range segKeys {
-			seenKeys[k] = true
-		}
-	}
-	return nil
+	return skippedLines, nil
 }
 
 func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, allowOrphanSubagents, isEventsDir bool) {
@@ -1813,6 +1794,7 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 			reqCost := parser.CopilotChildRequestCost{
 				SessionID:  rootSessionID + ":subagent:" + request.agentID,
 				Source:     request.Source,
+				Model:      ev.Model,
 				DedupKey:   ev.DedupKey,
 				OccurredAt: request.OccurredAt,
 				NanoAIU:    request.nanoAIU,
