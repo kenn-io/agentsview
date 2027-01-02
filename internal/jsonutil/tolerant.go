@@ -114,7 +114,7 @@ func copySanitizedJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error 
 			}
 			preservedKey, ok := UnescapeJSONStringPreservingInvalid(rawKey)
 			if !ok {
-				return fmt.Errorf("invalid object key")
+				return errors.New("invalid object key")
 			}
 			if _, dup := seenPreserved[preservedKey]; dup {
 				return errDuplicateObjectKey
@@ -230,7 +230,7 @@ func copyDedupedRawJSONValue(dec *jsontext.Decoder, out *bytes.Buffer) (bool, er
 			rawKey = bytes.Clone(bytes.TrimSpace(rawKey))
 			preservedKey, ok := UnescapeJSONStringPreservingInvalid(rawKey)
 			if !ok {
-				return false, fmt.Errorf("invalid object key")
+				return false, errors.New("invalid object key")
 			}
 			if _, dup := seenPreserved[preservedKey]; dup {
 				return false, errDuplicateObjectKey
