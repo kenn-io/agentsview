@@ -3692,7 +3692,7 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 
 func TestHTTPSyncImportsDownloadedWindsurfBeforeRefresh(t *testing.T) {
 	t.Parallel()
-	for _, stop := range []string{"planning", "later Claude download", "corrupt export"} {
+	for _, stop := range []string{"planning", "later Claude download", "full retry during Claude download", "corrupt export"} {
 		t.Run(stop, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -3711,12 +3711,13 @@ func TestHTTPSyncImportsDownloadedWindsurfBeforeRefresh(t *testing.T) {
 				_, err := hs.Run(stopCtx)
 				require.ErrorIs(t, err, context.Canceled)
 				hs.Progress = nil
-			case "later Claude download":
-				hs.Full = true
+			case "later Claude download", "full retry during Claude download":
+				hs.Full = stop == "later Claude download"
 				prepared, err := hs.Prepare(ctx)
 				require.NoError(t, err)
 				require.NoError(t, prepared.Close())
-				hs.Full = false
+				// A full retry replaces the pending path entries with a full journal.
+				hs.Full = stop == "full retry during Claude download"
 				remote.writeSession(t, "one.jsonl", time.Unix(1700000000, 0), "unrelated")
 				fallthrough
 			case "corrupt export":
@@ -3724,6 +3725,7 @@ func TestHTTPSyncImportsDownloadedWindsurfBeforeRefresh(t *testing.T) {
 				_, err := hs.Run(ctx)
 				require.Error(t, err)
 				remote.archiveBody = nil
+				hs.Full = false
 			}
 
 			// Replace the conversation without removing its workspace.
