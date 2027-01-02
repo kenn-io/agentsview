@@ -739,6 +739,19 @@ func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
 	assert.Equal(t, "drop", body.ToolResultImages)
 }
 
+func TestServeStopExitsCleanly(t *testing.T) {
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
+	_, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")
+	rt := waitForRestartRuntime(t, dataDir)
+	require.NoError(t, daemonctl.StopDaemonProcess(rt.Record, runtimestate.ServeStopGraceTimeout))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		require.FailNow(t, "server did not exit after serve stop")
+	}
+}
+
 func TestTerminationDuringRestartStopsServer(t *testing.T) {
 	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	process, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")

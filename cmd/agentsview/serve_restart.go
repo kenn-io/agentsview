@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -30,6 +31,8 @@ func shutdownSignals() []os.Signal {
 func runServeLoop(ctx context.Context, cfg config.Config, opts serveOptions, port int, run func(context.Context, config.Config, serveOptions, int) error) error {
 	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	defer stop()
+	ctx, cleanup := daemonctl.NotifyStop(ctx)
+	defer cleanup()
 	exe := os.Args[0]
 	var release func()
 	defer func() {
