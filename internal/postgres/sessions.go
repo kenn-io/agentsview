@@ -73,6 +73,8 @@ type storeRuntime struct {
 	frictionIssueLinksWritable atomic.Bool
 	// frictionFilingStatePresent is the same for friction_filing_state.
 	frictionFilingStatePresent atomic.Bool
+	// frictionFindingsPresent is the same for friction_findings.
+	frictionFindingsPresent atomic.Bool
 
 	pricingMu           sync.Mutex
 	pricingLoadMu       sync.Mutex

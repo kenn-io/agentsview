@@ -85,3 +85,49 @@ func TestScanSecretsFromMessagesEscapedToolInput(t *testing.T) {
 		}
 	}
 }
+
+func TestScanSecretsFromMessagesDeduplicatesMultiFilePatch(t *testing.T) {
+	t.Parallel()
+	const pat = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+	patchInput := `{"patchText":"*** Begin Patch\n*** Update File: a.go\n+` + pat + `\n*** Update File: b.go\n+ok\n*** Update File: c.go\n+ok\n*** End Patch"}`
+	// Simulate an OpenCode/Codex multi-file patch expanded to 7 rows with the
+	// same tool_use_id and full patch payload, plus one distinct Codex Cloud
+	// per-file patch row that has its own tool_use_id and input.
+	calls := make([]db.ToolCall, 0, 8)
+	for i := range 7 {
+		calls = append(calls, db.ToolCall{
+			ToolUseID:     "patch-1",
+			ToolName:      "patch",
+			Category:      "Edit",
+			FilePath:      string(rune('a'+i)) + ".go",
+			InputJSON:     patchInput,
+			ResultContent: "patched with " + pat,
+			CallIndex:     i,
+		})
+	}
+	calls = append(calls, db.ToolCall{
+		ToolUseID: "cloud#2",
+		ToolName:  "apply_patch",
+		Category:  "Edit",
+		FilePath:  "other.go",
+		InputJSON: `{"patch":"*** Begin Patch\n*** Update File: other.go\n+` + pat + `\n*** End Patch"}`,
+		CallIndex: 7,
+	})
+	msgs := []db.Message{{SessionID: "s-patch", Ordinal: 0, ToolCalls: calls}}
+
+	for _, scan := range []func(string) []secrets.Match{secrets.ScanDefinite, secrets.Scan} {
+		findings, definite := ingest.ScanSecretsFromMessages(db.Session{}, msgs, scan)
+		// 1 from the 7-file patch input + 1 from its result + 1 from the distinct cloud#2 patch input.
+		require.Equal(t, 3, definite)
+		require.Len(t, findings, 3)
+		assert.Equal(t, "tool_input", findings[0].LocationKind)
+		require.NotNil(t, findings[0].CallIndex)
+		assert.Equal(t, 0, *findings[0].CallIndex)
+		assert.Equal(t, "tool_result", findings[1].LocationKind)
+		require.NotNil(t, findings[1].CallIndex)
+		assert.Equal(t, 0, *findings[1].CallIndex)
+		assert.Equal(t, "tool_input", findings[2].LocationKind)
+		require.NotNil(t, findings[2].CallIndex)
+		assert.Equal(t, 7, *findings[2].CallIndex)
+	}
+}

@@ -46,6 +46,7 @@ export function formatRefreshAge(updatedAt: number | null | undefined, now = Dat
 export function refreshAgeWidthSamples(): string[] {
   return [
     m.shared_refresh_not_updated(),
+    m.shared_refresh_loading(),
     m.shared_refresh_just_now(),
     m.shared_refresh_minutes_ago({ count: 59 }),
     m.shared_refresh_hours_ago({ count: 23 }),

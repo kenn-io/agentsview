@@ -79,6 +79,13 @@
   ] as const;
   const failed = $derived(sources.filter((s) => analytics.errors[s.panel]));
   const ready = $derived(sources.every((s) => analytics[s.panel] !== null));
+  // The newest read still running, so replaced reads count from the start.
+  const since = $derived.by(() => {
+    const running = sources
+      .filter((s) => analytics.querying[s.panel])
+      .map((s) => analytics.queriedAt[s.panel] ?? 0);
+    return running.length > 0 ? Math.max(...running) : undefined;
+  });
 </script>
 
 <div class="agent-comparison">
@@ -87,6 +94,7 @@
   <PanelStatus
     hasData={ready}
     pending={failed.some((s) => analytics.querying[s.panel])}
+    {since}
     error={failed[0] ? analytics.errors[failed[0].panel] : null}
     onRetry={() => failed.forEach((s) => s.fetch())}
   />

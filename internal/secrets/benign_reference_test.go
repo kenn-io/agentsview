@@ -36,6 +36,18 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 		assert.Equal(t, text, Redact(text))
 	}
 	assert.Equal(t, `sha256:\n`+sha256, Redact(`sha256:\n`+sha256))
+	// Terminal color resets splitting a checksum internally must not turn it
+	// into a masked secret, while secret-named keys with ANSI escapes stay masked.
+	splitSHA := "sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:]
+	assert.Equal(t, splitSHA, Redact(splitSHA))
+	jsonSplitSHA := `{"line":"sha256:\u001b[32m` + sha256[:8] + `\u001b[0m` + sha256[8:] + `"}`
+	assert.Equal(t, jsonSplitSHA, Redact(jsonSplitSHA))
+	// A checksum split at 32 hex digits alongside an escaped newline must also
+	// remain unmasked instead of turning its first half into a 32-hex secret.
+	halfSplitEscaped := `sha256:` + sha256[:32] + "\x1b[0m" + sha256[32:] + `\nnext`
+	assert.Equal(t, halfSplitEscaped, Redact(halfSplitEscaped))
+	jsonHalfSplitEscaped := `{"line":"sha256:` + sha256[:32] + `\u001b[0m` + sha256[32:] + `\nnext"}`
+	assert.Equal(t, jsonHalfSplitEscaped, Redact(jsonHalfSplitEscaped))
 	for _, text := range []string{
 		"signing_key=" + sha256,
 		"token_sha256=" + sha256,
@@ -47,6 +59,27 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 		"sha256:" + fakeSecret(16, 64, testAlnum),
 	} {
 		assert.NotEqual(t, text, Redact(text), "Redact should still mask %q", text)
+	}
+	tail4 := sha256[len(sha256)-4:]
+	for _, tc := range []struct {
+		text, want string
+	}{
+		{
+			text: "secret_\x1b[31msha256\x1b[0m:" + sha256[:8] + "\x1b[0m" + sha256[8:],
+			want: "secret_\x1b[31msha256\x1b[0m:…" + tail4,
+		},
+		{
+			text: "token_sha256=\x1b[31m" + sha256[:8] + "\x1b[0m" + sha256[8:],
+			want: "token_sha256=\x1b[31m…" + tail4,
+		},
+		{
+			text: "{\"password\":\"sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:] + "\"}",
+			want: "{\"password\":\"…" + tail4 + "\"}",
+		},
+	} {
+		got := Redact(tc.text)
+		assert.Equal(t, tc.want, got, "Redact must mask the entire color-split credential")
+		assert.NotContains(t, got, sha256[8:len(sha256)-4])
 	}
 }
 

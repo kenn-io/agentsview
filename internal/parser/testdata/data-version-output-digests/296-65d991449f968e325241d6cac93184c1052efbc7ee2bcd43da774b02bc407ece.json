@@ -1,7 +1,7 @@
 {
   "version": 296,
   "bump": true,
-  "digest": "2d54f2b492cede705d265f41948df2900c304070f7753e294ad1a29e578e5325",
+  "digest": "65d991449f968e325241d6cac93184c1052efbc7ee2bcd43da774b02bc407ece",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -15,6 +15,7 @@
     },
     "antigravity": {
       "brain/12345678-aaaa-bbbb-cccc-dddddddddddd/.system_generated/logs/transcript.jsonl": "9c6651bd8dbb731ea4e20f8b69013b319d9f5f88582abeb6dfdd663bdb570ed5",
+      "conversations/77777777-8888-9999-aaaa-bbbbbbbbbbbb.db": "317bdb9ba15ee26961db66bc772a13fe2eb4a16c8b7dc43fef886a1ed4b8cf10",
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "43ba2cc393c720a99cf585a985ed3845b89bcbc67211ec961f22f16025005553",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "4a5643a7cef15c7aaaeefbbaad28bee68797cb78fe16cecd7d73b8dc03d698bf",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "3d70a6deeea74c7e1e12229b0cf2858fe5424ace79d77c0bd923f69b3b77b8f7",
@@ -22,6 +23,7 @@
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "caebad29ee0f14fc4840edae254328037bbcde86c9fc46d91ac078345d65cb06"
     },
     "antigravity-cli": {
+      "conversations/77777777-8888-9999-aaaa-bbbbbbbbbbbb.db": "6bf510e02ce6a84f3b67d07e9beaaf464b1179033a0cb68ee213982edf983586",
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "78193c6b3e9c3b530edd1fd44109ae1b84e1c8e20345160d631aca29758287c7",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "f65279b131e9a2f31a1de88418978c51e6da053f83853838283beacc568b853e",
       "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "dd5af9611e3a4e602c94f3f7dd4af238e6524513345af8adb6ad339b562d405c",
@@ -39,7 +41,6 @@
       "state.db#20260910_075655_ca54ab": "e987e2afd33234732c2ab2ce8fd525628a9137464ad36e580a3e34b5a41f471a"
     },
     "claude": {
-      "project-damaged/damaged-trailing.jsonl": "34d683051c3825424c8b1c4580e112d43fbc7d0fb7a399473443e6b9352fc951",
       "project/accepted_plan.jsonl": "f887b8ba4219a0bff72c0c668f3d4750fe7a12aead6e804c61b3442799f0109c",
       "project/blank_thinking_usage.jsonl": "2180b97b53829c442555f14be2d40d171f6d06c2499e8bef60df969bf59e3a5f",
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
@@ -99,7 +100,6 @@
       "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888889.jsonl": "27567ef4fec36a20b187106a87f5f331b9f0bc1ca76b0a3daef9f466f4aaea42",
       "2026/09/02/rollout-2026-09-02T10-02-00-12345678-1234-4234-8234-12345678beef.jsonl": "e8d93612e8ccc0ae765865ad294bd666b1ec2de86b2d6b775ef1339e52873d0f",
       "2026/09/02/rollout-2026-09-02T10-03-00-12345678-1234-4234-8234-12345678abcd.jsonl": "81fbcec9dcb2a81399aa903730c97394f227b51f1b3180bfa67253e0069de628",
-      "2026/10/01/rollout-2026-10-01T10-00-00-70707070-7070-4707-8707-707070707070.jsonl": "dba02fa39e769556ec3593e57ffde8a9e7ab99bf278ab810132b03612889685d",
       "2026/11/16/rollout-2026-11-16T09-00-00-99999999-9999-4999-8999-999999999999.jsonl": "9dd2a3e8119ca06337011629b977672654fa21bdc6ef8a469971e77243c1f0b9",
       "2026/12/01/rollout-2026-12-01T10-00-00-0198c0de-0000-7000-8000-00000000c0de.jsonl": "b8b7b0b28586c0a2c6979335b40c6bdf35c2144637da49de0748fed181797439",
       "2026/12/13/rollout-2026-12-13T10-00-00-0198c0de-0000-7000-8000-000000000225.jsonl": "8184927907c5b9b002916023c0faeb1906288f7518778cdfd058fc20b302e403",
@@ -267,10 +267,10 @@
       "chat.db": "2d463e16ef766302d98c1eb725dbf191651e2fe0939bd920c345d2048ff61aea"
     },
     "omo": {
-      "encoded-cwd/session-123.jsonl": "71eed67d8b99f1cad2bfcc45107e76913e334396f16b248d17340b620c84eaa8"
+      "encoded-cwd/session-123.jsonl": "251c03990ec05c57153cb497ad22f7744db1ce72b54a2c13e389e1cf437bb81c"
     },
     "omp": {
-      "encoded-cwd/session-omp.jsonl": "d6371dd2b0354093a81abaa179e50328442423457439ff790eb91d528b0a0a48"
+      "encoded-cwd/session-omp.jsonl": "2c3710e0053e3ccfb9f145be947609877fb5c2299ac59b97515857a5d986a19e"
     },
     "open-interpreter": {
       "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "92236aa96e2a1579d8912bff01364b05d583252e8150b7a73de6744337b1cf80"
@@ -309,10 +309,9 @@
     },
     "pi": {
       "encoded-cwd/fork.jsonl": "1b6e384ec14aaf1311e0f9f09700a9b076750aa1f71ed52bf54d2e03af64f0b9",
-      "encoded-cwd/session-123.jsonl": "36a9b3fadaa53de39572bc4f6f77485cc8e4dd4cdd0ced971240ffadae78b2bf",
+      "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
       "encoded-cwd/session-bash.jsonl": "00065cb1b40c813b9424c8d0709911c9c03e95e6945d803aabe34bf417f768d1",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
-      "encoded-cwd/session-damaged-trailing.jsonl": "f111a3e15235c20b4fc885961a034b28ec8f2d048e9333e7d19a1612f35e4885",
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
       "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7",
@@ -340,7 +339,7 @@
     },
     "prime-agent": {
       "019c1111-file.jsonl": "833c6a84df7c9c79601614207ffff918c9f25f20d74f45660b3cc5c60cbf09f2",
-      "session.jsonl": "d3e8421c57c36e8969e42a0b665f4c792363d72187c1f0a0d78c7b8a4a944dc5"
+      "session.jsonl": "101093a9c3e25c8e85367550ca9a4a847c72bb147f7427c3639959c0cebff034"
     },
     "qclaw": {
       "main/sessions/abc-123.jsonl": "38b8266acaa70febc66beccc7f634f263f6805bfb1eefc1dface44252f4125da"
@@ -377,7 +376,7 @@
       "shelley.db": "480f1eda54f9a9a4e24efcb08e940310f961437fe0a0003283720532b6155e69"
     },
     "stepcode": {
-      "project/2026-09-01T12-00-00-000Z_0199e4c2-1111-2222-3333-444455556666.jsonl": "1902a804375a2d168b26cc7123ac9d18dfa8d0a50bd8c18d003236871c71fcc0"
+      "project/2026-09-01T12-00-00-000Z_0199e4c2-1111-2222-3333-444455556666.jsonl": "e3be518a1e18e8b4621a731e625143957ab615c3eef87c3121aec10536517a86"
     },
     "tau": {
       "project/session.jsonl": "7760982353ca4b327dfcbd9aa7d710e0ec8ced3966aeed1b6682479f0205c432",

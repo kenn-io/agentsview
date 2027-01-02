@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // FrictionOptions controls the rendering policy used when
@@ -55,6 +56,11 @@ func ComputeSessionFriction(
 	var toolCalls map[int][]db.ToolCall
 	for _, sig := range sigs {
 		var groupKey *string
+		// Preserve the unmasked v11 pattern identity before masking text/label
+		// for storage so upgrading archives keeps fingerprints, issue links,
+		// and filing pauses intact. KindError's 500-rune truncation does not
+		// affect the 80-rune title cut used by Fingerprint().
+		fingerprint := sig.Fingerprint()
 		if sig.Kind == friction.KindError {
 			if toolCalls == nil {
 				toolCalls = make(map[int][]db.ToolCall)
@@ -66,10 +72,18 @@ func ComputeSessionFriction(
 			}
 			groupKey = frictionErrorGroupKey(s.Agent, sig, toolCalls)
 			sig.Text = friction.TruncateWithMarker(
-				sig.Text, friction.MaxErrorMessageLength,
+				secrets.Redact(sig.Text), friction.MaxErrorMessageLength,
 			)
+		} else if sig.Text != "" {
+			sig.Text = secrets.Redact(sig.Text)
 		}
-		title := sig.Title()
+		if sig.Label != "" {
+			sig.Label = secrets.Redact(sig.Label)
+		}
+		if sig.Evidence != "" {
+			sig.Evidence = friction.RedactText(sig.Kind, sig.Evidence)
+		}
+		title := friction.RedactTitle(sig.Title())
 		f := db.FrictionFinding{
 			SessionID:      s.ID,
 			Kind:           string(sig.Kind),
@@ -81,7 +95,7 @@ func ComputeSessionFriction(
 			Text:           sig.Text,
 			Evidence:       sig.Evidence,
 			Title:          title,
-			Fingerprint:    friction.FingerprintTitle(title),
+			Fingerprint:    fingerprint,
 			ErrorGroupKey:  groupKey,
 			Seq:            sig.Seq,
 			RulesVersion:   friction.RulesVersion,

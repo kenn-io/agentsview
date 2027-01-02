@@ -212,8 +212,10 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {}, // Empty retry marker for version 296 selective damaged-JSONL checks.
-	296: {
+	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
+	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {}, // Empty retry marker for version 298 selective damaged-JSONL checks.
+	298: {
 		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
 		parser.AgentCopilot,
@@ -244,14 +246,16 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
-	296: TranscriptMayContainDamagedJSONL(),
+	// Only a call saved without its input can change.
+	296: "EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.session_id = sessions.id AND COALESCE(tool_calls.input_json, '') = '')",
+	298: TranscriptMayContainDamagedJSONL(),
 }
 
 // DataVersionInvalidatesSkipCache forces skipped_files invalidation for the
 // version's providers even when DataVersionSessionScopes narrows existing rows.
 // Use when a parser change can recover files that earlier versions skipped.
 var DataVersionInvalidatesSkipCache = map[int]bool{
-	296: true,
+	298: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
