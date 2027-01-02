@@ -260,6 +260,23 @@ func (w *Writer) reconcileProviderHistoryContext(
 			}
 		}
 	}
+	if (agent == parser.AgentGptme || agent == parser.AgentDeepSeekTUI) &&
+		candidate.Parsed.Session.MalformedLines > 0 {
+		var stored *db.Session
+		if prior != nil {
+			s := prior.Session
+			stored = &s
+		} else {
+			var err error
+			stored, err = w.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+		}
+		if stored != nil && stored.MessageCount > 0 {
+			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+		}
+	}
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
@@ -290,16 +307,6 @@ func (w *Writer) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
-		case parser.AgentGptme:
-			if candidate.Parsed.Session.MalformedLines > 0 {
-				stored, err := w.historyStore().GetSessionFull(ctx, candidate.Session.ID)
-				if err != nil {
-					return ingest.HistoryResult{}, err
-				}
-				if stored != nil && stored.MessageCount > 0 {
-					return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-				}
-			}
 		case parser.AgentFx:
 			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
 				break

@@ -332,7 +332,8 @@ func shouldReplaceFullParseMessages(
 		// CodeWhale (DeepSeek TUI) writes only the current branch to messages;
 		// compacted history is merged back first by ReconcileProviderHistory,
 		// so full replacement handles both compactions and undos/rewinds.
-		pw.Sess.Agent == parser.AgentDeepSeekTUI ||
+		// Hold off on full replacement if malformed entries were skipped.
+		(pw.Sess.Agent == parser.AgentDeepSeekTUI && pw.Sess.MalformedLines == 0) ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete

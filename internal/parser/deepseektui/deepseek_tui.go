@@ -56,14 +56,31 @@ func parseDeepSeekTUISession(
 	endedAt := parser.ParseTimestamp(metadata.Get("updated_at").Str)
 
 	var (
-		messages     []parser.ParsedMessage
-		firstMessage string
-		ordinal      int
+		messages       []parser.ParsedMessage
+		firstMessage   string
+		ordinal        int
+		malformedLines int
 	)
-	root.Get("messages").ForEach(func(_, msg gjson.Result) bool {
-		roleStr := msg.Get("role").Str
+	messagesField := root.Get("messages")
+	if messagesField.Exists() && !messagesField.IsArray() {
+		malformedLines++
+	}
+	messagesField.ForEach(func(_, msg gjson.Result) bool {
+		if !msg.IsObject() {
+			malformedLines++
+			return true
+		}
+		roleField := msg.Get("role")
+		if !roleField.Exists() || roleField.Type != gjson.String {
+			malformedLines++
+			return true
+		}
+		roleStr := roleField.Str
 		role, ok := deepSeekTUIRole(roleStr)
 		if !ok {
+			if roleStr != "system" {
+				malformedLines++
+			}
 			return true
 		}
 
@@ -86,7 +103,12 @@ func parseDeepSeekTUISession(
 			return true
 		}
 
-		content, thinking, hasThinking, hasToolUse, calls, results := extractDeepSeekTUIContent(msg.Get("content"))
+		contentField := msg.Get("content")
+		if !contentField.Exists() || (contentField.Type != gjson.String && !contentField.IsArray()) {
+			malformedLines++
+			return true
+		}
+		content, thinking, hasThinking, hasToolUse, calls, results := extractDeepSeekTUIContent(contentField)
 		if strings.TrimSpace(content) == "" && len(calls) == 0 &&
 			len(results) == 0 {
 			return true
@@ -147,6 +169,7 @@ func parseDeepSeekTUISession(
 		EndedAt:          endedAt,
 		MessageCount:     len(messages),
 		UserMessageCount: userCount,
+		MalformedLines:   malformedLines,
 		File: parser.FileInfo{
 			Path:  path,
 			Size:  info.Size(),

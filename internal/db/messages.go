@@ -3611,8 +3611,25 @@ func matchGptmeTimezoneUpgradePin(
 		}
 	}
 
-	// Phase 3: remaining converted matches (preferring timezone conversion over
-	// raw equality when both exist).
+	// Phase 3: remaining raw matches (preferring exact timestamp equality over
+	// speculative timezone conversion when both raw and converted slots exist,
+	// so explicitly dated messages do not jump onto later replies).
+	for _, k := range oldKeys {
+		if done[k] {
+			continue
+		}
+		avail := newAvail[k]
+		if len(avail) == 0 {
+			continue
+		}
+		if len(avail) == len(oldBuckets[k]) {
+			resolved[k] = avail
+			delete(newAvail, k)
+		}
+		done[k] = true
+	}
+
+	// Phase 4: remaining converted matches against unclaimed new slots.
 	for {
 		progressed := false
 		for _, k := range oldKeys {
@@ -3641,19 +3658,6 @@ func matchGptmeTimezoneUpgradePin(
 		if !progressed {
 			break
 		}
-	}
-
-	// Phase 4: remaining raw matches against unclaimed new slots.
-	for _, k := range oldKeys {
-		if done[k] {
-			continue
-		}
-		avail := newAvail[k]
-		if len(avail) == len(oldBuckets[k]) && len(avail) > 0 {
-			resolved[k] = avail
-			delete(newAvail, k)
-		}
-		done[k] = true
 	}
 
 	matches := resolved[wantTS]

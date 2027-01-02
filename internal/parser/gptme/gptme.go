@@ -88,7 +88,12 @@ func (p *gptmeProvider) parseSession(
 
 		switch role {
 		case "user":
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}
@@ -108,7 +113,12 @@ func (p *gptmeProvider) parseSession(
 			userCount++
 
 		case "assistant":
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}
@@ -136,7 +146,12 @@ func (p *gptmeProvider) parseSession(
 			if gjson.Get(line, "pinned").Bool() || gjson.Get(line, "hide").Bool() || gjson.Get(line, "ui_only").Bool() {
 				continue
 			}
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}

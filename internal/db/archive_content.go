@@ -1112,6 +1112,36 @@ func prepareCopiedUsageTurnIdentities(
 		return err
 	}
 	defer rows.Close()
+	type turnRow struct {
+		id         int64
+		sessionID  string
+		role       string
+		content    string
+		isSystem   int
+		subtype    string
+		sourceUUID string
+		timestamp  string
+		isCompact  int
+	}
+	var scanned []turnRow
+	for rows.Next() {
+		var r turnRow
+		if err := rows.Scan(&r.id, &r.sessionID, &r.role, &r.content, &r.isSystem, &r.subtype, &r.sourceUUID, &r.timestamp, &r.isCompact); err != nil {
+			return err
+		}
+		scanned = append(scanned, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(scanned) == 0 {
+		return err
+	}
+	hasOldMeta := OldDBHasTable(ctx, tx, "archive_metadata")
+	var hasCodexMap int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name='_codex_page_metadata')`,
+	).Scan(&hasCodexMap); err != nil {
+		return err
+	}
+	effectiveIDBySession := make(map[string]string)
 	type turnUpdate struct {
 		id  int64
 		key string
@@ -1119,44 +1149,41 @@ func prepareCopiedUsageTurnIdentities(
 	var (
 		updates    []turnUpdate
 		curSession string
+		curLiveID  string
 	)
 	prefix := NewOrdinaryPrefixHasher()
-	for rows.Next() {
-		var (
-			id         int64
-			sessionID  string
-			role       string
-			content    string
-			isSystem   int
-			subtype    string
-			sourceUUID string
-			timestamp  string
-			isCompact  int
-		)
-		if err := rows.Scan(&id, &sessionID, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp, &isCompact); err != nil {
-			return err
-		}
-		if sessionID != curSession {
-			curSession = sessionID
+	for _, r := range scanned {
+		if r.sessionID != curSession {
+			curSession = r.sessionID
 			prefix.Reset()
+			liveID, ok := effectiveIDBySession[curSession]
+			if !ok {
+				var err error
+				liveID, err = effectiveUsageTurnIdentitySessionIDTx(ctx, tx, curSession, hasOldMeta, hasCodexMap != 0)
+				if err != nil {
+					return err
+				}
+				effectiveIDBySession[curSession] = liveID
+			}
+			curLiveID = liveID
 		}
-		if isCompact != 0 {
+		if r.isCompact != 0 {
 			prefix.Reset()
-			prefix.Append("compact", content)
+			prefix.Append("compact", r.content)
 			continue
 		}
-		ordinary := isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
-		if !ordinary || (role != "user" && role != "assistant") {
+		ordinary := r.isSystem == 0 || r.subtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || (r.role != "user" && r.role != "assistant") {
 			continue
 		}
-		if role == "assistant" && sourceUUID == "" && timestamp == "" && content != "" {
-			key := UsageTurnIdentityKeyFromPrefix(sessionID, prefix.Digest(), role, content, scope.ArchiveSalt)
-			updates = append(updates, turnUpdate{id: id, key: key})
+		if r.role == "assistant" && r.sourceUUID == "" && r.timestamp == "" && r.content != "" {
+			key := UsageTurnIdentityKeyFromPrefix(curLiveID, prefix.Digest(), r.role, r.content, scope.ArchiveSalt)
+			updates = append(updates, turnUpdate{id: r.id, key: key})
 		}
-		prefix.Append(role, content)
+		prefix.Append(r.role, r.content)
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(updates) == 0 {
-		return err
+	if len(updates) == 0 {
+		return nil
 	}
 	stmt, err := tx.PrepareContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`)
 	if err != nil {
