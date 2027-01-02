@@ -11,6 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1159,11 +1160,11 @@ func TestSyncSubagentArchiving_InheritedMetadataGrandchildrenAndGrokCompaction(t
 	})
 }
 
-// TestSyncSubagentUpgrade294To301PreservesIdentities proves that upgrading an
-// existing archive from DataVersion 294 to 301 keeps every stored parent
+// TestSyncSubagentUpgrade294To295PreservesIdentities proves that upgrading an
+// existing archive from DataVersion 294 to 295 keeps every stored parent
 // session identity intact while reparsing affected providers to add subagent
 // sessions and agent messages.
-func TestSyncSubagentUpgrade294To301PreservesIdentities(t *testing.T) {
+func TestSyncSubagentUpgrade294To295PreservesIdentities(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	clineRoot := filepath.Join(root, "cline")
@@ -1207,7 +1208,7 @@ func TestSyncSubagentUpgrade294To301PreservesIdentities(t *testing.T) {
 		return db.AdvanceDataVersion(t.Context(), tx, db.DataVersion)
 	}))
 
-	// Cline is scoped in 301, so its v294 row stays at 294 until sync reparses it.
+	// Cline is scoped in 295, so its v294 row stays at 294 until sync reparses it.
 	assert.Equal(t, 294, testDB.GetSessionDataVersion(t.Context(), "cline:task-upg"))
 
 	engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
@@ -1218,12 +1219,12 @@ func TestSyncSubagentUpgrade294To301PreservesIdentities(t *testing.T) {
 
 	parent, err := testDB.GetSession(t.Context(), "cline:task-upg")
 	require.NoError(t, err)
-	require.NotNil(t, parent, "parent session identity must be preserved across 294 -> 301 upgrade")
+	require.NotNil(t, parent, "parent session identity must be preserved across 294 -> 295 upgrade")
 	assert.Equal(t, db.DataVersion, testDB.GetSessionDataVersion(t.Context(), "cline:task-upg"))
 
 	sub, err := testDB.GetSession(t.Context(), "cline:task-upg__subagent__agent_upg01")
 	require.NoError(t, err)
-	require.NotNil(t, sub, "subagent session must be archived during 294 -> 301 upgrade")
+	require.NotNil(t, sub, "subagent session must be archived during 294 -> 295 upgrade")
 	require.NotNil(t, sub.ParentSessionID)
 	assert.Equal(t, "cline:task-upg", *sub.ParentSessionID)
 	assert.Equal(t, "subagent", sub.RelationshipType)
@@ -1846,5 +1847,158 @@ func TestSyncSubagentArchiving_Round3EdgeCases(t *testing.T) {
 		u4, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
 		require.NoError(t, err)
 		assert.Equal(t, 800, u4.Totals.OutputTokens)
+	})
+
+	t.Run("Prime parent pruned before 294 to 295 upgrade does not double-count child usage", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-upg-parent.jsonl")
+				childPath := filepath.Join(artifactsDir, "prime-upg-parent", "c1", "child.jsonl")
+
+				writeSubagentFixtureFile(t, parentPath,
+					`{"type":"session","version":3,"id":"prime-upg-parent","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run child"}}`+"\n"+
+						`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":10,"output":1}}}`+"\n"+
+						`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","childUsage":{"input":20,"output":6,"cacheRead":5,"cacheWrite":2},"aggregateUsage":{"input":30,"output":7,"cacheRead":5,"cacheWrite":2}}`+"\n",
+				)
+				writeSubagentFixtureFile(t, childPath,
+					`{"type":"session","version":3,"id":"prime-upg-child","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Subtask"}}`+"\n"+
+						`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Child done"}],"model":"intellect-3","usage":{"input":20,"output":6,"cacheRead":5,"cacheWrite":2}}}`+"\n",
+				)
+
+				// Simulate a v294 archive: only the parent was synced (without session-artifacts)
+				// and without v295 SourceVersion attribution markers.
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				v294Engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir}},
+					Machine:   "local",
+				})
+				v294Engine.SyncAll(t.Context(), nil)
+				require.NoError(t, testDB.Update(t.Context(), func(tx *sql.Tx) error {
+					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 294, source_version = '' WHERE id = 'prime-agent:prime-upg-parent'`); err != nil {
+						return err
+					}
+					return db.WriteUserVersion(t.Context(), tx, 294)
+				}))
+
+				before, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, before.Totals.OutputTokens)
+
+				// Prune parent transcript from disk BEFORE upgrading to DataVersion 295.
+				require.NoError(t, os.Remove(parentPath))
+				require.NoError(t, testDB.Update(t.Context(), func(tx *sql.Tx) error {
+					return db.AdvanceDataVersion(t.Context(), tx, db.DataVersion)
+				}))
+
+				upgradedEngine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				upgradedEngine.SyncAll(t.Context(), nil)
+				second := upgradedEngine.SyncAll(t.Context(), nil)
+				assert.Zero(t, second.Synced, "second sync after pruned-parent upgrade must stay steady")
+
+				after, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, after.Totals.OutputTokens, "pruned v294 parent upgrade must keep daily usage at 7 instead of 13")
+
+				child, err := testDB.GetSessionFull(t.Context(), "prime-agent:prime-upg-child")
+				require.NoError(t, err)
+				require.NotNil(t, child)
+				assert.Equal(t, 0, child.TotalOutputTokens)
+				assert.Equal(t, "prime-parent-attributed", child.SourceVersion)
+			})
+		}
+	})
+
+	t.Run("Prime child pruned before late attribution reconciles archived child usage", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-pruned-child.jsonl")
+				child1Path := filepath.Join(artifactsDir, "prime-pruned-child", "c1", "child.jsonl")
+				child2Path := filepath.Join(artifactsDir, "prime-pruned-child", "c2", "child.jsonl")
+
+				parentBase := `{"type":"session","version":3,"id":"prime-pruned-child","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+					`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run children"}}` + "\n" +
+					`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Running"}],"model":"intellect-3","usage":{"input":10,"output":1}}}` + "\n"
+				writeSubagentFixtureFile(t, parentPath, parentBase)
+				writeSubagentFixtureFile(t, child1Path,
+					`{"type":"session","version":3,"id":"prime-child-deleted","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Deleted child prompt"}}`+"\n"+
+						`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Deleted child reply"}],"model":"intellect-3","usage":{"input":20,"output":6,"cacheRead":5,"cacheWrite":2}}}`+"\n",
+				)
+				// Second sibling child was interrupted before its usage reached the parent.
+				writeSubagentFixtureFile(t, child2Path,
+					`{"type":"session","version":3,"id":"prime-child-kept","timestamp":"2026-08-06T12:00:06Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu2","parentId":null,"timestamp":"2026-08-06T12:00:06Z","message":{"role":"user","content":"Kept sibling prompt"}}`+"\n"+
+						`{"type":"message","id":"ca2","parentId":"cu2","timestamp":"2026-08-06T12:00:07Z","message":{"role":"assistant","content":[{"type":"text","text":"Kept sibling reply"}],"model":"intellect-3","usage":{"input":40,"output":9}}}`+"\n",
+				)
+
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				engine.SyncAll(t.Context(), nil)
+
+				// Initial total: parent 1 + child1 6 + child2 9 = 16.
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 16, u1.Totals.OutputTokens)
+
+				// Prune child1 transcript from disk BEFORE parent records attribution.
+				require.NoError(t, os.Remove(child1Path))
+
+				// Parent appends child_usage_attributed for child1 only.
+				writeSubagentFixtureFile(t, parentPath, parentBase+
+					`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","childUsage":{"input":20,"output":6,"cacheRead":5,"cacheWrite":2},"aggregateUsage":{"input":30,"output":7,"cacheRead":5,"cacheWrite":2}}`+"\n",
+				)
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{parentPath}))
+
+				// Total must stay 16 (parent 7 + child1 0 + child2 9), NOT 22!
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 16, u2.Totals.OutputTokens, "late parent attribution must zero deleted archived child usage while keeping unattributed sibling")
+
+				// Subsequent full sync stays at 16 and preserves deleted child's archived messages.
+				engine.SyncAll(t.Context(), nil)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 16, u3.Totals.OutputTokens)
+
+				child1, err := testDB.GetSessionFull(t.Context(), "prime-agent:prime-child-deleted")
+				require.NoError(t, err)
+				require.NotNil(t, child1)
+				assert.Equal(t, 0, child1.TotalOutputTokens)
+				assert.Equal(t, "prime-parent-attributed", child1.SourceVersion)
+
+				child2, err := testDB.GetSessionFull(t.Context(), "prime-agent:prime-child-kept")
+				require.NoError(t, err)
+				require.NotNil(t, child2)
+				assert.Equal(t, 9, child2.TotalOutputTokens)
+				assert.Empty(t, child2.SourceVersion)
+
+				if mode == config.ArchiveContentFull {
+					msgs, err := testDB.GetMessages(t.Context(), "prime-agent:prime-child-deleted", 0, 10, true)
+					require.NoError(t, err)
+					require.Len(t, msgs, 2, "deleted child's archived messages must survive late attribution")
+					assert.Equal(t, "Deleted child prompt", msgs[0].Content)
+				}
+			})
+		}
 	})
 }

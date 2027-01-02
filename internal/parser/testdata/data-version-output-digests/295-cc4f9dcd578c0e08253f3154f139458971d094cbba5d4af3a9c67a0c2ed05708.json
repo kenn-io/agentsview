@@ -1,6 +1,6 @@
 {
-  "version": 301,
-  "digest": "844a062c0274424161e4fb97ce134b7eb9ad49229efcb5ec88d8075b0d7977dd",
+  "version": 295,
+  "digest": "cc4f9dcd578c0e08253f3154f139458971d094cbba5d4af3a9c67a0c2ed05708",
   "bump": true,
   "providers": {
     "aider": {
@@ -342,7 +342,7 @@
       "workspaceStorage/workspace-hash/chatSessions/session.json": "ef7f72e1c4ae36c3c57966a3368a14f8a1ecc988c3a1b2f8f704af9918e54cd2"
     },
     "prime-agent": {
-      "019c1111-file.jsonl": "833c6a84df7c9c79601614207ffff918c9f25f20d74f45660b3cc5c60cbf09f2",
+      "019c1111-file.jsonl": "6ec9b31ab373795342217dfe63ad80f9d840cbc265d0cf179f4a6f8b2ab7c984",
       "session-artifacts/019c1234-session/child-old/child.jsonl": "63453797d1ef8383adf256a26183be2ca026fa7e4f100adc990696b6ef4d5e21",
       "session-artifacts/pi-test-session-uuid/child-new/child.jsonl": "bd353b03c5b06b429cd8b8d36c3163daec76a01a4e5c0018f2e41de3b9dec338",
       "session.jsonl": "101093a9c3e25c8e85367550ca9a4a847c72bb147f7427c3639959c0cebff034"

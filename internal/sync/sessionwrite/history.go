@@ -378,6 +378,16 @@ func (w *Writer) reconcileProviderHistoryContext(
 			}
 			if stored != nil && stored.SourceVersion == "prime-parent-attributed" {
 				prior = &ingest.PriorSession{Session: *stored}
+				break
+			}
+			attributed, attrErr := w.primeMissingParentAlreadyAttributed(ctx, candidate)
+			if attrErr != nil {
+				return ingest.HistoryResult{}, attrErr
+			}
+			if attributed {
+				prior = &ingest.PriorSession{
+					Session: db.Session{SourceVersion: "prime-parent-attributed"},
+				}
 			}
 		case parser.AgentVSCopilot:
 			store := w.historyStore()
@@ -442,4 +452,57 @@ func (w *Writer) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
+}
+
+func primeTokenUsageFromDBMessages(msgs []db.Message) parser.PrimeTokenUsage {
+	var total parser.PrimeTokenUsage
+	for _, m := range msgs {
+		total = total.Add(parser.ParsePrimeTokenUsageJSON(m.TokenUsage))
+	}
+	return total
+}
+
+// primeMissingParentAlreadyAttributed reports whether an archived Prime Agent
+// parent whose transcript file is no longer on disk already includes this
+// subagent's token usage:
+//   - For parents archived at DataVersion >= Prime Agent subagent support, the
+//     parent's SourceVersion records its exact attributed child delta. Parents
+//     without that marker had no child_usage_attributed and must not suppress.
+//   - For parents archived before subagent archiving existed (e.g. DataVersion
+//     294) and pruned before upgrade, older Prime Agent builds rolled child
+//     usage directly into the parent without recording SourceVersion; suppress
+//     when the archived parent's recorded token usage covers the child's usage.
+func (w *Writer) primeMissingParentAlreadyAttributed(
+	ctx context.Context,
+	candidate ingest.Candidate,
+) (bool, error) {
+	if candidate.Session.ParentSessionID == nil || *candidate.Session.ParentSessionID == "" {
+		return false, nil
+	}
+	childUsage := primeTokenUsageFromDBMessages(candidate.Messages)
+	if !childUsage.NonZero() {
+		return false, nil
+	}
+	store := w.historyStore()
+	parent, err := store.GetSessionFull(ctx, *candidate.Session.ParentSessionID)
+	if err != nil || parent == nil {
+		return false, err
+	}
+	if budget, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); ok {
+		return budget.Covers(childUsage), nil
+	}
+	if parent.DataVersion >= db.AgentDataVersion(parser.AgentPrimeAgent) {
+		return false, nil
+	}
+	parentMsgs, err := store.GetAllMessages(ctx, parent.ID)
+	if err != nil {
+		return false, err
+	}
+	parentUsage := primeTokenUsageFromDBMessages(parentMsgs)
+	if parentUsage.NonZero() {
+		return parentUsage.Covers(childUsage), nil
+	}
+	return parent.TotalOutputTokens > 0 &&
+		int64(parent.TotalOutputTokens) >= childUsage.Output &&
+		childUsage.Input == 0 && childUsage.CacheRead == 0 && childUsage.CacheWrite == 0, nil
 }

@@ -1,0 +1,369 @@
+package parser
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tidwall/gjson"
+)
+
+// PrimeTokenUsage is the four-field token usage tuple recorded by Prime Agent
+// assistant messages and child_usage_attributed entries.
+type PrimeTokenUsage struct {
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (u PrimeTokenUsage) NonZero() bool {
+	return u.Input > 0 || u.Output > 0 || u.CacheRead > 0 || u.CacheWrite > 0
+}
+
+func (u PrimeTokenUsage) Add(other PrimeTokenUsage) PrimeTokenUsage {
+	return PrimeTokenUsage{
+		Input:      u.Input + other.Input,
+		Output:     u.Output + other.Output,
+		CacheRead:  u.CacheRead + other.CacheRead,
+		CacheWrite: u.CacheWrite + other.CacheWrite,
+	}
+}
+
+func (u PrimeTokenUsage) SubClamped(other PrimeTokenUsage) PrimeTokenUsage {
+	return PrimeTokenUsage{
+		Input:      max(u.Input-other.Input, 0),
+		Output:     max(u.Output-other.Output, 0),
+		CacheRead:  max(u.CacheRead-other.CacheRead, 0),
+		CacheWrite: max(u.CacheWrite-other.CacheWrite, 0),
+	}
+}
+
+func (u PrimeTokenUsage) Covers(other PrimeTokenUsage) bool {
+	return u.Input >= other.Input &&
+		u.Output >= other.Output &&
+		u.CacheRead >= other.CacheRead &&
+		u.CacheWrite >= other.CacheWrite
+}
+
+// ParsePrimeTokenUsageJSON parses normalized TokenUsage JSON bytes stored on a
+// ParsedMessage or db.Message into a PrimeTokenUsage tuple.
+func ParsePrimeTokenUsageJSON(raw []byte) PrimeTokenUsage {
+	if len(raw) == 0 || !gjson.ValidBytes(raw) {
+		return PrimeTokenUsage{}
+	}
+	return PrimeTokenUsage{
+		Input:      max(gjson.GetBytes(raw, "input_tokens").Int(), 0),
+		Output:     max(gjson.GetBytes(raw, "output_tokens").Int(), 0),
+		CacheRead:  max(gjson.GetBytes(raw, "cache_read_input_tokens").Int(), 0),
+		CacheWrite: max(gjson.GetBytes(raw, "cache_creation_input_tokens").Int(), 0),
+	}
+}
+
+// PrimeAttributionEntry is one applied child_usage_attributed record in a
+// Prime Agent parent transcript.
+type PrimeAttributionEntry struct {
+	Usage              PrimeTokenUsage
+	Timestamp          time.Time
+	ExplicitChildUsage bool
+}
+
+// PrimeParentAttribution summarizes all applied child_usage_attributed records
+// in a Prime Agent parent transcript.
+type PrimeParentAttribution struct {
+	Entries    []PrimeAttributionEntry
+	TotalDelta PrimeTokenUsage
+}
+
+// FingerprintString returns a deterministic encoding of all applied attribution
+// entries and total delta so child fingerprints invalidate whenever a parent
+// gains or changes child_usage_attributed entries.
+func (a PrimeParentAttribution) FingerprintString() string {
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "delta=%d,%d,%d,%d",
+		a.TotalDelta.Input, a.TotalDelta.Output, a.TotalDelta.CacheRead, a.TotalDelta.CacheWrite)
+	for _, e := range a.Entries {
+		_, _ = fmt.Fprintf(&b, "|%d,%d,%d,%d,%d,%t",
+			e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
+			e.Timestamp.UTC().UnixNano(), e.ExplicitChildUsage)
+	}
+	return b.String()
+}
+
+const primeParentAttributedPrefix = "prime-attributed:"
+
+// FormatPrimeParentAttributionSourceVersion encodes the parent's net attributed
+// child token delta in sessions.source_version so archived parents retain their
+// attribution budget even after the parent transcript file is pruned from disk.
+func FormatPrimeParentAttributionSourceVersion(delta PrimeTokenUsage) string {
+	return fmt.Sprintf("%s%d:%d:%d:%d",
+		primeParentAttributedPrefix,
+		delta.Input, delta.Output, delta.CacheRead, delta.CacheWrite)
+}
+
+// ParsePrimeParentAttributionSourceVersion decodes a parent SourceVersion
+// written by FormatPrimeParentAttributionSourceVersion.
+func ParsePrimeParentAttributionSourceVersion(s string) (PrimeTokenUsage, bool) {
+	rest, ok := strings.CutPrefix(s, primeParentAttributedPrefix)
+	if !ok {
+		return PrimeTokenUsage{}, false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 4 {
+		return PrimeTokenUsage{}, false
+	}
+	vals := make([]int64, 4)
+	for i, p := range parts {
+		v, err := strconv.ParseInt(p, 10, 64)
+		if err != nil || v < 0 {
+			return PrimeTokenUsage{}, false
+		}
+		vals[i] = v
+	}
+	return PrimeTokenUsage{
+		Input:      vals[0],
+		Output:     vals[1],
+		CacheRead:  vals[2],
+		CacheWrite: vals[3],
+	}, true
+}
+
+// PrimeChildMessageUsage describes one assistant message in a Prime Agent
+// subagent session for per-child attribution matching.
+type PrimeChildMessageUsage struct {
+	Ordinal   int
+	Usage     PrimeTokenUsage
+	Timestamp time.Time
+}
+
+// PrimeChildUsageSummary describes one Prime Agent subagent child for
+// deterministic per-child attribution allocation.
+type PrimeChildUsageSummary struct {
+	ID                string
+	Path              string
+	AlreadyAttributed bool
+	Messages          []PrimeChildMessageUsage
+}
+
+func (c PrimeChildUsageSummary) key() string {
+	if c.ID != "" {
+		return c.ID
+	}
+	return c.Path
+}
+
+func (c PrimeChildUsageSummary) earliestTimestamp() time.Time {
+	var earliest time.Time
+	for _, m := range c.Messages {
+		if m.Timestamp.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || m.Timestamp.Before(earliest) {
+			earliest = m.Timestamp
+		}
+	}
+	return earliest
+}
+
+func (c PrimeChildUsageSummary) hasNonZeroUsage() bool {
+	for _, m := range c.Messages {
+		if m.Usage.NonZero() {
+			return true
+		}
+	}
+	return false
+}
+
+func primeTimeAtOrBefore(msgTS, attrTS time.Time) bool {
+	if msgTS.IsZero() || attrTS.IsZero() {
+		return true
+	}
+	return !msgTS.After(attrTS)
+}
+
+// MatchPrimeChildAttributions deterministically matches applied
+// child_usage_attributed entries from a Prime Agent parent against sibling
+// child sessions and returns, per child key (ID if non-empty, else Path), the
+// set of message ordinals whose usage was already rolled into the parent.
+//
+// Matching is strictly bounded by the parent's net attributed delta so sibling
+// children interrupted before their usage reached the parent keep their own
+// tokens and costs.
+func MatchPrimeChildAttributions(
+	attr PrimeParentAttribution,
+	children []PrimeChildUsageSummary,
+) map[string]map[int]bool {
+	if len(attr.Entries) == 0 || !attr.TotalDelta.NonZero() || len(children) == 0 {
+		return nil
+	}
+
+	sorted := slices.Clone(children)
+	slices.SortStableFunc(sorted, func(a, b PrimeChildUsageSummary) int {
+		ta, tb := a.earliestTimestamp(), b.earliestTimestamp()
+		if !ta.Equal(tb) {
+			if ta.IsZero() {
+				return 1
+			}
+			if tb.IsZero() {
+				return -1
+			}
+			if ta.Before(tb) {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(a.ID, b.ID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Path, b.Path)
+	})
+
+	remaining := attr.TotalDelta
+	entryUsed := make([]bool, len(attr.Entries))
+	msgMatched := make([][]bool, len(sorted))
+	for ci, child := range sorted {
+		msgMatched[ci] = make([]bool, len(child.Messages))
+	}
+
+	// Pass 0: already-suppressed archived children whose original on-disk file
+	// is gone have zeroed message tokens in SQLite. Reserve one matching-time
+	// parent entry per archived assistant message so their consumed parent
+	// budget is not re-allocated to an unattributed sibling with identical tokens.
+	for _, child := range sorted {
+		if !child.AlreadyAttributed || child.hasNonZeroUsage() {
+			continue
+		}
+		for _, m := range child.Messages {
+			for ei, entry := range attr.Entries {
+				if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
+					continue
+				}
+				if !primeTimeAtOrBefore(m.Timestamp, entry.Timestamp) {
+					continue
+				}
+				entryUsed[ei] = true
+				remaining = remaining.SubClamped(entry.Usage)
+				break
+			}
+		}
+	}
+
+	// Pass 1: exact per-message match (matches Prime Agent's real message_end
+	// attribution 1-to-1).
+	for ei, entry := range attr.Entries {
+		if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
+			continue
+		}
+		bestCI, bestMI := -1, -1
+		var bestTS time.Time
+		for ci, child := range sorted {
+			for mi, msg := range child.Messages {
+				if msgMatched[ci][mi] || !msg.Usage.NonZero() {
+					continue
+				}
+				if msg.Usage != entry.Usage || !primeTimeAtOrBefore(msg.Timestamp, entry.Timestamp) {
+					continue
+				}
+				if bestCI == -1 {
+					bestCI, bestMI, bestTS = ci, mi, msg.Timestamp
+					continue
+				}
+				if !msg.Timestamp.IsZero() && (bestTS.IsZero() || msg.Timestamp.Before(bestTS)) {
+					bestCI, bestMI, bestTS = ci, mi, msg.Timestamp
+				}
+			}
+		}
+		if bestCI >= 0 {
+			entryUsed[ei] = true
+			msgMatched[bestCI][bestMI] = true
+			remaining = remaining.SubClamped(entry.Usage)
+		}
+	}
+
+	// Pass 2: whole-child aggregate match for entries covering multiple
+	// assistant messages in one child.
+	for ei, entry := range attr.Entries {
+		if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
+			continue
+		}
+		for ci, child := range sorted {
+			var sum PrimeTokenUsage
+			var eligible []int
+			for mi, msg := range child.Messages {
+				if msgMatched[ci][mi] || !msg.Usage.NonZero() {
+					continue
+				}
+				if !primeTimeAtOrBefore(msg.Timestamp, entry.Timestamp) {
+					continue
+				}
+				sum = sum.Add(msg.Usage)
+				eligible = append(eligible, mi)
+			}
+			if len(eligible) > 0 && sum == entry.Usage {
+				entryUsed[ei] = true
+				for _, mi := range eligible {
+					msgMatched[ci][mi] = true
+				}
+				remaining = remaining.SubClamped(entry.Usage)
+				break
+			}
+		}
+	}
+
+	// Pass 3: cumulative delta match when multiple non-explicit aggregate
+	// overwrites on the same target sum to a child's unmatched usage.
+	if remaining.NonZero() {
+		var hasNonExplicit bool
+		var latestTS time.Time
+		for ei, entry := range attr.Entries {
+			if entryUsed[ei] || entry.ExplicitChildUsage {
+				continue
+			}
+			hasNonExplicit = true
+			if !entry.Timestamp.IsZero() && (latestTS.IsZero() || entry.Timestamp.After(latestTS)) {
+				latestTS = entry.Timestamp
+			}
+		}
+		if hasNonExplicit {
+			for ci, child := range sorted {
+				var sum PrimeTokenUsage
+				var eligible []int
+				for mi, msg := range child.Messages {
+					if msgMatched[ci][mi] || !msg.Usage.NonZero() {
+						continue
+					}
+					if !primeTimeAtOrBefore(msg.Timestamp, latestTS) {
+						continue
+					}
+					sum = sum.Add(msg.Usage)
+					eligible = append(eligible, mi)
+				}
+				if len(eligible) > 0 && sum == remaining {
+					for _, mi := range eligible {
+						msgMatched[ci][mi] = true
+					}
+					remaining = PrimeTokenUsage{}
+					break
+				}
+			}
+		}
+	}
+
+	out := make(map[string]map[int]bool)
+	for ci, child := range sorted {
+		key := child.key()
+		for mi, matched := range msgMatched[ci] {
+			if !matched {
+				continue
+			}
+			if out[key] == nil {
+				out[key] = make(map[int]bool)
+			}
+			out[key][child.Messages[mi].Ordinal] = true
+		}
+	}
+	return out
+}

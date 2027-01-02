@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -167,6 +169,11 @@ func (w *Writer) writeBatchWithResolver(
 	batchBytesLimit := w.RetentionBudget().writeBatchBytesLimit()
 	var assembledBytes int64
 
+	type primeParentReconcile struct {
+		parentID string
+		attr     parser.PrimeParentAttribution
+	}
+	var primeParents []primeParentReconcile
 	flushWrites := func() bool {
 		if len(writes) == 0 {
 			return true
@@ -203,6 +210,12 @@ func (w *Writer) writeBatchWithResolver(
 				pendingIndex := pendingIndexes[writtenIndex]
 				outcome.Written[pendingIndex] = true
 				outcome.Resolved[pendingIndex] = true
+				if pw := batch[pendingIndex]; pw.Sess.Agent == parser.AgentPrimeAgent && pw.Sess.PrimeAttribution != nil {
+					primeParents = append(primeParents, primeParentReconcile{
+						parentID: writes[writtenIndex].Session.ID,
+						attr:     *pw.Sess.PrimeAttribution,
+					})
+				}
 			}
 		}
 		for _, id := range result.FailedIDs {
@@ -237,6 +250,17 @@ func (w *Writer) writeBatchWithResolver(
 		sources = sources[:0]
 		clear(pendingByID)
 		assembledBytes = 0
+		for _, pp := range primeParents {
+			if err := w.reconcilePrimeAttributedChildren(ctx, pp.parentID, pp.attr); err != nil {
+				outcome.Err = errors.Join(outcome.Err, err)
+				log.Printf("reconcile prime attributed children for %s: %v", pp.parentID, err)
+				if canceledWrite(err) {
+					primeParents = primeParents[:0]
+					return false
+				}
+			}
+		}
+		primeParents = primeParents[:0]
 		return true
 	}
 
@@ -584,4 +608,125 @@ func (w *Writer) writeBatchWithResolver(
 	}
 	flushWrites()
 	return outcome
+}
+
+// reconcilePrimeAttributedChildren suppresses duplicate token usage on archived
+// Prime Agent subagent children when their parent records child_usage_attributed
+// after a child's transcript has already been pruned or truncated on disk.
+// Archived child messages remain intact.
+func (w *Writer) reconcilePrimeAttributedChildren(
+	ctx context.Context,
+	parentID string,
+	attr parser.PrimeParentAttribution,
+) error {
+	if !attr.TotalDelta.NonZero() || len(attr.Entries) == 0 {
+		return nil
+	}
+	children, err := w.DB.GetChildSessions(ctx, parentID)
+	if err != nil {
+		return err
+	}
+	type childRecord struct {
+		session  db.Session
+		messages []db.Message
+	}
+	var records []childRecord
+	var summaries []parser.PrimeChildUsageSummary
+	for _, child := range children {
+		if child.Agent != string(parser.AgentPrimeAgent) ||
+			child.RelationshipType != string(parser.RelSubagent) {
+			continue
+		}
+		msgs, err := w.DB.GetAllMessages(ctx, child.ID)
+		if err != nil {
+			return err
+		}
+		records = append(records, childRecord{session: child, messages: msgs})
+		summary := parser.PrimeChildUsageSummary{
+			ID:                child.ID,
+			AlreadyAttributed: child.SourceVersion == "prime-parent-attributed",
+		}
+		if child.FilePath != nil {
+			summary.Path = *child.FilePath
+		}
+		for _, m := range msgs {
+			if m.Role != "assistant" {
+				continue
+			}
+			u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+			if !u.NonZero() && (!summary.AlreadyAttributed || m.Model == "") {
+				continue
+			}
+			summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+				Ordinal:   m.Ordinal,
+				Usage:     u,
+				Timestamp: parser.ParseTimestamp(m.Timestamp),
+			})
+		}
+		summaries = append(summaries, summary)
+	}
+	if len(records) == 0 {
+		return nil
+	}
+	matched := parser.MatchPrimeChildAttributions(attr, summaries)
+	if len(matched) == 0 {
+		return nil
+	}
+	var writes []db.SessionBatchWrite
+	for _, rec := range records {
+		ordinals := matched[rec.session.ID]
+		if len(ordinals) == 0 {
+			continue
+		}
+		updatedMsgs := slices.Clone(rec.messages)
+		var totalWithUsage, suppressed, changed int
+		for i := range updatedMsgs {
+			if !parser.ParsePrimeTokenUsageJSON(updatedMsgs[i].TokenUsage).NonZero() {
+				continue
+			}
+			totalWithUsage++
+			if !ordinals[updatedMsgs[i].Ordinal] {
+				continue
+			}
+			suppressed++
+			changed++
+			updatedMsgs[i].TokenUsage = nil
+			updatedMsgs[i].OutputTokens = 0
+			updatedMsgs[i].HasOutputTokens = false
+			updatedMsgs[i].ContextTokens = 0
+			updatedMsgs[i].HasContextTokens = false
+		}
+		if changed == 0 {
+			continue
+		}
+		full, err := w.DB.GetSessionFull(ctx, rec.session.ID)
+		if err != nil {
+			return err
+		}
+		if full == nil {
+			continue
+		}
+		if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, full, updatedMsgs); err != nil {
+			return err
+		}
+		if totalWithUsage > 0 && suppressed == totalWithUsage {
+			full.SourceVersion = "prime-parent-attributed"
+		}
+		keepImages := config.ToolResultImagesKeep
+		writes = append(writes, db.SessionBatchWrite{
+			Session:             *full,
+			Messages:            updatedMsgs,
+			ReplaceMessages:     true,
+			ReplaceSessionTotal: true,
+			DataVersion:         full.DataVersion,
+			SkipSignalUpdates:   true,
+			ToolResultImages:    &keepImages,
+			ResultsFiltered:     true,
+		})
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	_, err = w.DB.WriteSessionBatchContext(ctx, writes)
+	return err
 }

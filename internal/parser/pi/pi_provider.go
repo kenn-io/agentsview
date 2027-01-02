@@ -419,11 +419,11 @@ func (p *piProvider) Fingerprint(
 	switch p.Def.Type { //nolint:exhaustive // Only Prime Agent and OMO fold companion sidecars into fingerprints.
 	case parser.AgentPrimeAgent:
 		if artifactsDir, parentRawID, isChild := primeAgentArtifactParentForRoots(path, p.Config.Roots); isChild {
-			state := primeParentAttributionState(
+			state, attr := primeParentAttributionInfo(
 				ctx, artifactsDir, parentRawID, p.Config.Roots, nil, p.sidecarLookup(ctx, nil),
 			)
 			h := sha256.New()
-			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attribution=%d", fp.Hash, state)
+			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attribution=%d\x00%s", fp.Hash, state, attr.FingerprintString())
 			fp.Hash = hex.EncodeToString(h.Sum(nil))
 		}
 	case parser.AgentOMO:

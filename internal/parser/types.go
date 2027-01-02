@@ -1888,6 +1888,10 @@ type ParsedSession struct {
 	// ClaudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	ClaudeRenameSeen bool `json:"-"`
+	// PrimeAttribution holds applied child_usage_attributed entries parsed from
+	// a Prime Agent parent transcript so sync can reconcile archived children
+	// even if their transcript files were pruned before late attribution.
+	PrimeAttribution *PrimeParentAttribution `json:"-"`
 	// ClaudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.
