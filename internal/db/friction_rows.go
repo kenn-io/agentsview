@@ -442,17 +442,23 @@ func (db *DB) staleFrictionReviewInsightIDs(ctx context.Context) ([]int64, error
 
 // ReconcileOrphanAndTrashedFrictionSessions scrubs permanently deleted sessions
 // (no row in sessions), trashed sessions, and stale-revision friction_review
-// summaries from saved friction digests, patterns, and insights.
+// summaries from saved friction digests, patterns, and insights. Used during
+// full resync before friction_findings are recomputed for surviving sessions.
 func (db *DB) ReconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
-	return db.reconcileOrphanAndTrashedFrictionSessions(ctx)
+	return db.reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx, false)
 }
 
 // reconcileOrphanAndTrashedFrictionSessions scrubs pre-upgrade permanently
-// deleted sessions (no row in sessions), pre-upgrade trashed sessions, and
-// stale-revision friction_review summaries from saved friction digests,
+// deleted sessions (no row in sessions), pre-upgrade trashed sessions, live
+// sessions whose saved digest signals no longer match current friction_findings,
+// and stale-revision friction_review summaries from saved friction digests,
 // patterns, and insights. Already-scrubbed archives produce no writes on later
 // starts.
 func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
+	return db.reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx, true)
+}
+
+func (db *DB) reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx context.Context, checkStaleSignals bool) error {
 	if db.ReadOnly() {
 		return nil
 	}
@@ -460,11 +466,25 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 	if err != nil {
 		return err
 	}
+	var staleSignals []string
+	if checkStaleSignals {
+		exclude := make(map[string]bool, len(orphans)+len(trashed))
+		for _, id := range orphans {
+			exclude[id] = true
+		}
+		for _, id := range trashed {
+			exclude[id] = true
+		}
+		staleSignals, err = staleSQLiteDigestSignalSessionIDs(ctx, db.Reader(), exclude)
+		if err != nil {
+			return err
+		}
+	}
 	staleInsightIDs, err := db.staleFrictionReviewInsightIDs(ctx)
 	if err != nil {
 		return err
 	}
-	if len(orphans) == 0 && len(trashed) == 0 && len(staleInsightIDs) == 0 {
+	if len(orphans) == 0 && len(trashed) == 0 && len(staleSignals) == 0 && len(staleInsightIDs) == 0 {
 		toDelete, toUpsert, _, err := driftedSQLiteFrictionPatterns(ctx, db.Reader())
 		if err != nil {
 			return err
@@ -481,6 +501,11 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 		}
 		if len(trashed) > 0 {
 			if err := reconcileFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
+				return err
+			}
+		}
+		if len(staleSignals) > 0 {
+			if err := reconcileReplacedFrictionForSessionsTx(ctx, tx, staleSignals); err != nil {
 				return err
 			}
 		}
@@ -625,6 +650,102 @@ func driftedSQLiteFrictionPatterns(
 	}
 	toDelete, toUpsert := friction.FindDriftedPatterns(stored, snapshots, liveSessions)
 	return toDelete, toUpsert, snapshots, nil
+}
+
+func staleSQLiteDigestSignalSessionIDs(
+	ctx context.Context, q MessageRowsQuerier, exclude map[string]bool,
+) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT date, snapshot_json FROM friction_digests`)
+	if err != nil {
+		return nil, fmt.Errorf("reading friction digests for stale signal check: %w", err)
+	}
+	defer rows.Close()
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decoding friction digest %s for stale signal check: %w", date, err)
+		}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return !exclude[sid]
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(digestSigs) == 0 {
+		return nil, nil
+	}
+	candidateIDs := slices.Sorted(maps.Keys(digestSigs))
+	liveSet := map[string]bool{}
+	if err := QueryChunked(candidateIDs, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		sRows, err := q.QueryContext(ctx, `
+			SELECT id FROM sessions
+			WHERE deleted_at IS NULL AND friction_rules_version <> '' AND id IN `+ph, args...)
+		if err != nil {
+			return err
+		}
+		defer sRows.Close()
+		for sRows.Next() {
+			var id string
+			if err := sRows.Scan(&id); err != nil {
+				return err
+			}
+			liveSet[id] = true
+		}
+		return sRows.Err()
+	}); err != nil {
+		return nil, fmt.Errorf("checking live sessions for stale signal check: %w", err)
+	}
+	for id := range digestSigs {
+		if !liveSet[id] {
+			delete(digestSigs, id)
+		}
+	}
+	if len(digestSigs) == 0 {
+		return nil, nil
+	}
+	liveIDs := slices.Sorted(maps.Keys(digestSigs))
+	currentSigs := make(map[string]map[friction.FindingSignature]int, len(liveIDs))
+	if err := QueryChunked(liveIDs, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		fRows, err := q.QueryContext(ctx, `
+			SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
+			       tool_name, label, text, evidence
+			FROM friction_findings
+			WHERE session_id IN `+ph, args...)
+		if err != nil {
+			return err
+		}
+		defer fRows.Close()
+		for fRows.Next() {
+			var (
+				sid string
+				sig friction.FindingSignature
+			)
+			if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+				&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
+				return err
+			}
+			if currentSigs[sid] == nil {
+				currentSigs[sid] = map[friction.FindingSignature]int{}
+			}
+			currentSigs[sid][sig]++
+		}
+		return fRows.Err()
+	}); err != nil {
+		return nil, fmt.Errorf("loading friction findings for stale signal check: %w", err)
+	}
+	return friction.StaleSignalSessionIDs(digestSigs, currentSigs), nil
 }
 
 // SetFrictionSeatPatterns configures the compiled [friction] seat_patterns

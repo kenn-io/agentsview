@@ -1080,3 +1080,89 @@ func SanitizeSnapshotForReadOnly(
 	}
 	return rebuilt, true
 }
+
+// FindingSignature identifies the observable finding content rendered into a
+// saved digest signal so push reconciliation and startup repair can detect
+// when a live session's current friction_findings no longer match what a saved
+// digest captured (for example after replacing an imported transcript).
+type FindingSignature struct {
+	Kind           string
+	Detector       string
+	MessageOrdinal int
+	ToolName       string
+	Label          string
+	Text           string
+	Evidence       string
+}
+
+// FindingSignatureFromSignal builds a FindingSignature from a digest signal.
+func FindingSignatureFromSignal(sig Signal) FindingSignature {
+	ord := -1
+	if sig.Ordinal != nil {
+		ord = *sig.Ordinal
+	}
+	return FindingSignature{
+		Kind:           string(sig.Kind),
+		Detector:       sig.Detector,
+		MessageOrdinal: ord,
+		ToolName:       sig.ToolName,
+		Label:          sig.Label,
+		Text:           sig.Text,
+		Evidence:       sig.Evidence,
+	}
+}
+
+// AccumulateDigestSignalSignatures folds one saved digest's session signal
+// multiplicities into dst by taking the per-digest maximum for each
+// (session, FindingSignature) pair. Using per-digest maxima rather than sums
+// across dates avoids false positives when one session appears in more than
+// one daily digest while still requiring current friction_findings to satisfy
+// every digest's signal multiplicity.
+func AccumulateDigestSignalSignatures(
+	dst map[string]map[FindingSignature]int,
+	snap StoredSnapshot,
+	include func(sessionID string) bool,
+) {
+	perDigest := map[string]map[FindingSignature]int{}
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession || sig.SubjectID == "" {
+			continue
+		}
+		if include != nil && !include(sig.SubjectID) {
+			continue
+		}
+		if perDigest[sig.SubjectID] == nil {
+			perDigest[sig.SubjectID] = map[FindingSignature]int{}
+		}
+		perDigest[sig.SubjectID][FindingSignatureFromSignal(sig)]++
+	}
+	for sid, counts := range perDigest {
+		if dst[sid] == nil {
+			dst[sid] = map[FindingSignature]int{}
+		}
+		for sig, n := range counts {
+			if n > dst[sid][sig] {
+				dst[sid][sig] = n
+			}
+		}
+	}
+}
+
+// StaleSignalSessionIDs returns sorted session IDs present in digestSigs for
+// which at least one saved digest signal is missing from currentSigs.
+func StaleSignalSessionIDs(
+	digestSigs, currentSigs map[string]map[FindingSignature]int,
+) []string {
+	var stale []string
+	for sid, expected := range digestSigs {
+		cur := currentSigs[sid]
+		for sig, count := range expected {
+			if cur[sig] < count {
+				stale = append(stale, sid)
+				break
+			}
+		}
+	}
+	slices.Sort(stale)
+	return stale
+}

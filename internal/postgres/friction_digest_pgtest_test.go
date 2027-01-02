@@ -179,14 +179,25 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "2026-09-15", earliest)
 
+			sigA := friction.Signal{
+				Kind: friction.KindDeferral, SubjectID: "a", SubjectKind: friction.SubjectSession,
+				Detector: "deferral", Label: "next session", Text: "t", Ordinal: new(0),
+			}
+			fpA := sigA.Fingerprint()
+			snap1, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
+				SessionsScanned: 2, Signals: []friction.Signal{sigA},
+				Counted: []friction.PatternSubject{{Fingerprint: fpA, SubjectID: "a"}},
+			})
+			require.NoError(t, err)
 			d := frictiondb.FrictionDigest{
 				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
 				BuiltAt: time.Date(2026, 9, 22, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
-				SnapshotJSON: []byte(`{"date":"2026-09-15"}`), SummaryJSON: []byte("{}\n"),
+				SnapshotJSON: snap1, SummaryJSON: []byte("{}\n"),
 				Markdown: []byte("md\n"), MarkdownSHA256: "abc", RunID: "run-1",
 			}
 			pats := []frictiondb.FrictionPatternUpdate{
-				{Fingerprint: "fl1:a", Kind: "deferral", Title: "t", Date: "2026-09-15", SubjectID: "a", Ordinal: new(0), Occurrences: 1},
+				{Fingerprint: fpA, Kind: "deferral", Title: sigA.Title(), Date: "2026-09-15", SubjectID: "a", Ordinal: new(0), Occurrences: 1},
 			}
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
 				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, pats))
@@ -227,7 +238,15 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, missing)
 
+			sigA.Ordinal = new(11)
+			snap3, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
+				SessionsScanned: 2, Signals: []friction.Signal{sigA},
+				Counted: []friction.PatternSubject{{Fingerprint: fpA, SubjectID: "a"}},
+			})
+			require.NoError(t, err)
 			d.Revision = 3
+			d.SnapshotJSON = snap3
 			pats[0].Occurrences, pats[0].Ordinal = 0, new(11)
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
 				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: d.Date, SubjectKind: friction.SubjectSession}}, pats))

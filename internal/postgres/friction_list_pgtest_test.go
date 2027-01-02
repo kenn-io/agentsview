@@ -1224,9 +1224,16 @@ func TestPGLegacyDigestWithoutCountedReconcilesPatternCountAndPreventsFiling(t *
 				{"s-pg-leg-2", "2026-09-14", sig2},
 			} {
 				_, err = pg.ExecContext(ctx, `
-					INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
-					VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+					INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+					VALUES ($1, 'proj', 'm1', 'claude', $2, $3, 1, $4, 'h-' || $1)`,
 					item.sid, item.date+"T10:00:00Z", item.date+"T11:00:00Z", friction.RulesVersion)
+				require.NoError(t, err)
+				_, err = pg.ExecContext(ctx, `
+					INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)`,
+					item.sid, string(item.sig.Kind), item.sig.Detector, item.sig.Ordinal,
+					item.sig.ToolName, item.sig.Label, item.sig.Text, item.sig.Evidence,
+					item.sig.Title(), fp, friction.RulesVersion)
 				require.NoError(t, err)
 				snap := friction.StoredSnapshot{
 					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -1499,9 +1506,16 @@ func TestPGStartupDriftRepairPrunesStaleCountedSoReturningFindingRecounts(t *tes
 		{"s-pg-dr-2", "2026-09-15", sig2},
 	} {
 		_, err = pg.ExecContext(ctx, `
-			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
-			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, 1, $4, 'h-' || $1)`,
 			item.sid, item.date+"T10:00:00Z", item.date+"T11:00:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)`,
+			item.sid, string(item.sig.Kind), item.sig.Detector, item.sig.Ordinal,
+			item.sig.ToolName, item.sig.Label, item.sig.Text, item.sig.Evidence,
+			item.sig.Title(), fp, friction.RulesVersion)
 		require.NoError(t, err)
 		snap := friction.StoredSnapshot{
 			Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -1618,9 +1632,16 @@ func TestPGReadOnlyLegacyDigestWithoutCountedAndDroppedMembershipReturnsLiveCoun
 		{"s-pg-ro-2", "2026-09-14", sig2},
 	} {
 		_, err = pg.ExecContext(ctx, `
-			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
-			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, 1, $4, 'h-' || $1)`,
 			item.sid, item.date+"T10:00:00Z", item.date+"T11:00:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)`,
+			item.sid, string(item.sig.Kind), item.sig.Detector, item.sig.Ordinal,
+			item.sig.ToolName, item.sig.Label, item.sig.Text, item.sig.Evidence,
+			item.sig.Title(), fp, friction.RulesVersion)
 		require.NoError(t, err)
 		snap := friction.StoredSnapshot{
 			Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -1666,4 +1687,149 @@ func TestPGReadOnlyLegacyDigestWithoutCountedAndDroppedMembershipReturnsLiveCoun
 	assert.Equal(t, 1, live[0].OccurrenceCount)
 	assert.Equal(t, "2026-09-14", live[0].FirstSeenDate)
 	assert.Equal(t, "2026-09-14", live[0].LastSeenDate)
+}
+
+func TestPGUpgradeRepairAndFullPushScrubPreUpgradeReplacedTranscriptAndPreventFiling(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		schema    string
+		repairVia string
+	}{
+		{name: "startup_repair", schema: "agentsview_friction_pg_upg_startup", repairVia: "startup"},
+		{name: "full_push", schema: "agentsview_friction_pg_upg_fullpush", repairVia: "full_push"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pgURL := testPGURL(t)
+			cleanNamedPGSchema(t, pgURL, tc.schema)
+
+			local := testDB(t)
+			const secretErr = "PRE-UPGRADE-REPLACED-SECRET-ERROR"
+
+			seedLocal := func(sid, date, content, errText, hash string) friction.Signal {
+				t0, err := time.Parse("2006-01-02", date)
+				require.NoError(t, err)
+				require.NoError(t, local.UpsertSession(ctx, db.Session{
+					ID: sid, Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+					StartedAt: new(date + "T10:00:00Z"), EndedAt: new(date + "T11:00:00Z"),
+					MessageCount: 2,
+				}))
+				require.NoError(t, local.InsertMessages(ctx, []db.Message{
+					{SessionID: sid, Ordinal: 0, Role: "user", Content: content, Timestamp: date + "T10:00:00Z"},
+					{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "ok", Timestamp: date + "T10:01:00Z"},
+				}))
+				sig := friction.Signal{
+					Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+					Detector: "error", ToolName: "Bash", Text: errText, Evidence: "ev-" + sid,
+					Ordinal: new(0), OccurredAt: t0.Add(10 * time.Hour),
+				}
+				require.NoError(t, coretest.ReplaceSessionFriction(ctx, local.DB, sid, []db.FrictionFinding{{
+					SessionID: sid, Kind: string(sig.Kind), Detector: sig.Detector,
+					MessageOrdinal: sig.Ordinal, ToolName: sig.ToolName, Text: sig.Text,
+					Evidence: sig.Evidence, Title: sig.Title(), Fingerprint: sig.Fingerprint(),
+					OccurredAt: new(sig.OccurredAt), Seq: 0, RulesVersion: friction.RulesVersion,
+				}}, friction.RulesVersion, hash))
+				return sig
+			}
+
+			sig1 := seedLocal("chatgpt:upg-1", "2026-09-14", secretErr, secretErr, "h-u1-v1")
+			sig2 := seedLocal("chatgpt:upg-2", "2026-09-15", secretErr, secretErr, "h-u2-v1")
+			fp := sig1.Fingerprint()
+
+			syncer, err := New(ctx, pgURL, tc.schema, local, "machine-a", true, storage.PusherOptions{})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+			pushed, err := syncer.Push(ctx, true, nil)
+			require.NoError(t, err)
+			require.Zero(t, pushed.Errors)
+
+			store := &Store{pg: syncer.pg}
+			store.DetectFrictionAvailability(ctx)
+
+			for _, item := range []struct {
+				sid, date string
+				sig       friction.Signal
+			}{
+				{"chatgpt:upg-1", "2026-09-14", sig1},
+				{"chatgpt:upg-2", "2026-09-15", sig2},
+			} {
+				snap := friction.StoredSnapshot{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					SessionsScanned: 1, Signals: []friction.Signal{item.sig},
+					Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: item.sid}},
+				}
+				snapJSON, err := friction.EncodeStoredSnapshot(snap)
+				require.NoError(t, err)
+				require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+					SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+					Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-" + item.date, RunID: "run-" + item.date,
+				}, []frictiondb.FrictionDigestSubject{
+					{SubjectID: item.sid, Date: item.date, SubjectKind: friction.SubjectSession},
+				}, []frictiondb.FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: item.sig.Title(),
+					Date: item.date, SubjectID: item.sid, Ordinal: item.sig.Ordinal, Occurrences: 1,
+				}}))
+			}
+
+			// Simulate a pre-PR replacement already pushed to PostgreSQL:
+			// chatgpt:upg-1 now has clean messages and 0 findings on BOTH local
+			// and PG, while Day 1's PG digest still holds secretErr!
+			copyID, err := local.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
+				Session: db.Session{
+					ID: "chatgpt:upg-1", Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+					StartedAt: new("2026-09-14T10:00:00Z"), EndedAt: new("2026-09-14T11:00:00Z"),
+					MessageCount: 2,
+				},
+				Messages: []db.Message{
+					{SessionID: "chatgpt:upg-1", Ordinal: 0, Role: "user", Content: "clean prompt", Timestamp: "2026-09-14T10:00:00Z"},
+					{SessionID: "chatgpt:upg-1", Ordinal: 1, Role: "assistant", Content: "clean answer", Timestamp: "2026-09-14T10:01:00Z"},
+				},
+			})
+			require.NoError(t, err)
+			_, err = local.DeleteSessionIfTrashed(ctx, copyID)
+			require.NoError(t, err)
+			require.NoError(t, coretest.ReplaceSessionFriction(ctx, local.DB, "chatgpt:upg-1", nil, friction.RulesVersion, "h-u1-clean"))
+
+			_, err = syncer.pg.ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = 'chatgpt:upg-1'`)
+			require.NoError(t, err)
+			_, err = syncer.pg.ExecContext(ctx, `UPDATE sessions SET friction_count = 0, friction_hash = 'h-u1-clean' WHERE id = 'chatgpt:upg-1'`)
+			require.NoError(t, err)
+
+			if tc.repairVia == "startup" {
+				require.NoError(t, store.reconcilePGOrphanAndTrashedFrictionSessions(ctx))
+			} else {
+				pushed, err = syncer.Push(ctx, true, nil)
+				require.NoError(t, err)
+				require.Zero(t, pushed.Errors)
+			}
+
+			d1, err := store.GetFrictionDigest(ctx, "2026-09-14")
+			require.NoError(t, err)
+			assert.Zero(t, d1.SessionsScanned)
+			assert.NotContains(t, string(d1.SnapshotJSON), secretErr)
+			assert.NotContains(t, string(d1.Markdown), secretErr)
+
+			patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+			require.NoError(t, err)
+			require.Len(t, patterns, 1)
+			assert.Equal(t, 1, patterns[0].SessionCount)
+			assert.Equal(t, "2026-09-15", patterns[0].FirstSeenDate)
+
+			ks := katatest.New(t)
+			conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+			filer := &filing.Filer{
+				Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+				Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+			}
+			rep, err := filer.Reconcile(ctx, filing.Policy{
+				Kinds: friction.FileableKinds, Since: "2026-09-14", MinSessions: 2,
+			})
+			require.NoError(t, err)
+			assert.Zero(t, rep)
+			assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+		})
+	}
 }

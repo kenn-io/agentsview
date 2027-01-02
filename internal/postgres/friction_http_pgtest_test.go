@@ -37,12 +37,18 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	_, err = pg.ExecContext(ctx, `INSERT INTO tool_calls (session_id, message_ordinal, call_index, tool_name, category)
 		VALUES ('claude:s1', 1, 0, 'Bash', 'Bash')`)
 	require.NoError(t, err)
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "boom", Ordinal: new(1),
+	}
+	fp := sig.Fingerprint()
 	_, err = pg.ExecContext(ctx, `INSERT INTO friction_findings (session_id, kind, detector, tool_name, label, text, evidence, title, fingerprint, seq, rules_version, message_ordinal, call_index, error_group_key)
-		VALUES ('claude:s1', 'error', 'error', 'Bash', '', 'boom', '', 't', 'fl1:x', 0, $1, 1, 0, 'fg1:test')`, friction.RulesVersion)
+		VALUES ('claude:s1', 'error', 'error', 'Bash', '', 'boom', '', 't', $1, 0, $2, 1, 0, 'fg1:test')`, fp, friction.RulesVersion)
 	require.NoError(t, err)
 	snap := review.Snapshot{
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,
-		Date: "2026-09-14", SessionsScanned: 1,
+		Date: "2026-09-14", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "claude:s1"}},
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
@@ -52,7 +58,7 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
 		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "s", RunID: "r",
 	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
-		[]frictiondb.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "t", Date: "2026-09-14", SubjectID: "claude:s1", Occurrences: 1}}))
+		[]frictiondb.FrictionPatternUpdate{{Fingerprint: fp, Kind: "error", Title: "t", Date: "2026-09-14", SubjectID: "claude:s1", Occurrences: 1}}))
 
 	handler := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, store, nil).Handler()
 	get := func(path string) *httptest.ResponseRecorder {

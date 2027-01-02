@@ -1848,7 +1848,7 @@ func (s *Sync) pushBatchAttempt(
 		*pushed = (*pushed)[:pushedStart]
 		return batchResult{}, err
 	}
-	if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, (*pushed)[pushedStart:], seatPatterns); err != nil {
+	if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, (*pushed)[pushedStart:], rewriteTranscripts, seatPatterns); err != nil {
 		_ = tx.Rollback()
 		*pushed = (*pushed)[:pushedStart]
 		return batchResult{}, err
@@ -3099,21 +3099,9 @@ type pgSessionQueryExecer interface {
 	pgSessionExecer
 }
 
-type pgFrictionFindingSignature struct {
-	kind           string
-	detector       string
-	messageOrdinal int
-	toolName       string
-	label          string
-	text           string
-	evidence       string
-	title          string
-	fingerprint    string
-}
-
 func loadPriorPushedSessionFrictionTx(
 	ctx context.Context, tx *sql.Tx, batchIDs []string, batchByID map[string]db.Session, rewriteTranscripts bool,
-) (map[string]bool, map[string]map[pgFrictionFindingSignature]int, error) {
+) (map[string]bool, map[string]map[friction.FindingSignature]int, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, deleted_at IS NOT NULL, friction_count, friction_rules_version, friction_hash
 		FROM sessions WHERE id = ANY($1)`, batchIDs)
@@ -3162,7 +3150,7 @@ func loadPriorPushedSessionFrictionTx(
 
 func loadPGFindingSignaturesTx(
 	ctx context.Context, tx *sql.Tx, sessionIDs []string,
-) (map[string]map[pgFrictionFindingSignature]int, error) {
+) (map[string]map[friction.FindingSignature]int, error) {
 	var hasTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('friction_findings') IS NOT NULL`).Scan(&hasTable); err != nil {
 		return nil, err
@@ -3171,25 +3159,25 @@ func loadPGFindingSignaturesTx(
 		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), tool_name, label, text, evidence, title, fingerprint
+		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), tool_name, label, text, evidence
 		FROM friction_findings
 		WHERE session_id = ANY($1)`, sessionIDs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[string]map[pgFrictionFindingSignature]int, len(sessionIDs))
+	out := make(map[string]map[friction.FindingSignature]int, len(sessionIDs))
 	for rows.Next() {
 		var (
 			sid string
-			sig pgFrictionFindingSignature
+			sig friction.FindingSignature
 		)
-		if err := rows.Scan(&sid, &sig.kind, &sig.detector, &sig.messageOrdinal,
-			&sig.toolName, &sig.label, &sig.text, &sig.evidence, &sig.title, &sig.fingerprint); err != nil {
+		if err := rows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 			return nil, err
 		}
 		if out[sid] == nil {
-			out[sid] = map[pgFrictionFindingSignature]int{}
+			out[sid] = map[friction.FindingSignature]int{}
 		}
 		out[sid][sig]++
 	}
@@ -3205,17 +3193,25 @@ func loadPGFindingSignaturesTx(
 // text cannot remain in PostgreSQL digests or reach Kata.
 func reconcilePushedSessionReplacedFrictionTx(
 	ctx context.Context, tx *sql.Tx,
-	priorFindings map[string]map[pgFrictionFindingSignature]int,
+	priorFindings map[string]map[friction.FindingSignature]int,
 	pushed []db.Session,
+	rewriteTranscripts bool,
 	seatPatterns []friction.SeatPattern,
 ) error {
-	if len(priorFindings) == 0 || len(pushed) == 0 {
+	if len(pushed) == 0 || (len(priorFindings) == 0 && !rewriteTranscripts) {
 		return nil
 	}
 	var candidateIDs []string
-	for _, sess := range pushed {
-		if len(priorFindings[sess.ID]) > 0 {
+	if rewriteTranscripts {
+		candidateIDs = make([]string, 0, len(pushed))
+		for _, sess := range pushed {
 			candidateIDs = append(candidateIDs, sess.ID)
+		}
+	} else {
+		for _, sess := range pushed {
+			if len(priorFindings[sess.ID]) > 0 {
+				candidateIDs = append(candidateIDs, sess.ID)
+			}
 		}
 	}
 	if len(candidateIDs) == 0 {
@@ -3235,24 +3231,96 @@ func reconcilePushedSessionReplacedFrictionTx(
 	if err != nil {
 		return err
 	}
-	var replacedIDs []string
+	replacedSet := map[string]bool{}
 	for _, id := range liveIDs {
+		if len(priorFindings[id]) == 0 {
+			continue
+		}
 		cur := currentFindings[id]
-		lost := false
 		for sig, priorCount := range priorFindings[id] {
 			if cur[sig] < priorCount {
-				lost = true
+				replacedSet[id] = true
 				break
 			}
 		}
-		if lost {
-			replacedIDs = append(replacedIDs, id)
+	}
+	// On a full push, also detect pre-upgrade replacements whose PG
+	// friction_findings were already cleared before this binary ran while
+	// saved friction_digests still carry their deleted text.
+	if rewriteTranscripts {
+		var remaining []string
+		for _, id := range liveIDs {
+			if !replacedSet[id] {
+				remaining = append(remaining, id)
+			}
+		}
+		if len(remaining) > 0 {
+			digestSigs, err := loadPGDigestSignalSignaturesForSessionsTx(ctx, tx, remaining)
+			if err != nil {
+				return err
+			}
+			for _, id := range friction.StaleSignalSessionIDs(digestSigs, currentFindings) {
+				replacedSet[id] = true
+			}
 		}
 	}
-	if len(replacedIDs) == 0 {
+	if len(replacedSet) == 0 {
 		return nil
 	}
-	return reconcilePGReplacedFrictionForSessionsTx(ctx, tx, replacedIDs, seatPatterns)
+	return reconcilePGReplacedFrictionForSessionsTx(ctx, tx, slices.Sorted(maps.Keys(replacedSet)), seatPatterns)
+}
+
+func loadPGDigestSignalSignaturesForSessionsTx(
+	ctx context.Context, tx *sql.Tx, sessionIDs []string,
+) (map[string]map[friction.FindingSignature]int, error) {
+	var canRead bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT to_regclass('friction_digests') IS NOT NULL
+		   AND to_regclass('friction_digest_sessions') IS NOT NULL
+		   AND COALESCE(
+			has_table_privilege(to_regclass('friction_digests'), 'SELECT')
+			AND has_table_privilege(to_regclass('friction_digest_sessions'), 'SELECT'),
+			false)`).Scan(&canRead); err != nil {
+		return nil, err
+	}
+	if !canRead {
+		return nil, nil
+	}
+	want := make(map[string]bool, len(sessionIDs))
+	for _, id := range sessionIDs {
+		want[id] = true
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT d.date, d.snapshot_json
+		FROM friction_digest_sessions ds
+		JOIN friction_digests d ON d.date = ds.date
+		WHERE ds.subject_kind = 'session' AND ds.subject_id = ANY($1)`, sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[friction.FindingSignature]int{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decoding friction digest %s during full push: %w", date, err)
+		}
+		friction.AccumulateDigestSignalSignatures(out, snap, func(sid string) bool {
+			return want[sid]
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // reconcilePushedSessionTrashTogglesTx reconciles Friction Log state for every

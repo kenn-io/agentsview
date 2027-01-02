@@ -1029,7 +1029,18 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 
 	orphans := slices.Sorted(maps.Keys(orphanSet))
 	trashed := slices.Sorted(maps.Keys(trashedSet))
-	if len(orphans) == 0 && len(trashed) == 0 && len(staleInsightIDs) == 0 {
+	exclude := make(map[string]bool, len(orphans)+len(trashed))
+	for _, id := range orphans {
+		exclude[id] = true
+	}
+	for _, id := range trashed {
+		exclude[id] = true
+	}
+	staleSignals, err := stalePGDigestSignalSessionIDs(ctx, s.pg, exclude)
+	if err != nil {
+		return err
+	}
+	if len(orphans) == 0 && len(trashed) == 0 && len(staleSignals) == 0 && len(staleInsightIDs) == 0 {
 		toDelete, toUpsert, _, err := driftedPGFrictionPatterns(ctx, s.pg)
 		if err != nil {
 			return err
@@ -1050,6 +1061,11 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	}
 	if len(trashed) > 0 {
 		if err := reconcilePGFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
+			return err
+		}
+	}
+	if len(staleSignals) > 0 {
+		if err := reconcilePGReplacedFrictionForSessionsTx(ctx, tx, staleSignals, nil); err != nil {
 			return err
 		}
 	}
@@ -1197,6 +1213,120 @@ func driftedPGFrictionPatterns(
 	}
 	toDelete, toUpsert := friction.FindDriftedPatterns(stored, snapshots, liveSessions)
 	return toDelete, toUpsert, snapshots, nil
+}
+
+func canReadPGFrictionFindings(ctx context.Context, q pgSessionQueryer) (bool, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT to_regclass('friction_findings') IS NOT NULL
+		   AND COALESCE(has_table_privilege(to_regclass('friction_findings'), 'SELECT'), false)`)
+	if err != nil {
+		return false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
+	}
+	defer rows.Close()
+	var ok bool
+	if rows.Next() {
+		if err := rows.Scan(&ok); err != nil {
+			return false, fmt.Errorf("scanning friction_findings privilege for stale signal check: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
+	}
+	return ok, nil
+}
+
+func stalePGDigestSignalSessionIDs(
+	ctx context.Context, q pgSessionQueryer, exclude map[string]bool,
+) ([]string, error) {
+	canReadFindings, err := canReadPGFrictionFindings(ctx, q)
+	if err != nil || !canReadFindings {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT date, snapshot_json FROM friction_digests`)
+	if err != nil {
+		return nil, fmt.Errorf("reading friction digests for stale signal check: %w", err)
+	}
+	defer rows.Close()
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decoding friction digest %s for stale signal check: %w", date, err)
+		}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return !exclude[sid]
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(digestSigs) == 0 {
+		return nil, nil
+	}
+	candidateIDs := slices.Sorted(maps.Keys(digestSigs))
+	sRows, err := q.QueryContext(ctx, `
+		SELECT id FROM sessions
+		WHERE deleted_at IS NULL AND id = ANY($1)`, candidateIDs)
+	if err != nil {
+		return nil, fmt.Errorf("checking live sessions for stale signal check: %w", err)
+	}
+	defer sRows.Close()
+	liveSet := map[string]bool{}
+	for sRows.Next() {
+		var id string
+		if err := sRows.Scan(&id); err != nil {
+			return nil, err
+		}
+		liveSet[id] = true
+	}
+	if err := sRows.Err(); err != nil {
+		return nil, err
+	}
+	for id := range digestSigs {
+		if !liveSet[id] {
+			delete(digestSigs, id)
+		}
+	}
+	if len(digestSigs) == 0 {
+		return nil, nil
+	}
+	liveIDs := slices.Sorted(maps.Keys(digestSigs))
+	fRows, err := q.QueryContext(ctx, `
+		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
+		       tool_name, label, text, evidence
+		FROM friction_findings
+		WHERE session_id = ANY($1)`, liveIDs)
+	if err != nil {
+		return nil, fmt.Errorf("loading friction findings for stale signal check: %w", err)
+	}
+	defer fRows.Close()
+	currentSigs := make(map[string]map[friction.FindingSignature]int, len(liveIDs))
+	for fRows.Next() {
+		var (
+			sid string
+			sig friction.FindingSignature
+		)
+		if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
+			return nil, err
+		}
+		if currentSigs[sid] == nil {
+			currentSigs[sid] = map[friction.FindingSignature]int{}
+		}
+		currentSigs[sid][sig]++
+	}
+	if err := fRows.Err(); err != nil {
+		return nil, err
+	}
+	return friction.StaleSignalSessionIDs(digestSigs, currentSigs), nil
 }
 
 // reconcilePGFrictionForSessionsTx mirrors SQLite's reconcileFrictionForSessionsTx
