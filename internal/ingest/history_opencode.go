@@ -1170,7 +1170,7 @@ func openCodeUndonePre295UsageIndices(
 		simHidden := hiddenUserRows
 		simNonUserZero := remainingNonUserZero
 		simSkippedZeroGap := 0
-		for i := len(projPrior) - 1; i >= 0; i-- {
+		for i := range slices.Backward(projPrior) {
 			if !isPreCutoff(projPrior[i].Timestamp) {
 				continue
 			}
@@ -1270,10 +1270,11 @@ func openCodeUndonePre295UsageIndices(
 		// standalone assistant whose consumption would strand leftover parts
 		// while an earlier costed row fits remParts cleanly.
 		_, nextUndone := undone[i+1]
+		nextIsContStep := i+1 < len(projPrior) && nextUndone && projPrior[i+1].Ordinal == projPrior[i].Ordinal+1
 		if !costDistinguishesCLIAndAPI && hasMissingWithCost && hasMissingWithoutCost &&
 			isRegularAsst && !openCodeMessageHasRecordedCost(projPrior[i]) &&
 			len(projPrior[i].ToolCalls) == 0 && !projPrior[i].HasToolUse && exParts < remParts &&
-			!(i+1 < len(projPrior) && nextUndone && projPrior[i+1].Ordinal == projPrior[i].Ordinal+1) {
+			!nextIsContStep {
 			earlierCostedExactFit := false
 			nextFitsRemainder := false
 			for j := i - 1; j >= 0; j-- {
