@@ -673,7 +673,15 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 		t.Parallel()
 		awsKey := "AKIA7KG8H4W2C3S9XB1P"
 		input := "deploy --token config/aws/credentials." + awsKey + ".csv"
-		assert.Equal(t, "deploy --token config/aws/credentials.AKIA…XB1P.csv", Redact(input))
+		want := "deploy --token config/aws/credentials.AKIA…XB1P.csv"
+		assert.Equal(t, want, Redact(input))
+		// Redaction must be idempotent when a second layer (such as MCP) masks
+		// an already-redacted tool input containing "…".
+		assert.Equal(t, want, Redact(want))
+		jsonInput := `{"command":"` + input + `"}`
+		jsonWant := `{"command":"` + want + `"}`
+		assert.Equal(t, jsonWant, RedactJSON(jsonInput))
+		assert.Equal(t, jsonWant, RedactJSON(jsonWant))
 		got := Scan(input)
 		require.Len(t, got, 1)
 		assert.Equal(t, awsKey, input[got[0].Start:got[0].End])

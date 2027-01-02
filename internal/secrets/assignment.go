@@ -285,24 +285,35 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 			continue
 		}
 		origEnd := end
+		extEnd := origEnd
 		if end < len(text) && (text[end] == '.' || text[end] == ':') {
-			extEnd := extendStructuredCredential(text, start, end)
-			if extEnd > origEnd {
-				extValue := text[start:extEnd]
-				if isNonSecretPathOrURL(extValue) {
-					continue
-				}
-				var handled bool
-				out, handled = appendExtendedAssignmentSpans(out, text, start, origEnd, extEnd, func(v string) bool {
-					return highEntropyValue(v) && !isNonSecretPathOrURL(v)
-				})
-				if handled {
-					continue
-				}
-				if highEntropyValue(extValue) {
-					out = append(out, span{start, extEnd})
-					continue
-				}
+			extEnd = extendStructuredCredential(text, start, end)
+		}
+		// Extend argEnd across any already-masked "…" runs so a second redaction
+		// pass (e.g. MCP re-masking "config/aws/credentials.AKIA…XB1P.csv") still
+		// sees the trailing path extension and keeps the filename unmasked.
+		argEnd := extEnd
+		for strings.HasPrefix(text[argEnd:], "…") {
+			argEnd += len("…")
+			argEnd = scanTokenSegment(text, argEnd)
+			if argEnd < len(text) && (text[argEnd] == '.' || text[argEnd] == ':') {
+				argEnd = extendStructuredCredential(text, start, argEnd)
+			}
+		}
+		if argEnd > origEnd && isNonSecretPathOrURL(text[start:argEnd]) {
+			continue
+		}
+		if extEnd > origEnd {
+			var handled bool
+			out, handled = appendExtendedAssignmentSpans(out, text, start, origEnd, extEnd, func(v string) bool {
+				return highEntropyValue(v) && !isNonSecretPathOrURL(v)
+			})
+			if handled {
+				continue
+			}
+			if highEntropyValue(text[start:extEnd]) {
+				out = append(out, span{start, extEnd})
+				continue
 			}
 		}
 		for eq := 0; eq < 2 && origEnd < len(text) && text[origEnd] == '='; eq++ {
