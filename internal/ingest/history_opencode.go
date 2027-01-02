@@ -1762,11 +1762,7 @@ func openCodeBoundaryHasUsage(b db.Message, parsedByUUID map[string][]db.Message
 		return true
 	}
 	if b.SourceUUID != "" && parsedByUUID != nil {
-		for _, row := range parsedByUUID[b.SourceUUID] {
-			if openCodeMessageHasUsage(row) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(parsedByUUID[b.SourceUUID], openCodeMessageHasUsage)
 	}
 	return false
 }

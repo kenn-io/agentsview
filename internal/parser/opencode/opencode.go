@@ -1654,9 +1654,10 @@ func decodeOpenCodeMessageRowsWithSubtasks(
 			}
 		}
 
-		pm, attached, subtaskOnly := buildOpenCodeMessage(
+		built := buildOpenCodeMessageWithMeta(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
+		pm, attached, subtaskOnly := built.msg, built.attached, built.subtaskOnly
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
 		if role == parser.RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
@@ -2012,6 +2013,12 @@ func formatOpenCodeSubtask(data string) string {
 	return body
 }
 
+type openCodeBuiltMessage struct {
+	msg         parser.ParsedMessage
+	attached    string
+	subtaskOnly bool
+}
+
 func buildOpenCodeMessage(
 	ctx context.Context,
 	ordinal int,
@@ -2020,7 +2027,20 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-) (parser.ParsedMessage, string, bool) {
+) (parser.ParsedMessage, string) {
+	built := buildOpenCodeMessageWithMeta(ctx, ordinal, messageID, role, timeCreatedMs, parts, cwd)
+	return built.msg, built.attached
+}
+
+func buildOpenCodeMessageWithMeta(
+	ctx context.Context,
+	ordinal int,
+	messageID string,
+	role parser.RoleType,
+	timeCreatedMs int64,
+	parts []openCodePartRow,
+	cwd string,
+) openCodeBuiltMessage {
 	type inlineTextFile struct {
 		label string
 		body  string
@@ -2132,23 +2152,27 @@ func buildOpenCodeMessage(
 		content = strings.Join(synthetic, "\n")
 		attachedParts = nil
 	}
-	return parser.ParsedMessage{
-		IsSystem: hidden,
-		Ordinal:  ordinal,
-		Role:     role,
-		Content:  content,
-		// Reasoning text is carried separately for consumers that read
-		// thinking_text; the inline marker above stays for older renderers.
-		ThinkingText: strings.Join(thinking, "\n\n"),
-		// The storage message ID is the stable identity archive guards use
-		// to match stored rows when ordinals shift or are sparse.
-		SourceUUID:    messageID,
-		Timestamp:     parser.MillisToTime(timeCreatedMs),
-		HasThinking:   hasThinking,
-		HasToolUse:    hasToolUse,
-		ContentLength: len(content),
-		ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
-	}, strings.Join(attachedParts, "\n"), subtaskOnly
+	return openCodeBuiltMessage{
+		msg: parser.ParsedMessage{
+			IsSystem: hidden,
+			Ordinal:  ordinal,
+			Role:     role,
+			Content:  content,
+			// Reasoning text is carried separately for consumers that read
+			// thinking_text; the inline marker above stays for older renderers.
+			ThinkingText: strings.Join(thinking, "\n\n"),
+			// The storage message ID is the stable identity archive guards use
+			// to match stored rows when ordinals shift or are sparse.
+			SourceUUID:    messageID,
+			Timestamp:     parser.MillisToTime(timeCreatedMs),
+			HasThinking:   hasThinking,
+			HasToolUse:    hasToolUse,
+			ContentLength: len(content),
+			ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
+		},
+		attached:    strings.Join(attachedParts, "\n"),
+		subtaskOnly: subtaskOnly,
+	}
 }
 
 // openCodePartTypeData extracts just the type from a part's
