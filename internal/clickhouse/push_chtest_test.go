@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -4025,5 +4026,342 @@ func TestOverlappingNarrowedFullPushSupersessionGuards(t *testing.T) {
 			"guarded completion metadata write must not overwrite newer narrowed push_scope")
 		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
 		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+}
+
+func TestPushHardeningRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stale full push beforeFullRunRecord cannot clobber newer interrupted narrowed full push", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		triggered := false
+		staleFull := newTestSync(t, local, target, storage.PusherOptions{})
+		staleFull.hooks = &pushHooks{
+			beforeFullRunRecord: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+				narrowed.hooks = &pushHooks{
+					beforeDeleteSessionRows: func(ids []string) error {
+						return errors.New("interrupted narrowed full push")
+					},
+				}
+				_, err := narrowed.Push(ctx, false, nil)
+				require.Error(t, err)
+				return nil
+			},
+		}
+
+		_, err = staleFull.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
+		require.Error(t, err, "stale full push must abort when another full push started before full_push_run was recorded")
+		require.True(t, triggered)
+
+		// The interrupted narrowed run marker must survive so the next narrowed
+		// push still forces a full sweep and finishes removing beta.
+		meta, err := readMetadata(ctx, conn, staleFull.archiveKey(fullPushRunKeyBase))
+		require.NoError(t, err)
+		assert.NotEmpty(t, meta[staleFull.archiveKey(fullPushRunKeyBase)])
+
+		resFinish, err := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, resFinish.Errors)
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+
+	for _, stage := range []string{"beforeCurationInsert", "afterCurationInsert"} {
+		t.Run("superseded curation refresh "+stage+" does not leave stale star", func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			local, target := seedFixture(t)
+			conn := chtest.Open(t, target.URL, target.Database)
+
+			base := newTestSync(t, local, target, storage.PusherOptions{})
+			_, err := base.Push(ctx, false, nil)
+			require.NoError(t, err)
+			// seedFixture already stars fixtureAlphaID; star fixtureBetaID so
+			// stale.Push has a real curation change to reconcile.
+			_, err = local.StarSession(ctx, fixtureBetaID)
+			require.NoError(t, err)
+
+			triggered := false
+			unstarAndPush := func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				if err := local.UnstarSession(ctx, fixtureBetaID); err != nil {
+					return err
+				}
+				newer := newTestSync(t, local, target, storage.PusherOptions{})
+				_, err := newer.Push(ctx, false, nil)
+				return err
+			}
+
+			stale := newTestSync(t, local, target, storage.PusherOptions{})
+			stale.hooks = &pushHooks{}
+			if stage == "beforeCurationInsert" {
+				stale.hooks.beforeCurationInsert = unstarAndPush
+			} else {
+				stale.hooks.afterCurationInsert = unstarAndPush
+			}
+
+			_, err = stale.Push(ctx, false, nil)
+			require.NoError(t, err)
+			require.True(t, triggered)
+			assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID),
+				"intervening unstar+push must not leave a stale star behind")
+
+			// A follow-up push must also converge cleanly with zero stars on beta.
+			_, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+			require.NoError(t, err)
+			assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID))
+		})
+	}
+
+	t.Run("superseded incremental beforePostPubMessageCount preserves messages retained by newer metadata-only rename", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+		appendMessage(t, local, fixtureAlphaID, "new message before rename", "2026-01-13T00:00:00.000Z")
+		msgs, err := local.GetMessages(ctx, fixtureAlphaID, 0, 50, true)
+		require.NoError(t, err)
+		wantMsgCount := len(msgs)
+
+		triggered := false
+		stale := newTestSync(t, local, target, storage.PusherOptions{})
+		stale.hooks = &pushHooks{
+			beforePostPubMessageCount: func(batch []db.Session) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				name := "Renamed Alpha"
+				if err := local.RenameSession(ctx, fixtureAlphaID, &name); err != nil {
+					return err
+				}
+				newer := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+				_, err := newer.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err = stale.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+		assert.Equal(t, wantMsgCount, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+			"retraction of superseded push must not delete messages retained by newer metadata-only push")
+	})
+
+	t.Run("superseded incremental afterSessionInsert preserves valid in-scope session accepted unchanged by newer full push", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+		appendMessage(t, local, fixtureAlphaID, "in-scope alpha update", "2026-01-13T00:00:00.000Z")
+		msgs, err := local.GetMessages(ctx, fixtureAlphaID, 0, 50, true)
+		require.NoError(t, err)
+		wantMsgCount := len(msgs)
+
+		triggered := false
+		stale := newTestSync(t, local, target, storage.PusherOptions{})
+		stale.hooks = &pushHooks{
+			afterSessionInsert: func(batch []db.Session) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				newer := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+				_, err := newer.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err = stale.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+			"in-scope session accepted unchanged by newer full push must not be retracted")
+		assert.Equal(t, wantMsgCount, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+
+	t.Run("overlapping incrementals beforeCompletionMetadata do not regress deletion_revision", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+		appendMessage(t, local, fixtureAlphaID, "alpha edit", "2026-01-13T00:00:00.000Z")
+
+		var newerDelRev string
+		triggered := false
+		stale := newTestSync(t, local, target, storage.PusherOptions{})
+		stale.hooks = &pushHooks{
+			beforeCompletionMetadata: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				if err := local.SoftDeleteSession(ctx, fixtureBetaID); err != nil {
+					return err
+				}
+				if _, err := local.DeleteSessionIfTrashed(ctx, fixtureBetaID); err != nil {
+					return err
+				}
+				newer := newTestSync(t, local, target, storage.PusherOptions{})
+				if _, err := newer.Push(ctx, false, nil); err != nil {
+					return err
+				}
+				meta, err := readMetadata(ctx, conn, newer.archiveKey(deletionRevisionKeyBase))
+				if err != nil {
+					return err
+				}
+				newerDelRev = meta[newer.archiveKey(deletionRevisionKeyBase)]
+				return nil
+			},
+		}
+
+		_, err = stale.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		require.NotEmpty(t, newerDelRev)
+
+		meta, err := readMetadata(ctx, conn, stale.archiveKey(deletionRevisionKeyBase))
+		require.NoError(t, err)
+		assert.Equal(t, newerDelRev, meta[stale.archiveKey(deletionRevisionKeyBase)],
+			"older incremental completion must not regress deletion_revision written by newer incremental")
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+
+	t.Run("future-dated version floor survives pusher restart and isolates unrelated archives", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		localA, target := seedFixture(t)
+		localB := seedFixtureArchive(t)
+		_, err := localB.RawWriter().ExecContext(ctx,
+			"UPDATE archive_metadata SET value = ? WHERE key = ?",
+			"archive-b-isolated-clock", db.ArchiveMetadataArchiveIDKey)
+		require.NoError(t, err)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		syncA := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"alpha"}})
+		_, err = syncA.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Seed a future-dated metadata row for archive A only (+10 minutes).
+		futureA := uint64(time.Now().Add(10 * time.Minute).UnixNano())
+		require.NoError(t, insertRows(ctx, conn, "sync_metadata", [][]any{
+			{syncA.archiveKey(lastPushCutoffKeyBase), "2026-01-10T00:00:00.000Z", futureA},
+		}))
+
+		// Simulate process restart by clearing the in-memory floor map.
+		archiveVersionFloors.Delete(syncA.versionFloorMapKey())
+
+		// Consecutive edits and deletion on archive A must succeed using the
+		// persisted version floor above futureA.
+		appendMessage(t, localA, fixtureAlphaID, "post-skew edit 1", "2026-01-13T00:00:00.000Z")
+		res1, err := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"alpha"}}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, res1.Errors)
+		assert.Equal(t, 1, res1.SessionsPushed)
+
+		archiveVersionFloors.Delete(syncA.versionFloorMapKey())
+		appendMessage(t, localA, fixtureAlphaID, "post-skew edit 2", "2026-01-13T00:01:00.000Z")
+		res2, err := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"alpha"}}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, res2.Errors)
+		assert.Equal(t, 1, res2.SessionsPushed)
+
+		archiveVersionFloors.Delete(syncA.versionFloorMapKey())
+		require.NoError(t, localA.SoftDeleteSession(ctx, fixtureAlphaID))
+		_, err = localA.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
+		require.NoError(t, err)
+		res3, err := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"alpha"}}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, res3.Errors)
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+
+		// Unrelated archive B pushing beta must NOT inherit archive A's future
+		// clock skew onto its own metadata or session versions.
+		syncB := newTestSync(t, localB, target, storage.PusherOptions{Projects: []string{"beta"}})
+		resB, err := syncB.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, resB.Errors)
+		var betaVer uint64
+		require.NoError(t, conn.QueryRowContext(ctx,
+			"SELECT push_version FROM sessions FINAL WHERE id = ?", fixtureBetaID,
+		).Scan(&betaVer))
+		assert.Less(t, betaVer, futureA, "unrelated archive push_version must not be inflated by another archive's future clock")
+	})
+
+	t.Run("superseded retained commit links afterRetainedCommitLinksInsert retracts excluded project links", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		seedRetained := func(id, project, sha string) {
+			dbtest.SeedSession(t, local, id, project)
+			require.NoError(t, local.ReplaceSessionMessages(ctx, id, []db.Message{
+				{SessionID: id, Ordinal: 0, Role: "user", Content: "Commit message", Timestamp: "2026-01-01T00:00:00Z"},
+			}))
+			_, err := local.StoreTrailerCommitLinks(ctx, "/work/"+project, "https://github.com/example/"+project+".git", []gitlog.TrailerCommit{{
+				SHA:         sha,
+				Branch:      "main",
+				Subject:     "Save " + project,
+				CommittedAt: "2026-01-01T00:01:00Z",
+				Sessions:    []string{"claude:" + id},
+			}})
+			require.NoError(t, err)
+			require.NoError(t, local.DeleteSession(ctx, id))
+		}
+		seedRetained("alpha-retained", "alpha", "1111111111111111111111111111111111111111")
+		seedRetained("beta-retained", "beta", "2222222222222222222222222222222222222222")
+
+		triggered := false
+		stale := newTestSync(t, local, target, storage.PusherOptions{})
+		stale.hooks = &pushHooks{
+			afterRetainedCommitLinksInsert: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+				_, err := narrowed.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err := stale.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Zero(t, chtest.Count(t, conn, "retained_commit_links", "source_archive_id = ? AND sha = ?",
+			stale.archiveID, "1111111111111111111111111111111111111111"),
+			"superseded push must retract retained_commit_links for projects excluded by newer narrowed full push")
+		assert.Equal(t, 1, chtest.Count(t, conn, "retained_commit_links", "source_archive_id = ? AND sha = ?",
+			stale.archiveID, "2222222222222222222222222222222222222222"))
 	})
 }

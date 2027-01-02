@@ -66,6 +66,12 @@ func (s *Sync) pushVectors(
 	failed map[string]struct{}, onProgress func(storage.PushProgress),
 ) (storage.VectorPushResult, error) {
 	var res storage.VectorPushResult
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return res, err
+	} else if superseded {
+		res.Skipped, res.SkippedReason = true, "superseded by a newer full push"
+		return res, nil
+	}
 	if s.local.ArchiveContent().UsageOnly() {
 		res.Skipped, res.SkippedReason = true, usageOnlyVectorsReason
 		return res, s.clearUsageOnlyVectors(ctx)
@@ -160,11 +166,17 @@ func (s *Sync) pushVectors(
 		})
 	}
 	batch := s.newVectorBatch(gen.Fingerprint)
+	superseded := false
 	flush := func() error {
 		if batch.empty() {
 			return nil
 		}
 		if err := s.flushVectorBatch(ctx, batch); err != nil {
+			if errors.Is(err, errVectorRunSuperseded) {
+				superseded = true
+				batch.reset()
+				return nil
+			}
 			return err
 		}
 		res.SessionsPushed += len(batch.sessions)
@@ -199,6 +211,12 @@ func (s *Sync) pushVectors(
 			res.DeferSession(sessionID)
 			continue
 		}
+		if isSup, err := s.isRunSuperseded(ctx); err != nil {
+			return res, err
+		} else if isSup {
+			superseded = true
+			break
+		}
 		docs, exportHash, err := export.SessionDocs(ctx, sessionID)
 		if err != nil {
 			return res, fmt.Errorf("reading local docs for session %s: %w", sessionID, err)
@@ -214,6 +232,7 @@ func (s *Sync) pushVectors(
 			continue
 		}
 		batch.add(sessionID, agg, docs)
+		batch.recordPrevStateVersion(sessionID, prev.version)
 		// A full or repair push must send every row. A session without a
 		// state row has at most what an interrupted first push left, so
 		// reading the mirror for it would seldom save a write.
@@ -224,10 +243,21 @@ func (s *Sync) pushVectors(
 			if err := flush(); err != nil {
 				return res, err
 			}
+			if superseded {
+				break
+			}
 		}
 	}
-	if err := flush(); err != nil {
-		return res, err
+	if !superseded {
+		if err := flush(); err != nil {
+			return res, err
+		}
+	}
+	if superseded {
+		res.Skipped = true
+		res.SkippedReason = "superseded by a newer push"
+		log.Printf("clickhouse vector push: superseded by a newer push; skipping remaining embeddings and state updates")
+		return res, nil
 	}
 	report()
 
@@ -241,7 +271,19 @@ func (s *Sync) pushVectors(
 		}
 		evict = append(evict, sessionID)
 	}
+	if isSup, err := s.isRunSuperseded(ctx); err != nil {
+		return res, err
+	} else if isSup {
+		res.Skipped = true
+		res.SkippedReason = "superseded by a newer full push"
+		return res, nil
+	}
 	if err := s.evictVectorSessions(ctx, gen.Fingerprint, evict); err != nil {
+		if errors.Is(err, errVectorRunSuperseded) {
+			res.Skipped = true
+			res.SkippedReason = "superseded by a newer full push"
+			return res, nil
+		}
 		return res, err
 	}
 	evictedSet := make(map[string]struct{}, len(evict))
@@ -255,8 +297,15 @@ func (s *Sync) pushVectors(
 		}
 	}
 	if scope == nil && res.SessionsDeferred == 0 {
+		if isSup, err := s.isRunSuperseded(ctx); err != nil {
+			return res, err
+		} else if isSup {
+			res.Skipped = true
+			res.SkippedReason = "superseded by a newer full push"
+			return res, nil
+		}
 		if err := insertRows(ctx, s.conn, "vector_push_state", [][]any{{
-			s.archiveID, gen.Fingerprint, vectorCompleteMarker, "", newPushVersion(),
+			s.archiveID, gen.Fingerprint, vectorCompleteMarker, "", s.nextPushVersion(),
 		}}); err != nil {
 			return res, err
 		}
@@ -270,6 +319,10 @@ func (s *Sync) pushVectors(
 // errVectorPhaseSkipped marks a beginVectorExport miss that is not a
 // failure: res is already marked Skipped and the phase returns cleanly.
 var errVectorPhaseSkipped = errors.New("vector phase skipped")
+
+// errVectorRunSuperseded reports that a concurrent same-archive push superseded
+// this push while exporting or writing embeddings.
+var errVectorRunSuperseded = errors.New("vector push superseded by a newer push")
 
 // vectorPhaseError maps a skipped export to a clean return and passes any
 // other error through.
@@ -361,6 +414,11 @@ func (s *Sync) ensureVectorGeneration(ctx context.Context, gen storage.VectorGen
 // eviction, and this archive's completion markers go so a later push with
 // vectors re-enabled starts generation-wide.
 func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return errVectorRunSuperseded
+	}
 	evict, err := s.archiveVectorSessions(ctx)
 	if err != nil {
 		return err
@@ -429,6 +487,12 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 			if maxDocVer == 0 {
 				continue
 			}
+			if superseded, err := s.isRunSuperseded(ctx); err != nil {
+				return err
+			} else if superseded {
+				return errVectorRunSuperseded
+			}
+			guardSQL, guardArgs := runGuardPredicate(s.runGuard)
 			if _, err := s.conn.ExecContext(ctx,
 				"DELETE FROM vector_documents"+
 					" WHERE session_id IN ("+placeholders+")"+
@@ -437,7 +501,8 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 					" AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ? AND session_id IN ("+placeholders+"))"+
 					" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
 					" AND session_id NOT IN (SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
-					" AND session_id NOT IN (SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) FROM sync_metadata FINAL WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] != ?)",
+					" AND session_id NOT IN (SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) FROM sync_metadata FINAL WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] != ?)"+
+					guardSQL,
 				slices.Concat(
 					idArgs, []any{maxDocVer},
 					idArgs,
@@ -445,14 +510,21 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 					idArgs, []any{s.archiveID},
 					idArgs, []any{s.archiveID},
 					keyArgs, []any{s.archiveID},
+					guardArgs,
 				)...); err != nil {
 				return fmt.Errorf("clearing clickhouse orphaned vector documents: %w", err)
 			}
 		}
 	}
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_push_state WHERE source_archive_id = ? AND session_id = ?`,
-		s.archiveID, vectorCompleteMarker); err != nil {
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return errVectorRunSuperseded
+	}
+	guardSQL, guardArgs := runGuardPredicate(s.runGuard)
+	if _, err := s.conn.ExecContext(ctx,
+		"DELETE FROM vector_push_state WHERE source_archive_id = ? AND session_id = ?"+guardSQL,
+		append([]any{s.archiveID, vectorCompleteMarker}, guardArgs...)...); err != nil {
 		return fmt.Errorf("clearing clickhouse vector completion markers: %w", err)
 	}
 	if len(evict) > 0 {
@@ -677,10 +749,11 @@ const vectorBatchBytes = 32 << 20
 // vectorBatch accumulates the rows of several sessions so one flush writes
 // them with a fixed number of statements.
 type vectorBatch struct {
-	fingerprint string
-	maxSessions int
-	sessions    []string
-	stateHashes []string
+	fingerprint  string
+	maxSessions  int
+	sessions     []string
+	stateHashes  []string
+	prevStateVer map[string]uint64
 	// compare names the sessions whose rows the flush checks against the
 	// mirror, to send only those that differ.
 	compare   []string
@@ -765,7 +838,11 @@ func (s *Sync) newVectorBatch(fingerprint string) *vectorBatch {
 	if s.vectorBatchSessions > 0 {
 		maxSessions = s.vectorBatchSessions
 	}
-	return &vectorBatch{fingerprint: fingerprint, maxSessions: maxSessions}
+	return &vectorBatch{
+		fingerprint:  fingerprint,
+		maxSessions:  maxSessions,
+		prevStateVer: make(map[string]uint64),
+	}
 }
 
 // add queues one session's documents and chunks.
@@ -797,6 +874,13 @@ func (b *vectorBatch) add(sessionID, aggHash string, docs []storage.VectorPushDo
 	}
 }
 
+func (b *vectorBatch) recordPrevStateVersion(sessionID string, prevVer uint64) {
+	if b.prevStateVer == nil {
+		b.prevStateVer = make(map[string]uint64)
+	}
+	b.prevStateVer[sessionID] = prevVer
+}
+
 func (b *vectorBatch) empty() bool { return len(b.sessions) == 0 }
 
 func (b *vectorBatch) full() bool {
@@ -805,6 +889,7 @@ func (b *vectorBatch) full() bool {
 
 func (b *vectorBatch) reset() {
 	b.sessions, b.stateHashes, b.compare = b.sessions[:0], b.stateHashes[:0], b.compare[:0]
+	clear(b.prevStateVer)
 	b.docRows, b.chunkRows = nil, nil
 	b.keys = nil
 	b.bytes = 0
@@ -945,7 +1030,43 @@ func (s *Sync) deleteOwnVectorPushState(ctx context.Context, fingerprint string,
 	return nil
 }
 
+func (s *Sync) filterSupersededVectorSessions(ctx context.Context, b *vectorBatch) ([]string, error) {
+	if b.empty() {
+		return nil, nil
+	}
+	currentState, err := s.readVectorPushState(ctx, b.fingerprint, b.sessions)
+	if err != nil {
+		return nil, err
+	}
+	keep := make(map[string]bool, len(b.sessions))
+	for _, id := range b.sessions {
+		prevVer := b.prevStateVer[id]
+		if cur, ok := currentState[id]; ok && cur.version > prevVer {
+			continue
+		}
+		keep[id] = true
+	}
+	return b.filter(keep), nil
+}
+
 func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
+	if s.hooks != nil && s.hooks.beforeVectorFlush != nil {
+		if err := s.hooks.beforeVectorFlush(b.sessions); err != nil {
+			return err
+		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return errVectorRunSuperseded
+	}
+	// Drop any session whose vector_push_state already advanced under a
+	// concurrent same-archive push since our delta scan so an older export
+	// never overwrites newer embeddings or change summaries.
+	supersededBefore, err := s.filterSupersededVectorSessions(ctx, b)
+	if err != nil {
+		return err
+	}
 	// Re-check effective ownership right before touching the mirror: ownership
 	// can transfer during SessionDocs export before the batch flushes.
 	owned, err := s.archiveResidentSessionIDs(ctx, b.sessions)
@@ -958,12 +1079,18 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 		}
 	}
 	if b.empty() {
+		if len(supersededBefore) > 0 {
+			return errVectorRunSuperseded
+		}
 		return nil
 	}
 	if err := s.dropMirroredVectorRows(ctx, b); err != nil {
 		return err
 	}
-	version := newPushVersion()
+	version := s.nextPushVersion()
+	if err := s.persistVersionFloorIfNeeded(ctx, version); err != nil {
+		return err
+	}
 	docRows := make([][]any, len(b.docRows))
 	for i, r := range b.docRows {
 		docRows[i] = []any{
@@ -981,6 +1108,27 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 	if err := insertRows(ctx, s.conn, "vector_chunks", chunkRows); err != nil {
 		return err
 	}
+	if s.hooks != nil && s.hooks.afterVectorInsert != nil {
+		if err := s.hooks.afterVectorInsert(b.sessions); err != nil {
+			return err
+		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if err := s.retractVectorRowsAtVersion(ctx, b.sessions, version); err != nil {
+			return err
+		}
+		return errVectorRunSuperseded
+	}
+	if supersededAfterInsert, err := s.filterSupersededVectorSessions(ctx, b); err != nil {
+		return err
+	} else if len(supersededAfterInsert) > 0 {
+		if err := s.retractVectorRowsAtVersion(ctx, supersededAfterInsert, version); err != nil {
+			return err
+		}
+		supersededBefore = append(supersededBefore, supersededAfterInsert...)
+	}
 	// Verify ownership immediately after inserting and before deleting older
 	// rows so a concurrent ownership transfer never loses its chunks or has
 	// its documents overwritten by this archive's stale batch.
@@ -997,6 +1145,9 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 		}
 	}
 	if b.empty() {
+		if len(supersededBefore) > 0 {
+			return errVectorRunSuperseded
+		}
 		return nil
 	}
 	// Older rows these sessions no longer hold are now stale: this
@@ -1028,7 +1179,7 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 		"{vector_flush_sessions:Array(String)}",
 		"{vector_flush_claim_keys:Array(String)}",
 		"{vector_flush_archive:String}",
-	)
+	) + runGuardParamPredicate(s.runGuard, params)
 	slices.SortFunc(b.keys, compareVectorFlushKeys)
 	for _, r := range vectorFlushRanges(b.keys, limit) {
 		docRange, chunkRange, paramCtx := r.withParams(ctx, params)
@@ -1055,6 +1206,22 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 			return err
 		}
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if err := s.retractVectorRowsAtVersion(ctx, b.sessions, version); err != nil {
+			return err
+		}
+		return errVectorRunSuperseded
+	}
+	if supersededBeforeState, err := s.filterSupersededVectorSessions(ctx, b); err != nil {
+		return err
+	} else if len(supersededBeforeState) > 0 {
+		if err := s.retractVectorRowsAtVersion(ctx, supersededBeforeState, version); err != nil {
+			return err
+		}
+		supersededBefore = append(supersededBefore, supersededBeforeState...)
+	}
 	postOwned, err := s.archiveResidentSessionIDs(ctx, b.sessions)
 	if err != nil {
 		return err
@@ -1068,13 +1235,39 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 		}
 	}
 	if b.empty() {
+		if len(supersededBefore) > 0 {
+			return errVectorRunSuperseded
+		}
 		return nil
 	}
 	stateRows := make([][]any, len(b.sessions))
 	for i, sessionID := range b.sessions {
 		stateRows[i] = []any{s.archiveID, b.fingerprint, sessionID, b.stateHashes[i], version}
 	}
-	return insertRows(ctx, s.conn, "vector_push_state", stateRows)
+	if err := insertRows(ctx, s.conn, "vector_push_state", stateRows); err != nil {
+		return err
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		for batchIDs := range idBatches(uniqueIDs(b.sessions)) {
+			placeholders, idArgs := inArgs(batchIDs)
+			args := slices.Concat([]any{s.archiveID, b.fingerprint, version}, idArgs)
+			if _, err := s.conn.ExecContext(ctx,
+				"DELETE FROM vector_push_state WHERE source_archive_id = ? AND generation_fingerprint = ? AND push_version = ? AND session_id IN ("+placeholders+")",
+				args...); err != nil {
+				return fmt.Errorf("retracting superseded clickhouse vector_push_state: %w", err)
+			}
+		}
+		if err := s.retractVectorRowsAtVersion(ctx, b.sessions, version); err != nil {
+			return err
+		}
+		return errVectorRunSuperseded
+	}
+	if len(supersededBefore) > 0 {
+		return errVectorRunSuperseded
+	}
+	return nil
 }
 
 // vectorFlushedDocsSQL and vectorFlushedChunksSQL select the (session_id,
@@ -1288,6 +1481,11 @@ var chParamStringEscaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`
 // next push to finish.
 func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sessionIDs []string) error {
 	for batch := range idBatches(uniqueIDs(sessionIDs)) {
+		if superseded, err := s.isRunSuperseded(ctx); err != nil {
+			return err
+		} else if superseded {
+			return errVectorRunSuperseded
+		}
 		bounds, err := s.vectorEvictionBounds(ctx, fingerprint, batch)
 		if err != nil {
 			return err
@@ -1313,6 +1511,7 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 			params["vector_evict_keys"] = chStringArrayLiteral(claimKeys(ids))
 			params["vector_evict_archive"] = chParamString(s.archiveID)
 			params["vector_evict_doc_bound"] = strconv.FormatUint(docBound, 10)
+			evictRunGuard := runGuardParamPredicate(s.runGuard, params)
 			if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 				DELETE FROM vector_documents
 				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
@@ -1331,15 +1530,16 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 					WHERE id IN {vector_evict_sessions:Array(String)} AND source_archive_id != '' AND source_archive_id != {vector_evict_archive:String})
 				  AND session_id NOT IN (
 					SELECT substring(key, length('`+sessionClaimKeyPrefix+`') + 1) FROM sync_metadata FINAL
-					WHERE key IN {vector_evict_keys:Array(String)} AND value != '' AND splitByChar('\t', value)[1] != {vector_evict_archive:String})`); err != nil {
+					WHERE key IN {vector_evict_keys:Array(String)} AND value != '' AND splitByChar('\t', value)[1] != {vector_evict_archive:String})`+evictRunGuard); err != nil {
 				return fmt.Errorf("evicting clickhouse vector documents for %d session(s): %w", len(ids), err)
 			}
 		}
 		placeholders, ids := inArgs(batch)
+		runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM vector_push_state
-			WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN (`+placeholders+`)`,
-			slices.Concat([]any{s.archiveID, fingerprint}, ids)...); err != nil {
+			WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN (`+placeholders+`)`+runGuardSQL,
+			slices.Concat([]any{s.archiveID, fingerprint}, ids, runGuardArgs)...); err != nil {
 			return fmt.Errorf("evicting clickhouse vector push state for %d session(s): %w", len(ids), err)
 		}
 	}
@@ -1509,12 +1709,13 @@ func (s *Sync) deleteVectorChunksThrough(ctx context.Context, fingerprint string
 	params["vector_evict_sessions"] = chStringArrayLiteral(sessions)
 	params["vector_evict_versions"] = "[" + strings.Join(versions, ",") + "]"
 	params["vector_evict_fingerprint"] = chParamString(fingerprint)
+	evictRunGuard := runGuardParamPredicate(s.runGuard, params)
 	if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 		DELETE FROM vector_chunks
 		WHERE generation_fingerprint = {vector_evict_fingerprint:String}
 		  AND session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
 		  AND push_version <= transform(session_id, {vector_evict_sessions:Array(String)},
-			{vector_evict_versions:Array(UInt64)}, 0)`); err != nil {
+			{vector_evict_versions:Array(UInt64)}, 0)`+evictRunGuard); err != nil {
 		return fmt.Errorf("evicting clickhouse vector chunks for %d session(s): %w", len(sessions), err)
 	}
 	return nil

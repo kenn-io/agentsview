@@ -56,6 +56,7 @@ const (
 	launcherRowsReadyKeyBase        = "agentsview_launcher_rows_ready"
 	databaseIDKeyBase               = "agentsview_source_database_id"
 	fullPushRunKeyBase              = "agentsview_full_push_run"
+	versionFloorKeyBase             = "agentsview_version_floor"
 )
 
 // archiveMetadataKey scopes a sync_metadata key to one source archive so
@@ -1397,11 +1398,11 @@ type metadataMatchGuard struct {
 }
 
 // writeMetadataGuarded atomically inserts every key/value pair in values at a
-// single monotonic push_version if and only if guard still matches
+// single monotonic push_version if and only if every guard still matches
 // sync_metadata FINAL. It returns the version used and whether the write
 // landed as the winning version.
 func writeMetadataGuarded(
-	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64, guard metadataMatchGuard,
+	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64, guards ...metadataMatchGuard,
 ) (uint64, bool, error) {
 	if len(values) == 0 {
 		return minVersion, true, nil
@@ -1411,9 +1412,20 @@ func writeMetadataGuarded(
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	checkKeys := keys
-	if _, hasGuardKey := values[guard.key]; !hasGuardKey {
-		checkKeys = append(slices.Clone(keys), guard.key)
+	checkKeySet := make(map[string]struct{}, len(keys)+len(guards))
+	checkKeys := make([]string, 0, len(keys)+len(guards))
+	for _, k := range keys {
+		checkKeySet[k] = struct{}{}
+		checkKeys = append(checkKeys, k)
+	}
+	for _, g := range guards {
+		if g.key == "" {
+			continue
+		}
+		if _, exists := checkKeySet[g.key]; !exists {
+			checkKeySet[g.key] = struct{}{}
+			checkKeys = append(checkKeys, g.key)
+		}
 	}
 	placeholders, phArgs := inArgs(checkKeys)
 	var maxExisting uint64
@@ -1423,31 +1435,45 @@ func writeMetadataGuarded(
 	).Scan(&maxExisting); err != nil {
 		return 0, false, fmt.Errorf("reading clickhouse metadata version: %w", err)
 	}
-	ver := max(newPushVersion(), minVersion, maxExisting+1, guard.version+1)
+	ver := max(newPushVersion(), minVersion, maxExisting+1)
+	for _, g := range guards {
+		ver = max(ver, g.version+1)
+	}
 
 	selectParts := make([]string, len(keys))
-	args := make([]any, 0, len(keys)*2+4)
+	args := make([]any, 0, len(keys)*2+len(guards)*3+1)
 	args = append(args, ver)
 	for i, k := range keys {
 		selectParts[i] = "SELECT ? AS key, ? AS value"
 		args = append(args, k, values[k])
 	}
-	var guardSQL string
-	if guard.found {
-		guardSQL = "(SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) > 0"
-		args = append(args, guard.key, guard.value, guard.version)
-	} else {
-		guardSQL = "(SELECT count() FROM sync_metadata FINAL WHERE key = ?) = 0"
-		args = append(args, guard.key)
+	guardClauses := make([]string, 0, len(guards))
+	for _, g := range guards {
+		if g.key == "" {
+			continue
+		}
+		if g.found {
+			guardClauses = append(guardClauses, "(SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) > 0")
+			args = append(args, g.key, g.value, g.version)
+		} else {
+			guardClauses = append(guardClauses, "(SELECT count() FROM sync_metadata FINAL WHERE key = ?) = 0")
+			args = append(args, g.key)
+		}
 	}
 	query := "INSERT INTO sync_metadata (key, value, push_version) " +
-		"SELECT key, value, ? FROM (" + strings.Join(selectParts, " UNION ALL ") + ") WHERE " + guardSQL
+		"SELECT key, value, ? FROM (" + strings.Join(selectParts, " UNION ALL ") + ")"
+	if len(guardClauses) > 0 {
+		query += " WHERE " + strings.Join(guardClauses, " AND ")
+	}
 	if _, err := conn.ExecContext(ctx, query, args...); err != nil {
 		return 0, false, fmt.Errorf("writing guarded clickhouse metadata: %w", err)
 	}
 	verifyKey := keys[0]
-	if _, ok := values[guard.key]; ok {
-		verifyKey = guard.key
+	for _, g := range guards {
+		if _, ok := values[g.key]; ok {
+			verifyKey = g.key
+			break
+		}
 	}
 	curVal, curVer, curFound, err := readMetadataKey(ctx, conn, verifyKey)
 	if err != nil {

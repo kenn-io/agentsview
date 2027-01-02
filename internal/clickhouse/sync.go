@@ -131,14 +131,29 @@ type pushHooks struct {
 	// afterStartupMetaRead runs right after reading startup sync_metadata and
 	// before verifying that full_push_run stayed stable during startup.
 	afterStartupMetaRead func() error
+	// beforeFullRunRecord runs immediately before a new full push publishes its
+	// full_push_run marker.
+	beforeFullRunRecord func() error
 	// beforeCompletionMetadata runs after the final supersession check and
 	// immediately before writing completion sync_metadata.
 	beforeCompletionMetadata func() error
+	// afterRetainedCommitLinksInsert runs after replaceRetainedCommitLinks
+	// inserts new rows and before it deletes older rows.
+	afterRetainedCommitLinksInsert func() error
 	// beforeCuration runs after session publication and before curation refresh.
 	beforeCuration func() error
+	// beforeCurationInsert runs after refreshCurationIfChanged marks curation
+	// incomplete and before replaceCuration inserts star/pin rows.
+	beforeCurationInsert func() error
 	// afterCurationInsert runs after replaceCuration inserts stars/pins and
 	// before it removes older rows or updates curation metadata.
 	afterCurationInsert func() error
+	// beforeVectorFlush runs inside flushVectorBatch before inserting vector
+	// documents or chunks.
+	beforeVectorFlush func(sessionIDs []string) error
+	// afterVectorInsert runs inside flushVectorBatch after inserting vector
+	// documents and chunks and before deleting older rows.
+	afterVectorInsert func(sessionIDs []string) error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error

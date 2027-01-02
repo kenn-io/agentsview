@@ -189,35 +189,142 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !s.pinsWritten && !snap.overlaps(pushedIDs) {
 		return nil
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return nil
+	}
 	// Mark curation reconciliation as incomplete before inserting any stars or
 	// pins so an interruption followed by reverting the local change still
 	// forces cleanup on the next watch or periodic push. Compute per-session,
 	// per-table version floors for obsolete owned rows so clock rollbacks still
 	// remove ahead-of-clock stars or pins without advancing unrelated sessions'
 	// pin versions (which would block subsequent transcript appends).
-	incompleteVer, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version)
+	var runGuards []metadataMatchGuard
+	if s.runGuard != nil {
+		runGuards = append(runGuards, metadataMatchGuard{
+			key:     s.runGuard.key,
+			value:   s.runGuard.value,
+			version: s.runGuard.version,
+			found:   s.runGuard.found,
+		})
+	}
+	incompleteVer, applied, err := writeMetadataGuarded(ctx, s.conn, map[string]string{key: ""}, version, runGuards...)
 	if err != nil {
 		return err
+	}
+	if !applied {
+		return nil
+	}
+	s.observeArchiveVersion(incompleteVer)
+	curationGuard := metadataMatchGuard{
+		key:     key,
+		value:   "",
+		version: incompleteVer,
+		found:   true,
 	}
 	obsoleteStarMax, obsoletePinMax, err := s.obsoleteOwnedCurationVersions(ctx, snap)
 	if err != nil {
 		return err
 	}
-	baseVersion := max(newPushVersion(), incompleteVer+1)
-	written, err := s.replaceCuration(ctx, snap, baseVersion, obsoleteStarMax, obsoletePinMax)
+	baseVersion := max(s.nextPushVersion(), incompleteVer+1)
+	s.observeArchiveVersion(baseVersion)
+	written, completed, mutated, starVerBySession, pinVerBySession, err := s.replaceCuration(
+		ctx, snap, baseVersion, obsoleteStarMax, obsoletePinMax, curationGuard,
+	)
 	if err != nil {
 		return err
 	}
-	_, _, err = writeMetadataGuarded(ctx, s.conn, map[string]string{
+	if !completed {
+		if mutated {
+			if err := s.invalidateCompletedCurationMarkerIfNeeded(ctx, key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	completionGuards := append([]metadataMatchGuard{curationGuard}, runGuards...)
+	doneVer, doneApplied, err := writeMetadataGuarded(ctx, s.conn, map[string]string{
 		key:      written,
 		localKey: localFP,
-	}, baseVersion+1, metadataMatchGuard{
-		key:     key,
-		value:   "",
-		version: incompleteVer,
-		found:   true,
-	})
-	return err
+	}, max(s.nextPushVersion(), baseVersion+1), completionGuards...)
+	if err != nil {
+		return err
+	}
+	if doneApplied {
+		s.observeArchiveVersion(doneVer)
+		return nil
+	}
+	// Another curation refresh or full push superseded this refresh between
+	// writing rows and publishing completion metadata: retract the exact row
+	// versions we inserted and mark any already-completed fingerprint
+	// incomplete so watch and periodic pushes reconcile from fresh local state.
+	if err := s.retractCurationByVersion(ctx, starVerBySession, pinVerBySession); err != nil {
+		return err
+	}
+	return s.invalidateCompletedCurationMarkerIfNeeded(ctx, key)
+}
+
+func (s *Sync) isCurationGuardCurrent(ctx context.Context, guard metadataMatchGuard) (bool, error) {
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return false, err
+	} else if superseded {
+		return false, nil
+	}
+	curVal, curVer, curFound, err := readMetadataKey(ctx, s.conn, guard.key)
+	if err != nil {
+		return false, err
+	}
+	return curFound == guard.found && curVal == guard.value && curVer == guard.version, nil
+}
+
+func (s *Sync) invalidateCompletedCurationMarkerIfNeeded(ctx context.Context, key string) error {
+	curVal, curVer, curFound, err := readMetadataKey(ctx, s.conn, key)
+	if err != nil {
+		return err
+	}
+	if !curFound || curVal == "" {
+		return nil
+	}
+	replaced, newVer, err := replaceMetadataIfMatch(ctx, s.conn, key, curVal, curVer, "")
+	if err != nil {
+		return err
+	}
+	if replaced {
+		s.observeArchiveVersion(newVer)
+	}
+	return nil
+}
+
+func (s *Sync) retractCurationByVersion(
+	ctx context.Context, starVerBySession, pinVerBySession map[string]uint64,
+) error {
+	retractStarsByVer := make(map[uint64][]string)
+	for id, ver := range starVerBySession {
+		retractStarsByVer[ver] = append(retractStarsByVer[ver], id)
+	}
+	retractPinsByVer := make(map[uint64][]string)
+	for id, ver := range pinVerBySession {
+		retractPinsByVer[ver] = append(retractPinsByVer[ver], id)
+	}
+	retractTable := func(table string, byVer map[uint64][]string) error {
+		for ver, ids := range byVer {
+			for batch := range idBatches(ids) {
+				placeholders, idArgs := inArgs(batch)
+				args := slices.Concat([]any{ver}, idArgs)
+				if _, err := s.conn.ExecContext(ctx,
+					"DELETE FROM "+table+" WHERE push_version = ? AND session_id IN ("+placeholders+")",
+					args...); err != nil {
+					return fmt.Errorf("retracting superseded clickhouse %s rows: %w", table, err)
+				}
+			}
+		}
+		return nil
+	}
+	if err := retractTable("starred_sessions", retractStarsByVer); err != nil {
+		return err
+	}
+	return retractTable("pinned_messages", retractPinsByVer)
 }
 
 // obsoleteOwnedCurationVersions returns per-session highest push_versions among
@@ -367,13 +474,14 @@ func curationSessionVersion(baseVersion uint64, obsoleteMax map[string]uint64, s
 func (s *Sync) replaceCuration(
 	ctx context.Context, snap curationSnapshot, baseVersion uint64,
 	obsoleteStarMax, obsoletePinMax map[string]uint64,
-) (string, error) {
+	curationGuard metadataMatchGuard,
+) (string, bool, bool, map[string]uint64, map[string]uint64, error) {
 	// Re-classify current ownership right before inserting so a concurrent
 	// takeover of a legacy unowned session cannot receive this archive's stars
 	// or pins.
 	owned, foreign, err := s.classifyResidentSessions(ctx, snap.sessionIDs())
 	if err != nil {
-		return "", err
+		return "", false, false, nil, nil, err
 	}
 	pinnedSessions := make([]string, 0, len(snap.pinsBySession))
 	for id := range snap.pinsBySession {
@@ -402,23 +510,42 @@ func (s *Sync) replaceCuration(
 			}
 		}
 	}
+	if s.hooks != nil && s.hooks.beforeCurationInsert != nil {
+		if err := s.hooks.beforeCurationInsert(); err != nil {
+			return "", false, false, nil, nil, err
+		}
+	}
+	if current, err := s.isCurationGuardCurrent(ctx, curationGuard); err != nil {
+		return "", false, false, nil, nil, err
+	} else if !current {
+		return "", false, false, nil, nil, nil
+	}
 	if err := insertRows(ctx, s.conn, "starred_sessions", starRows); err != nil {
-		return "", err
+		return "", false, len(starRows) > 0, nil, nil, err
 	}
 	if err := insertRows(ctx, s.conn, "pinned_messages", pinRows); err != nil {
-		return "", err
+		return "", false, len(starRows) > 0 || len(pinRows) > 0, nil, nil, err
 	}
+	mutated := len(starRows) > 0 || len(pinRows) > 0
 	if s.hooks != nil && s.hooks.afterCurationInsert != nil {
 		if err := s.hooks.afterCurationInsert(); err != nil {
-			return "", err
+			return "", false, mutated, starVerBySession, pinVerBySession, err
 		}
+	}
+	if current, err := s.isCurationGuardCurrent(ctx, curationGuard); err != nil {
+		return "", false, mutated, starVerBySession, pinVerBySession, err
+	} else if !current {
+		if err := s.retractCurationByVersion(ctx, starVerBySession, pinVerBySession); err != nil {
+			return "", false, mutated, starVerBySession, pinVerBySession, err
+		}
+		return "", false, mutated, nil, nil, nil
 	}
 	// Verify ownership immediately after insert and retract any row at its
 	// inserted version whose session transferred to another archive concurrently.
 	if len(insertedIDs) > 0 {
 		postOwned, postForeign, err := s.classifyResidentSessions(ctx, insertedIDs)
 		if err != nil {
-			return "", err
+			return "", false, mutated, starVerBySession, pinVerBySession, err
 		}
 		retractStarsByVer := make(map[uint64][]string)
 		retractPinsByVer := make(map[uint64][]string)
@@ -426,9 +553,11 @@ func (s *Sync) replaceCuration(
 			if postForeign[id] || !postOwned[id] {
 				if v, ok := starVerBySession[id]; ok {
 					retractStarsByVer[v] = append(retractStarsByVer[v], id)
+					delete(starVerBySession, id)
 				}
 				if v, ok := pinVerBySession[id]; ok {
 					retractPinsByVer[v] = append(retractPinsByVer[v], id)
+					delete(pinVerBySession, id)
 				}
 				delete(owned, id)
 				if postForeign[id] {
@@ -451,28 +580,29 @@ func (s *Sync) replaceCuration(
 			return nil
 		}
 		if err := retractTable("starred_sessions", retractStarsByVer); err != nil {
-			return "", err
+			return "", false, mutated, starVerBySession, pinVerBySession, err
 		}
 		if err := retractTable("pinned_messages", retractPinsByVer); err != nil {
-			return "", err
+			return "", false, mutated, starVerBySession, pinVerBySession, err
 		}
 	}
 	fingerprint, err := desiredCurationFingerprintFromClassification(snap, owned, foreign)
 	if err != nil {
-		return "", err
+		return "", false, mutated, starVerBySession, pinVerBySession, err
 	}
 	// Clear older stars and pins only for sessions effectively owned by this
 	// archive under the full (sessions, usage_session_snapshots, claims)
 	// precedence so a newer competing claim or snapshot from another archive
 	// never loses its stars or pins before its sessions row lands.
-	if err := s.deleteOlderOwnedCuration(ctx, baseVersion, obsoleteStarMax, obsoletePinMax); err != nil {
-		return "", err
+	if err := s.deleteOlderOwnedCuration(ctx, baseVersion, obsoleteStarMax, obsoletePinMax, curationGuard); err != nil {
+		return "", false, true, starVerBySession, pinVerBySession, err
 	}
-	return fingerprint, nil
+	return fingerprint, true, true, starVerBySession, pinVerBySession, nil
 }
 
 func (s *Sync) deleteOlderOwnedCuration(
 	ctx context.Context, baseVersion uint64, obsoleteStarMax, obsoletePinMax map[string]uint64,
+	curationGuard metadataMatchGuard,
 ) error {
 	rows, err := s.conn.QueryContext(ctx,
 		"SELECT DISTINCT session_id FROM ("+
@@ -535,6 +665,9 @@ func (s *Sync) deleteOlderOwnedCuration(
 			cutoff := curationSessionVersion(baseVersion, obsoleteMax, id)
 			byCutoff[cutoff] = append(byCutoff[cutoff], id)
 		}
+		runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
+		curationGuardSQL := " AND (SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) = 1"
+		curationGuardArgs := []any{curationGuard.key, curationGuard.value, curationGuard.version}
 		for cutoff, ids := range byCutoff {
 			for batch := range guardedIDBatches(ids, 3, sqlStringWorstBytes(sessionClaimKeyPrefix)+16) {
 				placeholders, idArgs := inArgs(batch)
@@ -543,9 +676,12 @@ func (s *Sync) deleteOlderOwnedCuration(
 					[]any{cutoff},
 					idArgs,
 					foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID),
+					curationGuardArgs,
+					runGuardArgs,
 				)
 				where := " WHERE push_version < ? AND session_id IN (" + placeholders + ")" +
-					foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
+					foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders) +
+					curationGuardSQL + runGuardSQL
 				if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+where, deleteArgs...); err != nil {
 					return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 				}
