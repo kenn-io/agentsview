@@ -563,7 +563,7 @@ func antigravityLoggedInput(logged string) string {
 			args[name] = jsontext.Value(text)
 		}
 	}
-	input, err := json.Marshal(args, json.Deterministic(true))
+	input, err := jsonutil.Marshal(args, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}
