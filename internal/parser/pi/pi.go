@@ -506,11 +506,13 @@ func parsePiLikeSessionContext(
 			totalDelta = totalDelta.Add(primeCurrUsage[targetID].SubClamped(primeBaseUsage[targetID]))
 		}
 		if len(primeAttrEntries) > 0 && totalDelta.NonZero() {
-			sess.PrimeAttribution = &parser.PrimeParentAttribution{
-				Entries:    primeAttrEntries,
-				TotalDelta: totalDelta,
+			attr := parser.PrimeParentAttribution{
+				Entries:      primeAttrEntries,
+				TotalDelta:   totalDelta,
+				DiskSiblings: collectPrimeParentDiskChildSummaries(ctx, path, sessionID, idPrefix, roots, readSidecar),
 			}
-			sess.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(totalDelta)
+			sess.PrimeAttribution = &attr
+			sess.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(attr)
 		}
 		if artifactsDir, parentRawID, ok := primeAgentArtifactParentForRoots(path, roots); ok {
 			state, attr := primeParentAttributionInfo(ctx, artifactsDir, parentRawID, roots, resolve, readSidecar)
@@ -1621,6 +1623,98 @@ func primeTokenUsageFromGJSON(usage gjson.Result) parser.PrimeTokenUsage {
 		CacheRead:  max(cacheReadField.Int(), 0),
 		CacheWrite: max(cacheWriteField.Int(), 0),
 	}
+}
+
+func collectPrimeParentDiskChildSummaries(
+	ctx context.Context,
+	parentPath, parentRawID, idPrefix string,
+	roots []string,
+	readSidecar piSidecarReader,
+) []parser.PrimeChildUsageSummary {
+	if parentRawID == "" {
+		return nil
+	}
+	var candidateDirs []string
+	seenDirs := make(map[string]struct{})
+	addDir := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if _, dup := seenDirs[clean]; dup {
+			return
+		}
+		seenDirs[clean] = struct{}{}
+		candidateDirs = append(candidateDirs, clean)
+	}
+	if len(roots) == 0 {
+		cleanParent := filepath.Clean(parentPath)
+		addDir(filepath.Join(filepath.Dir(filepath.Dir(cleanParent)), "session-artifacts", parentRawID))
+		addDir(filepath.Join(filepath.Dir(cleanParent), "session-artifacts", parentRawID))
+	} else {
+		for _, root := range roots {
+			cleanRoot := filepath.Clean(root)
+			if isPrimeAgentArtifactsRoot(cleanRoot) {
+				addDir(filepath.Join(cleanRoot, parentRawID))
+			} else {
+				addDir(filepath.Join(cleanRoot, "session-artifacts", parentRawID))
+				addDir(filepath.Join(cleanRoot, parentRawID))
+			}
+		}
+	}
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				return nil, fs.ErrNotExist
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				return nil, openErr
+			}
+			defer rootFS.Close()
+			return fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+		}
+		return os.ReadDir(dir)
+	}
+	seenFiles := make(map[string]struct{})
+	var summaries []parser.PrimeChildUsageSummary
+	for _, parentArtifactsDir := range candidateDirs {
+		childDirs, err := readDir(parentArtifactsDir)
+		if err != nil {
+			continue
+		}
+		for _, childDir := range childDirs {
+			if err := ctx.Err(); err != nil {
+				return summaries
+			}
+			if !childDir.IsDir() {
+				continue
+			}
+			subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+			files, err := readDir(subDir)
+			if err != nil {
+				continue
+			}
+			for _, f := range files {
+				if err := ctx.Err(); err != nil {
+					return summaries
+				}
+				if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+					continue
+				}
+				candidate := filepath.Clean(filepath.Join(subDir, f.Name()))
+				if _, dup := seenFiles[candidate]; dup {
+					continue
+				}
+				seenFiles[candidate] = struct{}{}
+				if summary, ok := scanPrimeChildUsageSummary(ctx, candidate, idPrefix, readSidecar); ok {
+					summaries = append(summaries, summary)
+				}
+			}
+		}
+	}
+	return summaries
 }
 
 func collectPrimeSiblingChildSummaries(

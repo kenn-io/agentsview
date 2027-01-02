@@ -74,8 +74,9 @@ type PrimeAttributionEntry struct {
 // PrimeParentAttribution summarizes all applied child_usage_attributed records
 // in a Prime Agent parent transcript.
 type PrimeParentAttribution struct {
-	Entries    []PrimeAttributionEntry
-	TotalDelta PrimeTokenUsage
+	Entries      []PrimeAttributionEntry
+	TotalDelta   PrimeTokenUsage
+	DiskSiblings []PrimeChildUsageSummary
 }
 
 // FingerprintString returns a deterministic encoding of all applied attribution
@@ -165,39 +166,125 @@ func ParsePrimeChildAttributionSourceVersion(s string) (ordinals map[int]bool, u
 }
 
 // FormatPrimeParentAttributionSourceVersion encodes the parent's net attributed
-// child token delta in sessions.source_version so archived parents retain their
-// attribution budget even after the parent transcript file is pruned from disk.
-func FormatPrimeParentAttributionSourceVersion(delta PrimeTokenUsage) string {
-	return fmt.Sprintf("%s%d:%d:%d:%d",
+// child token delta and individual applied attribution entries in
+// sessions.source_version so archived parents retain exact per-entry budgets
+// and timestamps even after the parent transcript file is pruned or truncated.
+func FormatPrimeParentAttributionSourceVersion(attr PrimeParentAttribution) string {
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "%s%d:%d:%d:%d",
 		primeParentAttributedPrefix,
-		delta.Input, delta.Output, delta.CacheRead, delta.CacheWrite)
+		attr.TotalDelta.Input, attr.TotalDelta.Output,
+		attr.TotalDelta.CacheRead, attr.TotalDelta.CacheWrite)
+	for _, e := range attr.Entries {
+		tsNano := int64(0)
+		if !e.Timestamp.IsZero() {
+			tsNano = e.Timestamp.UTC().UnixNano()
+		}
+		explicit := 0
+		if e.ExplicitChildUsage {
+			explicit = 1
+		}
+		_, _ = fmt.Fprintf(&b, ";%d,%d,%d,%d,%d,%d",
+			e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
+			tsNano, explicit)
+	}
+	return b.String()
 }
 
 // ParsePrimeParentAttributionSourceVersion decodes a parent SourceVersion
-// written by FormatPrimeParentAttributionSourceVersion.
-func ParsePrimeParentAttributionSourceVersion(s string) (PrimeTokenUsage, bool) {
+// written by FormatPrimeParentAttributionSourceVersion (including the legacy
+// four-field delta-only encoding).
+func ParsePrimeParentAttributionSourceVersion(s string) (PrimeParentAttribution, bool) {
 	rest, ok := strings.CutPrefix(s, primeParentAttributedPrefix)
 	if !ok {
-		return PrimeTokenUsage{}, false
+		return PrimeParentAttribution{}, false
 	}
-	parts := strings.Split(rest, ":")
+	segments := strings.Split(rest, ";")
+	parts := strings.Split(segments[0], ":")
 	if len(parts) != 4 {
-		return PrimeTokenUsage{}, false
+		return PrimeParentAttribution{}, false
 	}
 	vals := make([]int64, 4)
 	for i, p := range parts {
 		v, err := strconv.ParseInt(p, 10, 64)
 		if err != nil || v < 0 {
-			return PrimeTokenUsage{}, false
+			return PrimeParentAttribution{}, false
 		}
 		vals[i] = v
 	}
-	return PrimeTokenUsage{
-		Input:      vals[0],
-		Output:     vals[1],
-		CacheRead:  vals[2],
-		CacheWrite: vals[3],
-	}, true
+	attr := PrimeParentAttribution{
+		TotalDelta: PrimeTokenUsage{
+			Input:      vals[0],
+			Output:     vals[1],
+			CacheRead:  vals[2],
+			CacheWrite: vals[3],
+		},
+	}
+	if len(segments) == 1 {
+		if attr.TotalDelta.NonZero() {
+			attr.Entries = []PrimeAttributionEntry{{Usage: attr.TotalDelta}}
+		}
+		return attr, true
+	}
+	entries := make([]PrimeAttributionEntry, 0, len(segments)-1)
+	for _, seg := range segments[1:] {
+		if seg == "" {
+			continue
+		}
+		fields := strings.Split(seg, ",")
+		if len(fields) != 6 {
+			return PrimeParentAttribution{}, false
+		}
+		var ev [5]int64
+		for i := range 5 {
+			v, err := strconv.ParseInt(fields[i], 10, 64)
+			if err != nil || (i < 4 && v < 0) {
+				return PrimeParentAttribution{}, false
+			}
+			ev[i] = v
+		}
+		var explicit bool
+		switch fields[5] {
+		case "0":
+			explicit = false
+		case "1":
+			explicit = true
+		default:
+			return PrimeParentAttribution{}, false
+		}
+		var ts time.Time
+		if ev[4] != 0 {
+			ts = time.Unix(0, ev[4]).UTC()
+		}
+		entries = append(entries, PrimeAttributionEntry{
+			Usage: PrimeTokenUsage{
+				Input:      ev[0],
+				Output:     ev[1],
+				CacheRead:  ev[2],
+				CacheWrite: ev[3],
+			},
+			Timestamp:          ts,
+			ExplicitChildUsage: explicit,
+		})
+	}
+	attr.Entries = entries
+	return attr, true
+}
+
+// PrimeParentAttributionRicher reports whether a carries attribution budget or
+// entries that are missing from b (for example, when an archived parent retains
+// attributions truncated off a disk transcript).
+func PrimeParentAttributionRicher(a, b PrimeParentAttribution) bool {
+	if !a.TotalDelta.NonZero() {
+		return false
+	}
+	if !b.TotalDelta.NonZero() {
+		return true
+	}
+	if !b.TotalDelta.Covers(a.TotalDelta) {
+		return true
+	}
+	return len(a.Entries) > len(b.Entries)
 }
 
 // PrimeChildMessageUsage describes one assistant message in a Prime Agent
@@ -346,15 +433,27 @@ func MatchPrimeChildAttributions(
 				if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
 					continue
 				}
+				if entry.Usage != unreserved {
+					continue
+				}
+				entryUsed[ei] = true
+				remaining = remaining.SubClamped(entry.Usage)
+				unreserved = unreserved.SubClamped(entry.Usage)
+				break
+			}
+			for ei, entry := range attr.Entries {
+				if !unreserved.NonZero() {
+					break
+				}
+				if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
+					continue
+				}
 				if !unreserved.Covers(entry.Usage) {
 					continue
 				}
 				entryUsed[ei] = true
 				remaining = remaining.SubClamped(entry.Usage)
 				unreserved = unreserved.SubClamped(entry.Usage)
-				if !unreserved.NonZero() {
-					break
-				}
 			}
 			if unreserved.NonZero() {
 				remaining = remaining.SubClamped(unreserved)

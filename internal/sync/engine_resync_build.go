@@ -1314,7 +1314,7 @@ func reconcileRebuiltPrimeOrphans(
 			parentIDs[*sess.ParentSessionID] = struct{}{}
 			continue
 		}
-		if delta, ok := parser.ParsePrimeParentAttributionSourceVersion(sess.SourceVersion); ok && delta.NonZero() {
+		if attr, ok := parser.ParsePrimeParentAttributionSourceVersion(sess.SourceVersion); ok && attr.TotalDelta.NonZero() {
 			parentIDs[sess.ID] = struct{}{}
 		}
 	}
@@ -1331,19 +1331,16 @@ func reconcileRebuiltPrimeOrphans(
 		if parent.FilePath != nil && *parent.FilePath != "" {
 			attr, ok = pi.ReadPrimeParentAttribution(ctx, *parent.FilePath)
 		}
-		if !ok {
-			if delta, hasDelta := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); hasDelta && delta.NonZero() {
-				attr = parser.PrimeParentAttribution{
-					Entries:    []parser.PrimeAttributionEntry{{Usage: delta}},
-					TotalDelta: delta,
-				}
+		if archivedAttr, hasArchived := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); hasArchived && archivedAttr.TotalDelta.NonZero() {
+			if !ok || parser.PrimeParentAttributionRicher(archivedAttr, attr) {
+				attr = archivedAttr
 				ok = true
 			}
 		}
 		if !ok {
 			continue
 		}
-		if err := sessionwrite.ReconcilePrimeAttributedChildren(ctx, targetDB, parentID, attr); err != nil {
+		if err := sessionwrite.ReconcilePrimeAttributedChildren(ctx, targetDB, nil, parentID, attr); err != nil {
 			return err
 		}
 	}

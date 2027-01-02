@@ -136,7 +136,9 @@ func ReconcileProviderHistory(
 		}
 	}
 	if agent == parser.AgentPrimeAgent {
-		if candidate.Session.MessageCount < prior.Session.MessageCount {
+		if candidate.Session.MessageCount < prior.Session.MessageCount ||
+			(candidate.Session.MessageCount == prior.Session.MessageCount &&
+				primeParentAttributionTruncated(candidate, prior)) {
 			return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
 		}
 		// Preserve established Prime Agent per-ordinal parent attribution when
@@ -1072,6 +1074,18 @@ func reconcileTruncatedPrimeArchive(
 		}
 	}
 	return HistoryResult{Candidate: merged, Action: HistoryPreserve, PriorContributed: true}, ctx.Err()
+}
+
+func primeParentAttributionTruncated(candidate Candidate, prior *PriorSession) bool {
+	storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+	if !hasStored {
+		return false
+	}
+	var diskAttr parser.PrimeParentAttribution
+	if candidate.Parsed.Session.PrimeAttribution != nil {
+		diskAttr = *candidate.Parsed.Session.PrimeAttribution
+	}
+	return parser.PrimeParentAttributionRicher(storedAttr, diskAttr)
 }
 
 func reconcilePrimeMissingParent(

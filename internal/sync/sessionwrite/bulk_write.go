@@ -212,9 +212,25 @@ func (w *Writer) writeBatchWithResolver(
 				outcome.Written[pendingIndex] = true
 				outcome.Resolved[pendingIndex] = true
 				if pw := batch[pendingIndex]; pw.Sess.Agent == parser.AgentPrimeAgent && pw.Sess.PrimeAttribution != nil {
+					attr := *pw.Sess.PrimeAttribution
+					if archivedAttr, ok := parser.ParsePrimeParentAttributionSourceVersion(writes[writtenIndex].Session.SourceVersion); ok &&
+						parser.PrimeParentAttributionRicher(archivedAttr, attr) {
+						archivedAttr.DiskSiblings = attr.DiskSiblings
+						attr = archivedAttr
+					}
+					if w.IDPrefix != "" && len(attr.DiskSiblings) > 0 {
+						prefixed := make([]parser.PrimeChildUsageSummary, len(attr.DiskSiblings))
+						for i, sib := range attr.DiskSiblings {
+							if sib.ID != "" {
+								sib.ID = ApplyIDPrefixToID(w.IDPrefix, sib.ID)
+							}
+							prefixed[i] = sib
+						}
+						attr.DiskSiblings = prefixed
+					}
 					primeParents = append(primeParents, primeParentReconcile{
 						parentID: writes[writtenIndex].Session.ID,
-						attr:     *pw.Sess.PrimeAttribution,
+						attr:     attr,
 					})
 				}
 			}
@@ -251,17 +267,6 @@ func (w *Writer) writeBatchWithResolver(
 		sources = sources[:0]
 		clear(pendingByID)
 		assembledBytes = 0
-		for _, pp := range primeParents {
-			if err := ReconcilePrimeAttributedChildren(ctx, w.DB, pp.parentID, pp.attr); err != nil {
-				outcome.Err = errors.Join(outcome.Err, err)
-				log.Printf("reconcile prime attributed children for %s: %v", pp.parentID, err)
-				if canceledWrite(err) {
-					primeParents = primeParents[:0]
-					return false
-				}
-			}
-		}
-		primeParents = primeParents[:0]
 		return true
 	}
 
@@ -609,6 +614,19 @@ func (w *Writer) writeBatchWithResolver(
 		chunkStart = chunkEnd
 	}
 	flushWrites()
+	var fallbackStore archivedb.Store
+	if hs := w.historyStore(); hs != w.DB {
+		fallbackStore = hs
+	}
+	for _, pp := range primeParents {
+		if err := ReconcilePrimeAttributedChildren(ctx, w.DB, fallbackStore, pp.parentID, pp.attr); err != nil {
+			outcome.Err = errors.Join(outcome.Err, err)
+			log.Printf("reconcile prime attributed children for %s: %v", pp.parentID, err)
+			if canceledWrite(err) {
+				break
+			}
+		}
+	}
 	return outcome
 }
 
@@ -616,10 +634,14 @@ func (w *Writer) writeBatchWithResolver(
 // Prime Agent subagent children when their parent records child_usage_attributed
 // after a child's transcript has already been pruned or truncated on disk (or
 // after a rebuild copies archived orphan children back into a new database).
+// fallbackStore, when non-nil (such as origDB during resync rebuild), supplies
+// read-only summaries for archived siblings not yet copied into store so
+// survivor children are never over-suppressed mid-rebuild.
 // Archived child messages remain intact.
 func ReconcilePrimeAttributedChildren(
 	ctx context.Context,
 	store *archivedb.DB,
+	fallbackStore archivedb.Store,
 	parentID string,
 	attr parser.PrimeParentAttribution,
 ) error {
@@ -638,10 +660,16 @@ func ReconcilePrimeAttributedChildren(
 	}
 	var records []childRecord
 	var summaries []parser.PrimeChildUsageSummary
+	seenDBIDs := make(map[string]struct{}, len(children))
+	seenDBPaths := make(map[string]struct{}, len(children))
 	for _, child := range children {
 		if child.Agent != string(parser.AgentPrimeAgent) ||
 			child.RelationshipType != string(parser.RelSubagent) {
 			continue
+		}
+		seenDBIDs[child.ID] = struct{}{}
+		if child.FilePath != nil && *child.FilePath != "" {
+			seenDBPaths[*child.FilePath] = struct{}{}
 		}
 		msgs, err := store.GetAllMessages(ctx, child.ID)
 		if err != nil {
@@ -681,6 +709,73 @@ func ReconcilePrimeAttributedChildren(
 	}
 	if len(records) == 0 {
 		return nil
+	}
+	// During rebuild, archived siblings still sitting in origDB (not yet copied
+	// to targetDB) must reserve their already-attributed budgets so survivor
+	// children written earlier in the rebuild are not over-suppressed.
+	if fallbackStore != nil {
+		extraChildren, err := fallbackStore.GetChildSessions(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		for _, child := range extraChildren {
+			if child.Agent != string(parser.AgentPrimeAgent) ||
+				child.RelationshipType != string(parser.RelSubagent) {
+				continue
+			}
+			if _, exists := seenDBIDs[child.ID]; exists {
+				continue
+			}
+			seenDBIDs[child.ID] = struct{}{}
+			if child.FilePath != nil && *child.FilePath != "" {
+				seenDBPaths[*child.FilePath] = struct{}{}
+			}
+			msgs, err := fallbackStore.GetAllMessages(ctx, child.ID)
+			if err != nil {
+				return err
+			}
+			priorOrds, priorUsage, priorAll, _ := parser.ParsePrimeChildAttributionSourceVersion(child.SourceVersion)
+			summary := parser.PrimeChildUsageSummary{
+				ID:                        child.ID,
+				AlreadyAttributed:         priorAll,
+				AlreadyAttributedOrdinals: priorOrds,
+				AlreadyAttributedUsage:    priorUsage,
+			}
+			if child.FilePath != nil {
+				summary.Path = *child.FilePath
+			}
+			for _, m := range msgs {
+				if m.Role != "assistant" {
+					continue
+				}
+				u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+				if !u.NonZero() && !priorAll && !priorOrds[m.Ordinal] {
+					continue
+				}
+				summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+					Ordinal:   m.Ordinal,
+					Usage:     u,
+					Timestamp: parser.ParseTimestamp(m.Timestamp),
+				})
+			}
+			summaries = append(summaries, summary)
+		}
+	}
+	// Include on-disk siblings not yet written to SQLite so survivor-first
+	// write order never over-suppresses a later sibling before its attributed
+	// sibling is persisted.
+	for _, sib := range attr.DiskSiblings {
+		if sib.ID != "" {
+			if _, exists := seenDBIDs[sib.ID]; exists {
+				continue
+			}
+		}
+		if sib.Path != "" {
+			if _, exists := seenDBPaths[sib.Path]; exists {
+				continue
+			}
+		}
+		summaries = append(summaries, sib)
 	}
 	matched := parser.MatchPrimeChildAttributions(attr, summaries)
 	if len(matched) == 0 {
