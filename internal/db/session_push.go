@@ -126,8 +126,9 @@ func (db *DB) ApplySessionPush(
 
 	var pending RecallEvidenceRevocationEvents
 	queries := ContextTransaction{Ctx: ctx, Tx: tx}
+	var reconciledCopies []string
 	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, &pending,
-		db.UsageOnlyStorage(), nil); err != nil {
+		db.UsageOnlyStorage(), nil, &reconciledCopies); err != nil {
 		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
 			return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 		}
@@ -151,7 +152,7 @@ func (db *DB) ApplySessionPush(
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("committing session push: %w", err)
 	}
-	db.NotifyUsageSessions([]string{receipt.SessionID})
+	db.NotifyUsageSessions(append([]string{receipt.SessionID}, reconciledCopies...))
 	pending.Flush()
 	return true, nil
 }

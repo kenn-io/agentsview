@@ -2221,24 +2221,8 @@ type savedPin struct {
 	createdAt           string
 }
 
-func ordinaryMessageSQL(alias string) string {
-	return "(" + alias + ".is_system = 0 OR " + alias + ".source_subtype = 'withdrawn')"
-}
-
-// LegacyPrevContextSQL returns a SQL scalar expression describing the full
-// ordinary conversation prefix preceding an undated, UUID-less message in
-// table. Comparing the entire preceding user/assistant prefix keeps an undated
-// reply such as "Done." from migrating its pin onto an unrelated conversation
-// or shifted turn that happens to share the nearest follow-up prompt.
-func LegacyPrevContextSQL(table, alias string, ordinaryExpr func(string) string) string {
-	return `COALESCE((
-		SELECT group_concat(prev.role || ':' || length(prev.content) || ':' || prev.content, char(30) ORDER BY prev.ordinal ASC)
-		FROM ` + table + ` prev
-		WHERE prev.session_id = ` + alias + `.session_id
-			AND prev.role IN ('user', 'assistant')
-			AND ` + ordinaryExpr("prev") + `
-			AND prev.ordinal < ` + alias + `.ordinal
-	), '')`
+func ordinaryMessage(m Message) bool {
+	return !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
 }
 
 // ReplaceSessionMessages deletes existing and inserts new messages
@@ -3132,88 +3116,14 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	// pinned_messages.message_id would otherwise wipe them when
 	// messages are deleted below. source_uuid comes from the joined
 	// message row; LEFT JOIN keeps pins on legacy rows whose
-	// message_id no longer resolves cleanly. The counts capture whether
-	// source_uuid, or source_uuid plus role and content, uniquely identify
-	// the old message before it is deleted.
-	msgTable := schema + ".messages"
-	mPrev := LegacyPrevContextSQL(msgTable, "m", ordinaryMessageSQL)
-	liPrev := LegacyPrevContextSQL(msgTable, "legacy_identity", ordinaryMessageSQL)
-	lrPrev := LegacyPrevContextSQL(msgTable, "legacy_rank", ordinaryMessageSQL)
-	pPrev := LegacyPrevContextSQL(msgTable, "prompt", ordinaryMessageSQL)
+	// message_id no longer resolves cleanly. All identity counts, ranks, and
+	// undated prefix digests are computed in a single linear O(N) pass over
+	// the session's messages (never building quadratic SQL prefixes).
 	pinRows, err := tx.Query(fmt.Sprintf(`
 		SELECT p.ordinal, COALESCE(m.source_uuid, ''),
 			COALESCE(m.role, ''), COALESCE(m.content, ''), COALESCE(m.timestamp, ''),
-			CASE WHEN m.id IS NOT NULL AND COALESCE(m.timestamp, '') = '' THEN `+mPrev+` ELSE '' END,
 			CASE WHEN m.id IS NULL THEN 0 ELSE 1 END,
 			COALESCE((m.is_system = 0 OR m.source_subtype = 'withdrawn'), 0),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages same_uuid
-				WHERE same_uuid.session_id = m.session_id
-					AND same_uuid.source_uuid = m.source_uuid
-					AND m.source_uuid != ''
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages same_identity
-				WHERE same_identity.session_id = m.session_id
-					AND same_identity.source_uuid = m.source_uuid
-					AND same_identity.role = m.role
-					AND same_identity.content = m.content
-					AND m.source_uuid != ''
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages identity_rank
-				WHERE identity_rank.session_id = m.session_id
-					AND identity_rank.source_uuid = m.source_uuid
-					AND identity_rank.role = m.role
-					AND identity_rank.content = m.content
-					AND identity_rank.ordinal <= m.ordinal
-					AND m.source_uuid != ''
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages legacy_identity
-				WHERE legacy_identity.session_id = m.session_id
-					AND legacy_identity.role = m.role
-					AND legacy_identity.content = m.content
-					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(legacy_identity.timestamp, '') = m.timestamp)
-					AND (COALESCE(m.timestamp, '') != '' OR `+liPrev+` = `+mPrev+`)
-					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = (m.is_system = 0 OR m.source_subtype = 'withdrawn')
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages legacy_rank
-				WHERE legacy_rank.session_id = m.session_id
-					AND legacy_rank.role = m.role
-					AND legacy_rank.content = m.content
-					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(legacy_rank.timestamp, '') = m.timestamp)
-					AND (COALESCE(m.timestamp, '') != '' OR `+lrPrev+` = `+mPrev+`)
-					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = (m.is_system = 0 OR m.source_subtype = 'withdrawn')
-					AND legacy_rank.ordinal <= m.ordinal
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages prompt
-				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
-					AND prompt.session_id = m.session_id
-					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
-					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
-					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(prompt.timestamp, '') = m.timestamp)
-					AND (COALESCE(m.timestamp, '') != '' OR `+pPrev+` = `+mPrev+`)
-			),
-			(
-				SELECT COUNT(*)
-				FROM %[1]s.messages prompt
-				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
-					AND prompt.session_id = m.session_id
-					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
-					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
-					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(prompt.timestamp, '') = m.timestamp)
-					AND (COALESCE(m.timestamp, '') != '' OR `+pPrev+` = `+mPrev+`)
-					AND prompt.ordinal <= m.ordinal
-			),
 			p.note, p.created_at
 		FROM %[1]s.pinned_messages p
 		LEFT JOIN %[1]s.messages m ON m.id = p.message_id
@@ -3224,24 +3134,197 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 		return nil, fmt.Errorf("saving pins: %w", err)
 	}
 	defer pinRows.Close()
-	var pins []savedPin
+	pins := make([]savedPin, 0)
+	needsMsgScan := false
+	needsUndatedPrefix := false
 	for pinRows.Next() {
 		var sp savedPin
 		if err := pinRows.Scan(
 			&sp.ordinal, &sp.SourceUUID, &sp.Role, &sp.content, &sp.timestamp,
-			&sp.prevContext,
-			&sp.messageFound, &sp.ordinary, &sp.sourceUUIDCount,
-			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
-			&sp.legacyIdentityCount, &sp.LegacyIdentityRank,
-			&sp.promptIdentityCount, &sp.promptIdentityRank,
+			&sp.messageFound, &sp.ordinary,
 			&sp.note, &sp.createdAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning pin: %w", err)
+		}
+		if sp.messageFound != 0 {
+			needsMsgScan = true
+			if sp.SourceUUID == "" && sp.timestamp == "" {
+				needsUndatedPrefix = true
+			}
 		}
 		pins = append(pins, sp)
 	}
 	if err := pinRows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating pins: %w", err)
+	}
+	if err := pinRows.Close(); err != nil {
+		return nil, fmt.Errorf("closing pins: %w", err)
+	}
+	if !needsMsgScan {
+		return pins, nil
+	}
+
+	msgRows, err := tx.Query(fmt.Sprintf(`
+		SELECT ordinal, COALESCE(source_uuid, ''), role, content, COALESCE(timestamp, ''),
+			(is_system = 0 OR source_subtype = 'withdrawn')
+		FROM %[1]s.messages
+		WHERE session_id = ?
+		ORDER BY ordinal ASC`, schema),
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("reading messages for saved pins: %w", err)
+	}
+	defer msgRows.Close()
+
+	type scanMsg struct {
+		ordinal    int
+		sourceUUID string
+		role       string
+		content    string
+		timestamp  string
+		ordinary   bool
+		prevDigest string
+	}
+	var msgs []scanMsg
+	prefix := NewOrdinaryPrefixHasher()
+	for msgRows.Next() {
+		var m scanMsg
+		if err := msgRows.Scan(
+			&m.ordinal, &m.sourceUUID, &m.role, &m.content, &m.timestamp, &m.ordinary,
+		); err != nil {
+			return nil, fmt.Errorf("scanning message for saved pins: %w", err)
+		}
+		if needsUndatedPrefix {
+			m.prevDigest = prefix.DigestHex()
+			if m.ordinary && (m.role == "user" || m.role == "assistant") {
+				prefix.Append(m.role, m.content)
+			}
+		}
+		msgs = append(msgs, m)
+	}
+	if err := msgRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating messages for saved pins: %w", err)
+	}
+	if err := msgRows.Close(); err != nil {
+		return nil, fmt.Errorf("closing messages for saved pins: %w", err)
+	}
+
+	byOrd := make(map[int]scanMsg, len(msgs))
+	for _, m := range msgs {
+		byOrd[m.ordinal] = m
+	}
+
+	type uuidIdentKey struct{ uuid, role, content string }
+	type legacyDatedKey struct {
+		role, content, timestamp string
+		ordinary                 bool
+	}
+	type legacyUndatedKey struct {
+		role, content, prevDigest string
+		ordinary                  bool
+	}
+	type promptDatedKey struct{ text, timestamp string }
+	type promptUndatedKey struct{ text, prevDigest string }
+
+	uuidCounts := make(map[string]int)
+	uuidIdentCounts := make(map[uuidIdentKey]int)
+	legacyDatedCounts := make(map[legacyDatedKey]int)
+	legacyUndatedCounts := make(map[legacyUndatedKey]int)
+	promptDatedCounts := make(map[promptDatedKey]int)
+	promptUndatedCounts := make(map[promptUndatedKey]int)
+
+	for _, m := range msgs {
+		if m.sourceUUID != "" {
+			uuidCounts[m.sourceUUID]++
+			uuidIdentCounts[uuidIdentKey{m.sourceUUID, m.role, m.content}]++
+		}
+		if m.timestamp != "" {
+			legacyDatedCounts[legacyDatedKey{m.role, m.content, m.timestamp, m.ordinary}]++
+		}
+		if needsUndatedPrefix {
+			legacyUndatedCounts[legacyUndatedKey{m.role, m.content, m.prevDigest, m.ordinary}]++
+		}
+		if m.role == "user" && m.ordinary {
+			pt := promptPinText(m.content)
+			if m.timestamp != "" {
+				promptDatedCounts[promptDatedKey{pt, m.timestamp}]++
+			}
+			if needsUndatedPrefix {
+				promptUndatedCounts[promptUndatedKey{pt, m.prevDigest}]++
+			}
+		}
+	}
+
+	pinsByOrd := make(map[int][]*savedPin, len(pins))
+	for i := range pins {
+		sp := &pins[i]
+		if sp.messageFound == 0 {
+			continue
+		}
+		if sm, ok := byOrd[sp.ordinal]; ok && sp.timestamp == "" && needsUndatedPrefix {
+			sp.prevContext = sm.prevDigest
+		}
+		if sp.SourceUUID != "" {
+			sp.sourceUUIDCount = uuidCounts[sp.SourceUUID]
+			sp.sourceIdentityCount = uuidIdentCounts[uuidIdentKey{sp.SourceUUID, sp.Role, sp.content}]
+		}
+		if sp.timestamp != "" {
+			sp.legacyIdentityCount = legacyDatedCounts[legacyDatedKey{sp.Role, sp.content, sp.timestamp, sp.ordinary}]
+			if sp.Role == "user" && sp.SourceUUID == "" && sp.ordinary {
+				sp.promptIdentityCount = promptDatedCounts[promptDatedKey{promptPinText(sp.content), sp.timestamp}]
+			}
+		} else if needsUndatedPrefix {
+			sp.legacyIdentityCount = legacyUndatedCounts[legacyUndatedKey{sp.Role, sp.content, sp.prevContext, sp.ordinary}]
+			if sp.Role == "user" && sp.SourceUUID == "" && sp.ordinary {
+				sp.promptIdentityCount = promptUndatedCounts[promptUndatedKey{promptPinText(sp.content), sp.prevContext}]
+			}
+		}
+		pinsByOrd[sp.ordinal] = append(pinsByOrd[sp.ordinal], sp)
+	}
+
+	// Single linear pass to assign occurrence ranks (<= m.ordinal).
+	uuidIdentSeen := make(map[uuidIdentKey]int)
+	legacyDatedSeen := make(map[legacyDatedKey]int)
+	legacyUndatedSeen := make(map[legacyUndatedKey]int)
+	promptDatedSeen := make(map[promptDatedKey]int)
+	promptUndatedSeen := make(map[promptUndatedKey]int)
+
+	for _, m := range msgs {
+		if m.sourceUUID != "" {
+			uuidIdentSeen[uuidIdentKey{m.sourceUUID, m.role, m.content}]++
+		}
+		if m.timestamp != "" {
+			legacyDatedSeen[legacyDatedKey{m.role, m.content, m.timestamp, m.ordinary}]++
+		}
+		if needsUndatedPrefix {
+			legacyUndatedSeen[legacyUndatedKey{m.role, m.content, m.prevDigest, m.ordinary}]++
+		}
+		if m.role == "user" && m.ordinary {
+			pt := promptPinText(m.content)
+			if m.timestamp != "" {
+				promptDatedSeen[promptDatedKey{pt, m.timestamp}]++
+			}
+			if needsUndatedPrefix {
+				promptUndatedSeen[promptUndatedKey{pt, m.prevDigest}]++
+			}
+		}
+		for _, sp := range pinsByOrd[m.ordinal] {
+			if sp.SourceUUID != "" {
+				sp.sourceIdentityRank = uuidIdentSeen[uuidIdentKey{sp.SourceUUID, sp.Role, sp.content}]
+			}
+			if sp.timestamp != "" {
+				sp.LegacyIdentityRank = legacyDatedSeen[legacyDatedKey{sp.Role, sp.content, sp.timestamp, sp.ordinary}]
+				if sp.Role == "user" && sp.SourceUUID == "" && sp.ordinary {
+					sp.promptIdentityRank = promptDatedSeen[promptDatedKey{promptPinText(sp.content), sp.timestamp}]
+				}
+			} else if needsUndatedPrefix {
+				sp.LegacyIdentityRank = legacyUndatedSeen[legacyUndatedKey{sp.Role, sp.content, sp.prevContext, sp.ordinary}]
+				if sp.Role == "user" && sp.SourceUUID == "" && sp.ordinary {
+					sp.promptIdentityRank = promptUndatedSeen[promptUndatedKey{promptPinText(sp.content), sp.prevContext}]
+				}
+			}
+		}
 	}
 	return pins, nil
 }
@@ -3250,9 +3333,78 @@ type pinRestoreContext struct {
 	unchangedSource      bool
 	sameMessageCount     bool
 	gptmeTimezoneUpgrade bool
+	usageOnly            bool
 	storedMsgs           []Message
 	newMsgs              []Message
 	archiveSalt          string
+}
+
+// MatchGptmeTimezoneUpgradePin resolves a dated pin across a gptme v261->v262
+// timezone upgrade when the source file changed (appended or rewound). It tries
+// the verified time.Local -> UTC conversion first, and falls back to raw
+// timestamp equality only when no other prior message converts to that raw
+// timestamp without its own surviving raw match (preventing an undone later
+// reply from migrating onto an earlier identical reply whose shifted timestamp
+// now equals the undone reply's old naive timestamp).
+func MatchGptmeTimezoneUpgradePin(
+	oldMsgs, newMsgs []Message,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
+) (Message, bool) {
+	if pinnedTS == "" {
+		return Message{}, false
+	}
+	var oldCount, oldRank int
+	for _, m := range oldMsgs {
+		if m.Role == pinnedRole && m.Content == pinnedContent && m.Timestamp == pinnedTS && ordinaryMessage(m) == pinnedOrdinary {
+			oldCount++
+			if m.Ordinal <= pinnedOrd {
+				oldRank++
+			}
+		}
+	}
+	if oldCount == 0 || oldRank == 0 {
+		return Message{}, false
+	}
+
+	var convMatches []Message
+	for _, m := range newMsgs {
+		if m.Role == pinnedRole && m.Content == pinnedContent && ordinaryMessage(m) == pinnedOrdinary &&
+			gptmePre262MatchesLiveTimestamp(pinnedTS, m.Timestamp) {
+			convMatches = append(convMatches, m)
+		}
+	}
+	if len(convMatches) == oldCount && oldRank <= len(convMatches) {
+		return convMatches[oldRank-1], true
+	}
+
+	// Refuse raw timestamp fallback if another prior message converts to
+	// pinnedTS and does not still appear under its own raw timestamp in newMsgs.
+	rawNewTS := make(map[string]bool, len(newMsgs))
+	for _, m := range newMsgs {
+		if m.Role == pinnedRole && ordinaryMessage(m) == pinnedOrdinary && m.Timestamp != "" {
+			rawNewTS[m.Timestamp] = true
+		}
+	}
+	for _, o := range oldMsgs {
+		if o.Role == pinnedRole && ordinaryMessage(o) == pinnedOrdinary &&
+			o.Timestamp != "" && o.Timestamp != pinnedTS &&
+			gptmePre262MatchesLiveTimestamp(o.Timestamp, pinnedTS) &&
+			!rawNewTS[o.Timestamp] {
+			return Message{}, false
+		}
+	}
+
+	var rawMatches []Message
+	for _, m := range newMsgs {
+		if m.Role == pinnedRole && m.Content == pinnedContent && ordinaryMessage(m) == pinnedOrdinary &&
+			m.Timestamp == pinnedTS {
+			rawMatches = append(rawMatches, m)
+		}
+	}
+	if len(rawMatches) == oldCount && oldRank <= len(rawMatches) {
+		return rawMatches[oldRank-1], true
+	}
+	return Message{}, false
 }
 
 func RestorePinsTx(
@@ -3276,12 +3428,14 @@ func restorePinsTx(
 	// storage policy switch), fall back to the same (ordinal, role) row
 	// after validating any usage-turn identity.
 	var (
-		newDerived      []Message
-		newDerivedReady bool
-		oldDerivedByOrd map[int]string
-		oldDerivedReady bool
-		newByOrd        map[int]Message
-		newByOrdReady   bool
+		newDerived         []Message
+		newDerivedReady    bool
+		oldDerived         []Message
+		oldDerivedReady    bool
+		newByOrd           map[int]Message
+		newByOrdReady      bool
+		newHasUsageTurn    bool
+		newHasUsageTurnSet bool
 	)
 	getNewDerived := func() []Message {
 		if !newDerivedReady {
@@ -3292,20 +3446,14 @@ func restorePinsTx(
 		}
 		return newDerived
 	}
-	getOldDerivedByOrd := func() map[int]string {
+	getOldDerived := func() []Message {
 		if !oldDerivedReady {
 			oldDerivedReady = true
 			if rctx.archiveSalt != "" && len(rctx.storedMsgs) > 0 {
-				derived := PrepareUsageTurnIdentities(rctx.storedMsgs, sessionID, rctx.archiveSalt)
-				oldDerivedByOrd = make(map[int]string, len(derived))
-				for _, m := range derived {
-					if m.SourceUUID != "" {
-						oldDerivedByOrd[m.Ordinal] = m.SourceUUID
-					}
-				}
+				oldDerived = PrepareUsageTurnIdentities(rctx.storedMsgs, sessionID, rctx.archiveSalt)
 			}
 		}
-		return oldDerivedByOrd
+		return oldDerived
 	}
 	getNewByOrd := func() map[int]Message {
 		if !newByOrdReady {
@@ -3317,6 +3465,18 @@ func restorePinsTx(
 		}
 		return newByOrd
 	}
+	hasNewUsageTurn := func() bool {
+		if !newHasUsageTurnSet {
+			newHasUsageTurnSet = true
+			for _, m := range rctx.newMsgs {
+				if IsUsageTurnIdentity(m.SourceUUID) {
+					newHasUsageTurn = true
+					break
+				}
+			}
+		}
+		return newHasUsageTurn
+	}
 
 	for _, sp := range pins {
 		if sp.messageFound == 0 {
@@ -3326,20 +3486,56 @@ func restorePinsTx(
 			restored int64
 			err      error
 		)
-		if rctx.gptmeTimezoneUpgrade {
-			// An unchanged gptme v261->262 upgrade shifts every naive local
-			// timestamp by the same offset. Match by (ordinal, role, content)
-			// first so a shifted earlier reply never collides with the old
-			// timestamp of a later identical reply.
-			restored, err = restoreUnchangedSourcePinTx(tx, sessionID, sp, true)
-			if err != nil {
-				return err
+		if rctx.gptmeTimezoneUpgrade && sp.SourceUUID == "" && sp.timestamp != "" {
+			if rctx.unchangedSource && rctx.sameMessageCount {
+				// An unchanged gptme v261->262 upgrade shifts every naive local
+				// timestamp by the same offset. Match by (ordinal, role, content)
+				// first so a shifted earlier reply never collides with the old
+				// timestamp of a later identical reply.
+				restored, err = restoreUnchangedSourcePinTx(tx, sessionID, sp, true)
+				if err != nil {
+					return err
+				}
+				if restored > 0 {
+					continue
+				}
 			}
-			if restored > 0 {
-				continue
+			if target, ok := MatchGptmeTimezoneUpgradePin(
+				rctx.storedMsgs, rctx.newMsgs,
+				sp.ordinal, sp.Role, sp.content, sp.timestamp, sp.ordinary,
+			); ok {
+				res, err := tx.Exec(`
+					INSERT OR IGNORE INTO pinned_messages
+						(session_id, message_id, ordinal, note, created_at)
+					SELECT ?, m.id, m.ordinal, ?, ?
+					FROM messages m
+					WHERE m.session_id = ? AND m.ordinal = ? AND m.role = ?
+						AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
+					sessionID, sp.note, sp.createdAt,
+					sessionID, target.Ordinal, sp.Role, sp.ordinary,
+				)
+				if err != nil {
+					return fmt.Errorf("restoring gptme timezone pin ord=%d: %w", sp.ordinal, err)
+				}
+				if _, err := res.RowsAffected(); err != nil {
+					return err
+				}
 			}
+			// Never fall through to raw timestamp matching for dated gptme
+			// v261->v262 upgrades: an undone later reply must go to Trash
+			// rather than colliding with an earlier shifted reply.
+			continue
 		}
 		if sp.SourceUUID != "" {
+			if IsUsageTurnIdentity(sp.SourceUUID) && !rctx.usageOnly {
+				// Switching usage-only -> full: match the derived identity on
+				// full-text rows directly and never attach to a blank
+				// historical stub row or blind ordinal fallback.
+				if _, err := restorePinByDerivedUsageTurnTx(tx, sessionID, sp, getNewDerived()); err != nil {
+					return err
+				}
+				continue
+			}
 			restored, err = restorePinBySourceUUIDTx(tx, sessionID, sp)
 			if err != nil {
 				return err
@@ -3355,13 +3551,20 @@ func restorePinsTx(
 			if err != nil {
 				return err
 			}
+			if restored == 0 && hasNewUsageTurn() {
+				restored, err = restorePinToDerivedUsageTurnTx(tx, sessionID, sp, getOldDerived(), rctx.newMsgs)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if restored == 0 && rctx.unchangedSource && rctx.sameMessageCount {
-			if sp.content != "" {
-				if target, ok := getNewByOrd()[sp.ordinal]; ok && target.Content == "" && IsUsageTurnIdentity(target.SourceUUID) {
-					if derived := getOldDerivedByOrd(); derived != nil && derived[sp.ordinal] != target.SourceUUID {
-						continue
-					}
+			if IsUsageTurnIdentity(sp.SourceUUID) {
+				continue
+			}
+			if target, ok := getNewByOrd()[sp.ordinal]; ok {
+				if target.Content == "" && (!rctx.usageOnly || (sp.content != "" && IsUsageTurnIdentity(target.SourceUUID))) {
+					continue
 				}
 			}
 			if _, err := restoreUnchangedSourcePinTx(tx, sessionID, sp, rctx.gptmeTimezoneUpgrade); err != nil {
@@ -3372,6 +3575,72 @@ func restorePinsTx(
 	return nil
 }
 
+func restorePinToDerivedUsageTurnTx(
+	tx transactionQueries, sessionID string, sp savedPin, oldDerived, newMsgs []Message,
+) (int64, error) {
+	if len(oldDerived) == 0 || len(newMsgs) == 0 {
+		return 0, nil
+	}
+	var wantUUID string
+	for _, m := range oldDerived {
+		if m.Ordinal == sp.ordinal {
+			wantUUID = m.SourceUUID
+			break
+		}
+	}
+	if !IsUsageTurnIdentity(wantUUID) {
+		return 0, nil
+	}
+	var oldCount, oldRank int
+	for _, m := range oldDerived {
+		if m.SourceUUID == wantUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary {
+			oldCount++
+			if m.Ordinal <= sp.ordinal {
+				oldRank++
+			}
+		}
+	}
+	if oldCount == 0 || oldRank == 0 {
+		return 0, nil
+	}
+	var matchingOrds []int
+	for _, m := range newMsgs {
+		if m.SourceUUID == wantUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary {
+			matchingOrds = append(matchingOrds, m.Ordinal)
+		}
+	}
+	if len(matchingOrds) == 0 {
+		return 0, nil
+	}
+	var targetOrd int
+	switch {
+	case oldCount == 1 && len(matchingOrds) == 1:
+		targetOrd = matchingOrds[0]
+	case len(matchingOrds) == oldCount && oldRank >= 1 && oldRank <= len(matchingOrds):
+		targetOrd = matchingOrds[oldRank-1]
+	default:
+		return 0, nil
+	}
+	res, err := tx.Exec(`
+		INSERT OR IGNORE INTO pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT ?, m.id, m.ordinal, ?, ?
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal = ? AND m.role = ?
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
+		sessionID, sp.note, sp.createdAt,
+		sessionID, targetOrd, sp.Role, sp.ordinary,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("restoring pin to derived usage-turn ord=%d: %w", sp.ordinal, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking pin to derived usage-turn ord=%d: %w", sp.ordinal, err)
+	}
+	return n, nil
+}
+
 func restorePinByDerivedUsageTurnTx(
 	tx transactionQueries, sessionID string, sp savedPin, derived []Message,
 ) (int64, error) {
@@ -3380,7 +3649,7 @@ func restorePinByDerivedUsageTurnTx(
 	}
 	var matchingOrds []int
 	for _, m := range derived {
-		if m.SourceUUID == sp.SourceUUID {
+		if m.SourceUUID == sp.SourceUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary && m.Content != "" {
 			matchingOrds = append(matchingOrds, m.Ordinal)
 		}
 	}
@@ -3534,60 +3803,161 @@ func restoreLegacyPinByRankTx(
 	if sp.timestamp == "" && sp.content == "" {
 		return 0, nil
 	}
-	n, err := restoreLegacyPinByRankModeTx(tx, sessionID, sp, false)
-	if err != nil || n > 0 || sp.timestamp != "" {
-		return n, err
+	if sp.timestamp == "" {
+		return restoreUndatedLegacyPinByRankTx(tx, sessionID, sp)
 	}
-	// If strict preceding-context matching missed an undated legacy pin, allow
-	// a fallback only for rows that gained a genuine provider UUID or follow an
-	// IDE envelope split (which rewrites the preceding visible prompt).
-	return restoreLegacyPinByRankModeTx(tx, sessionID, sp, true)
+	return restoreDatedLegacyPinByRankTx(tx, sessionID, sp)
 }
 
-func restoreLegacyPinByRankModeTx(
-	tx transactionQueries, sessionID string, sp savedPin, allowBypass bool,
+func restoreUndatedLegacyPinByRankTx(
+	tx transactionQueries, sessionID string, sp savedPin,
 ) (int64, error) {
-	mPrev := LegacyPrevContextSQL("messages", "m", ordinaryMessageSQL)
-	liPrev := LegacyPrevContextSQL("messages", "legacy_identity", ordinaryMessageSQL)
-	lrPrev := LegacyPrevContextSQL("messages", "legacy_rank", ordinaryMessageSQL)
-	prevGuard := func(alias, prevExpr string) string {
-		if !allowBypass {
-			return `(? != '' OR ` + prevExpr + ` = ?)`
-		}
-		return `(? != '' OR ((COALESCE(` + alias + `.source_uuid, '') != '' AND ` + alias + `.source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%') OR EXISTS (SELECT 1 FROM messages env WHERE env.session_id = ` + alias + `.session_id AND env.ordinal < ` + alias + `.ordinal AND env.is_system = 1 AND env.source_subtype IN ('ide_opened_file', 'ide_selection'))))`
+	var agent string
+	if err := tx.QueryRow(`SELECT agent FROM sessions WHERE id = ?`, sessionID).Scan(&agent); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("reading session agent for undated pin ord=%d: %w", sp.ordinal, err)
 	}
-	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
-		var matchArgs []any
-		matchCond := prevGuard("prompts", "prev_ctx")
-		attachedCond := prevGuard("p", "p.prev_ctx")
-		if allowBypass {
-			matchArgs = []any{
-				sp.timestamp, sessionID,
-				promptPinText(sp.content), sp.timestamp, sp.timestamp, sp.timestamp,
-				sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.timestamp,
-				sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-				sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
+	rows, err := tx.Query(`
+		SELECT id, ordinal, role, content, COALESCE(source_uuid, ''), is_system, COALESCE(source_subtype, '')
+		FROM messages
+		WHERE session_id = ?
+		ORDER BY ordinal ASC`, sessionID)
+	if err != nil {
+		return 0, fmt.Errorf("reading messages for undated pin ord=%d: %w", sp.ordinal, err)
+	}
+	defer rows.Close()
+	type rowMsg struct {
+		id         int64
+		ordinal    int
+		role       string
+		content    string
+		sourceUUID string
+		isSystem   bool
+		subtype    string
+		ordinary   bool
+		prevDigest string
+		bypass     bool
+	}
+	var msgs []rowMsg
+	prefix := NewOrdinaryPrefixHasher()
+	seenIDEEnvelope := false
+	for rows.Next() {
+		var (
+			m        rowMsg
+			isSystem int
+		)
+		if err := rows.Scan(&m.id, &m.ordinal, &m.role, &m.content, &m.sourceUUID, &isSystem, &m.subtype); err != nil {
+			return 0, fmt.Errorf("scanning message for undated pin ord=%d: %w", sp.ordinal, err)
+		}
+		m.isSystem = isSystem != 0
+		m.ordinary = !m.isSystem || m.subtype == parser.SourceSubtypeWithdrawn
+		m.prevDigest = prefix.DigestHex()
+		m.bypass = (m.sourceUUID != "" && !IsUsageTurnIdentity(m.sourceUUID)) || seenIDEEnvelope
+		if m.ordinary && (m.role == "user" || m.role == "assistant") {
+			prefix.Append(m.role, m.content)
+		}
+		if m.isSystem && (m.subtype == "ide_opened_file" || m.subtype == "ide_selection") {
+			seenIDEEnvelope = true
+		}
+		msgs = append(msgs, m)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterating messages for undated pin ord=%d: %w", sp.ordinal, err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("closing messages for undated pin ord=%d: %w", sp.ordinal, err)
+	}
+
+	byOrd := make(map[int]rowMsg, len(msgs))
+	for _, m := range msgs {
+		byOrd[m.ordinal] = m
+	}
+
+	tryMatch := func(allowBypass bool) (rowMsg, bool) {
+		matchesPrev := func(m rowMsg) bool {
+			if allowBypass {
+				return m.bypass
 			}
-		} else {
-			matchArgs = []any{
-				sp.timestamp, sessionID,
-				promptPinText(sp.content), sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
-				sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.timestamp,
-				sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-				sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
+			return m.prevDigest == sp.prevContext
+		}
+		if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
+			wantText := promptPinText(sp.content)
+			var matching []rowMsg
+			for _, m := range msgs {
+				if m.role == "user" && m.ordinary && promptPinText(m.content) == wantText && matchesPrev(m) {
+					matching = append(matching, m)
+				}
+			}
+			if len(matching) > 0 {
+				if len(matching) == sp.promptIdentityCount && sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= len(matching) {
+					return matching[sp.promptIdentityRank-1], true
+				}
+				return rowMsg{}, false
+			}
+			if agent == "qwen" {
+				var attached []rowMsg
+				for _, m := range msgs {
+					if m.role != "user" || !m.ordinary || !matchesPrev(m) {
+						continue
+					}
+					next, ok := byOrd[m.ordinal+1]
+					if ok && next.role == "tool" && next.subtype == "tool_result" && next.content != "" &&
+						m.content+"\n"+next.content == sp.content {
+						attached = append(attached, m)
+					}
+				}
+				if len(attached) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(attached) {
+					return attached[sp.LegacyIdentityRank-1], true
+				}
+			}
+			return rowMsg{}, false
+		}
+		var matching []rowMsg
+		for _, m := range msgs {
+			if m.ordinary == sp.ordinary && m.role == sp.Role && m.content == sp.content && matchesPrev(m) {
+				matching = append(matching, m)
 			}
 		}
+		if len(matching) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(matching) {
+			return matching[sp.LegacyIdentityRank-1], true
+		}
+		return rowMsg{}, false
+	}
+
+	target, ok := tryMatch(false)
+	if !ok {
+		target, ok = tryMatch(true)
+	}
+	if !ok {
+		return 0, nil
+	}
+	res, err := tx.Exec(`
+		INSERT OR IGNORE INTO pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		sessionID, target.id, target.ordinal, sp.note, sp.createdAt,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("restoring undated legacy pin ord=%d: %w", sp.ordinal, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking undated legacy pin ord=%d: %w", sp.ordinal, err)
+	}
+	return n, nil
+}
+
+func restoreDatedLegacyPinByRankTx(
+	tx transactionQueries, sessionID string, sp savedPin,
+) (int64, error) {
+	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
 		res, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT m.id, m.session_id, m.ordinal, m.timestamp, m.source_uuid, m.content, agentsview_prompt_pin_text(m.content) AS text,
-					CASE WHEN ? = '' THEN `+mPrev+` ELSE '' END AS prev_ctx
+				SELECT m.id, m.session_id, m.ordinal, m.timestamp, m.content, agentsview_prompt_pin_text(m.content) AS text
 				FROM messages m WHERE m.session_id = ? AND m.role = 'user' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			), matching AS (
 				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts
-				WHERE text = ?
-					AND (? = '' OR COALESCE(timestamp, '') = ?)
-					AND `+matchCond+`
+				WHERE text = ? AND COALESCE(timestamp, '') = ?
 			), attached AS (
 				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
@@ -3595,13 +3965,16 @@ func restoreLegacyPinByRankModeTx(
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) AND `+attachedCond+` ELSE p.timestamp != '' AND p.timestamp = ? END
+					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND COALESCE(p.timestamp, '') = ? ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
-			matchArgs...,
+			sessionID, promptPinText(sp.content), sp.timestamp,
+			sessionID, sp.content, sp.timestamp, sp.timestamp,
+			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
+			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
 		)
 		if err != nil {
 			return 0, fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
@@ -3612,22 +3985,6 @@ func restoreLegacyPinByRankModeTx(
 		}
 		return n, nil
 	}
-	var legacyArgs []any
-	if allowBypass {
-		legacyArgs = []any{
-			sessionID, sp.note, sp.createdAt, sessionID,
-			sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp, sp.timestamp,
-			sp.timestamp, sp.timestamp, sp.timestamp, sp.ordinary, sp.legacyIdentityCount,
-			sp.timestamp, sp.timestamp, sp.timestamp, sp.ordinary, sp.LegacyIdentityRank,
-		}
-	} else {
-		legacyArgs = []any{
-			sessionID, sp.note, sp.createdAt, sessionID,
-			sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
-			sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.legacyIdentityCount,
-			sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.LegacyIdentityRank,
-		}
-	}
 	res, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3636,16 +3993,14 @@ func restoreLegacyPinByRankModeTx(
 		WHERE m.session_id = ?
 			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?
 			AND m.role = ? AND m.content = ?
-			AND (? = '' OR COALESCE(m.timestamp, '') = ?)
-			AND `+prevGuard("m", mPrev)+`
+			AND COALESCE(m.timestamp, '') = ?
 			AND (
 				SELECT COUNT(*)
 				FROM messages legacy_identity
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
-					AND (? = '' OR COALESCE(legacy_identity.timestamp, '') = ?)
-					AND `+prevGuard("legacy_identity", liPrev)+`
+					AND COALESCE(legacy_identity.timestamp, '') = ?
 					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = ?
 			) = ?
 			AND (
@@ -3654,12 +4009,14 @@ func restoreLegacyPinByRankModeTx(
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
-					AND (? = '' OR COALESCE(legacy_rank.timestamp, '') = ?)
-					AND `+prevGuard("legacy_rank", lrPrev)+`
+					AND COALESCE(legacy_rank.timestamp, '') = ?
 					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = ?
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
-		legacyArgs...,
+		sessionID, sp.note, sp.createdAt, sessionID,
+		sp.ordinary, sp.Role, sp.content, sp.timestamp,
+		sp.timestamp, sp.ordinary, sp.legacyIdentityCount,
+		sp.timestamp, sp.ordinary, sp.LegacyIdentityRank,
 	)
 	if err != nil {
 		return 0, fmt.Errorf(

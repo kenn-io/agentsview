@@ -820,3 +820,112 @@ func TestWriteSessionBatchStagedUndatedPromptWithDatedImageDuplicatePreservesPin
 		})
 	}
 }
+
+func TestWriteSessionBatchStagedReconcilesRestoredCopyOnReinstatementAndRewind(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-reconcile.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-reconcile"
+	turn1Ev := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+		InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-06T10:00:00Z",
+	}
+	turn2Ev := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+		InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-06T10:01:00Z",
+	}
+	fullMsgs := []db.Message{
+		{
+			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+			ContentLength: len("first prompt"), Timestamp: "2026-10-06T10:00:00Z",
+		},
+		{
+			SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "pinned staged reply",
+			ContentLength: len("pinned staged reply"), Timestamp: "2026-10-06T10:01:00Z",
+			HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+			}},
+		},
+	}
+	buildWrite := func(msgs []db.Message, evs []db.UsageEvent, out int) db.SessionBatchWrite {
+		return db.SessionBatchWrite{
+			Session: db.Session{
+				ID:                   sessionID,
+				Agent:                "codex",
+				Project:              "project",
+				Machine:              "local",
+				MessageCount:         len(msgs),
+				UserMessageCount:     1,
+				TotalOutputTokens:    out,
+				HasTotalOutputTokens: out > 0,
+			},
+			Messages:                     msgs,
+			UsageEvents:                  evs,
+			ReplaceMessages:              true,
+			KeepTrashedCopyOnlyOnPinLoss: true,
+		}
+	}
+
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, buildWrite(fullMsgs, []db.UsageEvent{turn1Ev, turn2Ev}, 300), seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep staged reply"
+	_, err = ann.PinMessage(ctx, sessionID, stored[1].ID, &note)
+	require.NoError(t, err)
+
+	// Rewind turn 2 -> Trash copy keeps turn-1 and turn-2.
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs[:1], []db.UsageEvent{turn1Ev}, 100),
+		coretest.NewScratchStagedResults(t), map[string]bool{}, nil,
+	))
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1)
+	copyID := trashed[0]
+
+	// Restore copy -> turn-1 is stripped, turn-2 stays on copy (total = 300).
+	_, err = database.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+
+	usage := usagedb.New(database)
+	filter := usagedb.UsageFilter{From: "2026-10-06", To: "2026-10-06", Timezone: "UTC"}
+	daily, err := usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
+
+	// Reinstate turn-2 on live via staged write (no pins lost on live!).
+	// Restored copy must reconcile and strip turn-2 so total stays 300.
+	reinstateStaged := coretest.NewScratchStagedResults(t)
+	reinstateStaged.AddEvent(t, "call_1", "output 1")
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs, []db.UsageEvent{turn1Ev, turn2Ev}, 300),
+		reinstateStaged, map[string]bool{}, nil,
+	))
+	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "reinstating turn-2 via staged write must strip shared usage from the restored copy")
+	daily, err = usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
+
+	// Rewind both turns off live via staged write -> restored copy must
+	// re-hydrate turn-1 and turn-2 so total remains 300.
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs[:1], nil, 0),
+		coretest.NewScratchStagedResults(t), map[string]bool{}, nil,
+	))
+	copyEvents, err = usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 2, "removing shared turns from live must re-hydrate them on the restored copy")
+	daily, err = usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
+}

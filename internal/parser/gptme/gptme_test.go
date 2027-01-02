@@ -299,3 +299,42 @@ func TestGptmeLocalTimestamps(t *testing.T) {
 		assert.Equal(t, "2026-12-02T04:00:00Z", msg.Timestamp.UTC().Format(time.RFC3339))
 	}
 }
+
+func TestGptmeProviderCountsNullAndNonObjectLinesAsMalformed(t *testing.T) {
+	t.Parallel()
+	logsDir := t.TempDir()
+	sessionDir := filepath.Join(logsDir, "2026-10-20-malformed-nonobject")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(sessionDir, "conversation.jsonl"),
+		[]byte(`{"role":"user","content":"hi","timestamp":"2026-10-20T10:00:00.000000"}
+
+{"role":"assistant","content":"hello","timestamp":"2026-10-20T10:00:01.000000"}
+null
+123
+[]
+`),
+		0o600,
+	))
+
+	provider, ok := newTestProvider(parser.AgentGptme, parser.ProviderConfig{
+		Roots:   []string{logsDir},
+		Machine: "testmachine",
+	})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{
+		RawSessionID: "2026-10-20-malformed-nonobject",
+	})
+	require.NoError(t, err)
+	require.True(t, found)
+
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{
+		Source:  source,
+		Machine: "testmachine",
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Len(t, outcome.Results[0].Result.Messages, 2)
+	assert.Equal(t, 3, outcome.Results[0].Result.Session.MalformedLines,
+		"null, scalar, and array JSONL records must increment MalformedLines while blank lines are ignored")
+}

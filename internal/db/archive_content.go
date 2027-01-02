@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
@@ -61,27 +62,37 @@ func IsUsageTurnIdentity(uuid string) bool {
 	return strings.HasPrefix(uuid, UsageTurnIdentityPrefix)
 }
 
-type usageTurnPrefixHasher struct {
+// OrdinaryPrefixHasher computes fixed-size SHA-256 digests of the ordinary
+// user/assistant transcript prefix preceding each message in O(N) total time.
+type OrdinaryPrefixHasher struct {
 	h     hash.Hash
 	count int
 }
 
-func newUsageTurnPrefixHasher() usageTurnPrefixHasher {
-	return usageTurnPrefixHasher{h: sha256.New()}
+func NewOrdinaryPrefixHasher() OrdinaryPrefixHasher {
+	return OrdinaryPrefixHasher{h: sha256.New()}
 }
 
-func (p *usageTurnPrefixHasher) Reset() {
+func (p *OrdinaryPrefixHasher) Reset() {
 	p.h.Reset()
 	p.count = 0
 }
 
-func (p *usageTurnPrefixHasher) Digest() [sha256.Size]byte {
+func (p *OrdinaryPrefixHasher) Digest() [sha256.Size]byte {
 	var sum [sha256.Size]byte
 	p.h.Sum(sum[:0])
 	return sum
 }
 
-func (p *usageTurnPrefixHasher) Append(role, content string) {
+func (p *OrdinaryPrefixHasher) DigestHex() string {
+	if p.count == 0 {
+		return ""
+	}
+	sum := p.Digest()
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *OrdinaryPrefixHasher) Append(role, content string) {
 	if p.count > 0 {
 		_, _ = p.h.Write([]byte{'\x1e'})
 	}
@@ -133,9 +144,18 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 		return messages
 	}
 	out := slices.Clone(messages)
-	prefix := newUsageTurnPrefixHasher()
+	prefix := NewOrdinaryPrefixHasher()
 	for i := range out {
 		m := &out[i]
+		if m.IsCompactBoundary {
+			// A compaction checkpoint starts a fresh prefix anchored on the
+			// summary itself so post-compaction replies derive identical turn
+			// identities in full archives (which retain pre-compaction history)
+			// and usage-only archives (which parse only the compacted file).
+			prefix.Reset()
+			prefix.Append("compact", m.Content)
+			continue
+		}
 		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
 		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
 			continue
@@ -1075,7 +1095,7 @@ func prepareCopiedUsageTurnIdentities(
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, session_id, role, content, is_system, COALESCE(source_subtype, ''),
-		       COALESCE(source_uuid, ''), COALESCE(timestamp, '')
+		       COALESCE(source_uuid, ''), COALESCE(timestamp, ''), is_compact_boundary
 		FROM messages
 		WHERE session_id`+inCopied+`
 			AND session_id IN (
@@ -1100,7 +1120,7 @@ func prepareCopiedUsageTurnIdentities(
 		updates    []turnUpdate
 		curSession string
 	)
-	prefix := newUsageTurnPrefixHasher()
+	prefix := NewOrdinaryPrefixHasher()
 	for rows.Next() {
 		var (
 			id         int64
@@ -1111,13 +1131,19 @@ func prepareCopiedUsageTurnIdentities(
 			subtype    string
 			sourceUUID string
 			timestamp  string
+			isCompact  int
 		)
-		if err := rows.Scan(&id, &sessionID, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp); err != nil {
+		if err := rows.Scan(&id, &sessionID, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp, &isCompact); err != nil {
 			return err
 		}
 		if sessionID != curSession {
 			curSession = sessionID
 			prefix.Reset()
+		}
+		if isCompact != 0 {
+			prefix.Reset()
+			prefix.Append("compact", content)
+			continue
 		}
 		ordinary := isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
 		if !ordinary || (role != "user" && role != "assistant") {

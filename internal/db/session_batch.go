@@ -326,7 +326,8 @@ func (db *DB) WriteSessionBatchContext(
 		}
 
 		var sessionRecallRevocations RecallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.WriteSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		var reconciledCopies []string
+		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, &reconciledCopies)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -346,6 +347,7 @@ func (db *DB) WriteSessionBatchContext(
 			if copyID != "" {
 				writtenUsageIDs = append(writtenUsageIDs, copyID)
 			}
+			writtenUsageIDs = append(writtenUsageIDs, reconciledCopies...)
 		case errors.Is(err, ErrSessionExcluded),
 			errors.Is(err, ErrSessionTrashed),
 			errors.Is(err, ErrLongerCopyStored):
@@ -380,6 +382,10 @@ func (db *DB) WriteSessionBatchContext(
 }
 
 func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents) (int, string, error) {
+	return db.writeSessionBatchPreservingPinsTx(ctx, tx, queries, write, pending, nil)
+}
+
+func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents, reconciledCopies *[]string) (int, string, error) {
 	var count int
 	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -387,11 +393,11 @@ func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil)
+		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil, reconciledCopies)
 		return n, "", err
 	}
 	var prior sessionCopyData
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior)
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior, reconciledCopies)
 	if err != nil || len(prior.pins) == 0 {
 		return n, "", err
 	}
@@ -470,9 +476,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
 		var copyID string
+		var reconciledCopies []string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized, cutoff)
-			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations, &reconciledCopies)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -501,6 +508,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		if copyID != "" {
 			writtenUsageIDs = append(writtenUsageIDs, copyID)
 		}
+		writtenUsageIDs = append(writtenUsageIDs, reconciledCopies...)
 	}
 
 	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -672,6 +680,7 @@ func (db *DB) writeOneSessionBatchTx(
 	pendingRecallRevocations *RecallEvidenceRevocationEvents,
 	usageOnly bool,
 	prior *sessionCopyData,
+	reconciledCopies *[]string,
 ) (int, error) {
 	start := time.Now()
 	var (
@@ -936,8 +945,7 @@ func (db *DB) writeOneSessionBatchTx(
 	if replaceMessages {
 		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
 		sameMessageCount := priorMessageCount == write.Session.MessageCount
-		gptmeTZUpgrade := unchangedSource && sameMessageCount &&
-			priorAgent == string(parser.AgentGptme) &&
+		gptmeTZUpgrade := priorAgent == string(parser.AgentGptme) &&
 			priorDataVersion > 0 && priorDataVersion < 262 &&
 			write.DataVersion >= 262
 		if err := restorePinsTx(
@@ -945,6 +953,7 @@ func (db *DB) writeOneSessionBatchTx(
 				unchangedSource:      unchangedSource,
 				sameMessageCount:     sameMessageCount,
 				gptmeTimezoneUpgrade: gptmeTZUpgrade,
+				usageOnly:            usageOnly,
 				storedMsgs:           stored,
 				newMsgs:              write.Messages,
 				archiveSalt:          db.CachedArchiveSalt(),
@@ -984,9 +993,13 @@ func (db *DB) writeOneSessionBatchTx(
 			)
 		}
 	}
-	if replaceMessages && sessionExists && !isReplacedSessionCopyID(write.Session.ID) {
-		if _, err := db.reconcileActiveReplacedCopiesAgainstLiveTx(ctx, tx, write.Session.ID); err != nil {
+	if !isReplacedSessionCopyID(write.Session.ID) {
+		changedCopies, err := db.reconcileReplacedFamilyTx(ctx, tx, write.Session.ID)
+		if err != nil {
 			return 0, err
+		}
+		if reconciledCopies != nil && len(changedCopies) > 0 {
+			*reconciledCopies = append(*reconciledCopies, changedCopies...)
 		}
 	}
 

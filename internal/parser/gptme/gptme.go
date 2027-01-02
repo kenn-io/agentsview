@@ -53,7 +53,10 @@ func (p *gptmeProvider) parseSession(
 		if !ok {
 			break
 		}
-		if !gjson.Valid(line) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !gjson.Valid(line) || !gjson.Parse(line).IsObject() {
 			malformedLines++
 			continue
 		}

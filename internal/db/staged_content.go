@@ -11,9 +11,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -668,14 +666,26 @@ func (db *DB) replaceSessionContentStaged(
 			}
 		}
 	}
+	var reconciledCopies []string
+	if !isReplacedSessionCopyID(sessionID) {
+		reconciledCopies, err = db.reconcileReplacedFamilyTx(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	var usageChanged []string
 	if copyID != "" {
-		db.NotifyUsageSessions([]string{copyID})
+		usageChanged = append(usageChanged, copyID)
+	}
+	usageChanged = append(usageChanged, reconciledCopies...)
+	if len(usageChanged) > 0 {
+		db.NotifyUsageSessions(usageChanged)
 	}
 	pendingRecallRevocations.Flush()
 	return nil
@@ -737,7 +747,7 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 			promptTimelessIndices = make(map[promptTimelessIdentity][]int)
 		}
 	}
-	var prefix strings.Builder
+	prefix := NewOrdinaryPrefixHasher()
 	seenIDEEnvelope := false
 	for i, m := range incoming {
 		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
@@ -752,8 +762,12 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 			bypassPrevCtx := (m.SourceUUID != "" && !IsUsageTurnIdentity(m.SourceUUID)) || seenIDEEnvelope
 			k := legacyIdentity{m.Role, m.Content, m.Timestamp}
 			legacyIndices[k] = append(legacyIndices[k], i)
+			var prevDigest string
+			if needsUndatedPrevCtx {
+				prevDigest = prefix.DigestHex()
+			}
 			if legacyTimelessIndices != nil && legacyBypassIndices != nil && m.Content != "" {
-				tk := legacyTimelessIdentity{m.Role, m.Content, prefix.String()}
+				tk := legacyTimelessIdentity{m.Role, m.Content, prevDigest}
 				legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
 				if bypassPrevCtx {
 					bk := legacyBypassKey{m.Role, m.Content}
@@ -766,8 +780,8 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 					promptIndices[promptIdentity{pt, m.Timestamp}], i,
 				)
 				if promptTimelessIndices != nil && promptBypassIndices != nil {
-					promptTimelessIndices[promptTimelessIdentity{pt, prefix.String()}] = append(
-						promptTimelessIndices[promptTimelessIdentity{pt, prefix.String()}], i,
+					promptTimelessIndices[promptTimelessIdentity{pt, prevDigest}] = append(
+						promptTimelessIndices[promptTimelessIdentity{pt, prevDigest}], i,
 					)
 					if bypassPrevCtx {
 						promptBypassIndices[pt] = append(promptBypassIndices[pt], i)
@@ -775,10 +789,7 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 				}
 			}
 			if needsUndatedPrevCtx && (m.Role == "user" || m.Role == "assistant") {
-				if prefix.Len() > 0 {
-					prefix.WriteByte('\x1e')
-				}
-				fmt.Fprintf(&prefix, "%s:%d:%s", m.Role, utf8.RuneCountInString(m.Content), m.Content)
+				prefix.Append(m.Role, m.Content)
 			}
 		}
 		if m.IsSystem && (m.SourceSubtype == "ide_opened_file" || m.SourceSubtype == "ide_selection") {

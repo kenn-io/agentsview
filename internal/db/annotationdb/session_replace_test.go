@@ -909,7 +909,14 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 
 	t.Run("subsequent rewrites before or after restore keep deduplication accurate", func(t *testing.T) {
 		t.Parallel()
-		for _, scenario := range []string{"remove-first-before-restore", "reinstate-both-before-restore", "restore-before-reinstating"} {
+		for _, scenario := range []string{
+			"remove-first-before-restore",
+			"reinstate-both-before-restore",
+			"restore-before-reinstating",
+			"rewind-shared-turn-after-restore",
+			"trash-live-after-restore",
+			"delete-live-after-restore",
+		} {
 			t.Run(scenario, func(t *testing.T) {
 				t.Parallel()
 				d := testDB(t)
@@ -979,6 +986,29 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 					c2, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{u1, a1, u2, a2}, 300))
 					require.NoError(t, err)
 					assert.Empty(t, c2)
+				case "rewind-shared-turn-after-restore":
+					// Restore Trash first (strips shared turn 1 from copy), then
+					// rewind turn 1 off live: copy must re-hydrate turn 1 so both
+					// turns stay counted at 300 tokens.
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+					c2, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{
+						makeMsg(0, "user", "empty prompt", "2026-10-18T10:02:00Z", 0),
+					}, 0))
+					require.NoError(t, err)
+					assert.Empty(t, c2)
+				case "trash-live-after-restore":
+					// Restore Trash first, then soft-delete live: restored copy
+					// must re-hydrate turn 1 so usage stays 300 tokens.
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+					require.NoError(t, d.SoftDeleteSession(ctx, id))
+				case "delete-live-after-restore":
+					// Restore Trash first, then hard-delete live: restored copy
+					// must re-hydrate turn 1 so usage stays 300 tokens.
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+					require.NoError(t, d.DeleteSession(ctx, id))
 				}
 
 				daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
@@ -988,6 +1018,47 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 				assert.Equal(t, 300, daily.Totals.OutputTokens)
 			})
 		}
+	})
+
+	t.Run("literal :replaced: in session ID is not treated as a generated copy", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const (
+			baseID  = "gptme:demo"
+			otherID = "gptme:demo:replaced:experiment"
+		)
+		seed := func(id string, out int) {
+			t.Helper()
+			w := coretest.MessageCountWrite(id, 2)
+			w.Session.Agent = "gptme"
+			w.Messages[0].Role, w.Messages[0].Content = "user", "ping"
+			w.Messages[0].Timestamp = "2026-10-19T10:00:00Z"
+			w.Messages[1].Role, w.Messages[1].Content = "assistant", "pong"
+			w.Messages[1].Model = "claude-sonnet-4-6"
+			w.Messages[1].Timestamp = "2026-10-19T10:00:01Z"
+			w.Messages[1].TokenUsage = []byte(`{"input_tokens":50,"output_tokens":` + strconv.Itoa(out) + `}`)
+			w.Messages[1].OutputTokens, w.Messages[1].HasOutputTokens = out, true
+			w.Session.TotalOutputTokens, w.Session.HasTotalOutputTokens = out, true
+			_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{w})
+			require.NoError(t, err)
+		}
+		seed(baseID, 100)
+		seed(otherID, 100)
+
+		// Trash and restore otherID: because ":replaced:experiment" is not a
+		// generated timestamp suffix, restoring it must NOT strip its usage
+		// against baseID.
+		require.NoError(t, d.SoftDeleteSession(ctx, otherID))
+		_, err := d.RestoreSession(ctx, otherID)
+		require.NoError(t, err)
+
+		daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-19", To: "2026-10-19", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 200, daily.Totals.OutputTokens,
+			"unrelated session with literal :replaced: segment must not be deduplicated against base session")
 	})
 }
 

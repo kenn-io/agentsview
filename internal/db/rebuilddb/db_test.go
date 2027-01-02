@@ -1213,6 +1213,81 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 	}
 }
 
+func TestCopySessionMetadataFrom_CodexPageLostPinCopyDeduplicatesAgainstTargetPage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const (
+		thread = "codex:11111111-1111-4111-8111-111111111111"
+		page   = thread + "_22222222-2222-4222-8222-222222222222"
+	)
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.db")
+	src := coretest.OpenUnmanaged(t, srcPath, "src")
+	coretest.InsertSession(t, src, thread, "proj", func(s *db.Session) {
+		s.Agent = "codex"
+		s.FilePath = new("rollout-2026-01-01T00-00-00-" + page[len("codex:"):] + ".jsonl")
+		s.TotalOutputTokens = 300
+		s.HasTotalOutputTokens = true
+	})
+	srcMsgs := []db.Message{
+		{SessionID: thread, Ordinal: 0, Role: "assistant", Content: "Reply", SourceUUID: "reply"},
+		{SessionID: thread, Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "reply"},
+	}
+	coretest.InsertMessages(t, src, srcMsgs...)
+	evShared := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "ev-shared",
+		InputTokens: 100, OutputTokens: 100, OccurredAt: "2026-10-08T10:00:00Z",
+	}
+	evOnlyOldPage := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "ev-only-old-page",
+		InputTokens: 200, OutputTokens: 200, OccurredAt: "2026-10-08T10:01:00Z",
+	}
+	require.NoError(t, usagedb.New(src).ReplaceSessionUsageEvents(ctx, thread, []db.UsageEvent{evShared, evOnlyOldPage}))
+	oldMessages, err := src.GetAllMessages(ctx, thread)
+	require.NoError(t, err)
+	note := "Saved page reply"
+	_, err = annotationdb.New(src).PinMessage(ctx, thread, oldMessages[1].ID, &note)
+	require.NoError(t, err)
+	_, err = src.Writer().Exec(ctx, "PRAGMA user_version = 130")
+	require.NoError(t, err)
+	require.NoError(t, src.Close())
+
+	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dst.db"), "dst"))
+	defer dst.Close()
+	// Live thread is an unrelated head holding evOnlyOldPage's key; live target
+	// page holds only evShared and dropped the second duplicate reply so the pin
+	// moves to a Trash copy associated with target `page` (not `thread`).
+	coretest.InsertSession(t, dst.DB, thread, "proj", func(s *db.Session) {
+		s.Agent = "codex"
+		s.TotalOutputTokens = 200
+		s.HasTotalOutputTokens = true
+	})
+	coretest.InsertSession(t, dst.DB, page, "proj", func(s *db.Session) {
+		s.Agent = "codex"
+		s.TotalOutputTokens = 100
+		s.HasTotalOutputTokens = true
+	})
+	coretest.InsertMessages(t, dst.DB, srcMsgs...)
+	coretest.InsertMessages(t, dst.DB, db.Message{
+		SessionID: page, Ordinal: 10, Role: "assistant", Content: "Reply", SourceUUID: "reply",
+	})
+	require.NoError(t, usagedb.New(dst.DB).ReplaceSessionUsageEvents(ctx, thread, []db.UsageEvent{evOnlyOldPage}))
+	require.NoError(t, usagedb.New(dst.DB).ReplaceSessionUsageEvents(ctx, page, []db.UsageEvent{evShared}))
+
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, srcPath))
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(dst.DB))
+	require.Len(t, trashed, 1)
+	copyID := trashed[0]
+
+	_, err = dst.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+
+	copyEvents, err := usagedb.New(dst.DB).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 1, "restored remapped page copy must deduplicate against target page, not unrelated thread head")
+	assert.Equal(t, "ev-only-old-page", copyEvents[0].DedupKey)
+}
+
 func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,19 +11,36 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
-const replacedSessionMarker = ":replaced:"
+const (
+	replacedSessionMarker      = ":replaced:"
+	replacedSessionTimeLayout  = "20060102T150405.000000000Z"
+	replacedCopyMetadataPrefix = "replaced_copy:"
+	replacedLiveIndexPrefix    = "replaced_live:"
+)
 
 func isReplacedSessionCopyID(id string) bool {
-	return strings.Contains(id, replacedSessionMarker)
+	_, ok := replacedSessionBaseID(id)
+	return ok
 }
 
 func replacedSessionBaseID(id string) (string, bool) {
-	base, _, ok := strings.Cut(id, replacedSessionMarker)
-	return base, ok && base != ""
+	idx := strings.LastIndex(id, replacedSessionMarker)
+	if idx <= 0 {
+		return "", false
+	}
+	suffix := id[idx+len(replacedSessionMarker):]
+	if len(suffix) != len(replacedSessionTimeLayout) || suffix[15] != '.' || suffix[len(suffix)-1] != 'Z' {
+		return "", false
+	}
+	if _, err := time.Parse(replacedSessionTimeLayout, suffix); err != nil {
+		return "", false
+	}
+	return id[:idx], true
 }
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -96,8 +114,9 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if write.PlanUsage == nil {
 		write.PlanUsage = prior.plan
 	}
+	var reconciledCopies []string
 	if _, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pending, db.UsageOnlyStorage(), &prior,
+		ctx, tx, ctxTx, write, &pending, db.UsageOnlyStorage(), &prior, &reconciledCopies,
 	); err != nil {
 		return "", err
 	}
@@ -129,6 +148,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if copyID != "" {
 		changed = append(changed, copyID)
 	}
+	changed = append(changed, reconciledCopies...)
 	db.NotifyUsageSessions(changed)
 	pending.Flush()
 	return copyID, nil
@@ -172,13 +192,303 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return db.writeTrashedSessionCopyForLiveTx(ctx, tx, queries, src, src.ID, prior, pending)
 }
 
-func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, _ string, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
+type replacedCopyMessageUsage struct {
+	Ordinal          int    `json:"o"`
+	TokenUsage       string `json:"tu,omitempty"`
+	OutputTokens     int    `json:"ot,omitempty"`
+	HasOutputTokens  bool   `json:"hot,omitempty"`
+	ContextTokens    int    `json:"ct,omitempty"`
+	HasContextTokens bool   `json:"hct,omitempty"`
+}
+
+type replacedCopyUsageEvent struct {
+	MessageOrdinal           *int   `json:"mo,omitempty"`
+	Source                   string `json:"src,omitempty"`
+	Model                    string `json:"m,omitempty"`
+	ProviderID               string `json:"p,omitempty"`
+	InputTokens              int    `json:"in,omitempty"`
+	OutputTokens             int    `json:"out,omitempty"`
+	CacheCreationInputTokens int    `json:"cc,omitempty"`
+	CacheReadInputTokens     int    `json:"cr,omitempty"`
+	ReasoningTokens          int    `json:"r,omitempty"`
+	CostMicrodollars         *int64 `json:"cm,omitempty"`
+	CostStatus               string `json:"cs,omitempty"`
+	CostSource               string `json:"csrc,omitempty"`
+	OccurredAt               string `json:"at,omitempty"`
+	DedupKey                 string `json:"dk,omitempty"`
+}
+
+type replacedCopyProvenance struct {
+	LiveSessionID        string                     `json:"live_session_id"`
+	TotalOutputTokens    int                        `json:"total_output_tokens,omitempty"`
+	HasTotalOutputTokens bool                       `json:"has_total_output_tokens,omitempty"`
+	PeakContextTokens    int                        `json:"peak_context_tokens,omitempty"`
+	HasPeakContextTokens bool                       `json:"has_peak_context_tokens,omitempty"`
+	Messages             []replacedCopyMessageUsage `json:"messages,omitempty"`
+	Events               []replacedCopyUsageEvent   `json:"events,omitempty"`
+}
+
+func buildReplacedCopyProvenance(liveID string, sess Session, msgs []Message, events []UsageEvent) replacedCopyProvenance {
+	prov := replacedCopyProvenance{
+		LiveSessionID:        liveID,
+		TotalOutputTokens:    sess.TotalOutputTokens,
+		HasTotalOutputTokens: sess.HasTotalOutputTokens,
+		PeakContextTokens:    sess.PeakContextTokens,
+		HasPeakContextTokens: sess.HasPeakContextTokens,
+	}
+	for _, m := range msgs {
+		if !hasMessageUsage(m) {
+			continue
+		}
+		prov.Messages = append(prov.Messages, replacedCopyMessageUsage{
+			Ordinal:          m.Ordinal,
+			TokenUsage:       string(m.TokenUsage),
+			OutputTokens:     m.OutputTokens,
+			HasOutputTokens:  m.HasOutputTokens,
+			ContextTokens:    m.ContextTokens,
+			HasContextTokens: m.HasContextTokens,
+		})
+	}
+	if len(events) > 0 {
+		prov.Events = make([]replacedCopyUsageEvent, len(events))
+		for i, ev := range events {
+			var ord *int
+			if ev.MessageOrdinal != nil {
+				v := *ev.MessageOrdinal
+				ord = &v
+			}
+			var costMicro *int64
+			if ev.Cost != nil {
+				v := ev.Cost.Microdollars
+				costMicro = &v
+			}
+			prov.Events[i] = replacedCopyUsageEvent{
+				MessageOrdinal:           ord,
+				Source:                   ev.Source,
+				Model:                    ev.Model,
+				ProviderID:               ev.ProviderID,
+				InputTokens:              ev.InputTokens,
+				OutputTokens:             ev.OutputTokens,
+				CacheCreationInputTokens: ev.CacheCreationInputTokens,
+				CacheReadInputTokens:     ev.CacheReadInputTokens,
+				ReasoningTokens:          ev.ReasoningTokens,
+				CostMicrodollars:         costMicro,
+				CostStatus:               ev.CostStatus,
+				CostSource:               ev.CostSource,
+				OccurredAt:               ev.OccurredAt,
+				DedupKey:                 ev.DedupKey,
+			}
+		}
+	}
+	return prov
+}
+
+func (p replacedCopyProvenance) usageEvents(copyID string) []UsageEvent {
+	if len(p.Events) == 0 {
+		return nil
+	}
+	out := make([]UsageEvent, len(p.Events))
+	for i, ev := range p.Events {
+		var ord *int
+		if ev.MessageOrdinal != nil {
+			v := *ev.MessageOrdinal
+			ord = &v
+		}
+		var cost *money.Money
+		if ev.CostMicrodollars != nil {
+			m := money.Money{Microdollars: *ev.CostMicrodollars}
+			cost = &m
+		}
+		out[i] = UsageEvent{
+			SessionID:                copyID,
+			MessageOrdinal:           ord,
+			Source:                   ev.Source,
+			Model:                    ev.Model,
+			ProviderID:               ev.ProviderID,
+			InputTokens:              ev.InputTokens,
+			OutputTokens:             ev.OutputTokens,
+			CacheCreationInputTokens: ev.CacheCreationInputTokens,
+			CacheReadInputTokens:     ev.CacheReadInputTokens,
+			ReasoningTokens:          ev.ReasoningTokens,
+			Cost:                     cost,
+			CostStatus:               ev.CostStatus,
+			CostSource:               ev.CostSource,
+			OccurredAt:               ev.OccurredAt,
+			DedupKey:                 ev.DedupKey,
+		}
+	}
+	return out
+}
+
+func replacedLiveIndexKey(liveID, copyID string) string {
+	return replacedLiveIndexPrefix + liveID + "\x00" + copyID
+}
+
+func saveReplacedCopyProvenanceTx(ctx context.Context, tx *sql.Tx, copyID string, prov replacedCopyProvenance) error {
+	raw, err := json.Marshal(prov)
+	if err != nil {
+		return fmt.Errorf("marshaling replaced copy provenance %s: %w", copyID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_metadata (key, value, updated_at)
+		VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		ON CONFLICT(key) DO UPDATE SET
+			value = excluded.value,
+			updated_at = excluded.updated_at`,
+		replacedCopyMetadataPrefix+copyID, string(raw),
+	); err != nil {
+		return fmt.Errorf("saving replaced copy provenance %s: %w", copyID, err)
+	}
+	if prov.LiveSessionID != "" {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO archive_metadata (key, value, updated_at)
+			VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			ON CONFLICT(key) DO UPDATE SET
+				value = excluded.value,
+				updated_at = excluded.updated_at`,
+			replacedLiveIndexKey(prov.LiveSessionID, copyID), copyID,
+		); err != nil {
+			return fmt.Errorf("indexing replaced copy %s under %s: %w", copyID, prov.LiveSessionID, err)
+		}
+	}
+	return nil
+}
+
+func loadReplacedCopyProvenanceTx(ctx context.Context, tx *sql.Tx, copyID string) (replacedCopyProvenance, bool, error) {
+	var raw string
+	err := tx.QueryRowContext(ctx,
+		`SELECT value FROM archive_metadata WHERE key = ?`,
+		replacedCopyMetadataPrefix+copyID,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return replacedCopyProvenance{}, false, nil
+	}
+	if err != nil {
+		return replacedCopyProvenance{}, false, fmt.Errorf("loading replaced copy provenance %s: %w", copyID, err)
+	}
+	var prov replacedCopyProvenance
+	if err := json.Unmarshal([]byte(raw), &prov); err != nil {
+		return replacedCopyProvenance{}, false, fmt.Errorf("decoding replaced copy provenance %s: %w", copyID, err)
+	}
+	return prov, true, nil
+}
+
+func deleteReplacedCopyProvenanceTx(ctx context.Context, tx *sql.Tx, copyID string) (string, bool, error) {
+	prov, ok, err := loadReplacedCopyProvenanceTx(ctx, tx, copyID)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok {
+		return "", false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, replacedCopyMetadataPrefix+copyID); err != nil {
+		return "", false, fmt.Errorf("deleting replaced copy provenance %s: %w", copyID, err)
+	}
+	if prov.LiveSessionID != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, replacedLiveIndexKey(prov.LiveSessionID, copyID)); err != nil {
+			return "", false, fmt.Errorf("deleting replaced copy index %s: %w", copyID, err)
+		}
+	}
+	return prov.LiveSessionID, true, nil
+}
+
+func isReplacedSessionCopyTx(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	if isReplacedSessionCopyID(id) {
+		return true, nil
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = ?)`,
+		replacedCopyMetadataPrefix+id,
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("checking replaced copy provenance %s: %w", id, err)
+	}
+	return exists != 0, nil
+}
+
+// RemapReplacedCopyProvenanceTx updates preserved replaced-copy live pointers
+// when a rebuild remaps legacy Codex session IDs via _codex_page_metadata.
+func RemapReplacedCopyProvenanceTx(ctx context.Context, tx *sql.Tx) error {
+	var hasCodexMap int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name='_codex_page_metadata')`,
+	).Scan(&hasCodexMap); err != nil {
+		return fmt.Errorf("checking codex page remap table: %w", err)
+	}
+	if hasCodexMap == 0 {
+		return nil
+	}
+	mapRows, err := tx.QueryContext(ctx, `SELECT source_id, target_id FROM _codex_page_metadata WHERE source_id != target_id`)
+	if err != nil {
+		return fmt.Errorf("reading codex page remaps: %w", err)
+	}
+	defer mapRows.Close()
+	remaps := make(map[string]string)
+	for mapRows.Next() {
+		var src, dst string
+		if err := mapRows.Scan(&src, &dst); err != nil {
+			return fmt.Errorf("scanning codex page remap: %w", err)
+		}
+		remaps[src] = dst
+	}
+	if err := errors.Join(mapRows.Err(), mapRows.Close()); err != nil || len(remaps) == 0 {
+		return err
+	}
+	for src, dst := range remaps {
+		type idxEntry struct{ key, copyID string }
+		entries, err := func() ([]idxEntry, error) {
+			prefix := replacedLiveIndexPrefix + src + "\x00"
+			upper := replacedLiveIndexPrefix + src + "\x01"
+			idxRows, err := tx.QueryContext(ctx,
+				`SELECT key, value FROM archive_metadata WHERE key >= ? AND key < ?`,
+				prefix, upper,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("finding remapped replaced copies for %s: %w", src, err)
+			}
+			defer idxRows.Close()
+			var entries []idxEntry
+			for idxRows.Next() {
+				var e idxEntry
+				if err := idxRows.Scan(&e.key, &e.copyID); err != nil {
+					return nil, fmt.Errorf("scanning remapped replaced copy for %s: %w", src, err)
+				}
+				entries = append(entries, e)
+			}
+			return entries, idxRows.Err()
+		}()
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			prov, ok, err := loadReplacedCopyProvenanceTx(ctx, tx, e.copyID)
+			if err != nil {
+				return err
+			}
+			if !ok || prov.LiveSessionID != src {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, e.key); err != nil {
+				return fmt.Errorf("removing old replaced copy index %s: %w", e.key, err)
+			}
+			prov.LiveSessionID = dst
+			if err := saveReplacedCopyProvenanceTx(ctx, tx, e.copyID, prov); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, liveID string, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
+	if liveID == "" {
+		liveID = src.ID
+	}
 	copyID := replacedSessionCopyID(src.ID, time.Now())
 	// Keep the complete prior messages and usage events while the copy is in
-	// Trash. Trashed sessions are excluded from usage and analytics, and
-	// RestoreSessionIDs deduplicates against whichever sibling turns are
-	// actually active at restore time (avoiding stale stripping if live is
-	// rewritten again before restore).
+	// Trash, and persist non-destructive provenance keyed to the resolved live
+	// session ID so later restores, rewinds, trashing, and rebuilds can always
+	// recompute copy usage from the original facts without permanent loss.
 	copyEvents := slices.Clone(prior.events)
 	for i := range copyEvents {
 		copyEvents[i].ID, copyEvents[i].SessionID = 0, copyID
@@ -190,7 +500,7 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 	}
 	copyWrite.UsageEvents = copyEvents
 	copyWrite.PlanUsage = prior.plan
-	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.UsageOnlyStorage(), nil); err != nil {
+	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.UsageOnlyStorage(), nil, nil); err != nil {
 		return "", fmt.Errorf("writing replaced session copy: %w", err)
 	}
 	if externalParent := prior.parent; externalParent.SessionID != "" {
@@ -208,185 +518,436 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 	if err := copySessionPinsTx(ctx, tx, prior.pins, copyID, db.UsageOnlyStorage()); err != nil {
 		return "", err
 	}
+	prov := buildReplacedCopyProvenance(liveID, copyWrite.Session, copyWrite.Messages, copyEvents)
+	if err := saveReplacedCopyProvenanceTx(ctx, tx, copyID, prov); err != nil {
+		return "", err
+	}
 	return copyID, nil
 }
 
-// deduplicateSessionCopyAgainstActiveSiblingsTx strips message token usage and
-// usage_events from a :replaced: copy that are already present on any currently
-// active (non-trashed) sibling session for the same base session ID.
-func (db *DB) deduplicateSessionCopyAgainstActiveSiblingsTx(ctx context.Context, tx *sql.Tx, copyID string) (bool, error) {
-	baseID, ok := replacedSessionBaseID(copyID)
-	if !ok {
-		return false, nil
-	}
-	var copySess Session
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, agent, data_version,
-			total_output_tokens, has_total_output_tokens,
-			peak_context_tokens, has_peak_context_tokens
-		FROM sessions WHERE id = ?`, copyID,
-	).Scan(
-		&copySess.ID, &copySess.Agent, &copySess.DataVersion,
-		&copySess.TotalOutputTokens, &copySess.HasTotalOutputTokens,
-		&copySess.PeakContextTokens, &copySess.HasPeakContextTokens,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading replaced copy %s: %w", copyID, err)
-	}
-
-	type activeSibling struct {
-		id          string
-		agent       string
-		dataVersion int
-	}
-	sibRows, err := tx.QueryContext(ctx, `
-		SELECT id, agent, data_version
-		FROM sessions
-		WHERE deleted_at IS NULL
-			AND id != ?
-			AND (id = ? OR (id > ? AND id < ?))
-		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, id`,
-		copyID, baseID, baseID+":replaced:", baseID+":replaced;", baseID,
-	)
-	if err != nil {
-		return false, fmt.Errorf("finding active siblings for %s: %w", copyID, err)
-	}
-	defer sibRows.Close()
-	var siblings []activeSibling
-	for sibRows.Next() {
-		var s activeSibling
-		if err := sibRows.Scan(&s.id, &s.agent, &s.dataVersion); err != nil {
-			return false, fmt.Errorf("scanning active sibling for %s: %w", copyID, err)
-		}
-		siblings = append(siblings, s)
-	}
-	if err := errors.Join(sibRows.Err(), sibRows.Close()); err != nil || len(siblings) == 0 {
-		return false, err
-	}
-
-	origMsgs, err := sessionMessageRowsTx(ctx, tx, copyID)
-	if err != nil {
-		return false, fmt.Errorf("reading messages for copy %s: %w", copyID, err)
-	}
-	origEvents, err := UsageEventsWithQuerier(ctx, tx, copyID, 0)
-	if err != nil {
-		return false, fmt.Errorf("reading usage events for copy %s: %w", copyID, err)
-	}
-	if len(origMsgs) == 0 && len(origEvents) == 0 {
-		return false, nil
-	}
-
-	copyMsgs := slices.Clone(origMsgs)
-	copyEvents := slices.Clone(origEvents)
-	totalStripped := 0
-	anyEventChanged := false
-	omitContent := db.UsageOnlyStorage()
-	for _, sib := range siblings {
-		sibMsgs, err := sessionMessageRowsTx(ctx, tx, sib.id)
-		if err != nil {
-			return false, fmt.Errorf("reading sibling messages %s: %w", sib.id, err)
-		}
-		sibEvents, err := UsageEventsWithQuerier(ctx, tx, sib.id, 0)
-		if err != nil {
-			return false, fmt.Errorf("reading sibling usage events %s: %w", sib.id, err)
-		}
-		mig := usageMigrationContext{
-			agent:            copySess.Agent,
-			priorDataVersion: copySess.DataVersion,
-			liveDataVersion:  sib.dataVersion,
-		}
-		var stripped int
-		copyMsgs, stripped = stripSharedMessageUsage(copyMsgs, sibMsgs, sibEvents, omitContent, mig)
-		totalStripped += stripped
-		var changedEv bool
-		copyEvents, changedEv = filterSharedCopyUsageEvents(copyEvents, sibEvents, copyID, mig)
-		if changedEv {
-			anyEventChanged = true
-		}
-	}
-	if totalStripped == 0 && !anyEventChanged {
-		return false, nil
-	}
-
-	if totalStripped > 0 {
-		stmt, err := tx.PrepareContext(ctx, `
-			UPDATE messages
-			SET token_usage = '',
-				output_tokens = 0,
-				has_output_tokens = 0,
-				context_tokens = 0,
-				has_context_tokens = 0,
-				usage_output_tokens = 0,
-				usage_web_search_requests = 0
-			WHERE id = ?`)
-		if err != nil {
-			return false, fmt.Errorf("preparing message usage strip for %s: %w", copyID, err)
-		}
-		defer stmt.Close()
-		for i := range copyMsgs {
-			if hasMessageUsage(origMsgs[i]) && !hasMessageUsage(copyMsgs[i]) {
-				if _, err := stmt.ExecContext(ctx, copyMsgs[i].ID); err != nil {
-					return false, fmt.Errorf("stripping message usage id=%d for %s: %w", copyMsgs[i].ID, copyID, err)
-				}
-			}
-		}
-	}
-	if anyEventChanged {
-		if err := ReplaceSessionUsageEventsTx(
-			ContextTransaction{Ctx: ctx, Tx: tx}, copyID, copyEvents, false,
-		); err != nil {
-			return false, fmt.Errorf("updating usage events for %s: %w", copyID, err)
-		}
-	}
-
-	totalOut, hasOut := remainingOutputTokens(copySess, origMsgs, origEvents, copyMsgs, copyEvents)
-	peakCtx, hasPeak := remainingPeakContext(copyMsgs, copyEvents)
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions
-		SET total_output_tokens = ?,
-			has_total_output_tokens = ?,
-			peak_context_tokens = ?,
-			has_peak_context_tokens = ?,
-			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?`,
-		totalOut, hasOut, peakCtx, hasPeak, copyID,
-	); err != nil {
-		return false, fmt.Errorf("updating deduplicated totals for %s: %w", copyID, err)
-	}
-	if err := BumpTranscriptRevisionTx(ContextTransaction{Ctx: ctx, Tx: tx}, copyID); err != nil {
-		return false, fmt.Errorf("bumping transcript revision for %s: %w", copyID, err)
-	}
-	return true, nil
+func messageUsageEqual(a, b Message) bool {
+	return string(a.TokenUsage) == string(b.TokenUsage) &&
+		a.OutputTokens == b.OutputTokens &&
+		a.HasOutputTokens == b.HasOutputTokens &&
+		a.ContextTokens == b.ContextTokens &&
+		a.HasContextTokens == b.HasContextTokens
 }
 
-// reconcileActiveReplacedCopiesAgainstLiveTx deduplicates any already-restored
-// :replaced: copies for baseID against the active base session and siblings.
-func (db *DB) reconcileActiveReplacedCopiesAgainstLiveTx(ctx context.Context, tx *sql.Tx, baseID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id FROM sessions
-		WHERE id > ? AND id < ? AND deleted_at IS NULL
-		ORDER BY id`,
-		baseID+":replaced:", baseID+":replaced;",
-	)
-	if err != nil {
-		return nil, fmt.Errorf("listing active replaced copies for %s: %w", baseID, err)
+func usageEventsEqual(a, b []UsageEvent) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	copyIDs, err := ScanStrings(rows)
-	if err != nil {
-		return nil, fmt.Errorf("scanning active replaced copies for %s: %w", baseID, err)
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.SessionID != y.SessionID ||
+			x.Source != y.Source ||
+			x.Model != y.Model ||
+			x.ProviderID != y.ProviderID ||
+			x.InputTokens != y.InputTokens ||
+			x.OutputTokens != y.OutputTokens ||
+			x.CacheCreationInputTokens != y.CacheCreationInputTokens ||
+			x.CacheReadInputTokens != y.CacheReadInputTokens ||
+			x.ReasoningTokens != y.ReasoningTokens ||
+			x.CostStatus != y.CostStatus ||
+			x.CostSource != y.CostSource ||
+			x.OccurredAt != y.OccurredAt ||
+			x.DedupKey != y.DedupKey {
+			return false
+		}
+		if (x.MessageOrdinal == nil) != (y.MessageOrdinal == nil) ||
+			(x.MessageOrdinal != nil && *x.MessageOrdinal != *y.MessageOrdinal) {
+			return false
+		}
+		if (x.Cost == nil) != (y.Cost == nil) ||
+			(x.Cost != nil && x.Cost.Microdollars != y.Cost.Microdollars) {
+			return false
+		}
 	}
+	return true
+}
+
+func applyReplacedCopyProvenanceMessages(curMsgs []Message, prov replacedCopyProvenance) []Message {
+	orig := slices.Clone(curMsgs)
+	byOrd := make(map[int]replacedCopyMessageUsage, len(prov.Messages))
+	for _, u := range prov.Messages {
+		byOrd[u.Ordinal] = u
+	}
+	for i := range orig {
+		if u, ok := byOrd[orig[i].Ordinal]; ok {
+			if u.TokenUsage != "" {
+				orig[i].TokenUsage = []byte(u.TokenUsage)
+			} else {
+				orig[i].TokenUsage = nil
+			}
+			orig[i].OutputTokens = u.OutputTokens
+			orig[i].HasOutputTokens = u.HasOutputTokens
+			orig[i].ContextTokens = u.ContextTokens
+			orig[i].HasContextTokens = u.HasContextTokens
+		} else {
+			orig[i].TokenUsage = nil
+			orig[i].OutputTokens = 0
+			orig[i].HasOutputTokens = false
+			orig[i].ContextTokens = 0
+			orig[i].HasContextTokens = false
+		}
+	}
+	return orig
+}
+
+func (db *DB) resolveReplacedFamilyLiveIDTx(ctx context.Context, tx *sql.Tx, memberID string) (string, error) {
+	if prov, ok, err := loadReplacedCopyProvenanceTx(ctx, tx, memberID); err != nil {
+		return "", err
+	} else if ok && prov.LiveSessionID != "" {
+		return prov.LiveSessionID, nil
+	}
+	if base, ok := replacedSessionBaseID(memberID); ok {
+		return base, nil
+	}
+	return memberID, nil
+}
+
+// reconcileReplacedFamiliesTx resolves each changed memberID to its live
+// session family and reconciles every active replaced copy in each family.
+func (db *DB) reconcileReplacedFamiliesTx(ctx context.Context, tx *sql.Tx, memberIDs []string) ([]string, error) {
+	if len(memberIDs) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(memberIDs))
 	var changed []string
-	for _, copyID := range copyIDs {
-		updated, err := db.deduplicateSessionCopyAgainstActiveSiblingsTx(ctx, tx, copyID)
+	for _, id := range memberIDs {
+		if id == "" {
+			continue
+		}
+		liveID, err := db.resolveReplacedFamilyLiveIDTx(ctx, tx, id)
 		if err != nil {
 			return nil, err
 		}
-		if updated {
+		if liveID == "" || seen[liveID] {
+			continue
+		}
+		seen[liveID] = true
+		familyChanged, err := db.reconcileReplacedFamilyTx(ctx, tx, liveID)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, familyChanged...)
+	}
+	return changed, nil
+}
+
+// ReconcileAllActiveReplacedFamiliesTx reconciles every active replaced copy
+// family in the database (used after full archive rebuilds).
+func (db *DB) ReconcileAllActiveReplacedFamiliesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var memberIDs []string
+	metaRows, err := tx.QueryContext(ctx, `
+		SELECT s.id
+		FROM archive_metadata am
+		JOIN sessions s ON s.id = substr(am.key, ?) AND s.deleted_at IS NULL
+		WHERE am.key >= ? AND am.key < ?
+		ORDER BY s.id`,
+		len(replacedCopyMetadataPrefix)+1, replacedCopyMetadataPrefix, "replaced_copy;",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing provenance-backed active replaced copies: %w", err)
+	}
+	metaIDs, err := ScanStrings(metaRows)
+	if err != nil {
+		return nil, fmt.Errorf("scanning provenance-backed active replaced copies: %w", err)
+	}
+	memberIDs = append(memberIDs, metaIDs...)
+
+	legacyRows, err := tx.QueryContext(ctx, `
+		SELECT id FROM sessions
+		WHERE deleted_at IS NULL AND id LIKE '%:replaced:%'
+		ORDER BY id`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing legacy active replaced copies: %w", err)
+	}
+	legacyIDs, err := ScanStrings(legacyRows)
+	if err != nil {
+		return nil, fmt.Errorf("scanning legacy active replaced copies: %w", err)
+	}
+	for _, id := range legacyIDs {
+		if isReplacedSessionCopyID(id) {
+			memberIDs = append(memberIDs, id)
+		}
+	}
+	return db.reconcileReplacedFamiliesTx(ctx, tx, memberIDs)
+}
+
+// reconcileReplacedFamilyTx recomputes every active (non-trashed) replaced copy
+// belonging to liveID from its preserved original usage provenance against the
+// active live session (if present) and earlier active copies. Turns present on
+// the live session or an earlier active copy are suppressed; turns that are no
+// longer present on any higher-priority active session are re-hydrated.
+func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID string) ([]string, error) {
+	if liveID == "" {
+		return nil, nil
+	}
+	copySet := make(map[string]bool)
+	// Fast PK range scan on archive_metadata index (captures remapped Codex
+	// copies whose IDs do not share liveID's prefix).
+	idxPrefix := replacedLiveIndexPrefix + liveID + "\x00"
+	idxUpper := replacedLiveIndexPrefix + liveID + "\x01"
+	idxRows, err := tx.QueryContext(ctx, `
+		SELECT s.id
+		FROM archive_metadata am
+		JOIN sessions s ON s.id = am.value AND s.deleted_at IS NULL
+		WHERE am.key >= ? AND am.key < ?
+		ORDER BY s.id`,
+		idxPrefix, idxUpper,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing indexed replaced copies for %s: %w", liveID, err)
+	}
+	indexedIDs, err := ScanStrings(idxRows)
+	if err != nil {
+		return nil, fmt.Errorf("scanning indexed replaced copies for %s: %w", liveID, err)
+	}
+	for _, id := range indexedIDs {
+		copySet[id] = true
+	}
+
+	// PK range scan on sessions.id for legacy copies without provenance yet.
+	prefixRows, err := tx.QueryContext(ctx, `
+		SELECT id FROM sessions
+		WHERE id > ? AND id < ? AND deleted_at IS NULL
+		ORDER BY id`,
+		liveID+replacedSessionMarker, liveID+":replaced;",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing active replaced copies for %s: %w", liveID, err)
+	}
+	prefixIDs, err := ScanStrings(prefixRows)
+	if err != nil {
+		return nil, fmt.Errorf("scanning active replaced copies for %s: %w", liveID, err)
+	}
+	for _, id := range prefixIDs {
+		base, ok := replacedSessionBaseID(id)
+		if !ok || base != liveID {
+			continue
+		}
+		if !copySet[id] {
+			prov, hasProv, err := loadReplacedCopyProvenanceTx(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			if hasProv && prov.LiveSessionID != "" && prov.LiveSessionID != liveID {
+				continue
+			}
+			copySet[id] = true
+		}
+	}
+	if len(copySet) == 0 {
+		return nil, nil
+	}
+	copyIDs := make([]string, 0, len(copySet))
+	for id := range copySet {
+		copyIDs = append(copyIDs, id)
+	}
+	slices.Sort(copyIDs)
+
+	type reconcileSibling struct {
+		id          string
+		agent       string
+		dataVersion int
+		msgs        []Message
+		events      []UsageEvent
+	}
+	var activeSiblings []reconcileSibling
+
+	var liveAgent string
+	var liveDV int
+	err = tx.QueryRowContext(ctx, `
+		SELECT agent, data_version
+		FROM sessions
+		WHERE id = ? AND deleted_at IS NULL`, liveID,
+	).Scan(&liveAgent, &liveDV)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("reading active live session %s: %w", liveID, err)
+	}
+	if err == nil {
+		liveMsgs, err := sessionMessageRowsTx(ctx, tx, liveID)
+		if err != nil {
+			return nil, fmt.Errorf("reading live messages %s: %w", liveID, err)
+		}
+		liveEvents, err := UsageEventsWithQuerier(ctx, tx, liveID, 0)
+		if err != nil {
+			return nil, fmt.Errorf("reading live usage events %s: %w", liveID, err)
+		}
+		activeSiblings = append(activeSiblings, reconcileSibling{
+			id:          liveID,
+			agent:       liveAgent,
+			dataVersion: liveDV,
+			msgs:        liveMsgs,
+			events:      liveEvents,
+		})
+	}
+
+	omitContent := db.UsageOnlyStorage()
+	var changed []string
+	for _, copyID := range copyIDs {
+		var copySess Session
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, agent, data_version,
+				total_output_tokens, has_total_output_tokens,
+				peak_context_tokens, has_peak_context_tokens
+			FROM sessions WHERE id = ? AND deleted_at IS NULL`, copyID,
+		).Scan(
+			&copySess.ID, &copySess.Agent, &copySess.DataVersion,
+			&copySess.TotalOutputTokens, &copySess.HasTotalOutputTokens,
+			&copySess.PeakContextTokens, &copySess.HasPeakContextTokens,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading replaced copy %s: %w", copyID, err)
+		}
+		curMsgs, err := sessionMessageRowsTx(ctx, tx, copyID)
+		if err != nil {
+			return nil, fmt.Errorf("reading messages for copy %s: %w", copyID, err)
+		}
+		curEvents, err := UsageEventsWithQuerier(ctx, tx, copyID, 0)
+		if err != nil {
+			return nil, fmt.Errorf("reading usage events for copy %s: %w", copyID, err)
+		}
+		prov, hasProv, err := loadReplacedCopyProvenanceTx(ctx, tx, copyID)
+		if err != nil {
+			return nil, err
+		}
+		if !hasProv {
+			prov = buildReplacedCopyProvenance(liveID, copySess, curMsgs, curEvents)
+			if err := saveReplacedCopyProvenanceTx(ctx, tx, copyID, prov); err != nil {
+				return nil, err
+			}
+		}
+
+		origMsgs := applyReplacedCopyProvenanceMessages(curMsgs, prov)
+		origEvents := prov.usageEvents(copyID)
+		origSess := copySess
+		origSess.TotalOutputTokens = prov.TotalOutputTokens
+		origSess.HasTotalOutputTokens = prov.HasTotalOutputTokens
+		origSess.PeakContextTokens = prov.PeakContextTokens
+		origSess.HasPeakContextTokens = prov.HasPeakContextTokens
+
+		desiredMsgs := slices.Clone(origMsgs)
+		desiredEvents := slices.Clone(origEvents)
+		totalStripped := 0
+		anyEventDropped := false
+		for _, sib := range activeSiblings {
+			mig := usageMigrationContext{
+				agent:            copySess.Agent,
+				priorDataVersion: copySess.DataVersion,
+				liveDataVersion:  sib.dataVersion,
+			}
+			var stripped int
+			desiredMsgs, stripped = stripSharedMessageUsage(desiredMsgs, sib.msgs, sib.events, omitContent, mig)
+			totalStripped += stripped
+			var evDropped bool
+			desiredEvents, evDropped = filterSharedCopyUsageEvents(desiredEvents, sib.events, copyID, mig)
+			if evDropped {
+				anyEventDropped = true
+			}
+		}
+
+		var desiredOut int
+		var desiredHasOut bool
+		var desiredPeak int
+		var desiredHasPeak bool
+		if totalStripped == 0 && !anyEventDropped {
+			desiredOut = origSess.TotalOutputTokens
+			desiredHasOut = origSess.HasTotalOutputTokens
+			desiredPeak = origSess.PeakContextTokens
+			desiredHasPeak = origSess.HasPeakContextTokens
+		} else {
+			desiredOut, desiredHasOut = remainingOutputTokens(origSess, origMsgs, origEvents, desiredMsgs, desiredEvents)
+			desiredPeak, desiredHasPeak = remainingPeakContext(desiredMsgs, desiredEvents)
+		}
+
+		msgChanged := false
+		for i := range desiredMsgs {
+			if !messageUsageEqual(curMsgs[i], desiredMsgs[i]) {
+				msgChanged = true
+				break
+			}
+		}
+		eventsChanged := !usageEventsEqual(curEvents, desiredEvents)
+		totalsChanged := desiredOut != copySess.TotalOutputTokens ||
+			desiredHasOut != copySess.HasTotalOutputTokens ||
+			desiredPeak != copySess.PeakContextTokens ||
+			desiredHasPeak != copySess.HasPeakContextTokens
+
+		if msgChanged {
+			if err := func() error {
+				stmt, err := tx.PrepareContext(ctx, `
+					UPDATE messages
+					SET token_usage = ?,
+						output_tokens = ?,
+						has_output_tokens = ?,
+						context_tokens = ?,
+						has_context_tokens = ?,
+						usage_output_tokens = ?,
+						usage_web_search_requests = ?
+					WHERE id = ?`)
+				if err != nil {
+					return fmt.Errorf("preparing message usage reconcile for %s: %w", copyID, err)
+				}
+				defer stmt.Close()
+				for i := range desiredMsgs {
+					if messageUsageEqual(curMsgs[i], desiredMsgs[i]) {
+						continue
+					}
+					m := desiredMsgs[i]
+					tu := string(m.TokenUsage)
+					uOut, uWeb := storedMessageUsageCounters(tu)
+					if _, err := stmt.ExecContext(ctx,
+						tu, m.OutputTokens, m.HasOutputTokens,
+						m.ContextTokens, m.HasContextTokens,
+						uOut, uWeb, m.ID,
+					); err != nil {
+						return fmt.Errorf("reconciling message usage id=%d for %s: %w", m.ID, copyID, err)
+					}
+				}
+				return nil
+			}(); err != nil {
+				return nil, err
+			}
+		}
+		if eventsChanged {
+			if err := ReplaceSessionUsageEventsTx(
+				ContextTransaction{Ctx: ctx, Tx: tx}, copyID, desiredEvents, false,
+			); err != nil {
+				return nil, fmt.Errorf("reconciling usage events for %s: %w", copyID, err)
+			}
+		}
+		if msgChanged || eventsChanged || totalsChanged {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE sessions
+				SET total_output_tokens = ?,
+					has_total_output_tokens = ?,
+					peak_context_tokens = ?,
+					has_peak_context_tokens = ?,
+					local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				WHERE id = ?`,
+				desiredOut, desiredHasOut, desiredPeak, desiredHasPeak, copyID,
+			); err != nil {
+				return nil, fmt.Errorf("updating reconciled totals for %s: %w", copyID, err)
+			}
+			if err := BumpTranscriptRevisionTx(ContextTransaction{Ctx: ctx, Tx: tx}, copyID); err != nil {
+				return nil, fmt.Errorf("bumping transcript revision for %s: %w", copyID, err)
+			}
 			changed = append(changed, copyID)
 		}
+
+		activeSiblings = append(activeSiblings, reconcileSibling{
+			id:          copyID,
+			agent:       copySess.Agent,
+			dataVersion: copySess.DataVersion,
+			msgs:        desiredMsgs,
+			events:      desiredEvents,
+		})
 	}
 	return changed, nil
 }
@@ -784,9 +1345,88 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 
 	omitted := make([]bool, len(prior))
 	changed := false
+
+	// For pre-v262 gptme timezone upgrades, resolve unambiguous forced matches
+	// first so shifted naive-local timestamps (e.g. 10:00Z->14:00Z and
+	// 14:00Z->18:00Z in UTC-4) never collide with raw timestamps of later
+	// identical replies while preserving explicit-TZ timestamps.
+	if gptmeTZ {
+		findRaw := func(ev UsageEvent) int {
+			vk := makeUsageEventValueKey(ev, mig, true)
+			for _, idx := range liveByVal[vk] {
+				if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
+					return idx
+				}
+			}
+			return -1
+		}
+		findConv := func(ev UsageEvent) int {
+			if ev.OccurredAt == "" {
+				return -1
+			}
+			ntk := makeUsageEventValueKey(ev, mig, false)
+			for _, idx := range liveNoTS[ntk] {
+				if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
+					gptmePre262MatchesLiveTimestamp(ev.OccurredAt, live[idx].OccurredAt) {
+					return idx
+				}
+			}
+			return -1
+		}
+		for {
+			progressed := false
+			for i, ev := range prior {
+				if omitted[i] {
+					continue
+				}
+				convIdx := findConv(ev)
+				if convIdx >= 0 && findRaw(ev) < 0 {
+					liveUsed[convIdx] = true
+					omitted[i] = true
+					changed = true
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
+		}
+		for {
+			progressed := false
+			for i, ev := range prior {
+				if omitted[i] {
+					continue
+				}
+				rawIdx := findRaw(ev)
+				if rawIdx >= 0 && findConv(ev) < 0 {
+					liveUsed[rawIdx] = true
+					omitted[i] = true
+					changed = true
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
+		}
+		for i, ev := range prior {
+			if omitted[i] {
+				continue
+			}
+			if convIdx := findConv(ev); convIdx >= 0 {
+				liveUsed[convIdx] = true
+				omitted[i] = true
+				changed = true
+			}
+		}
+	}
+
 	// Pass 1: exact (value + dedupKey) match so keyed events consume their own
 	// exact live counterpart first.
 	for i, ev := range prior {
+		if omitted[i] {
+			continue
+		}
 		kv := keyedValue{value: makeUsageEventValueKey(ev, mig, true), dedupKey: ev.DedupKey}
 		for len(liveExact[kv]) > 0 {
 			idx := liveExact[kv][0]
@@ -1135,6 +1775,99 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 		}
 	}
 
+	// For pre-v262 gptme timezone upgrades, resolve unambiguous forced matches
+	// before general raw timestamp matching so shifted naive-local replies
+	// (e.g. 10:00Z->14:00Z and 14:00Z->18:00Z in UTC-4) do not collide with raw
+	// timestamps of later identical replies while still preserving explicit-TZ
+	// timestamps.
+	if gptmeTZ {
+		runGptmeTZStage := func(includeContent bool) {
+			findRaw := func(m Message) int {
+				key := makeKeyWithUsage(m, normalizeTokenUsageJSON(m.TokenUsage), includeContent, true)
+				list := liveMeta[key]
+				if includeContent {
+					list = liveExact[key]
+				}
+				for _, idx := range list {
+					if !liveUsed[idx] {
+						return idx
+					}
+				}
+				return -1
+			}
+			findConv := func(m Message) int {
+				key := makeKeyWithUsage(m, normalizeTokenUsageJSON(m.TokenUsage), includeContent, false)
+				list := liveTZMeta[key]
+				if includeContent {
+					list = liveTZ[key]
+				}
+				for _, idx := range list {
+					if !liveUsed[idx] && gptmePre262MatchesLiveTimestamp(m.Timestamp, live[idx].Timestamp) {
+						return idx
+					}
+				}
+				return -1
+			}
+			for {
+				progressed := false
+				for i := range out {
+					if stripped[i] {
+						continue
+					}
+					m := out[i]
+					if !hasMessageUsage(m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
+						continue
+					}
+					if convIdx := findConv(m); convIdx >= 0 && findRaw(m) < 0 {
+						liveUsed[convIdx] = true
+						strip(i)
+						progressed = true
+					}
+				}
+				if !progressed {
+					break
+				}
+			}
+			for {
+				progressed := false
+				for i := range out {
+					if stripped[i] {
+						continue
+					}
+					m := out[i]
+					if !hasMessageUsage(m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
+						continue
+					}
+					if rawIdx := findRaw(m); rawIdx >= 0 && findConv(m) < 0 {
+						liveUsed[rawIdx] = true
+						strip(i)
+						progressed = true
+					}
+				}
+				if !progressed {
+					break
+				}
+			}
+			for i := range out {
+				if stripped[i] {
+					continue
+				}
+				m := out[i]
+				if !hasMessageUsage(m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
+					continue
+				}
+				if convIdx := findConv(m); convIdx >= 0 {
+					liveUsed[convIdx] = true
+					strip(i)
+				}
+			}
+		}
+		runGptmeTZStage(!omitContent)
+		if !omitContent {
+			runGptmeTZStage(false)
+		}
+	}
+
 	// Pass 1: keyless exact match (including content in full-text archives).
 	for i := range out {
 		if stripped[i] {
@@ -1177,54 +1910,6 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 				liveUsed[idx] = true
 				strip(i)
 				break
-			}
-		}
-	}
-
-	// Pass 3: verified gptme v261->262 naive-local to UTC timestamp upgrade.
-	if gptmeTZ {
-		for i := range out {
-			if stripped[i] {
-				continue
-			}
-			m := &out[i]
-			if !hasMessageUsage(*m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
-				continue
-			}
-			tk := makeKeyWithUsage(*m, normalizeTokenUsageJSON(m.TokenUsage), !omitContent, false)
-			for _, idx := range liveTZ[tk] {
-				if liveUsed[idx] {
-					continue
-				}
-				if !gptmePre262MatchesLiveTimestamp(m.Timestamp, live[idx].Timestamp) {
-					continue
-				}
-				liveUsed[idx] = true
-				strip(i)
-				break
-			}
-		}
-		if !omitContent {
-			for i := range out {
-				if stripped[i] {
-					continue
-				}
-				m := &out[i]
-				if !hasMessageUsage(*m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
-					continue
-				}
-				tmk := makeKeyWithUsage(*m, normalizeTokenUsageJSON(m.TokenUsage), false, false)
-				for _, idx := range liveTZMeta[tmk] {
-					if liveUsed[idx] {
-						continue
-					}
-					if !gptmePre262MatchesLiveTimestamp(m.Timestamp, live[idx].Timestamp) {
-						continue
-					}
-					liveUsed[idx] = true
-					strip(i)
-					break
-				}
 			}
 		}
 	}

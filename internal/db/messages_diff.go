@@ -599,7 +599,7 @@ func planSessionMessageRewrite(
 	return plan, true
 }
 
-func appendConversationTurnForDiff(h *usageTurnPrefixHasher, m Message) {
+func appendConversationTurnForDiff(h *OrdinaryPrefixHasher, m Message) {
 	if m.Role != "user" && m.Role != "assistant" {
 		return
 	}
@@ -640,8 +640,8 @@ func markPrecedingContextChangesForUndatedPins(
 			return cmp.Compare(a.Ordinal, b.Ordinal)
 		})
 	}
-	storedPrefix := newUsageTurnPrefixHasher()
-	incomingPrefix := newUsageTurnPrefixHasher()
+	storedPrefix := NewOrdinaryPrefixHasher()
+	incomingPrefix := NewOrdinaryPrefixHasher()
 	inIdx := 0
 	for _, old := range storedOrd {
 		if plan.deletes(old.Ordinal) {
