@@ -3,18 +3,20 @@ package git
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 )
 
 // LogResult aggregates author-filtered counts from `git log --numstat` output.
@@ -43,6 +45,9 @@ func AggregateLog(
 	return AggregateCommits(commits, make(map[string]struct{})), err
 }
 
+// Each checkout can always make progress. Only extra workers share this budget.
+var extraLogWorkers = semaphore.NewWeighted(int64(runtime.GOMAXPROCS(0) - 1))
+
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
 	out, err := runLog(ctx, repo, nil, "--format=%H", "--branches",
 		"--since="+since, "--until="+until,
@@ -52,24 +57,43 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 	}
 	commits := make(map[string]LogResult)
 	// No batches for an empty list: Git would default to HEAD.
-	batches := slices.Collect(slices.Chunk(strings.Fields(string(out)), 200))
+	const batchSize = 200
+	ids := strings.Fields(string(out))
+	batches := make(chan []string, (len(ids)+batchSize-1)/batchSize)
+	for batch := range slices.Chunk(ids, batchSize) {
+		batches <- batch
+	}
+	close(batches)
+
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
 	var mu sync.Mutex
-	var firstErr error
-	ForEachCheckout(len(batches), func(i int) {
-		mu.Lock()
-		failed := firstErr != nil
-		mu.Unlock()
-		if failed {
-			return
+	var worker func() error
+	extraWorker := func() error {
+		defer extraLogWorkers.Release(1)
+		return worker()
+	}
+	worker = func() error {
+		for batch := range batches {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(batches) > 0 && extraLogWorkers.TryAcquire(1) && !group.TryGo(extraWorker) {
+				extraLogWorkers.Release(1)
+			}
+			counts, err := countBatch(ctx, repo, batch)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			maps.Copy(commits, counts)
+			mu.Unlock()
 		}
-		counts, err := countBatch(ctx, repo, batches[i])
-		mu.Lock()
-		defer mu.Unlock()
-		firstErr = cmp.Or(firstErr, err)
-		maps.Copy(commits, counts)
-	})
-	if firstErr != nil {
-		return nil, firstErr
+		return nil
+	}
+	group.Go(worker)
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 	return commits, nil
 }
