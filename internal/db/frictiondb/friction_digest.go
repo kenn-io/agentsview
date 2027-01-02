@@ -778,7 +778,6 @@ func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) er
 		WHERE cur_s.deleted_at IS NULL
 		  AND old_s.deleted_at IS NULL
 		  AND cur_s.friction_rules_version = ''
-		  AND old_s.friction_rules_version <> ''
 		  AND cur_s.transcript_revision = old_s.transcript_revision
 		  AND cur_s.parent_session_id IS old_s.parent_session_id
 		  AND cur_s.relationship_type = old_s.relationship_type
@@ -789,6 +788,21 @@ func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) er
 			WHERE existing.session_id = f.session_id
 		  )`); err != nil {
 		return fmt.Errorf("copying unchanged friction_findings: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE main.sessions
+		SET friction_count = (
+				SELECT count(*) FROM main.friction_findings f
+				WHERE f.session_id = main.sessions.id
+			)
+		WHERE main.sessions.deleted_at IS NULL
+		  AND main.sessions.friction_rules_version = ''
+		  AND main.sessions.friction_count = 0
+		  AND EXISTS (
+			SELECT 1 FROM main.friction_findings f
+			WHERE f.session_id = main.sessions.id
+		  )`); err != nil {
+		return fmt.Errorf("updating copied unbackfilled friction counts: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE main.sessions

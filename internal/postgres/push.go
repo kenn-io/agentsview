@@ -3162,7 +3162,7 @@ func loadPGFindingSignaturesTx(
 		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), tool_name, label, text, evidence
+		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), COALESCE(call_index, -1), tool_name, label, text, evidence
 		FROM friction_findings
 		WHERE session_id = ANY($1)`, sessionIDs)
 	if err != nil {
@@ -3175,7 +3175,7 @@ func loadPGFindingSignaturesTx(
 			sid string
 			sig friction.FindingSignature
 		)
-		if err := rows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+		if err := rows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal, &sig.CallIndex,
 			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 			return nil, err
 		}

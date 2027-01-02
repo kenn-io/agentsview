@@ -395,7 +395,7 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 	var existing []existingFinding
 	if err := func() error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, kind, detector, message_ordinal, tool_name, label, text, evidence
+			SELECT id, kind, detector, message_ordinal, call_index, tool_name, label, text, evidence
 			FROM friction_findings
 			WHERE session_id = ?
 			ORDER BY seq, id`, sessionID)
@@ -405,11 +405,11 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				row existingFinding
-				ord sql.NullInt64
+				row      existingFinding
+				ord, cal sql.NullInt64
 			)
 			if err := rows.Scan(
-				&row.id, &row.finding.Kind, &row.finding.Detector, &ord,
+				&row.id, &row.finding.Kind, &row.finding.Detector, &ord, &cal,
 				&row.finding.ToolName, &row.finding.Label, &row.finding.Text, &row.finding.Evidence,
 			); err != nil {
 				return err
@@ -420,10 +420,17 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 				row.finding.MessageOrdinal = &v
 				ordVal = v
 			}
+			callVal := -1
+			if cal.Valid {
+				v := int(cal.Int64)
+				row.finding.CallIndex = &v
+				callVal = v
+			}
 			row.sig = friction.NormalizeFindingSignature(friction.FindingSignature{
 				Kind:           row.finding.Kind,
 				Detector:       row.finding.Detector,
 				MessageOrdinal: ordVal,
+				CallIndex:      callVal,
 				ToolName:       row.finding.ToolName,
 				Label:          row.finding.Label,
 				Text:           row.finding.Text,
@@ -523,7 +530,7 @@ func loadSessionFrictionFindingsTx(
 	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) ([]FrictionFinding, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT kind, detector, message_ordinal, tool_name, label, text, evidence
+		SELECT kind, detector, message_ordinal, call_index, tool_name, label, text, evidence
 		FROM friction_findings
 		WHERE session_id = ?`, sessionID)
 	if err != nil {
@@ -533,15 +540,19 @@ func loadSessionFrictionFindingsTx(
 	var out []FrictionFinding
 	for rows.Next() {
 		var (
-			f   FrictionFinding
-			ord sql.NullInt64
+			f        FrictionFinding
+			ord, cal sql.NullInt64
 		)
-		if err := rows.Scan(&f.Kind, &f.Detector, &ord, &f.ToolName, &f.Label, &f.Text, &f.Evidence); err != nil {
+		if err := rows.Scan(&f.Kind, &f.Detector, &ord, &cal, &f.ToolName, &f.Label, &f.Text, &f.Evidence); err != nil {
 			return nil, err
 		}
 		if ord.Valid {
 			v := int(ord.Int64)
 			f.MessageOrdinal = &v
+		}
+		if cal.Valid {
+			v := int(cal.Int64)
+			f.CallIndex = &v
 		}
 		out = append(out, f)
 	}
@@ -1109,12 +1120,12 @@ func SetFrictionVerifyMaxRowsForTest(n int) func() {
 	return func() { frictionVerifyMaxRowsOverride.Store(prev) }
 }
 
-// DeriveFindingSignaturesFromMessages runs the deterministic friction
-// detectors over a session's stored messages and returns the normalized
-// finding signature multiset matching ComputeSessionFriction.
-func DeriveFindingSignaturesFromMessages(
-	s Session, msgs []Message, archiveContent config.ArchiveContent,
-) (out map[friction.FindingSignature]int) {
+// DeriveDigestSignalsFromMessages runs the deterministic friction detectors
+// over a session's stored messages and returns masked digest signals with
+// preserved unmasked fingerprints, matching what backfill would store.
+func DeriveDigestSignalsFromMessages(
+	s Session, msgs []Message, archiveContent config.ArchiveContent, dims friction.Dims,
+) (out []friction.Signal) {
 	if archiveContent.UsageOnly() {
 		return nil
 	}
@@ -1164,9 +1175,15 @@ func DeriveFindingSignaturesFromMessages(
 	}
 	isSubAgent := s.ParentSessionID != nil && *s.ParentSessionID != "" &&
 		s.RelationshipType == string(parser.RelSubagent)
+	if dims.Agent == "" {
+		dims.Agent = s.Agent
+	}
+	if dims.Machine == "" {
+		dims.Machine = s.Machine
+	}
 	in := friction.BuildSessionInput(
 		s.ID,
-		friction.Dims{Agent: s.Agent, Machine: s.Machine},
+		dims,
 		isSubAgent,
 		raw, calls,
 		friction.BuildOptions{
@@ -1178,13 +1195,60 @@ func DeriveFindingSignaturesFromMessages(
 	if len(sigs) == 0 {
 		return nil
 	}
-	out = make(map[friction.FindingSignature]int, len(sigs))
+	out = make([]friction.Signal, 0, len(sigs))
 	for _, sig := range sigs {
+		fingerprint := sig.Fingerprint()
 		if sig.Kind == friction.KindError {
 			sig.Text = friction.TruncateWithMarker(
 				secrets.Redact(sig.Text), friction.MaxErrorMessageLength,
 			)
+		} else if sig.Text != "" {
+			sig.Text = secrets.Redact(sig.Text)
 		}
+		if sig.Label != "" {
+			sig.Label = secrets.Redact(sig.Label)
+		}
+		if sig.Evidence != "" {
+			sig.Evidence = friction.RedactText(sig.Kind, sig.Evidence)
+		}
+		title := friction.RedactTitle(sig.Title())
+		f := FrictionFinding{
+			SessionID:      s.ID,
+			Kind:           string(sig.Kind),
+			Detector:       sig.Detector,
+			MessageOrdinal: sig.Ordinal,
+			CallIndex:      sig.CallIndex,
+			ToolName:       sig.ToolName,
+			Label:          sig.Label,
+			Text:           sig.Text,
+			Evidence:       sig.Evidence,
+			Title:          title,
+			Fingerprint:    fingerprint,
+			Seq:            sig.Seq,
+		}
+		if !sig.OccurredAt.IsZero() {
+			ts := sig.OccurredAt.UTC()
+			f.OccurredAt = &ts
+		}
+		out = append(out, f.ToDigestSignal(dims, friction.SubjectSession))
+	}
+	return out
+}
+
+// DeriveFindingSignaturesFromMessages runs the deterministic friction
+// detectors over a session's stored messages and returns the normalized
+// finding signature multiset matching ComputeSessionFriction.
+func DeriveFindingSignaturesFromMessages(
+	s Session, msgs []Message, archiveContent config.ArchiveContent,
+) map[friction.FindingSignature]int {
+	sigs := DeriveDigestSignalsFromMessages(
+		s, msgs, archiveContent, friction.Dims{Agent: s.Agent, Machine: s.Machine},
+	)
+	if len(sigs) == 0 {
+		return nil
+	}
+	out := make(map[friction.FindingSignature]int, len(sigs))
+	for _, sig := range sigs {
 		out[friction.FindingSignatureFromSignal(sig)]++
 	}
 	return out
@@ -1317,7 +1381,7 @@ func staleUnverifiedSQLiteFindingsForIDs(
 		sessionDirty := false
 		if err := func() error {
 			fRows, err := q.QueryContext(ctx, `
-				SELECT id, kind, detector, COALESCE(message_ordinal, -1),
+				SELECT id, kind, detector, COALESCE(message_ordinal, -1), COALESCE(call_index, -1),
 				       tool_name, label, text, evidence
 				FROM friction_findings
 				WHERE session_id = ?
@@ -1331,7 +1395,7 @@ func staleUnverifiedSQLiteFindingsForIDs(
 					rowID int64
 					sig   friction.FindingSignature
 				)
-				if err := fRows.Scan(&rowID, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+				if err := fRows.Scan(&rowID, &sig.Kind, &sig.Detector, &sig.MessageOrdinal, &sig.CallIndex,
 					&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 					return err
 				}
@@ -1443,7 +1507,7 @@ func LoadSQLiteFindingSignatures(
 		if err := QueryChunked(fromFindingsIDs, func(chunk []string) error {
 			ph, args := InPlaceholders(chunk)
 			fRows, err := q.QueryContext(ctx, `
-				SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
+				SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), COALESCE(call_index, -1),
 				       tool_name, label, text, evidence
 				FROM friction_findings
 				WHERE session_id IN `+ph, args...)
@@ -1456,7 +1520,7 @@ func LoadSQLiteFindingSignatures(
 					sid string
 					sig friction.FindingSignature
 				)
-				if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+				if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal, &sig.CallIndex,
 					&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 					return err
 				}
@@ -1558,10 +1622,15 @@ func ReconcileStaleDigestSignalsForSessionTx(
 		if f.MessageOrdinal != nil {
 			ord = *f.MessageOrdinal
 		}
+		callIdx := -1
+		if f.CallIndex != nil {
+			callIdx = *f.CallIndex
+		}
 		sig := friction.NormalizeFindingSignature(friction.FindingSignature{
 			Kind:           f.Kind,
 			Detector:       f.Detector,
 			MessageOrdinal: ord,
+			CallIndex:      callIdx,
 			ToolName:       f.ToolName,
 			Label:          f.Label,
 			Text:           f.Text,
@@ -2025,6 +2094,7 @@ func (s *sqliteFrictionReconcileStore) LoadRestoredSignals(
 		}
 	}
 	out := []friction.Signal{}
+	loadedSessions := make(map[string]bool, len(ids))
 	err = QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := s.tx.QueryContext(ctx, `
@@ -2066,11 +2136,85 @@ func (s *sqliteFrictionReconcileStore) LoadRestoredSignals(
 				Agent:   m.Agent,
 				Machine: m.Machine,
 			}
+			loadedSessions[f.SessionID] = true
 			out = append(out, f.ToDigestSignal(dims, friction.SubjectSession))
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	// If a restored session has no stored findings yet because friction
+	// backfill has not run (e.g. after a resync), derive its current live
+	// signals directly from messages so historical digests keep valid patterns.
+	var missingIDs []string
+	for _, id := range ids {
+		if !loadedSessions[id] {
+			missingIDs = append(missingIDs, id)
+		}
+	}
+	if len(missingIDs) > 0 {
+		var unbackfilled []Session
+		if err := QueryChunked(missingIDs, func(chunk []string) error {
+			ph, args := InPlaceholders(chunk)
+			rows, err := s.tx.QueryContext(ctx, `
+				SELECT id, agent, machine, parent_session_id, relationship_type,
+				       context_pressure_max, message_count
+				FROM sessions
+				WHERE id IN `+ph+` AND friction_rules_version = ''`, args...)
+			if err != nil {
+				return fmt.Errorf("checking unbackfilled restored sessions: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var (
+					sess     Session
+					parent   sql.NullString
+					pressure sql.NullFloat64
+				)
+				if err := rows.Scan(&sess.ID, &sess.Agent, &sess.Machine, &parent, &sess.RelationshipType, &pressure, &sess.MessageCount); err != nil {
+					return err
+				}
+				if parent.Valid {
+					sess.ParentSessionID = &parent.String
+				}
+				if pressure.Valid {
+					sess.ContextPressureMax = &pressure.Float64
+				}
+				unbackfilled = append(unbackfilled, sess)
+			}
+			return rows.Err()
+		}); err != nil {
+			return nil, err
+		}
+		for _, sess := range unbackfilled {
+			ok, err := frictionVerifyBudgetSQLite(ctx, s.tx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			msgs, err := AllMessagesWithQuerier(ctx, s.tx, sess.ID, SelectTranscriptMessageCols)
+			if err != nil {
+				return nil, err
+			}
+			m := members[sess.ID]
+			dims := friction.Dims{
+				Seat:    friction.SeatFromPath(m.FilePath, s.seatPatterns),
+				Agent:   cmp.Or(m.Agent, sess.Agent),
+				Machine: cmp.Or(m.Machine, sess.Machine),
+			}
+			out = append(out, DeriveDigestSignalsFromMessages(sess, msgs, s.archiveContent, dims)...)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b friction.Signal) int {
+		if c := strings.Compare(a.SubjectID, b.SubjectID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Seq, b.Seq)
+	})
+	return out, nil
 }
 
 func (s *sqliteFrictionReconcileStore) SaveReconciledDigest(

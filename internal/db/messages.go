@@ -2299,6 +2299,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			return err
 		}
 	}
+	pinRemapFallback := false
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2306,6 +2307,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 		if needsPinRemap {
 			useDiff = false
+			pinRemapFallback = true
 		}
 	}
 	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
@@ -2377,7 +2379,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
 			}
-			if !useDiff {
+			if !useDiff && !pinRemapFallback {
 				if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 					return err
 				}
@@ -2696,6 +2698,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
+	pinRemapFallback := false
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2703,6 +2706,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 		if needsPinRemap {
 			useDiff = false
+			pinRemapFallback = true
 		}
 	}
 	if signals.ToolObservations != nil {
@@ -2778,7 +2782,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			return err
 		}
 	} else if transcriptChanged {
-		if !useDiff {
+		if !useDiff && !pinRemapFallback {
 			if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 				return err
 			}

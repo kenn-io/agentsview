@@ -39,7 +39,7 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	require.NoError(t, err)
 	sig := friction.Signal{
 		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
-		Detector: "error", ToolName: "Bash", Text: "boom", Ordinal: new(1),
+		Detector: "error", ToolName: "Bash", Text: "boom", Ordinal: new(1), CallIndex: new(0),
 	}
 	fp := sig.Fingerprint()
 	_, err = pg.ExecContext(ctx, `INSERT INTO friction_findings (session_id, kind, detector, tool_name, label, text, evidence, title, fingerprint, seq, rules_version, message_ordinal, call_index, error_group_key)

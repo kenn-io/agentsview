@@ -717,6 +717,7 @@ func (db *DB) writeOneSessionBatchTx(
 	filled, completed := 0, 0
 	var imageDiff *messageDiffPlan
 	useDiff := false
+	pinRemapFallback := false
 	var diffPlan messageDiffPlan
 	if replaceMessages && sessionExists {
 		if !write.SkipSignalUpdates {
@@ -737,6 +738,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 			if needsPinRemap {
 				useDiff = false
+				pinRemapFallback = true
 			}
 		}
 		if !write.SkipSignalUpdates && write.Signals.ToolObservations != nil {
@@ -937,7 +939,7 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 		} else if sessionExists && replaceMessages && transcriptChanged {
-			if !useDiff {
+			if !useDiff && !pinRemapFallback {
 				if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
 					return 0, err
 				}
@@ -953,7 +955,7 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	} else if sessionExists && replaceMessages && transcriptChanged {
-		if !useDiff {
+		if !useDiff && !pinRemapFallback {
 			if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
 				return 0, err
 			}

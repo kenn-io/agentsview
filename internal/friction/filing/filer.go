@@ -222,9 +222,7 @@ func (f *Filer) loadLivePatternSignal(
 				if cerr := checkPattern(current); cerr != nil {
 					return frictiondb.FrictionPattern{}, friction.Signal{}, "", cerr
 				}
-				if current.SessionCount != p.SessionCount ||
-					current.LastSeenDate != p.LastSeenDate ||
-					current.LastSubjectID != p.LastSubjectID {
+				if patternChanged(current, p) {
 					return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternChanged
 				}
 			}
@@ -251,9 +249,7 @@ func (f *Filer) loadLivePatternSignal(
 			daySessions < policy.MinSessions {
 			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
 		}
-		if current.SessionCount != p.SessionCount ||
-			current.LastSeenDate != p.LastSeenDate ||
-			current.LastSubjectID != p.LastSubjectID {
+		if patternChanged(current, p) {
 			if attempt < 2 {
 				continue
 			}
@@ -262,6 +258,20 @@ func (f *Filer) loadLivePatternSignal(
 		return current, sig, date, nil
 	}
 	return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternChanged
+}
+
+func patternChanged(a, b frictiondb.FrictionPattern) bool {
+	if a.SessionCount != b.SessionCount ||
+		a.OccurrenceCount != b.OccurrenceCount ||
+		a.FirstSeenDate != b.FirstSeenDate ||
+		a.LastSeenDate != b.LastSeenDate ||
+		a.LastSubjectID != b.LastSubjectID {
+		return true
+	}
+	if (a.LastOrdinal == nil) != (b.LastOrdinal == nil) {
+		return true
+	}
+	return a.LastOrdinal != nil && *a.LastOrdinal != *b.LastOrdinal
 }
 
 // file is File; automatic filing sets auto, so its link never undoes a

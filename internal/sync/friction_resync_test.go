@@ -1171,3 +1171,167 @@ func TestReadOnlySQLiteDateFilterExcludesReplacedSessionNewFindings(t *testing.T
 	require.NoError(t, err)
 	assert.Empty(t, roFindings, "read-only date-filtered findings must not return replacement findings for a dropped member")
 }
+
+func TestIdenticalSameOrdinalCallsPinnedRewriteAndResyncTrashRestoreBeforeBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("identical_same_ordinal_calls_keep_surviving_call_index", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const dupErr = "bash: DUP-CALL-ERR: command not found"
+		build := func(firstResult string) string {
+			return testjsonl.NewSessionBuilder().
+				AddClaudeUser("2026-09-15T10:00:00Z", "run identical commands").
+				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
+					{"type": "tool_use", "id": "toolu_0", "name": "Bash", "input": map[string]string{"command": "dup-cmd"}},
+					{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]string{"command": "dup-cmd"}},
+				}, "2026-09-15T10:00:01Z")).
+				AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_0", firstResult, "2026-09-15T10:00:02Z")).
+				AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_1", dupErr, "2026-09-15T10:00:03Z")).
+				String()
+		}
+		path := filepath.Join(fx.claudeDir, "proj", "dup-call-1.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(build(dupErr)), 0o644))
+
+		syncAndReview(t, fx)
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Fix call 0 while leaving call 1 failing with identical error text.
+		require.NoError(t, os.WriteFile(path, []byte(build("ok")), 0o644))
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(path, future, future))
+		fx.engine.SyncAll(ctx, nil)
+
+		findings, err := fx.db.SessionFrictionFindings(ctx, "dup-call-1")
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		require.NotNil(t, findings[0].CallIndex)
+		assert.Equal(t, 1, *findings[0].CallIndex, "surviving finding must keep call_index=1")
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+		require.NoError(t, err)
+		snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+		require.NoError(t, err)
+		require.Len(t, snap.Signals, 1)
+		require.NotNil(t, snap.Signals[0].CallIndex)
+		assert.Equal(t, 1, *snap.Signals[0].CallIndex, "saved digest signal must keep call_index=1")
+	})
+
+	t.Run("rewriting_pinned_tail_message_preserves_unaffected_earlier_error", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const keepMarker = "bash: PIN-KEEP-ERR: command not found"
+		const dropMarker = "bash: PIN-DROP-ERR: command not found"
+		prefix := testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-15T10:00:00Z", "run first").
+			AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+				"type": "tool_use", "id": "toolu_keep", "name": "Bash",
+				"input": map[string]string{"command": "keep-cmd"},
+			}}, "2026-09-15T10:00:01Z")).
+			AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_keep", keepMarker, "2026-09-15T10:00:02Z")).
+			String()
+		tailBad := testjsonl.NewSessionBuilder().
+			AddRaw(`{"type":"assistant","timestamp":"2026-09-15T10:00:03Z","message":{"id":"msg_pin_1","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_drop","name":"Bash","input":{"command":"drop-cmd"}}]}}`).
+			AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_drop", dropMarker, "2026-09-15T10:00:04Z")).
+			String()
+		tailGood := testjsonl.NewSessionBuilder().
+			AddRaw(`{"type":"assistant","timestamp":"2026-09-15T10:00:03Z","message":{"id":"msg_pin_1","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"rewritten cleanly"}]}}`).
+			String()
+		path := filepath.Join(fx.claudeDir, "proj", "pin-rewrite-1.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(prefix+tailBad), 0o644))
+
+		syncAndReview(t, fx)
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Pin the final message so messageDiffNeedsPinRemapTx forces a pin-remap rewrite.
+		msgs, err := fx.db.GetAllMessages(ctx, "pin-rewrite-1")
+		require.NoError(t, err)
+		require.NotEmpty(t, msgs)
+		last := msgs[len(msgs)-1]
+		_, err = fx.db.PinMessage(ctx, "pin-rewrite-1", last.ID, nil)
+		require.NoError(t, err)
+
+		require.NoError(t, os.WriteFile(path, []byte(prefix+tailGood), 0o644))
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(path, future, future))
+		fx.engine.SyncAll(ctx, nil)
+
+		findings, err := fx.db.SessionFrictionFindings(ctx, "pin-rewrite-1")
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Contains(t, findings[0].Text, "PIN-KEEP-ERR")
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+		require.NoError(t, err)
+		assert.Equal(t, 1, d.SessionsScanned)
+		assert.Contains(t, string(d.SnapshotJSON), "PIN-KEEP-ERR")
+		assert.NotContains(t, string(d.SnapshotJSON), "PIN-DROP-ERR")
+	})
+
+	t.Run("append_sync_resync_trash_restore_before_backfill_keeps_historical_pattern", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const marker = "bash: HIST-RESTORE-ERR: command not found"
+		path := writeTimedFrictionClaudeSession(t, fx.claudeDir, "hist-tr-1", "2026-09-01T10:00:", marker)
+
+		syncAndReview(t, fx)
+		earlyRunner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := earlyRunner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Append clean turn -> SyncAll (no backfill) -> ResyncAll -> Trash -> Restore (before backfill).
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-01T10:05:00Z", "thanks").
+			AddClaudeAssistant("2026-09-01T10:05:01Z", "welcome").
+			String())
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(path, future, future))
+
+		fx.engine.SyncAll(ctx, nil)
+		stats := fx.engine.ResyncAll(ctx, nil)
+		require.False(t, stats.Aborted)
+
+		require.NoError(t, fx.db.SoftDeleteSession(ctx, "hist-tr-1"))
+		_, err = fx.db.RestoreSession(ctx, "hist-tr-1")
+		require.NoError(t, err)
+
+		_, err = fx.engine.BackfillFriction(ctx)
+		require.NoError(t, err)
+		lateRunner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 20, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err = lateRunner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-01")
+		require.NoError(t, err)
+		assert.Equal(t, 1, d.SessionsScanned)
+		assert.Contains(t, string(d.SnapshotJSON), "HIST-RESTORE-ERR")
+
+		pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		require.Len(t, pats, 1)
+		assert.Equal(t, 1, pats[0].SessionCount)
+	})
+}

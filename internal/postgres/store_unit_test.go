@@ -966,8 +966,8 @@ func TestReadOnlyPG_SanitizesPreUpgradeDeletedSessionsAndInsights(t *testing.T) 
 			return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
 		case strings.Contains(query, "FROM friction_findings"):
 			return &staticDriverRows{
-				cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
-				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), "Bash", "", "live failure", ""}},
+				cols: []string{"sid", "kind", "det", "ord", "ci", "tool", "lbl", "txt", "ev"},
+				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), int64(-1), "Bash", "", "live failure", ""}},
 			}, nil
 		case strings.Contains(query, "FROM friction_digests") && strings.Contains(query, "ORDER BY date DESC"):
 			return &staticDriverRows{
@@ -1162,8 +1162,8 @@ func TestReadOnlyPG_PreservesCleanRevisionMatchedSummaryAfterTrash(t *testing.T)
 			return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
 		case strings.Contains(query, "FROM friction_findings"):
 			return &staticDriverRows{
-				cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
-				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), "Bash", "", "live failure", ""}},
+				cols: []string{"sid", "kind", "det", "ord", "ci", "tool", "lbl", "txt", "ev"},
+				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), int64(-1), "Bash", "", "live failure", ""}},
 			}, nil
 		default:
 			return nil, errors.New("unexpected query: " + query)
@@ -1252,8 +1252,8 @@ func TestReadOnlyPG_RecomputesPatternsWhenOlderOrNewerSessionTrashed(t *testing.
 						ord = 1
 					}
 					return &staticDriverRows{
-						cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
-						rows: [][]driver.Value{{tc.liveID, "error", "error", ord, "Bash", "", "shared failure", ""}},
+						cols: []string{"sid", "kind", "det", "ord", "ci", "tool", "lbl", "txt", "ev"},
+						rows: [][]driver.Value{{tc.liveID, "error", "error", ord, int64(-1), "Bash", "", "shared failure", ""}},
 					}, nil
 				default:
 					return nil, errors.New("unexpected query: " + query)

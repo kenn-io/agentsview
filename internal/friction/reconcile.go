@@ -1229,6 +1229,7 @@ type FindingSignature struct {
 	Kind           string
 	Detector       string
 	MessageOrdinal int
+	CallIndex      int
 	ToolName       string
 	Label          string
 	Text           string
@@ -1251,10 +1252,15 @@ func FindingSignatureFromSignal(sig Signal) FindingSignature {
 	if sig.Ordinal != nil {
 		ord = *sig.Ordinal
 	}
+	callIdx := -1
+	if sig.CallIndex != nil {
+		callIdx = *sig.CallIndex
+	}
 	return NormalizeFindingSignature(FindingSignature{
 		Kind:           string(sig.Kind),
 		Detector:       sig.Detector,
 		MessageOrdinal: ord,
+		CallIndex:      callIdx,
 		ToolName:       sig.ToolName,
 		Label:          sig.Label,
 		Text:           sig.Text,

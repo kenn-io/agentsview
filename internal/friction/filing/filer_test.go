@@ -1288,3 +1288,86 @@ func (h *hookDigestStore) GetFrictionDigest(ctx context.Context, date string) (*
 	}
 	return got, err
 }
+
+func TestFileReloadsWhenOccurrenceOrOrdinalShrinksDuringDigestRead(t *testing.T) {
+	t.Parallel()
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	const date = "2026-09-15"
+	const sid = "claude:same-sess-occ"
+	dbtest.SeedSession(t, d, sid, "proj")
+
+	sharedPrefix := "shared failure: " + strings.Repeat("x", 70) + " "
+	keepSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: sharedPrefix + "KEEP-EVIDENCE",
+		Ordinal: new(1), Seq: 0,
+	}
+	dropSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: sharedPrefix + "REMOVED-EVIDENCE",
+		Ordinal: new(3), Seq: 1,
+	}
+	fp := keepSig.Fingerprint()
+	require.Equal(t, fp, dropSig.Fingerprint())
+
+	save := func(sigs []friction.Signal, lastOrd *int, occ int, rev int) {
+		t.Helper()
+		snap, err := review.EncodeSnapshot(review.Snapshot{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			Signals: sigs, SessionsScanned: 1,
+		})
+		require.NoError(t, err)
+		require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 16, rev, 0, 0, 0, time.UTC), Revision: rev, SessionsScanned: 1,
+			SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+			MarkdownSHA256: "sha", RunID: "run",
+		}, []frictiondb.FrictionDigestSubject{{SubjectID: sid, Date: date, SubjectKind: friction.SubjectSession}},
+			[]frictiondb.FrictionPatternUpdate{{
+				Fingerprint: fp, Kind: "error", Title: keepSig.Title(),
+				Date: date, SubjectID: sid, Ordinal: lastOrd, Occurrences: occ,
+			}}))
+	}
+	save([]friction.Signal{keepSig, dropSig}, new(3), 2, 1)
+
+	calls := 0
+	hookStore := &hookDigestStore{
+		Store: d,
+		afterGetDigest: func() {
+			calls++
+			// On the second GetFrictionDigest (the final pre-create read),
+			// remove ordinal 3 so OccurrenceCount drops 2->1 and LastOrdinal
+			// moves 3->1 while SessionCount/LastSeenDate/LastSubjectID stay unchanged.
+			if calls == 2 {
+				_, err := d.Writer().ExecContext(t.Context(), `
+					UPDATE friction_patterns
+					SET occurrence_count = 1, last_ordinal = 1
+					WHERE fingerprint = ?`, fp)
+				require.NoError(t, err)
+				snap, err := review.EncodeSnapshot(review.Snapshot{
+					Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					Signals: []friction.Signal{keepSig}, SessionsScanned: 1,
+				})
+				require.NoError(t, err)
+				_, err = d.Writer().ExecContext(t.Context(), `
+					UPDATE friction_digests
+					SET snapshot_json = ?, revision = 2
+					WHERE date = ?`, string(snap), date)
+				require.NoError(t, err)
+			}
+		},
+	}
+
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{Kata: conn, Store: hookStore, PublicURL: "https://av.example.test"}
+	_, err := f.File(t.Context(), fp)
+	require.NoError(t, err)
+
+	reqs := s.RequestsMatching(http.MethodPost, "/issues")
+	require.Len(t, reqs, 1)
+	assert.NotContains(t, string(reqs[0].Body), "REMOVED-EVIDENCE")
+	assert.NotContains(t, string(reqs[0].Body), "msg=3")
+	assert.Contains(t, string(reqs[0].Body), "KEEP-EVIDENCE")
+	assert.Contains(t, string(reqs[0].Body), "msg=1")
+}

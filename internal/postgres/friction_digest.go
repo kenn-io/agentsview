@@ -1745,7 +1745,7 @@ func staleUnverifiedPGFindingsForIDs(
 		sessionDirty := false
 		if err := func() error {
 			fRows, err := q.QueryContext(ctx, `
-				SELECT id, kind, detector, COALESCE(message_ordinal, -1),
+				SELECT id, kind, detector, COALESCE(message_ordinal, -1), COALESCE(call_index, -1),
 				       tool_name, label, text, evidence
 				FROM friction_findings
 				WHERE session_id = $1
@@ -1759,7 +1759,7 @@ func staleUnverifiedPGFindingsForIDs(
 					rowID int64
 					sig   friction.FindingSignature
 				)
-				if err := fRows.Scan(&rowID, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+				if err := fRows.Scan(&rowID, &sig.Kind, &sig.Detector, &sig.MessageOrdinal, &sig.CallIndex,
 					&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 					return err
 				}
@@ -1792,7 +1792,7 @@ func loadPGFindingSignatures(
 	// candidate session currently has an empty friction_rules_version, so
 	// restricted roles lacking findings SELECT still fail closed.
 	fRows, err := q.QueryContext(ctx, `
-		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
+		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1), COALESCE(call_index, -1),
 		       tool_name, label, text, evidence
 		FROM friction_findings
 		WHERE session_id = ANY($1)`, sessionIDs)
@@ -1806,7 +1806,7 @@ func loadPGFindingSignatures(
 			sid string
 			sig friction.FindingSignature
 		)
-		if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+		if err := fRows.Scan(&sid, &sig.Kind, &sig.Detector, &sig.MessageOrdinal, &sig.CallIndex,
 			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 			return nil, err
 		}
@@ -2399,6 +2399,7 @@ func (s *pgFrictionReconcileStore) LoadRestoredSignals(
 	}
 	defer rows.Close()
 	out := []friction.Signal{}
+	loadedSessions := make(map[string]bool, len(ids))
 	for rows.Next() {
 		var (
 			rowID    int64
@@ -2430,10 +2431,74 @@ func (s *pgFrictionReconcileStore) LoadRestoredSignals(
 			Agent:   m.Agent,
 			Machine: m.Machine,
 		}
+		loadedSessions[f.SessionID] = true
 		out = append(out, f.ToDigestSignal(dims, friction.SubjectSession))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var missingIDs []string
+	for _, id := range ids {
+		if !loadedSessions[id] {
+			missingIDs = append(missingIDs, id)
+		}
+	}
+	if len(missingIDs) > 0 {
+		var unbackfilled []db.Session
+		if err := func() error {
+			sRows, err := s.tx.QueryContext(ctx, `
+				SELECT id, agent, machine, parent_session_id, relationship_type,
+				       context_pressure_max, message_count
+				FROM sessions
+				WHERE id = ANY($1) AND friction_rules_version = ''`, missingIDs)
+			if err != nil {
+				return fmt.Errorf("checking unbackfilled restored sessions: %w", err)
+			}
+			defer sRows.Close()
+			for sRows.Next() {
+				var (
+					sess     db.Session
+					parent   sql.NullString
+					pressure sql.NullFloat64
+				)
+				if err := sRows.Scan(&sess.ID, &sess.Agent, &sess.Machine, &parent, &sess.RelationshipType, &pressure, &sess.MessageCount); err != nil {
+					return err
+				}
+				if parent.Valid {
+					sess.ParentSessionID = &parent.String
+				}
+				if pressure.Valid {
+					sess.ContextPressureMax = &pressure.Float64
+				}
+				unbackfilled = append(unbackfilled, sess)
+			}
+			return sRows.Err()
+		}(); err != nil {
+			return nil, err
+		}
+		for _, sess := range unbackfilled {
+			ok, err := frictionVerifyBudgetPG(ctx, s.tx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			msgs, err := loadPGMessagesWithQueryer(ctx, s.tx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			m := members[sess.ID]
+			dims := friction.Dims{
+				Seat:    friction.SeatFromPath(m.FilePath, s.seatPatterns),
+				Agent:   cmp.Or(m.Agent, sess.Agent),
+				Machine: cmp.Or(m.Machine, sess.Machine),
+			}
+			out = append(out, db.DeriveDigestSignalsFromMessages(sess, msgs, config.ArchiveContentFull, dims)...)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].SubjectID != out[j].SubjectID {
