@@ -86,7 +86,6 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 		groups = groupByKind(signals)
 		diagGroups = GroupDiagnostics(groups[KindDiagnostic])
 	}
-	indices := map[Kind]int{}
 	lines := strings.Split(md, "\n")
 	var section string
 	for i, line := range lines {
@@ -95,7 +94,7 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 			continue
 		}
 		if groups != nil && strings.HasPrefix(line, "- ") {
-			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, diagGroups, indices); ok {
+			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, diagGroups); ok {
 				lines[i] = replaced
 				continue
 			}
@@ -122,22 +121,21 @@ func redactMarkdownLineFromSnapshot(
 	line, section string,
 	groups map[Kind][]Signal,
 	diagGroups []DiagnosticGroup,
-	indices map[Kind]int,
 ) (string, bool) {
 	if section == "## Diagnostics" {
-		for j := indices[KindDiagnostic]; j < len(diagGroups); j++ {
-			g := diagGroups[j]
+		body, suffix, ok := splitDiagnosticCountSuffix(line)
+		if !ok {
+			return "", false
+		}
+		for _, g := range diagGroups {
 			prefix := "- " + code(g.Source) + ": "
-			suffix := fmt.Sprintf(" x%d", g.Count)
-			if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) || len(line) <= len(prefix)+len(suffix) {
+			if !strings.HasPrefix(body, prefix) || len(body) <= len(prefix) {
 				continue
 			}
-			oldSpan := line[len(prefix) : len(line)-len(suffix)]
-			oldInner, ok := unwrapCodeSpan(oldSpan)
+			oldInner, ok := unwrapCodeSpan(body[len(prefix):])
 			if !ok || !spanMatchesRaw(oldInner, KindDiagnostic, g.Message) {
 				continue
 			}
-			indices[KindDiagnostic] = j + 1
 			return prefix + code(RedactText(KindDiagnostic, g.Message)) + suffix, true
 		}
 		return "", false
@@ -166,9 +164,7 @@ func redactMarkdownLineFromSnapshot(
 		closeStart--
 	}
 	fence := line[closeStart:]
-	sigs := groups[kind]
-	for j := indices[kind]; j < len(sigs); j++ {
-		sig := sigs[j]
+	for _, sig := range groups[kind] {
 		subjCode := code(sig.SubjectID)
 		if subjCode == "" {
 			continue
@@ -202,10 +198,22 @@ func redactMarkdownLineFromSnapshot(
 		if !ok || !spanMatchesRaw(oldInner, sig.Kind, raw) {
 			continue
 		}
-		indices[kind] = j + 1
 		return line[:spanStart] + code(RedactText(sig.Kind, raw)), true
 	}
 	return "", false
+}
+
+// splitDiagnosticCountSuffix splits a Diagnostics bullet line ending in
+// " x<digits>" into the portion before the suffix and the suffix itself.
+func splitDiagnosticCountSuffix(line string) (string, string, bool) {
+	i := len(line)
+	for i > 0 && line[i-1] >= '0' && line[i-1] <= '9' {
+		i--
+	}
+	if i == len(line) || i < 2 || line[i-2] != ' ' || line[i-1] != 'x' {
+		return "", "", false
+	}
+	return line[:i-2], line[i-2:], true
 }
 
 func unwrapCodeSpan(span string) (string, bool) {
@@ -232,17 +240,15 @@ func unwrapCodeSpan(span string) (string, bool) {
 }
 
 // spanMatchesRaw reports whether oldInner (the stored Markdown code span text)
-// matches the snapshot signal's raw text before or after redaction.
+// is an unredacted or partially redacted form of the snapshot signal's raw
+// text that still changes under current redaction. Already-masked bullets are
+// never matched so they cannot consume or shadow a later unmasked bullet.
 func spanMatchesRaw(oldInner string, kind Kind, raw string) bool {
+	if oldInner == SanitizeDisplay(RedactText(kind, raw)) {
+		return false
+	}
 	rawSanitized := SanitizeDisplay(raw)
-	if oldInner == rawSanitized {
-		return true
-	}
-	if secrets.Redact(oldInner) == secrets.Redact(rawSanitized) {
-		return true
-	}
-	return oldInner == SanitizeDisplay(secrets.Redact(raw)) ||
-		oldInner == SanitizeDisplay(RedactText(kind, raw))
+	return oldInner == rawSanitized || secrets.Redact(oldInner) == secrets.Redact(rawSanitized)
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the

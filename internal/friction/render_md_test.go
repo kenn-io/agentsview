@@ -100,16 +100,27 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	partialSigs := []Signal{{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: "exit status 2"}}
 	assert.Equal(t, partialMD, RedactMarkdownWithSignals(partialMD, partialSigs))
 
-	// A literal ellipsis diagnostic bullet before a flattened prefixed private key
-	// must not consume the private key's snapshot signal.
+	// A literal ellipsis or already-masked bullet before a flattened prefixed
+	// private key must not consume or shadow the private key's snapshot signal
+	// in either Diagnostics or Errors.
 	diagPartialMD := "## Diagnostics\n\n" +
 		"- `worker`: `web-1  | …` x1\n" +
-		"- `worker`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
+		"- `worker`: `web-1  | [redacted private key block]` x1\n" +
+		"- `worker`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x2\n"
 	diagPartialSigs := []Signal{{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: prefixedPEM}}
 	diagGot := RedactMarkdownWithSignals(diagPartialMD, diagPartialSigs)
 	assert.Contains(t, diagGot, "- `worker`: `web-1  | …` x1\n")
 	assert.Contains(t, diagGot, "- `worker`: `web-1  | [redacted private key block]` x1\n")
+	assert.Contains(t, diagGot, "- `worker`: `web-1  | [redacted private key block]` x2\n")
 	assert.NotContains(t, diagGot, pemBody)
+
+	errPartialMD := "## Errors\n\n" +
+		"- `s1` / `Bash`: `web-1  | [redacted private key block]`\n" +
+		"- `s1` / `Bash`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n"
+	errPartialSigs := []Signal{{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: prefixedPEM}}
+	errGot := RedactMarkdownWithSignals(errPartialMD, errPartialSigs)
+	assert.Equal(t, 2, strings.Count(errGot, "- `s1` / `Bash`: `web-1  | [redacted private key block]`\n"))
+	assert.NotContains(t, errGot, pemBody)
 }
 
 func TestCode(t *testing.T) {
