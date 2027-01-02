@@ -103,8 +103,8 @@ agentsview friction unlink <fingerprint>
   to `~`. When `public_url` is set, the body includes links to the session and
   the digest.
 - You can file corrections, errors, workarounds, deferrals, and patterns.
-  Frustration quotes the user and interruptions carry no text, so neither is
-  filed.
+  Frustration quotes the user and interruptions (including refused tool calls)
+  carry no text, so neither is filed.
 - `friction link` records an existing issue given as a qualified ID such as
   `agentsview#f001`, a short ID, or a UID. `friction unlink` removes only the
   link in AgentsView, leaving the Kata issue as it is.

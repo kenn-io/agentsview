@@ -66,16 +66,22 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	slices.SortStableFunc(fresh, func(a, b frictiondb.FrictionPattern) int {
 		return cmp.Or(cmp.Compare(b.OccurrenceCount, a.OccurrenceCount), cmp.Compare(b.SessionCount, a.SessionCount))
 	})
-	if p.MaxNew > 0 && len(fresh) > p.MaxNew {
-		fresh = fresh[:p.MaxNew]
-	}
 	days := make(dailySignals)
-	for _, pat := range append(retries, fresh...) {
+	retryCount := len(retries)
+	newAttempted := 0
+	for i, pat := range append(retries, fresh...) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
+		if i >= retryCount && p.MaxNew > 0 && newAttempted >= p.MaxNew {
+			break
+		}
 		res, err := f.file(ctx, pat.Fingerprint, true, days)
 		switch {
+		case errors.Is(err, errStaleErrorRules):
+			// Digest/findings await reclassification under friction-v13; leave
+			// filing state alone and do not consume the MaxNew budget.
+			continue
 		case errors.Is(err, errPaused):
 			// A person unlinked it meanwhile; leave it paused.
 		case err == nil && res.Created:
@@ -95,6 +101,9 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 			} else {
 				rep.NeedsPerson++
 			}
+		}
+		if i >= retryCount {
+			newAttempted++
 		}
 	}
 	return rep, nil

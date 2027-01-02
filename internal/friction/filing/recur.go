@@ -1,6 +1,7 @@
 package filing
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
 )
@@ -26,7 +28,11 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	if err != nil {
 		return 0, err
 	}
-	occurrences := make(map[string]time.Time)
+	var (
+		allSignals []friction.Signal
+		errorRefs  []frictiondb.FrictionCallRef
+		seenRefs   = make(map[frictiondb.FrictionCallRef]bool)
+	)
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
 		digest, err := f.Store.GetFrictionDigest(ctx, day.Format(time.DateOnly))
 		if err != nil {
@@ -39,11 +45,57 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 		if err != nil {
 			return 0, err
 		}
+		rv := cmp.Or(digest.RulesVersion, snapshot.RulesVersion)
 		for _, signal := range snapshot.Signals {
-			fp := signal.Fingerprint()
-			if !signal.OccurredAt.IsZero() && signal.OccurredAt.After(occurrences[fp]) {
-				occurrences[fp] = signal.OccurredAt
+			if signal.OccurredAt.IsZero() {
+				continue
 			}
+			if signal.Kind == friction.KindError {
+				if !friction.RulesExcludeToolRefusals(cmp.Or(signal.RulesVersion, rv)) {
+					continue
+				}
+				if friction.IsToolRefusalText(signal.Text) {
+					continue
+				}
+			}
+			allSignals = append(allSignals, signal)
+			if signal.SubjectKind != friction.SubjectDiagnostic && signal.Kind == friction.KindError &&
+				signal.Ordinal != nil && signal.CallIndex != nil {
+				ref := frictiondb.FrictionCallRef{
+					SessionID:      signal.SubjectID,
+					MessageOrdinal: *signal.Ordinal,
+					CallIndex:      *signal.CallIndex,
+				}
+				if !seenRefs[ref] {
+					seenRefs[ref] = true
+					errorRefs = append(errorRefs, ref)
+				}
+			}
+		}
+	}
+	var denied map[frictiondb.FrictionCallRef]bool
+	if len(errorRefs) > 0 {
+		denied, err = f.Store.DeniedFrictionCalls(ctx, errorRefs)
+		if err != nil {
+			return 0, err
+		}
+	}
+	occurrences := make(map[string]time.Time)
+	for _, signal := range allSignals {
+		if signal.SubjectKind != friction.SubjectDiagnostic && signal.Kind == friction.KindError &&
+			signal.Ordinal != nil && signal.CallIndex != nil {
+			ref := frictiondb.FrictionCallRef{
+				SessionID:      signal.SubjectID,
+				MessageOrdinal: *signal.Ordinal,
+				CallIndex:      *signal.CallIndex,
+			}
+			if denied[ref] {
+				continue
+			}
+		}
+		fp := signal.Fingerprint()
+		if signal.OccurredAt.After(occurrences[fp]) {
+			occurrences[fp] = signal.OccurredAt
 		}
 	}
 	fingerprints := make([]string, 0, len(occurrences))

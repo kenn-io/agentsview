@@ -247,6 +247,144 @@ func TestBuildSessionInputToolResults(t *testing.T) {
 	}
 }
 
+func TestBuildSessionInputRefusedToolCallsBecomeInterruptions(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		call RawToolCall
+	}{
+		{
+			name: "claude refusal with user reason",
+			call: RawToolCall{
+				MessageOrdinal: 2, CallIndex: 1, ToolName: "Bash", Category: "Bash",
+				EventStatus:      "errored",
+				LastEventContent: "The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\nprivate reason",
+				Timestamp:        inputAt(2),
+			},
+		},
+		{
+			name: "claude refusal without reason",
+			call: RawToolCall{
+				MessageOrdinal: 2, CallIndex: 0, ToolName: "Bash", Category: "Bash",
+				EventStatus:   "errored",
+				ResultContent: "The user doesn't want to proceed with this tool use. The tool use was rejected. STOP what you are doing.",
+				Timestamp:     inputAt(2),
+			},
+		},
+		{
+			name: "claude plan mode comment",
+			call: RawToolCall{
+				MessageOrdinal: 4, CallIndex: 0, ToolName: "ExitPlanMode", Category: "Other",
+				EventStatus:      "errored",
+				LastEventContent: "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nkeep this plan private",
+				Timestamp:        inputAt(4),
+			},
+		},
+		{
+			name: "claude action refusal",
+			call: RawToolCall{
+				MessageOrdinal: 5, CallIndex: 0, ToolName: "Edit", Category: "Edit",
+				EventStatus:      "errored",
+				LastEventContent: "The user doesn't want to take this action right now. STOP what you are doing.",
+				Timestamp:        inputAt(5),
+			},
+		},
+		{
+			name: "claude interrupted tool result",
+			call: RawToolCall{
+				MessageOrdinal: 6, CallIndex: 0, ToolName: "Bash", Category: "Bash",
+				EventStatus:      "errored",
+				LastEventContent: "[Request interrupted by user for tool use]",
+				Timestamp:        inputAt(6),
+			},
+		},
+		{
+			name: "provider denied status with user reason",
+			call: RawToolCall{
+				MessageOrdinal: 7, CallIndex: 2, ToolName: "terminal", Category: "Bash",
+				EventStatus:      "denied",
+				LastEventContent: "do not deploy before the announcement",
+				Timestamp:        inputAt(7),
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			in := BuildSessionInput("s1", Dims{Agent: "claude"}, false, nil, []RawToolCall{tt.call}, BuildOptions{})
+			require.Len(t, in.Messages, 1)
+			assert.False(t, in.Messages[0].Failed, "refused tool call must not be marked failed for error detection")
+			require.Len(t, in.Interruptions, 1)
+			assert.Equal(t, tt.call.MessageOrdinal, in.Interruptions[0].Ordinal)
+			assert.Equal(t, tt.call.CallIndex, in.Interruptions[0].CallIndex)
+			assert.Empty(t, in.Interruptions[0].Text, "interruption must never carry user refusal words")
+
+			got := Review(in)
+			require.Len(t, got, 1)
+			assert.Equal(t, KindInterruption, got[0].Kind)
+			assert.Equal(t, DetectorInterruption, got[0].Detector)
+			assert.Empty(t, got[0].Text)
+			assert.False(t, Fileable(got[0].Kind))
+			require.NotNil(t, got[0].Ordinal)
+			assert.Equal(t, tt.call.MessageOrdinal, *got[0].Ordinal)
+			require.NotNil(t, got[0].CallIndex)
+			assert.Equal(t, tt.call.CallIndex, *got[0].CallIndex)
+		})
+	}
+}
+
+func TestBuildSessionInputRefusedToolCallsDoNotTriggerRunawayLoop(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		status    string
+		refusalTx string
+	}{
+		{
+			name:      "claude refusal prefix",
+			status:    "errored",
+			refusalTx: "The user doesn't want to proceed with this tool use. STOP what you are doing.",
+		},
+		{
+			name:      "provider denied status",
+			status:    "denied",
+			refusalTx: "do not run that command yet",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// 12 distinct Bash commands: 3 refused and 9 successful. Without
+			// normalizing refusal outcomes in Patterns.Calls, DetectPatterns
+			// would flag a runaway-loop of repeated tool failures.
+			calls := make([]RawToolCall, 0, 12)
+			for i := range 12 {
+				call := RawToolCall{
+					MessageOrdinal: i + 1,
+					CallIndex:      0,
+					ToolName:       "Bash",
+					Category:       "Bash",
+					InputJSON:      `{"command":"echo ` + string(rune('a'+i)) + `"}`,
+					EventStatus:    "completed",
+					ResultContent:  "ok",
+					Timestamp:      inputAt(i + 1),
+				}
+				if i < 3 {
+					call.EventStatus = tc.status
+					call.LastEventContent = tc.refusalTx
+					call.ResultContent = tc.refusalTx
+				}
+				calls = append(calls, call)
+			}
+			in := BuildSessionInput("s1", Dims{Agent: "claude"}, false, nil, calls, BuildOptions{})
+			got := Review(in)
+			for _, sig := range got {
+				assert.NotEqual(t, KindPattern, sig.Kind, "refused tool calls must not trigger failure patterns: %+v", sig)
+				assert.NotEqual(t, KindError, sig.Kind, "refused tool calls must not emit tool errors: %+v", sig)
+			}
+		})
+	}
+}
+
 func TestNoiseToolName(t *testing.T) {
 	tests := []struct {
 		name, tool, category, want string

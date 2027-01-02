@@ -35,25 +35,26 @@ type snapshotWire struct {
 }
 
 type signalWire struct {
-	Kind        string `json:"kind"`
-	SubjectID   string `json:"subject_id"`
-	SubjectKind string `json:"subject_kind"`
-	Seat        string `json:"seat"`
-	Agent       string `json:"agent"`
-	Machine     string `json:"machine"`
-	Persona     string `json:"persona"`
-	Channel     string `json:"channel"`
-	Detector    string `json:"detector"`
-	Text        string `json:"text"`
-	ToolName    string `json:"tool_name"`
-	Label       string `json:"label"`
-	Evidence    string `json:"evidence"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Truncated   bool   `json:"truncated,omitempty"`
-	Ordinal     *int   `json:"ordinal"`
-	CallIndex   *int   `json:"call_index"`
-	OccurredAt  string `json:"occurred_at"`
-	Seq         int    `json:"seq"`
+	Kind         string `json:"kind"`
+	SubjectID    string `json:"subject_id"`
+	SubjectKind  string `json:"subject_kind"`
+	Seat         string `json:"seat"`
+	Agent        string `json:"agent"`
+	Machine      string `json:"machine"`
+	Persona      string `json:"persona"`
+	Channel      string `json:"channel"`
+	Detector     string `json:"detector"`
+	Text         string `json:"text"`
+	ToolName     string `json:"tool_name"`
+	Label        string `json:"label"`
+	Evidence     string `json:"evidence"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
+	Truncated    bool   `json:"truncated,omitempty"`
+	Ordinal      *int   `json:"ordinal"`
+	CallIndex    *int   `json:"call_index"`
+	OccurredAt   string `json:"occurred_at"`
+	Seq          int    `json:"seq"`
+	RulesVersion string `json:"rules_version,omitempty"`
 }
 
 func EncodeSnapshot(s Snapshot) ([]byte, error) {
@@ -72,6 +73,7 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 			Fingerprint: sig.StoredFingerprint,
 			Truncated:   sig.Truncated,
 			Ordinal:     sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
+			RulesVersion: sig.RulesVersion,
 		}
 		if !sig.OccurredAt.IsZero() {
 			sw.OccurredAt = sig.OccurredAt.UTC().Format(time.RFC3339Nano)
@@ -100,6 +102,7 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 			Detector: sw.Detector, Text: sw.Text, ToolName: sw.ToolName, Label: sw.Label,
 			Evidence: sw.Evidence, StoredFingerprint: sw.Fingerprint, Truncated: sw.Truncated,
 			Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
+			RulesVersion: sw.RulesVersion,
 		}
 		if sw.OccurredAt != "" {
 			ts, err := time.Parse(time.RFC3339Nano, sw.OccurredAt)
@@ -120,13 +123,13 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 // 200-rune entries are redacted without altering surrounding lines or dropping
 // content when a snapshot is empty or from an older format.
 //
-// Snapshots written under current or newer rules already store session signals
+// Snapshots written under friction-v12 or newer already store session signals
 // and their rendered Markdown masked, so only diagnostic signals (whose text is
 // stored unmasked in the snapshot) still need snapshot-assisted matching.
 func RedactDigestMarkdown(snapshotJSON, storedMarkdown []byte) []byte {
 	if snap, err := DecodeSnapshot(snapshotJSON); err == nil && len(snap.Signals) > 0 {
 		sigs := snap.Signals
-		if friction.RulesVersionCurrent(snap.RulesVersion) {
+		if friction.RulesMaskSessionSignals(snap.RulesVersion) {
 			var diags []friction.Signal
 			for _, s := range snap.Signals {
 				if s.Kind == friction.KindDiagnostic {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,14 @@ const (
 	MaxFrictionListLimit     = 1000
 )
 
+// FrictionCallRef identifies one archived tool call by session, message
+// ordinal, and call index.
+type FrictionCallRef struct {
+	SessionID      string
+	MessageOrdinal int
+	CallIndex      int
+}
+
 // FrictionReader reads stored Friction Log digests, findings and patterns.
 // The SQLite archive and the PostgreSQL store implement it; mirrors that do
 // not store friction tables do not.
@@ -29,6 +38,7 @@ type FrictionReader interface {
 	ListFrictionDigests(ctx context.Context, from, to string) ([]FrictionDigest, error)
 	ListFrictionFindings(ctx context.Context, f FrictionFindingFilter) ([]db.FrictionFinding, string, error)
 	ListFrictionPatterns(ctx context.Context, f FrictionPatternFilter) ([]FrictionPattern, string, error)
+	DeniedFrictionCalls(ctx context.Context, refs []FrictionCallRef) (map[FrictionCallRef]bool, error)
 }
 
 // FrictionPattern is one local recurrence row from friction_patterns.
@@ -442,6 +452,60 @@ func (store *Friction) attachPatternSourceChunk(
 	}
 	AttachPatternSources(patterns, findings, byFP)
 	return nil
+}
+
+// DeniedFrictionCalls returns the subset of refs whose latest archived
+// tool_result_events row has status "denied". This guards pre-upgrade digests
+// whose providers store arbitrary user rejection text with a denied status.
+func (store *Friction) DeniedFrictionCalls(
+	ctx context.Context, refs []FrictionCallRef,
+) (map[FrictionCallRef]bool, error) {
+	denied := make(map[FrictionCallRef]bool)
+	if len(refs) == 0 {
+		return denied, nil
+	}
+	want := make(map[FrictionCallRef]bool, len(refs))
+	sessionSet := make(map[string]bool, len(refs))
+	for _, r := range refs {
+		want[r] = true
+		sessionSet[r.SessionID] = true
+	}
+	lastStatus := make(map[FrictionCallRef]string, len(refs))
+	err := db.QueryChunked(slices.Sorted(maps.Keys(sessionSet)), func(chunk []string) error {
+		ph, args := db.InPlaceholders(chunk)
+		rows, err := store.Reader().QueryContext(ctx, `
+			SELECT session_id, tool_call_message_ordinal, call_index, status
+			FROM tool_result_events
+			WHERE session_id IN `+ph+`
+			ORDER BY session_id, tool_call_message_ordinal, call_index, event_index, id`,
+			args...)
+		if err != nil {
+			return fmt.Errorf("checking denied friction tool calls: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				ref    FrictionCallRef
+				status string
+			)
+			if err := rows.Scan(&ref.SessionID, &ref.MessageOrdinal, &ref.CallIndex, &status); err != nil {
+				return fmt.Errorf("scanning tool result status: %w", err)
+			}
+			if want[ref] {
+				lastStatus[ref] = status
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	for ref, status := range lastStatus {
+		if status == "denied" {
+			denied[ref] = true
+		}
+	}
+	return denied, nil
 }
 
 var _ FrictionReader = (*Friction)(nil)

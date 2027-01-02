@@ -140,6 +140,15 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus == "completed" && isCodexPatchOutput(dims.Agent, c.ToolName, c.LastEventSource) {
 			failed = CodexPatchFailed(c.LastEventContent)
 		}
+		if failed && isToolRefusal(c.EventStatus, text) {
+			in.Interruptions = append(in.Interruptions, Message{
+				Ordinal:   c.MessageOrdinal,
+				Role:      "tool",
+				CallIndex: c.CallIndex,
+				Timestamp: callTime(c),
+			})
+			failed = false
+		}
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
 			Failed:   failed,
@@ -192,6 +201,19 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	for _, c := range calls {
 		row := c.row()
 		row.SourceSubtype = derivedEvents[c.MessageOrdinal]
+		text := c.ResultContent
+		if c.EventStatus != "" && c.LastEventContent != "" {
+			text = c.LastEventContent
+		}
+		if signals.IsFailure(row) && isToolRefusal(c.EventStatus, text) {
+			// User tool refusals are interruptions rather than tool failures,
+			// so pattern detectors (such as runaway-loop) do not count them as
+			// repeated tool errors.
+			row.EventStatus = "completed"
+			row.ContentFailure = false
+			row.ContentFailureKnown = true
+			row.ResultContent = ""
+		}
 		in.Patterns.Calls = append(in.Patterns.Calls, row)
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
 		if row.SourceSubtype != "" {

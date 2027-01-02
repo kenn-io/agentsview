@@ -539,15 +539,49 @@ func TestRebuildPatternCounts(t *testing.T) {
 	}
 }
 
-type readOnlyFrictionStore struct{ review.Store }
+type readOnlyReviewStore struct{ review.Store }
 
-func (readOnlyFrictionStore) ReadOnly() bool { return true }
+func (readOnlyReviewStore) ReadOnly() bool { return true }
+
+func TestReadOnlyHubPreservesOlderFindingRulesVersion(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	seed(t, d, subject{
+		id: "openhands:old", ended: day + "T10:00:00Z",
+		findings: []db.FrictionFinding{{
+			SessionID: "openhands:old", Kind: string(friction.KindError), Detector: friction.DetectorError,
+			ToolName: "terminal", Text: "private refusal reason",
+			Title:          "[friction/error] terminal: private refusal reason",
+			Fingerprint:    friction.FingerprintTitle("[friction/error] terminal: private refusal reason"),
+			MessageOrdinal: new(1), CallIndex: new(0), RulesVersion: "friction-v12",
+		}},
+	})
+	_, err := d.Writer().Exec(t.Context(),
+		`UPDATE sessions SET friction_rules_version = 'friction-v12' WHERE id = 'openhands:old'`)
+	require.NoError(t, err)
+	_, err = d.Writer().Exec(t.Context(),
+		`UPDATE friction_findings SET rules_version = 'friction-v12' WHERE session_id = 'openhands:old'`)
+	require.NoError(t, err)
+
+	r := &review.Runner{Store: readOnlyReviewStore{d}, Loc: time.UTC, Now: func() time.Time { return reviewNow }}
+	rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+	require.Len(t, rep.Snapshot.Signals, 1)
+	assert.Equal(t, "friction-v12", rep.Snapshot.Signals[0].RulesVersion)
+
+	stored, err := d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	decoded, err := review.DecodeSnapshot(stored.SnapshotJSON)
+	require.NoError(t, err)
+	require.Len(t, decoded.Signals, 1)
+	assert.Equal(t, "friction-v12", decoded.Signals[0].RulesVersion)
+}
 
 // TestReadOnlyMixedVersionCatchUpMasksLegacyFindings verifies that when a
-// read-only mirror builds a v12 digest across a v11 session (still carrying
-// unmasked text and a credential cut at the 500-rune boundary) and a late v12
-// session, the resulting snapshot, Markdown, and pattern rows never retain raw
-// or partial credentials while preserving the v11 fingerprints.
+// read-only mirror builds a current digest across a v11 session (still carrying
+// unmasked text and a credential cut at the 500-rune boundary) and a late
+// current-rules session, the resulting snapshot, Markdown, and pattern rows
+// never retain raw or partial credentials while preserving the v11 fingerprints.
 func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 	const day = "2026-09-15"
 	d := dbtest.OpenTestDB(t)
@@ -580,7 +614,7 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 	v11Frust := finding("s-v11", friction.KindFrustration, "frustration", v11FrustText, "", "", 3, 3)
 	v11Frust.RulesVersion = "friction-v11"
 
-	// Late v12 session with already-masked text and preserved v11 fingerprint.
+	// Late current-rules session with already-masked text and preserved v11 fingerprint.
 	v12Finding := finding("s-v12", friction.KindError, "error", "auth failed with AKIA…3R2Q", "", "Bash", 0, 0)
 	v12Finding.RulesVersion = friction.RulesVersion
 	v12Finding.Fingerprint = v11Finding.Fingerprint
@@ -591,7 +625,7 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 	)
 
 	r := newRunner(d)
-	r.Store = readOnlyFrictionStore{Store: d}
+	r.Store = readOnlyReviewStore{Store: d}
 	rep, err := r.BuildDate(ctx, day, review.BuildOptions{Rebuild: true})
 	require.NoError(t, err)
 	require.True(t, rep.Written)
@@ -615,7 +649,7 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 
 	patterns, _, err := d.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
 	require.NoError(t, err)
-	require.Len(t, patterns, 1, "v11 and v12 sessions must share one pattern identity")
+	require.Len(t, patterns, 1, "v11 and current-rules sessions must share one pattern identity")
 	assert.Equal(t, v11Finding.Fingerprint, patterns[0].Fingerprint)
 	assert.Equal(t, 2, patterns[0].SessionCount)
 	assert.NotContains(t, patterns[0].Title, fullKey)

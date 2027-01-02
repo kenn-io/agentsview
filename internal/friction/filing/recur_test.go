@@ -284,3 +284,82 @@ func TestReopenWhenKataNotReady(t *testing.T) {
 		})
 	}
 }
+
+func TestReopenSkipsHistoricalToolRefusalsAndPreV13Errors(t *testing.T) {
+	t.Run("refusal text prefix", func(t *testing.T) {
+		s := katatest.New(t)
+		refusal := friction.Signal{
+			Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "ExitPlanMode", Ordinal: new(4),
+			Text: "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nprivate note",
+		}
+		f, d := newFiler(t, s, katatest.DefaultProjectName, refusal)
+		closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+		is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+		require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
+			Fingerprint: refusal.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project",
+			IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID,
+			Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
+		}))
+		seedRecurrenceSignal(t, d, "2026-09-16", "claude:s-post", new(closed.Add(time.Hour)), refusal)
+		n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Equal(t, "closed", mustIssue(t, s, is.UID).Status)
+	})
+
+	t.Run("archived denied status", func(t *testing.T) {
+		s := katatest.New(t)
+		deniedSig := friction.Signal{
+			Kind: friction.KindError, SubjectID: "openhands:s1", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "terminal",
+			Ordinal: new(1), CallIndex: new(0), Text: "private rejection reason",
+		}
+		f, d := newFiler(t, s, katatest.DefaultProjectName, deniedSig)
+		closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+		is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+		require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
+			Fingerprint: deniedSig.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project",
+			IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID,
+			Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
+		}))
+		seedRecurrenceSignal(t, d, "2026-09-16", "openhands:s-post", new(closed.Add(time.Hour)), deniedSig)
+		dbtest.SeedSession(t, d, "openhands:s-post", "proj")
+		_, err := d.Writer().Exec(t.Context(), `
+			INSERT INTO tool_result_events (
+				session_id, tool_call_message_ordinal, call_index, source, status, content, content_length, event_index
+			) VALUES ('openhands:s-post', 1, 0, 'UserRejectObservation', 'denied', 'private rejection reason', 24, 0)`)
+		require.NoError(t, err)
+
+		n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Equal(t, "closed", mustIssue(t, s, is.UID).Status)
+	})
+
+	t.Run("pre-v13 digest after ReplaceSessionMessages", func(t *testing.T) {
+		s := katatest.New(t)
+		deniedSig := friction.Signal{
+			Kind: friction.KindError, SubjectID: "openhands:s-old", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "terminal",
+			Ordinal: new(1), CallIndex: new(0), Text: "private rejection reason",
+		}
+		f, d := newFiler(t, s, katatest.DefaultProjectName, deniedSig)
+		closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+		is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+		require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
+			Fingerprint: deniedSig.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project",
+			IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID,
+			Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
+		}))
+		seedRecurrenceSignal(t, d, "2026-09-16", "openhands:s-post", new(closed.Add(time.Hour)), deniedSig)
+		_, err := d.Writer().Exec(t.Context(),
+			`UPDATE friction_digests SET rules_version = 'friction-v12' WHERE date = '2026-09-16'`)
+		require.NoError(t, err)
+
+		n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Equal(t, "closed", mustIssue(t, s, is.UID).Status)
+	})
+}

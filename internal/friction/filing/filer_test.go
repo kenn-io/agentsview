@@ -572,3 +572,111 @@ func TestWorkaroundSentenceBoundary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, req.Body, sentence+friction.TruncatedMarker)
 }
+
+func TestFileRefusesSavedToolRefusalErrorFromOldDigest(t *testing.T) {
+	refusal := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "ExitPlanMode", Ordinal: new(4),
+		Text: "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\nLet's discuss private notes first.",
+	}
+	s := katatest.New(t)
+	f, _ := newFiler(t, s, katatest.DefaultProjectName, refusal)
+
+	_, err := f.Preview(t.Context(), refusal.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	_, err = f.File(t.Context(), refusal.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestFileRefusesArchivedDeniedToolCallFromOldDigest(t *testing.T) {
+	deniedSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "openhands:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "terminal",
+		Ordinal: new(1), CallIndex: new(0),
+		Text: "do not touch production before the announcement",
+	}
+	s := katatest.New(t)
+	f, d := newFiler(t, s, katatest.DefaultProjectName, deniedSig)
+	dbtest.SeedSession(t, d, deniedSig.SubjectID, "proj")
+	_, err := d.Writer().Exec(t.Context(), `
+		INSERT INTO tool_result_events (
+			session_id, tool_call_message_ordinal, call_index, source, status, content, content_length, event_index
+		) VALUES (?, ?, ?, 'UserRejectObservation', 'denied', ?, ?, 0)`,
+		deniedSig.SubjectID, *deniedSig.Ordinal, *deniedSig.CallIndex, deniedSig.Text, len(deniedSig.Text))
+	require.NoError(t, err)
+
+	_, err = f.Preview(t.Context(), deniedSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	_, err = f.File(t.Context(), deniedSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestFileRefusesPreV13ErrorAfterReplaceSessionMessages(t *testing.T) {
+	deniedSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "openhands:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "terminal",
+		Ordinal: new(1), CallIndex: new(0),
+		Text: "do not touch production before the announcement",
+	}
+	s := katatest.New(t)
+	f, d := newFiler(t, s, katatest.DefaultProjectName, deniedSig)
+	// Simulate a v12 digest saved before friction-v13 tool-refusal exclusion,
+	// whose tool_result_events row was later removed by ReplaceSessionMessages.
+	_, err := d.Writer().Exec(t.Context(),
+		`UPDATE friction_digests SET rules_version = 'friction-v12' WHERE date = ?`, digestDate)
+	require.NoError(t, err)
+
+	_, err = f.Preview(t.Context(), deniedSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	_, err = f.File(t.Context(), deniedSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	assert.Contains(t, err.Error(), "source machine")
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestFileRefusesPreV13SignalInV13Digest(t *testing.T) {
+	staleSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "openhands:old", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "terminal",
+		Ordinal: new(1), CallIndex: new(0),
+		Text: "do not touch production before the announcement", RulesVersion: "friction-v12",
+	}
+	s := katatest.New(t)
+	f, _ := newFiler(t, s, katatest.DefaultProjectName, staleSig)
+
+	_, err := f.Preview(t.Context(), staleSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	_, err = f.File(t.Context(), staleSig.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrNotFileable)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestReconcileMaxNewSkipsStaleErrorWithoutStalling(t *testing.T) {
+	stale1 := friction.Signal{
+		Kind: friction.KindError, SubjectID: "openhands:old1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "terminal",
+		Ordinal: new(1), CallIndex: new(0),
+		Text: "private refusal text", RulesVersion: "friction-v12",
+	}
+	stale2 := stale1
+	stale2.SubjectID = "openhands:old2"
+	current := toolError("go: cannot find main module", "claude:cur")
+
+	s := katatest.New(t)
+	f, _ := newFiler(t, s, katatest.DefaultProjectName, stale1, stale2, current)
+
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds:  []friction.Kind{friction.KindError},
+		Since:  digestDate,
+		MaxNew: 1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, rep.Created, "higher-ranked stale error must not starve current error under MaxNew=1")
+	assert.Zero(t, rep.NeedsPerson)
+	reqs := s.RequestsMatching(http.MethodPost, "/issues")
+	require.Len(t, reqs, 1)
+	assert.Contains(t, string(reqs[0].Body), "cannot find main module")
+	assert.NotContains(t, string(reqs[0].Body), "private refusal text")
+}
