@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>AgentsView</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 28rem;
+        padding: 24px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 8px;
+      }
+      #elapsed {
+        font-variant-numeric: tabular-nums;
+      }
+      .hint {
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>AgentsView is starting</h1>
+      <p><span id="step" role="status">{{.Step}}</span> <span id="elapsed"></span></p>
+      <p class="hint">After an update, a large archive can take several minutes.</p>
+      <p id="stopped" role="alert" hidden>
+        This page can't reach AgentsView and keeps trying. To see whether it stopped, run
+        <code>agentsview daemon status</code> on the computer that runs it.
+      </p>
+    </main>
+    <script>
+      const byId = (id) => document.getElementById(id);
+      function showElapsed(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        byId("elapsed").textContent =
+          seconds < 2 ? "" : minutes ? `· ${minutes} min ${seconds % 60} s` : `· ${seconds} s`;
+      }
+      let misses = 0;
+      async function poll() {
+        try {
+          const response = await fetch(location.href, {
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+          });
+          misses = 0;
+          const body = response.status === 503 ? await response.json().catch(() => null) : null;
+          if (body?.code !== "daemon_starting") return location.reload();
+          byId("step").textContent = body.step;
+          showElapsed(body.elapsed_seconds);
+        } catch {
+          misses++;
+        }
+        // The address goes quiet for a moment when the app takes over.
+        byId("stopped").hidden = misses < 5;
+        setTimeout(poll, 1000);
+      }
+      showElapsed({{.ElapsedSeconds}});
+      setTimeout(poll, 1000);
+    </script>
+  </body>
+</html>

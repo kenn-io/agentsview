@@ -203,6 +203,11 @@ The latest release is
   Kenn app private beta once per data directory. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it.
 
+- Opening AgentsView while it updates a large archive now shows the current step
+  and its elapsed time instead of a page that does not load. Tabs that were
+  already open show the step in the status bar and reload their data when the
+  archive is ready.
+
 **Bug fixes**
 
 - The Friction Log now reviews your longest sessions. It skips a session only
