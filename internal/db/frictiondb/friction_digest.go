@@ -339,8 +339,14 @@ func (store *Friction) SaveFrictionDigest(
 	} else if n == 0 {
 		return ErrFrictionDigestConflict
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM friction_digest_skipped_sessions WHERE date = ?`, d.Date,
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE date = ?
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.id = friction_digest_skipped_sessions.subject_id
+		        AND s.deleted_at IS NOT NULL
+		  )`, d.Date,
 	); err != nil {
 		return fmt.Errorf("clearing skipped friction sessions for %s: %w", d.Date, err)
 	}

@@ -420,8 +420,14 @@ func (s *Store) SaveFrictionDigest(
 	} else if n == 0 {
 		return frictiondb.ErrFrictionDigestConflict
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM friction_digest_skipped_sessions WHERE date = $1`, d.Date,
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE date = $1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.id = friction_digest_skipped_sessions.subject_id
+		        AND s.deleted_at IS NOT NULL
+		  )`, d.Date,
 	); err != nil {
 		return fmt.Errorf("clearing skipped friction sessions for %s: %w", d.Date, err)
 	}
@@ -1272,6 +1278,12 @@ func (s *pgFrictionReconcileStore) DeleteDigestMembers(ctx context.Context, ids 
 	); err != nil {
 		return fmt.Errorf("deleting friction digest membership: %w", err)
 	}
+	if _, err := s.tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE subject_id = ANY($1)`, ids,
+	); err != nil {
+		return fmt.Errorf("deleting skipped friction digest membership: %w", err)
+	}
 	return nil
 }
 
@@ -1391,7 +1403,11 @@ func (s *pgFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids []str
 func (s *pgFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error) {
 	loc := pgFrictionLocation(timezone)
 	rows, err := s.tx.QueryContext(ctx, `
-		SELECT s.id, COALESCE(s.ended_at, s.started_at)
+		SELECT s.id, COALESCE(s.ended_at, s.started_at),
+		       EXISTS (
+		           SELECT 1 FROM friction_digest_skipped_sessions sk
+		           WHERE sk.subject_id = s.id AND sk.date = $3
+		       )
 		FROM sessions s
 		WHERE s.deleted_at IS NULL
 		  AND s.id = ANY($1)
@@ -1407,13 +1423,14 @@ func (s *pgFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Cont
 	var out []string
 	for rows.Next() {
 		var (
-			id string
-			ts sql.NullTime
+			id            string
+			ts            sql.NullTime
+			hasMembership bool
 		)
-		if err := rows.Scan(&id, &ts); err != nil {
+		if err := rows.Scan(&id, &ts, &hasMembership); err != nil {
 			return nil, err
 		}
-		if ts.Valid && ts.Time.In(loc).Format("2006-01-02") == date {
+		if hasMembership || (ts.Valid && ts.Time.In(loc).Format("2006-01-02") == date) {
 			out = append(out, id)
 		}
 	}
@@ -1506,8 +1523,14 @@ func (s *pgFrictionReconcileStore) SaveReconciledDigest(
 	if err != nil {
 		return fmt.Errorf("decoding reconciled skipped sessions for %s: %w", date, err)
 	}
-	if _, err := s.tx.ExecContext(ctx,
-		`DELETE FROM friction_digest_skipped_sessions WHERE date = $1`, date,
+	if _, err := s.tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE date = $1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.id = friction_digest_skipped_sessions.subject_id
+		        AND s.deleted_at IS NOT NULL
+		  )`, date,
 	); err != nil {
 		return fmt.Errorf("clearing reconciled skipped sessions for %s: %w", date, err)
 	}

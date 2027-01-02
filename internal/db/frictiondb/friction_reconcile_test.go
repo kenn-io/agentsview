@@ -1349,6 +1349,77 @@ func TestSkippedSessionLookupAvoidsDigestScanWithStaleStats(t *testing.T) {
 	assert.NotContains(t, string(d0.SnapshotJSON), "s-skip-target")
 }
 
+func TestReconcileRestoreRecoversMultiDaySkippedSession(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	// Session s-resumed-skip is skipped on Day 1 (2026-09-14), then resumed and
+	// skipped again on Day 2 (2026-09-15).
+	seedFrictionFindingSession(t, fdb.DB, "s-resumed-skip", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", nil)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-resumed-skip", nil, friction.SkippedRulesVersion, "h-skip-1"))
+
+	saveSkippedDay := func(date string, builtAt time.Time) {
+		snap := friction.StoredSnapshot{
+			Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: date,
+			SessionsScanned: 0, SessionsSkipped: []string{"s-resumed-skip"},
+		}
+		snapJSON, err := friction.EncodeStoredSnapshot(snap)
+		require.NoError(t, err)
+		md := friction.RenderMarkdown(snap.DigestSnapshot)
+		sum := sha256.Sum256(md)
+		require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: builtAt, Revision: 1, SessionsScanned: 0,
+			SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+			Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-" + date,
+		}, nil, nil))
+	}
+
+	saveSkippedDay("2026-09-14", time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC))
+	// Resume on Day 2 so ended_at advances to 2026-09-15.
+	_, err := fdb.Writer().Exec(ctx, `UPDATE sessions SET ended_at = '2026-09-15T14:00:00Z' WHERE id = 's-resumed-skip'`)
+	require.NoError(t, err)
+	saveSkippedDay("2026-09-15", time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
+
+	// Trash clears s-resumed-skip from BOTH digests while keeping skipped
+	// date membership for Restore.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-resumed-skip"})
+	require.NoError(t, err)
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := fdb.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		assert.NotContains(t, string(d.SnapshotJSON), "s-resumed-skip", "Trash must clear %s", date)
+	}
+
+	// Restore recovers s-resumed-skip on BOTH Day 1 and Day 2.
+	_, err = fdb.RestoreSession(ctx, "s-resumed-skip")
+	require.NoError(t, err)
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := fdb.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"s-resumed-skip"}, snap.SessionsSkipped, "Restore must recover skipped membership on %s", date)
+	}
+
+	// Permanent Delete removes both digest entries and lookup rows.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-resumed-skip"})
+	require.NoError(t, err)
+	deleted, err := fdb.DeleteSessionIfTrashed(ctx, "s-resumed-skip")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := fdb.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		assert.NotContains(t, string(d.SnapshotJSON), "s-resumed-skip")
+	}
+	var remaining int
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_digest_skipped_sessions WHERE subject_id = 's-resumed-skip'`,
+	).Scan(&remaining))
+	assert.Zero(t, remaining, "permanent deletion must remove skipped lookup rows")
+}
+
 func TestStartupPurgesStaleRevisionInsightAfterSkippedSessionRemoved(t *testing.T) {
 	ctx := t.Context()
 	fdb := testDB(t)

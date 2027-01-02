@@ -693,6 +693,12 @@ func (s *sqliteFrictionReconcileStore) DeleteDigestMembers(ctx context.Context, 
 		); err != nil {
 			return fmt.Errorf("deleting friction digest membership: %w", err)
 		}
+		if _, err := s.tx.ExecContext(ctx, `
+			DELETE FROM friction_digest_skipped_sessions
+			WHERE subject_id IN `+ph, args...,
+		); err != nil {
+			return fmt.Errorf("deleting skipped friction digest membership: %w", err)
+		}
 		return nil
 	})
 }
@@ -797,11 +803,18 @@ func (s *sqliteFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids [
 func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error) {
 	loc := frictionLocation(timezone)
 	var out []string
-	err := QueryChunkedSize(ids, MaxSQLVars-2, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
+	err := QueryChunkedSize(ids, MaxSQLVars-3, func(chunk []string) error {
+		ph, phArgs := InPlaceholders(chunk)
+		args := make([]any, 0, len(phArgs)+3)
+		args = append(args, date)
+		args = append(args, phArgs...)
 		args = append(args, friction.SkippedRulesVersion, date)
 		rows, err := s.tx.QueryContext(ctx, `
-			SELECT s.id, COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), '')
+			SELECT s.id, COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), ''),
+			       EXISTS (
+			           SELECT 1 FROM friction_digest_skipped_sessions sk
+			           WHERE sk.subject_id = s.id AND sk.date = ?
+			       )
 			FROM sessions s
 			WHERE s.deleted_at IS NULL
 			  AND s.id IN `+ph+`
@@ -815,9 +828,17 @@ func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, rawTS string
-			if err := rows.Scan(&id, &rawTS); err != nil {
+			var (
+				id            string
+				rawTS         string
+				hasMembership bool
+			)
+			if err := rows.Scan(&id, &rawTS, &hasMembership); err != nil {
 				return err
+			}
+			if hasMembership {
+				out = append(out, id)
+				continue
 			}
 			if rawTS == "" {
 				continue
@@ -916,8 +937,14 @@ func (s *sqliteFrictionReconcileStore) SaveReconciledDigest(
 	if err != nil {
 		return fmt.Errorf("decoding reconciled skipped sessions for %s: %w", date, err)
 	}
-	if _, err := s.tx.ExecContext(ctx,
-		`DELETE FROM friction_digest_skipped_sessions WHERE date = ?`, date,
+	if _, err := s.tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE date = ?
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.id = friction_digest_skipped_sessions.subject_id
+		        AND s.deleted_at IS NOT NULL
+		  )`, date,
 	); err != nil {
 		return fmt.Errorf("clearing reconciled skipped sessions for %s: %w", date, err)
 	}

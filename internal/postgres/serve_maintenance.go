@@ -294,6 +294,9 @@ func EnsureServeBaseSchema(
 	if _, err := pg.ExecContext(ctx, serveFrictionReviewBaseDDL); err != nil {
 		return result, fmt.Errorf("creating pg friction review tables: %w", err)
 	}
+	if err := backfillFrictionDigestSkippedPG(ctx, pg); err != nil {
+		return result, err
+	}
 	if err := ensureRawIngestSchemaPG(ctx, pg); err != nil {
 		return result, err
 	}

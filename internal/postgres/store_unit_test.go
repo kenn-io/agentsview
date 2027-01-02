@@ -739,7 +739,7 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				case strings.Contains(query, "FROM friction_digest_sessions ds"):
 					return &staticDriverRows{cols: []string{"id", "m", "p", "a", "sub", "rv"}}, nil
 				case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
-					return &staticDriverRows{cols: []string{"id", "ts"}}, nil
+					return &staticDriverRows{cols: []string{"id", "ts", "has"}}, nil
 				case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL"):
 					return &staticDriverRows{cols: []string{"id"}}, nil
 				case strings.Contains(query, "UPDATE friction_digests") ||
