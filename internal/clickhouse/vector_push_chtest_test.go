@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/assert"
@@ -738,7 +739,7 @@ func TestVectorPushFollowsMirrorResidency(t *testing.T) {
 // later wins under FINAL.
 func TestArchiveResidentSessionIDsMatchesFinalRows(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{4, idBatchSize + 1} {
+	for _, size := range []int{6, idBatchSize + 1} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -757,8 +758,18 @@ func TestArchiveResidentSessionIDsMatchesFinalRows(t *testing.T) {
 			insert("theirs", "other-archive", 1)
 			insert("moved", s.archiveID, 1)
 			insert("moved", "other-archive", 2)
+			insert("claimed-foreign", s.archiveID, 1)
+			_, err := conn.ExecContext(ctx,
+				`INSERT INTO sync_metadata (key, value, push_version) VALUES (?, ?, ?)`,
+				sessionClaimKey("claimed-foreign"), encodeSessionClaim("other-archive", "host-b"), 2)
+			require.NoError(t, err)
+			insert("snapshot-foreign", s.archiveID, 1)
+			_, err = conn.ExecContext(ctx,
+				`INSERT INTO `+usageSessionSnapshotTable+` (id, source_archive_id, push_version) VALUES (?, ?, ?)`,
+				"snapshot-foreign", "other-archive", 2)
+			require.NoError(t, err)
 
-			ids := []string{"mine", "theirs", "moved", "absent"}
+			ids := []string{"mine", "theirs", "moved", "claimed-foreign", "snapshot-foreign", "absent"}
 			for i := len(ids); i < size; i++ {
 				ids = append(ids, fmt.Sprintf("absent-%03d", i))
 			}
@@ -1143,4 +1154,64 @@ func TestVectorPushRepairsNamedSessions(t *testing.T) {
 	assert.Equal(t, 2, repair.Vectors.DocsPushed, "a repair sends unchanged documents")
 	assert.Equal(t, 3, repair.Vectors.ChunksPushed, "a repair sends unchanged chunks")
 	assert.Equal(t, 1, repair.Vectors.SessionsUnchanged, "other sessions keep the hash skip")
+}
+
+func TestVectorPushRespectsEffectiveForeignOwnership(t *testing.T) {
+	t.Parallel()
+	for _, scoped := range []bool{false, true} {
+		name := "all-sessions"
+		if scoped {
+			name = "changed-sessions"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			local, target := seedFixture(t)
+			source := newFixtureVectorSource()
+			s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: source})
+			conn := chtest.Open(t, target.URL, target.Database)
+
+			// Initial push publishes both sessions and their vectors.
+			_, err := s.Push(ctx, false, nil)
+			require.NoError(t, err)
+			require.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID))
+
+			// Another archive takes effective ownership of fixtureAlphaID via a
+			// newer usage snapshot while our older sessions row is still present.
+			transferOwnership := func() error {
+				futureVer := uint64(time.Now().Add(time.Hour).UnixNano())
+				_, execErr := conn.ExecContext(ctx,
+					"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, ?)",
+					fixtureAlphaID, "other-archive", futureVer)
+				return execErr
+			}
+
+			// Update local vector hashes and trigger either a full-generation or
+			// changed-session vector upload. In the changed-sessions case, the
+			// ownership transfer happens after the relational phase so alpha stays
+			// in vectorScope when pushVectors checks effective ownership.
+			source.hashes[fixtureAlphaID] = "alpha-local-update"
+			if scoped {
+				appendMessage(t, local, fixtureAlphaID, "alpha local change", "2026-01-12T00:00:00.000Z")
+				s.hooks = &pushHooks{beforeCuration: transferOwnership}
+			} else {
+				require.NoError(t, transferOwnership())
+			}
+			appendMessage(t, local, fixtureBetaID, "beta changed", "2026-01-12T00:00:00.000Z")
+			source.hashes[fixtureBetaID] = "beta-v2"
+
+			opts := storage.PushOptions{
+				FullVectors:                   !scoped,
+				ScopeVectorsToChangedSessions: scoped,
+			}
+			res, err := s.PushWithOptions(ctx, opts, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, res.Vectors.SessionsPushed, "only beta (still owned by this archive) must be pushed")
+			assert.Equal(t, 1, res.Vectors.SessionsEvicted, "alpha's local vector push state must be evicted without deleting foreign chunks")
+			assert.Zero(t, chtest.Count(t, conn, "vector_push_state",
+				"source_archive_id = ? AND session_id = ?", s.archiveID, fixtureAlphaID))
+			assert.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID),
+				"eviction must preserve vector chunks once another archive holds effective ownership")
+		})
+	}
 }

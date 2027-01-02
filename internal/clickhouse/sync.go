@@ -112,6 +112,9 @@ type pushHooks struct {
 	beforeDeleteSessionRows func(ids []string) error
 	// beforeCuration runs after session publication and before curation refresh.
 	beforeCuration func() error
+	// afterCurationInsert runs after replaceCuration inserts stars/pins and
+	// before it removes older rows or updates curation metadata.
+	afterCurationInsert func() error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error

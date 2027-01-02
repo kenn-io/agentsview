@@ -189,14 +189,28 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !s.pinsWritten && !snap.overlaps(pushedIDs) {
 		return nil
 	}
+	// Mark curation reconciliation as incomplete before inserting any stars or
+	// pins so an interruption followed by reverting the local change still
+	// forces cleanup on the next watch or periodic push.
+	var storedVer uint64
+	if err := s.conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key = ?", key,
+	).Scan(&storedVer); err != nil {
+		return fmt.Errorf("reading clickhouse curation fingerprint version: %w", err)
+	}
+	pendingVersion := max(version, storedVer+1)
+	if err := writeMetadataVersion(ctx, s.conn, map[string]string{key: ""}, pendingVersion); err != nil {
+		return err
+	}
 	written, err := s.replaceCuration(ctx, snap, version)
 	if err != nil {
 		return err
 	}
+	doneVersion := max(newPushVersion(), pendingVersion+1)
 	return writeMetadataVersion(ctx, s.conn, map[string]string{
 		key:      written,
 		localKey: localFP,
-	}, version)
+	}, doneVersion)
 }
 
 func (s *Sync) replaceCuration(
@@ -235,6 +249,11 @@ func (s *Sync) replaceCuration(
 	}
 	if err := insertRows(ctx, s.conn, "pinned_messages", pinRows); err != nil {
 		return "", err
+	}
+	if s.hooks != nil && s.hooks.afterCurationInsert != nil {
+		if err := s.hooks.afterCurationInsert(); err != nil {
+			return "", err
+		}
 	}
 	// Verify ownership immediately after insert and retract any row at version
 	// whose session transferred to another archive concurrently.

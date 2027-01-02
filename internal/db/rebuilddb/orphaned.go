@@ -1758,6 +1758,24 @@ func (store *Rebuild) CopySessionMetadataFrom(
 	// The session_deletion_changes and usage_session_changes journals start
 	// over with their own counters. Consumers rebuild after a resync changes
 	// database_id, so they don't need journal continuity across the swap.
+	// Carry over durable hard-deletion machine tombstones at revision 0 so
+	// mirror cleanup after a rebuild still knows which source machine owned
+	// each permanently deleted session without advancing the incremental
+	// deletion publication window (which queries revision > afterRevision).
+	if db.OldDBHasTable(ctx, tx, "session_deletion_changes") &&
+		db.OldDBHasColumn(ctx, tx, "session_deletion_changes", "machine") {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO main.session_deletion_changes (
+				session_id, project, machine, revision, deleted
+			)
+			SELECT session_id, project, machine, 0, 1
+			FROM old_db.session_deletion_changes
+			WHERE deleted = 1 AND machine != ''
+			  AND session_id NOT IN (SELECT id FROM main.sessions)
+			ON CONFLICT(session_id) DO NOTHING`); err != nil {
+			return fmt.Errorf("copying deleted session machine tombstones: %w", err)
+		}
+	}
 
 	if db.OldDBHasTable(ctx, tx, "project_identity_observations") {
 		identityColumn := func(name, fallback string) string {

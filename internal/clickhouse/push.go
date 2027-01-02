@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -795,7 +796,7 @@ func planSessionWrite(
 	if stored.archiveID != "" && stored.archiveID != archiveID {
 		return rewriteSession, false
 	}
-	if stored.claimArchiveID == archiveID && stored.claimVersion > stored.sessionVersion {
+	if stored.claimArchiveID == archiveID && stored.claimVersion > 0 {
 		return rewriteSession, false
 	}
 	sameContent := local.full == stored.fingerprint ||
@@ -863,8 +864,8 @@ func (s *Sync) planSessionWrites(
 			// interrupted deletion or rewrite. A session missing from runStored
 			// reads back as "".
 			mirror := stored[sess.ID]
-			hasNewerOwnClaim := mirror.claimArchiveID == s.archiveID && mirror.claimVersion > mirror.sessionVersion
-			if plan.resumed && !hasNewerOwnClaim && fingerprints[sess.ID].full == runStored[sess.ID] {
+			hasActiveOwnClaim := mirror.claimArchiveID == s.archiveID && mirror.claimVersion > 0
+			if plan.resumed && !hasActiveOwnClaim && fingerprints[sess.ID].full == runStored[sess.ID] {
 				result.SkippedResumed++
 				resumedMessages += messageRows[sess.ID]
 				continue
@@ -1458,26 +1459,42 @@ func (s *Sync) claimSessionEntries(ctx context.Context, entries []sessionClaimEn
 		}
 		if len(candidateClaimed) > 0 || len(suppressed) > 0 {
 			verifyIDs := slices.Concat(candidateClaimed, suppressed)
+			mirrors, err := s.readMirrorSessions(ctx, verifyIDs)
+			if err != nil {
+				return nil, err
+			}
 			_, foreign, err := s.classifyResidentSessions(ctx, verifyIDs)
 			if err != nil {
 				return nil, err
 			}
-			var lostClaimed []string
+			var releaseIDs []string
+			var staleErr error
 			for _, id := range candidateClaimed {
 				if foreign[id] {
-					lostClaimed = append(lostClaimed, id)
+					releaseIDs = append(releaseIDs, id)
+					continue
+				}
+				if m, ok := mirrors[id]; ok && (m.sessionVersion >= version || m.snapshotVersion >= version) {
+					releaseIDs = append(releaseIDs, id)
+					if staleErr == nil {
+						staleErr = fmt.Errorf("clickhouse session %s has newer mirror metadata (sessions=%d, snapshot=%d) than push_version %d; retry after the newer write finishes or check the system clock",
+							id, m.sessionVersion, m.snapshotVersion, version)
+					}
 					continue
 				}
 				claimed[id] = true
 			}
-			if len(lostClaimed) > 0 {
-				if err := s.releaseSessionClaims(ctx, lostClaimed, version); err != nil {
+			if len(releaseIDs) > 0 {
+				if err := s.releaseSessionClaims(ctx, releaseIDs, version); err != nil {
 					return nil, err
 				}
 			}
+			if staleErr != nil {
+				return nil, staleErr
+			}
 			for _, id := range suppressed {
 				if !foreign[id] {
-					return nil, fmt.Errorf("clickhouse session write claim for %s did not acquire push_version %d (observed sync_metadata push_version %d)",
+					return nil, fmt.Errorf("clickhouse session %s write claim did not acquire push_version %d (observed sync_metadata push_version %d); retry after the newer write finishes or check the system clock",
 						id, version, rawRows[id].version)
 				}
 			}
@@ -2042,6 +2059,43 @@ func (s *Sync) pushSessionBatch(
 		}
 	}
 
+	// Reject writes older than published metadata or dependent rows before
+	// inserting or deleting any dependent rows (including for sessions already
+	// owned by this archive that skipped claimSessions).
+	plannedIDs := make([]string, len(planned))
+	for i, pw := range planned {
+		plannedIDs[i] = pw.p.session.ID
+	}
+	claimedIDs := slices.Collect(maps.Keys(claimedSet))
+	for _, pw := range planned {
+		id := pw.p.session.ID
+		if mirror, found := currentMirror[id]; found {
+			if mirror.sessionVersion >= version || mirror.snapshotVersion >= version ||
+				(mirror.claimArchiveID == s.archiveID && !claimedSet[id] && mirror.claimVersion >= version) {
+				if err := s.releaseSessionClaims(ctx, claimedIDs, version); err != nil {
+					return nil, err
+				}
+				return nil, fmt.Errorf("clickhouse session %s has newer mirror metadata (sessions=%d, snapshot=%d) than push_version %d; retry after the newer write finishes or check the system clock",
+					id, mirror.sessionVersion, mirror.snapshotVersion, version)
+			}
+		}
+	}
+	preNewerDeps, err := s.sessionsWithNewerDependents(ctx, plannedIDs, version)
+	if err != nil {
+		return nil, err
+	}
+	if len(preNewerDeps) > 0 {
+		if err := s.releaseSessionClaims(ctx, claimedIDs, version); err != nil {
+			return nil, err
+		}
+		for _, id := range plannedIDs {
+			if preNewerDeps[id] {
+				return nil, fmt.Errorf("clickhouse session %s has newer dependent rows (push_version > %d); retry after the newer write finishes or check the system clock",
+					id, version)
+			}
+		}
+	}
+
 	var content []contentWrite
 	var links, published []sessionPayload
 	publications := make(map[string]sessionPublication, len(planned))
@@ -2120,21 +2174,44 @@ func (s *Sync) pushSessionBatch(
 		contentIDSet[id] = true
 	}
 	if len(ids) > 0 || len(links) > 0 {
-		checkIDs := append(slices.Clone(ids), sessionIDs(sessionsOf(links))...)
-		vanishMirror, err := s.readMirrorSessions(ctx, uniqueIDs(checkIDs))
+		checkIDs := uniqueIDs(append(slices.Clone(ids), sessionIDs(sessionsOf(links))...))
+		vanishMirror, err := s.readMirrorSessions(ctx, checkIDs)
+		if err != nil {
+			return nil, err
+		}
+		vanishNewerDeps, err := s.sessionsWithNewerDependents(ctx, checkIDs, version)
 		if err != nil {
 			return nil, err
 		}
 		foreignNow := make(map[string]bool)
-		var conflictedIDs []string
+		var conflictedIDs, staleIDs []string
 		for _, sess := range batch {
 			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
-			if mirror, found := vanishMirror[sess.ID]; found &&
+			mirror, found := vanishMirror[sess.ID]
+			if found &&
 				isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				foreignNow[sess.ID] = true
 				conflictedIDs = append(conflictedIDs, sess.ID)
 				written[batchIndex[sess.ID]] = sessionWritten{conflict: true}
+				continue
 			}
+			if (found && (mirror.sessionVersion >= version || mirror.snapshotVersion >= version)) ||
+				vanishNewerDeps[sess.ID] {
+				staleIDs = append(staleIDs, sess.ID)
+			}
+		}
+		if len(staleIDs) > 0 {
+			// Retract only this push's uncommitted rows before running
+			// deleteVanishedRows so previously published messages survive.
+			retract := slices.Concat(conflictedIDs, checkIDs)
+			if err := s.deleteSessionRowsAtVersion(ctx, retract, version); err != nil {
+				return nil, err
+			}
+			if err := s.releaseSessionClaims(ctx, slices.Concat(retract, claimedIDs), version); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("clickhouse session %s has newer mirror data (push_version %d); retry after the newer write finishes or check the system clock",
+				staleIDs[0], version)
 		}
 		if len(foreignNow) > 0 {
 			if err := s.deleteSessionRowsAtVersion(ctx, conflictedIDs, version); err != nil {
@@ -2189,8 +2266,9 @@ func (s *Sync) pushSessionBatch(
 				cleanupIDs = append(cleanupIDs, pub.session.ID)
 				continue
 			}
-			if newerDeps[pub.session.ID] {
-				log.Printf("clickhouse push: session %s: deferring publication — newer dependent rows exist without foreign owner",
+			if (hasMirror && (mirror.sessionVersion >= version || mirror.snapshotVersion >= version)) ||
+				newerDeps[pub.session.ID] {
+				log.Printf("clickhouse push: session %s: deferring publication — newer mirror rows exist without foreign owner",
 					pub.session.ID)
 				cleanupIDs = append(cleanupIDs, pub.session.ID)
 				retryableIDs = append(retryableIDs, pub.session.ID)
@@ -2210,7 +2288,7 @@ func (s *Sync) pushSessionBatch(
 			}
 		}
 		if len(retryableIDs) > 0 {
-			return nil, fmt.Errorf("clickhouse session %s has newer dependent rows (push_version > %d); retrying later",
+			return nil, fmt.Errorf("clickhouse session %s has newer mirror data (push_version %d); retry after the newer write finishes or check the system clock",
 				retryableIDs[0], version)
 		}
 		if len(recheckVanishedIDs) > 0 {
@@ -2238,25 +2316,20 @@ func (s *Sync) pushSessionBatch(
 	if err := s.insertSessions(ctx, published, publications, version); err != nil {
 		return nil, err
 	}
-	// Verify any newly claimed sessions after publication: if a higher-version
-	// concurrent archive won the claim or sessions row while we were paused
-	// immediately before snapshot insertion, retract our lower-version rows and
-	// mark conflict; otherwise release our claim now that sessions records
-	// permanent ownership.
-	var publishedClaimed []db.Session
-	for _, pub := range published {
-		if claimedSet[pub.session.ID] {
-			publishedClaimed = append(publishedClaimed, pub.session)
-		}
-	}
-	if len(publishedClaimed) > 0 {
-		pcIDs := sessionIDs(publishedClaimed)
-		postMirror, err := s.readMirrorSessions(ctx, pcIDs)
+	// Verify every published session after publication: if a higher-version
+	// concurrent archive won ownership, retract our lower-version rows and mark
+	// conflict; if a higher-version write from this archive superseded our
+	// session or snapshot row in ReplacingMergeTree FINAL, retract our losing
+	// rows at version and return a retryable error; otherwise release any claim
+	// acquired for this batch now that sessions records permanent ownership.
+	if len(published) > 0 {
+		pubSessions := sessionsOf(published)
+		postMirror, err := s.readMirrorSessions(ctx, sessionIDs(pubSessions))
 		if err != nil {
 			return nil, err
 		}
-		var retractIDs, releaseIDs []string
-		for _, sess := range publishedClaimed {
+		var retractIDs, supersededIDs, releaseIDs []string
+		for _, sess := range pubSessions {
 			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
 			mirror, hasMirror := postMirror[sess.ID]
 			if hasMirror && isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
@@ -2264,7 +2337,14 @@ func (s *Sync) pushSessionBatch(
 				retractIDs = append(retractIDs, sess.ID)
 				continue
 			}
-			releaseIDs = append(releaseIDs, sess.ID)
+			if !hasMirror || mirror.sessionVersion != version || mirror.snapshotVersion != version {
+				retractIDs = append(retractIDs, sess.ID)
+				supersededIDs = append(supersededIDs, sess.ID)
+				continue
+			}
+			if claimedSet[sess.ID] {
+				releaseIDs = append(releaseIDs, sess.ID)
+			}
 		}
 		if len(retractIDs) > 0 {
 			if err := s.retractSessionPublicationAtVersion(ctx, retractIDs, version); err != nil {
@@ -2275,6 +2355,12 @@ func (s *Sync) pushSessionBatch(
 			if err := s.releaseSessionClaims(ctx, releaseIDs, version); err != nil {
 				return nil, err
 			}
+		}
+		if len(supersededIDs) > 0 {
+			id := supersededIDs[0]
+			m := postMirror[id]
+			return nil, fmt.Errorf("clickhouse session %s publication at push_version %d was superseded (sessions=%d, snapshot=%d); retry after the newer write finishes or check the system clock",
+				id, version, m.sessionVersion, m.snapshotVersion)
 		}
 	}
 	return written, nil

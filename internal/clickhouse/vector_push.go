@@ -453,8 +453,9 @@ func (s *Sync) readVectorPushState(
 	return state, nil
 }
 
-// archiveResidentSessionIDs reports which of ids have a session row this
-// archive pushed to the mirror.
+// archiveResidentSessionIDs reports which of ids are effectively owned by this
+// archive in the mirror (accounting for newer foreign usage snapshots and
+// active write claims in sync_metadata, not just the sessions table).
 //
 // The filter cannot use the sessions sorting key, and a batch of ids in map
 // order spreads over nearly every granule, so each batched read scans almost
@@ -482,17 +483,30 @@ func (s *Sync) archiveResidentSessionIDs(ctx context.Context, ids []string) (map
 		return nil, fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
 	}
 	defer rows.Close()
+	var candidates []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse vector resident session: %w", err)
 		}
 		if wanted[id] {
-			resident[id] = true
+			candidates = append(candidates, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
+	}
+	if len(candidates) == 0 {
+		return resident, nil
+	}
+	mirrors, err := s.readMirrorSessions(ctx, candidates)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range candidates {
+		if m, ok := mirrors[id]; ok && m.hasSession && m.effectiveArchiveID() == s.archiveID {
+			resident[id] = true
+		}
 	}
 	return resident, nil
 }
@@ -1054,8 +1068,24 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 func (s *Sync) vectorEvictionBounds(
 	ctx context.Context, fingerprint string, batch []string,
 ) (map[string]uint64, error) {
-	keys, params := vectorKeyCondition(batch)
-	params["vector_evict_sessions"] = chStringArrayLiteral(batch)
+	mirrors, err := s.readMirrorSessions(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
+	eligible := make([]string, 0, len(batch))
+	for _, id := range batch {
+		if m, ok := mirrors[id]; ok {
+			if owner := m.effectiveArchiveID(); owner != "" && owner != s.archiveID {
+				continue
+			}
+		}
+		eligible = append(eligible, id)
+	}
+	if len(eligible) == 0 {
+		return map[string]uint64{}, nil
+	}
+	keys, params := vectorKeyCondition(eligible)
+	params["vector_evict_sessions"] = chStringArrayLiteral(eligible)
 	params["vector_evict_fingerprint"] = chParamString(fingerprint)
 	params["vector_evict_archive"] = chParamString(s.archiveID)
 	rows, err := s.conn.QueryContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
@@ -1078,10 +1108,10 @@ func (s *Sync) vectorEvictionBounds(
 		GROUP BY b.id
 		SETTINGS join_use_nulls = 1`)
 	if err != nil {
-		return nil, fmt.Errorf("reading clickhouse vector owners for %d session(s): %w", len(batch), err)
+		return nil, fmt.Errorf("reading clickhouse vector owners for %d session(s): %w", len(eligible), err)
 	}
 	defer rows.Close()
-	bounds := make(map[string]uint64, len(batch))
+	bounds := make(map[string]uint64, len(eligible))
 	for rows.Next() {
 		var id string
 		var newest uint64
