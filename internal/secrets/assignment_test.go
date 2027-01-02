@@ -271,6 +271,20 @@ func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 		assert.Equal(t, key, value)
 	})
 
+	t.Run("ESC-stripped SGR leading bracket preserves enclosing credential name", func(t *testing.T) {
+		t.Parallel()
+		text := `{"token":"[31m` + key + `[0m"}`
+		assert.Equal(t, `{"token":"[31m`+masked+`[0m"}`, RedactJSON(text))
+		got := ScanField("tool_input", text, Scan)
+		require.Len(t, got, 1, text)
+		wantStart := strings.Index(text, key)
+		assert.Equal(t, wantStart, got[0].Start)
+		assert.Equal(t, wantStart+len(key), got[0].End)
+		value, ok := Verify("high-entropy-assignment", "tool_input", text, got[0].Start, got[0].End)
+		assert.True(t, ok)
+		assert.Equal(t, key, value)
+	})
+
 	t.Run("unterminated credential value without escapes", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {

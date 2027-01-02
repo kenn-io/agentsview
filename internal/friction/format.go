@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"unicode"
@@ -68,12 +69,34 @@ func RedactTitle(title string) string {
 // any partial secret standing immediately before a TruncatedMarker or at the
 // end of a 200-rune legacy Frustration or Workaround line.
 func RedactMarkdown(md string) string {
+	return RedactMarkdownWithSignals(md, nil)
+}
+
+// RedactMarkdownWithSignals redacts a stored Friction Log Markdown document
+// while keeping the stored Markdown as the source of truth. For each bullet
+// line in a text-bearing section that matches the corresponding frozen
+// snapshot signal, it masks the signal's original text before display
+// sanitization so flattened multiline private keys and shortened 200-rune
+// entries are redacted without altering surrounding lines or dropping stored
+// content when a snapshot is empty or from an older format.
+func RedactMarkdownWithSignals(md string, signals []Signal) string {
+	var groups map[Kind][]Signal
+	if len(signals) > 0 {
+		groups = groupByKind(signals)
+	}
+	indices := map[Kind]int{}
 	lines := strings.Split(md, "\n")
 	var section string
 	for i, line := range lines {
 		if strings.HasPrefix(line, "## ") {
 			section = strings.TrimSpace(line)
 			continue
+		}
+		if groups != nil && strings.HasPrefix(line, "- ") {
+			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, indices); ok {
+				lines[i] = replaced
+				continue
+			}
 		}
 		if strings.Contains(line, TruncatedMarker) {
 			parts := strings.Split(line, TruncatedMarker)
@@ -91,6 +114,71 @@ func RedactMarkdown(md string) string {
 		lines[i] = line
 	}
 	return secrets.Redact(strings.Join(lines, "\n"))
+}
+
+func redactMarkdownLineFromSnapshot(
+	line, section string,
+	groups map[Kind][]Signal,
+	indices map[Kind]int,
+) (string, bool) {
+	var kind Kind
+	var sep string
+	switch section {
+	case "## Corrections":
+		kind, sep = KindCorrection, " — "
+	case "## Errors":
+		kind, sep = KindError, ": "
+	case "## Workarounds":
+		kind, sep = KindWorkaround, ": "
+	case "## Patterns":
+		kind, sep = KindPattern, ": "
+	case "## Frustration":
+		kind, sep = KindFrustration, " — "
+	default:
+		return "", false
+	}
+	sigs := groups[kind]
+	idx := indices[kind]
+	if idx >= len(sigs) {
+		return "", false
+	}
+	sig := sigs[idx]
+	subjCode := code(sig.SubjectID)
+	if subjCode == "" {
+		return "", false
+	}
+	subjIdx := strings.Index(line, subjCode)
+	if subjIdx < 0 {
+		return "", false
+	}
+	indices[kind] = idx + 1
+	var raw string
+	switch kind {
+	case KindWorkaround:
+		raw = cmp.Or(sig.Evidence, sig.Text)
+	case KindPattern:
+		raw = sig.Evidence
+	default:
+		raw = sig.Text
+	}
+	if raw == "" || !strings.HasSuffix(line, "`") {
+		return "", false
+	}
+	closeStart := len(line)
+	for closeStart > 0 && line[closeStart-1] == '`' {
+		closeStart--
+	}
+	fence := line[closeStart:]
+	searchFrom := subjIdx + len(subjCode)
+	if searchFrom >= closeStart {
+		return "", false
+	}
+	rel := strings.Index(line[searchFrom:closeStart], sep+fence)
+	if rel < 0 {
+		return "", false
+	}
+	spanStart := searchFrom + rel + len(sep)
+	return line[:spanStart] + code(RedactText(sig.Kind, raw)), true
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the

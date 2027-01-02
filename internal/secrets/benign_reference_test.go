@@ -54,14 +54,32 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 		"token-sha256=" + sha256,
 		"token.sha256=" + sha256,
 		"image_sha256=" + sha256,
-		"secret_\x1b[31msha256\x1b[0m:" + sha256[:8] + "\x1b[0m" + sha256[8:],
-		"token_sha256=\x1b[31m" + sha256[:8] + "\x1b[0m" + sha256[8:],
-		"{\"password\":\"sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:] + "\"}",
 		"password_md5=" + fakeSecret(17, 32, hexDigits),
 		"sha256:" + sha256[:60],
 		"sha256:" + fakeSecret(16, 64, testAlnum),
 	} {
 		assert.NotEqual(t, text, Redact(text), "Redact should still mask %q", text)
+	}
+	tail4 := sha256[len(sha256)-4:]
+	for _, tc := range []struct {
+		text, want string
+	}{
+		{
+			text: "secret_\x1b[31msha256\x1b[0m:" + sha256[:8] + "\x1b[0m" + sha256[8:],
+			want: "secret_\x1b[31msha256\x1b[0m:…" + tail4,
+		},
+		{
+			text: "token_sha256=\x1b[31m" + sha256[:8] + "\x1b[0m" + sha256[8:],
+			want: "token_sha256=\x1b[31m…" + tail4,
+		},
+		{
+			text: "{\"password\":\"sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:] + "\"}",
+			want: "{\"password\":\"…" + tail4 + "\"}",
+		},
+	} {
+		got := Redact(tc.text)
+		assert.Equal(t, tc.want, got, "Redact must mask the entire color-split credential")
+		assert.NotContains(t, got, sha256[8:len(sha256)-4])
 	}
 }
 

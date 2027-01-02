@@ -76,7 +76,7 @@ func (b *directBackend) FrictionDigest(
 	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: string(review.RenderDigestMarkdown(d.SnapshotJSON, d.Markdown)), Summary: d.SummaryJSON,
+		Revision: d.Revision, Markdown: string(review.RedactDigestMarkdown(d.SnapshotJSON, d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 

@@ -370,25 +370,30 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 			trimmedRight := strings.TrimRight(rawLine, " \t")
 
 			// Check for a prefixed END marker.
-			if endLoc := prefixedPEMEndRe.FindStringIndex(trimmedRight); endLoc != nil && endLoc[1] == len(trimmedRight) {
-				endPre := trimmedRight[:endLoc[0]]
-				if strings.TrimSpace(endPre) != "" && !strings.ContainsAny(endPre, "\"'`") {
-					if pendingTail != "" {
-						payload.WriteString(pendingTail)
-						pendingTail = ""
+			if endLoc := prefixedPEMEndRe.FindStringIndex(trimmedRight); endLoc != nil {
+				afterEnd := trimmedRight[endLoc[1]:]
+				if afterEnd == "" || isTrailingJSONClose(afterEnd) {
+					endPre := trimmedRight[:endLoc[0]]
+					if strings.TrimSpace(endPre) != "" && !strings.ContainsAny(endPre, "\"'`") {
+						if pendingTail != "" {
+							payload.WriteString(pendingTail)
+							pendingTail = ""
+						}
+						lastMatchEnd = pos + endLoc[1]
+						closed = true
+						pos = curNext
+						break
 					}
-					lastMatchEnd = pos + endLoc[1]
-					closed = true
-					pos = curNext
-					break
 				}
 			}
 
+			lineBody, hadJSONClose := trimTrailingJSONClose(trimmedRight)
+
 			// Exact prefix match first (handles headers, blank lines, PGP checksums, and ellipsis tails).
-			if strings.HasPrefix(rawLine, beginPrefix) {
-				rest := strings.TrimSpace(rawLine[len(beginPrefix):])
+			if strings.HasPrefix(rawLine, beginPrefix) && len(lineBody) >= len(beginPrefix) {
+				rest := strings.TrimSpace(lineBody[len(beginPrefix):])
 				restNoEllipsis, hadEllipsis := trimTrailingEllipsis(rest)
-				if !inBody && (rest == "" || looksLikePEMHeaderStart(rest)) {
+				if !inBody && !hadJSONClose && (rest == "" || looksLikePEMHeaderStart(rest)) {
 					pos = curNext
 					continue
 				}
@@ -397,9 +402,12 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 						payload.WriteString(pendingTail)
 						pendingTail = ""
 					}
-					lastMatchEnd = pos + len(trimmedRight)
+					lastMatchEnd = pos + len(lineBody)
 					seenShortTail = true
 					pos = curNext
+					if hadJSONClose {
+						break
+					}
 					continue
 				}
 				if seenShortTail {
@@ -414,9 +422,9 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 						maxLine = len(restNoEllipsis)
 					}
 					payload.WriteString(restNoEllipsis)
-					lastMatchEnd = pos + len(trimmedRight) - (len(rest) - len(restNoEllipsis))
+					lastMatchEnd = pos + len(lineBody) - (len(rest) - len(restNoEllipsis))
 					pos = curNext
-					if hadEllipsis {
+					if hadEllipsis || hadJSONClose {
 						break
 					}
 					continue
@@ -425,8 +433,8 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 					seenShortTail = true
 					if hasBase64TailSignal(restNoEllipsis) {
 						payload.WriteString(restNoEllipsis)
-						lastMatchEnd = pos + len(trimmedRight) - (len(rest) - len(restNoEllipsis))
-					} else if !hadEllipsis {
+						lastMatchEnd = pos + len(lineBody) - (len(rest) - len(restNoEllipsis))
+					} else if !hadEllipsis && !hadJSONClose {
 						// A lowercase-only final chunk (e.g. a 4-char PGP tail)
 						// is confirmed only if a checksum or END marker follows.
 						pendingTail = restNoEllipsis
@@ -434,24 +442,24 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 						break
 					}
 					pos = curNext
-					if hadEllipsis {
+					if hadEllipsis || hadJSONClose {
 						break
 					}
 					continue
 				}
 				break
 			}
-			if !inBody && exactTrimmed != "" && trimmedRight == exactTrimmed {
+			if !inBody && !hadJSONClose && exactTrimmed != "" && trimmedRight == exactTrimmed {
 				pos = curNext
 				continue
 			}
 
 			// Varying prefix (e.g. advancing millisecond timestamps).
-			if !inBody && isPrefixedPEMHeaderLine(trimmedRight) {
+			if !inBody && !hadJSONClose && isPrefixedPEMHeaderLine(trimmedRight) {
 				pos = curNext
 				continue
 			}
-			lineNoEllipsis, hadEllipsis := trimTrailingEllipsis(trimmedRight)
+			lineNoEllipsis, hadEllipsis := trimTrailingEllipsis(lineBody)
 			// OpenPGP CRC24 armor checksum line ("=AbC1") under varying prefix.
 			if inBody && !hadEllipsis && len(lineNoEllipsis) >= 6 {
 				if idx := len(lineNoEllipsis) - 5; lineNoEllipsis[idx] == '=' && isPureBase64(lineNoEllipsis[idx+1:]) &&
@@ -460,9 +468,12 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 						payload.WriteString(pendingTail)
 						pendingTail = ""
 					}
-					lastMatchEnd = pos + len(trimmedRight)
+					lastMatchEnd = pos + len(lineBody)
 					seenShortTail = true
 					pos = curNext
+					if hadJSONClose {
+						break
+					}
 					continue
 				}
 			}
@@ -475,7 +486,7 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 			}
 			tail := lineNoEllipsis[tailStart:]
 			prefix := lineNoEllipsis[:tailStart]
-			if !inBody && !hadEllipsis && isPrefixedBlankLine(trimmedRight, trimmedBeginPrefix, prefix, tail) {
+			if !inBody && !hadEllipsis && !hadJSONClose && isPrefixedBlankLine(trimmedRight, trimmedBeginPrefix, prefix, tail) {
 				pos = curNext
 				continue
 			}
@@ -493,7 +504,7 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 				payload.WriteString(tail)
 				lastMatchEnd = pos + len(lineNoEllipsis)
 				pos = curNext
-				if hadEllipsis {
+				if hadEllipsis || hadJSONClose {
 					break
 				}
 				continue
@@ -503,13 +514,13 @@ func findPrefixedOpenPrivateKeys(text string) []span {
 				if hasBase64TailSignal(tail) {
 					payload.WriteString(tail)
 					lastMatchEnd = pos + len(lineNoEllipsis)
-				} else if !hadEllipsis {
+				} else if !hadEllipsis && !hadJSONClose {
 					pendingTail = tail
 				} else {
 					break
 				}
 				pos = curNext
-				if hadEllipsis {
+				if hadEllipsis || hadJSONClose {
 					break
 				}
 				continue
@@ -534,6 +545,46 @@ func trimTrailingEllipsis(s string) (string, bool) {
 	}
 	if trimmed, ok := strings.CutSuffix(s, "…"); ok {
 		return trimmed, true
+	}
+	return s, false
+}
+
+func isTrailingJSONClose(s string) bool {
+	i := 0
+	for i < len(s) && s[i] == '\\' {
+		i++
+	}
+	if i >= len(s) || s[i] != '"' {
+		return false
+	}
+	after := s[i+1:]
+	return after == "" || after[0] == '}' || after[0] == ']' || after[0] == ','
+}
+
+// trimTrailingJSONClose strips a closing JSON string quote (and any following
+// JSON structural punctuation or sibling fields on the same line) when an
+// unfinished prefixed key ends inside a serialized JSON string.
+func trimTrailingJSONClose(s string) (string, bool) {
+	for i := range len(s) {
+		if s[i] != '"' {
+			continue
+		}
+		after := s[i+1:]
+		if after != "" && after[0] != '}' && after[0] != ']' && after[0] != ',' {
+			continue
+		}
+		cut := i
+		for cut > 0 && s[cut-1] == '\\' {
+			cut--
+		}
+		if cut == 0 {
+			continue
+		}
+		head := s[:cut]
+		if !isBase64Byte(rune(head[len(head)-1])) && !strings.HasSuffix(head, "...") && !strings.HasSuffix(head, "…") {
+			continue
+		}
+		return head, true
 	}
 	return s, false
 }

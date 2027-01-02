@@ -554,4 +554,18 @@ func TestANSIColoredSecretsDetectedAndMasked(t *testing.T) {
 		assert.Equal(t, "\x1b[0m"+Redact(plain), Redact(withANSI))
 		assert.Contains(t, Redact(withANSI), "eyJ…")
 	})
+
+	t.Run("unfinished prefixed private keys ending before closing JSON punctuation", func(t *testing.T) {
+		t.Parallel()
+		body1 := fakeSecret(430, 64, testBase64)
+		body2 := fakeSecret(431, 48, testBase64)
+		single := `{"output":"web-1  | -----BEGIN PRIVATE KEY-----\nweb-1  | ` + body1 + `"}`
+		assert.Equal(t, `{"output":"web-1  | [redacted private key block]"}`, Redact(single))
+		assert.Equal(t, `{"output":"web-1  | [redacted private key block]"}`, RedactWindow(single, 0, len(single)))
+
+		multi := `{"output":"\nweb-1  | -----BEGIN PRIVATE KEY-----\nweb-1  | ` + body1 + `\nweb-1  | ` + body2 + `","next":"ok"}`
+		wantMulti := `{"output":"\nweb-1  | [redacted private key block]","next":"ok"}`
+		assert.Equal(t, wantMulti, Redact(multi))
+		assert.Equal(t, wantMulti, RedactWindow(multi, 0, len(multi)))
+	})
 }

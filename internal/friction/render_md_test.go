@@ -41,9 +41,9 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.NotContains(t, got, key[4:9], "historical frustration Markdown must not expose truncated key body")
 	assert.Equal(t, 2, strings.Count(got, "AKIA…"))
 
-	// Rendering from the frozen snapshot masks both shortened 200-rune entries
-	// (including lowercase --password passphrases and escaped quotes) and
-	// log-prefixed multiline private keys while leaving shorter prose intact.
+	// Masking stored v11 Markdown with its frozen snapshot signals masks both
+	// flattened log-prefixed multiline private keys and shortened 200-rune
+	// entries while keeping stored Markdown intact when signals are empty.
 	passphraseRaw := earlierKey + " " + strings.Repeat("w", 154) + " --password harbor-orchid"
 	escapedPassRaw := strings.Repeat("w", 173) + ` --password \"harbor-orchid`
 	pemBody := strings.Repeat("QUJDREVGR0hJSktM", 4)
@@ -63,17 +63,32 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	for i, prose := range shortProse {
 		sigs = append(sigs, Signal{Kind: KindFrustration, SubjectID: "sp" + string(rune('1'+i)), Text: prose})
 	}
-	rendered := string(RenderMarkdown(DigestSnapshot{Date: "2026-09-15", Signals: sigs}))
-	assert.NotContains(t, rendered, key[4:9])
-	assert.NotContains(t, rendered, "harbor-orchid")
-	assert.NotContains(t, rendered, pemBody)
-	assert.Contains(t, rendered, "--password …`")
-	assert.Contains(t, rendered, `--password \"…`+"`")
-	assert.Contains(t, rendered, "[redacted private key block]")
-	assert.Contains(t, rendered, "wtf… parser reported unexpected token: return")
-	assert.Contains(t, rendered, "wtf • missing key: project")
-	assert.Contains(t, rendered, "wtf…parser reported unexpected token: EOF")
-	assert.Contains(t, rendered, "wtf AKIA…7G8H parser reported unexpected token: EOF")
+	storedV11 := "---\ndate: 2026-09-15\nlegacy_field: kept\n---\n\n# Friction Log — 2026-09-15\n\n## Errors\n\n" +
+		"- `s4` / `Bash`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n\n" +
+		"## Frustration\n\n" +
+		"- `s1` — `" + plainBody + "`\n" +
+		"- `s2` — `AKIA…7G8H " + strings.Repeat("w", 154) + " --password harbor-orchid`\n" +
+		"- `s3` — `" + escapedPassRaw + "`\n" +
+		"- `sp1` — `" + shortProse[0] + "`\n" +
+		"- `sp2` — `" + shortProse[1] + "`\n" +
+		"- `sp3` — `" + shortProse[2] + "`\n" +
+		"- `sp4` — `wtf AKIA…7G8H parser reported unexpected token: EOF`\n"
+	masked := RedactMarkdownWithSignals(storedV11, sigs)
+	assert.Contains(t, masked, "legacy_field: kept\n", "stored Markdown frontmatter must stay intact")
+	assert.NotContains(t, masked, key[4:9])
+	assert.NotContains(t, masked, "harbor-orchid")
+	assert.NotContains(t, masked, pemBody)
+	assert.Contains(t, masked, "--password …`")
+	assert.Contains(t, masked, `--password \"…`+"`")
+	assert.Contains(t, masked, "[redacted private key block]")
+	assert.Contains(t, masked, "wtf… parser reported unexpected token: return")
+	assert.Contains(t, masked, "wtf • missing key: project")
+	assert.Contains(t, masked, "wtf…parser reported unexpected token: EOF")
+	assert.Contains(t, masked, "wtf AKIA…7G8H parser reported unexpected token: EOF")
+
+	// Empty snapshot signals must keep stored Markdown content intact.
+	cleanStored := "---\ndate: 2026-09-15\nsignals_captured: 1\n---\n\n## Errors\n\n- `s1` / `Bash`: `exit status 1`\n"
+	assert.Equal(t, cleanStored, RedactMarkdownWithSignals(cleanStored, nil))
 }
 
 func TestCode(t *testing.T) {

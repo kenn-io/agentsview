@@ -276,7 +276,15 @@ func redactJSONString(name, value string, secretKey bool) string {
 // looksLikeJSON reports whether a decoded string holds a JSON object or array.
 func looksLikeJSON(value string) bool {
 	trimmed := strings.TrimSpace(value)
-	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	if strings.HasPrefix(trimmed, "{") {
+		return true
+	}
+	if !strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	// SanitizeUTF8 strips ESC from ANSI SGR codes, turning "\x1b[31m..." into
+	// "[31m...". A leading SGR sequence is terminal formatting, not a JSON array.
+	return orphanedSGREnd(trimmed, 0) < 0
 }
 
 // isJSONValue reports whether text is exactly one JSON value.
