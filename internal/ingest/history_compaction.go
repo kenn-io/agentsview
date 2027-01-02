@@ -242,6 +242,15 @@ func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) (
 		}
 		at := h.summaries[next]
 		if m.Content == "" {
+			// When both the archived marker and the source summary carry
+			// timestamps (e.g. Kiro, which keeps only its latest summary),
+			// restore text only onto the marker whose timestamp matches so an
+			// unavailable older summary is not overwritten by a newer one.
+			if m.Timestamp != "" && fresh[at].Timestamp != "" && m.Timestamp != fresh[at].Timestamp {
+				restored = append(append(restored, frozen[segment:i]...), m)
+				segment = i + 1
+				continue
+			}
 			restored = append(restored, fresh[from:at]...)
 			usage := m
 			m = fresh[at]

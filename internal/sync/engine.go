@@ -8564,7 +8564,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				if sourceComplete && pw.PromoteSourceOnComplete {
 					ids := make([]string, 0, pw.SourceWriteCount)
 					for j := i; j < end; j++ {
-						if !outcome.Written[j] {
+						preservedResolved := j < len(outcome.Preserved) && outcome.Preserved[j] &&
+							j < len(outcome.Resolved) && outcome.Resolved[j]
+						if !outcome.Written[j] && !preservedResolved {
 							continue
 						}
 						ids = append(ids, sessionwrite.ApplyIDPrefixToID(

@@ -251,6 +251,11 @@ type pendingToolCallSubagentLink struct {
 	subagentSessionID string
 }
 
+type pendingCopilotShutdownCover struct {
+	parentID      string
+	maxShutdownAt string
+}
+
 func (w *Writer) recordToolCallSubagentLink(ctx context.Context, sessionID, toolUseID, subagentSessionID string) error {
 	if sessionID == "" || toolUseID == "" || subagentSessionID == "" {
 		return nil
@@ -261,7 +266,8 @@ func (w *Writer) recordToolCallSubagentLink(ctx context.Context, sessionID, tool
 	}
 	if !linked {
 		// During ResyncAll, the archived parent session may not be copied into
-		// w.DB until CopyOrphanedSessions runs; replay in LinkSubagentSessions.
+		// w.DB until CopyOrphanedSessions runs; replay in LinkSubagentSessions
+		// and after orphan copy.
 		w.toolCallSubagentLinkMu.Lock()
 		w.pendingToolCallSubagentLinks = append(w.pendingToolCallSubagentLinks, pendingToolCallSubagentLink{
 			sessionID:         sessionID,
@@ -278,15 +284,98 @@ func (w *Writer) flushPendingToolCallSubagentLinks(ctx context.Context) error {
 	links := w.pendingToolCallSubagentLinks
 	w.pendingToolCallSubagentLinks = nil
 	w.toolCallSubagentLinkMu.Unlock()
-	for _, link := range links {
-		if _, err := w.DB.LinkToolCallSubagent(ctx, link.sessionID, link.toolUseID, link.subagentSessionID); err != nil {
+	var remaining []pendingToolCallSubagentLink
+	for i, link := range links {
+		linked, err := w.DB.LinkToolCallSubagent(ctx, link.sessionID, link.toolUseID, link.subagentSessionID)
+		if err != nil {
 			w.toolCallSubagentLinkMu.Lock()
-			w.pendingToolCallSubagentLinks = append(w.pendingToolCallSubagentLinks, link)
+			w.pendingToolCallSubagentLinks = append(w.pendingToolCallSubagentLinks, remaining...)
+			w.pendingToolCallSubagentLinks = append(w.pendingToolCallSubagentLinks, links[i:]...)
 			w.toolCallSubagentLinkMu.Unlock()
 			return err
 		}
+		if !linked && w.ArchiveStore != nil {
+			// During ResyncAll, orphaned parents are copied into the replacement
+			// DB after the scan phase; retain unlinked entries for the post-orphan pass.
+			remaining = append(remaining, link)
+		}
+	}
+	if len(remaining) > 0 {
+		w.toolCallSubagentLinkMu.Lock()
+		w.pendingToolCallSubagentLinks = append(w.pendingToolCallSubagentLinks, remaining...)
+		w.toolCallSubagentLinkMu.Unlock()
 	}
 	return nil
+}
+
+func (w *Writer) coverArchivedCopilotChildrenAtShutdown(ctx context.Context, parentID, maxShutdownAt string) error {
+	if err := applyCopilotShutdownCoverToChildren(ctx, w.DB, parentID, maxShutdownAt); err != nil {
+		return err
+	}
+	if w.ArchiveStore != nil {
+		// Orphaned archived children have not yet been copied into w.DB during
+		// ResyncAll; replay after CopyOrphanedSessions completes.
+		w.toolCallSubagentLinkMu.Lock()
+		w.pendingCopilotShutdownCovers = append(w.pendingCopilotShutdownCovers, pendingCopilotShutdownCover{
+			parentID:      parentID,
+			maxShutdownAt: maxShutdownAt,
+		})
+		w.toolCallSubagentLinkMu.Unlock()
+	}
+	return nil
+}
+
+func applyCopilotShutdownCoverToChildren(ctx context.Context, targetDB *archivedb.DB, parentID, maxShutdownAt string) error {
+	seen := map[string]bool{parentID: true}
+	queue := []string{parentID}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		children, err := targetDB.GetChildSessions(ctx, pid)
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			if seen[child.ID] {
+				continue
+			}
+			seen[child.ID] = true
+			if _, err := targetDB.ClearCopilotFallbackUsageUpTo(ctx, child.ID, maxShutdownAt); err != nil {
+				return err
+			}
+			queue = append(queue, child.ID)
+		}
+	}
+	return nil
+}
+
+// FlushPendingCopilotPostOrphanWork replays deferred Copilot subagent launch
+// links and late inclusive shutdown coverage updates onto targetDB once
+// ResyncAll has copied orphaned archived sessions into it.
+func (w *Writer) FlushPendingCopilotPostOrphanWork(ctx context.Context, targetDB *archivedb.DB) (int, error) {
+	w.toolCallSubagentLinkMu.Lock()
+	links := w.pendingToolCallSubagentLinks
+	w.pendingToolCallSubagentLinks = nil
+	covers := w.pendingCopilotShutdownCovers
+	w.pendingCopilotShutdownCovers = nil
+	w.toolCallSubagentLinkMu.Unlock()
+
+	linkedCount := 0
+	for _, link := range links {
+		linked, err := targetDB.LinkToolCallSubagent(ctx, link.sessionID, link.toolUseID, link.subagentSessionID)
+		if err != nil {
+			return linkedCount, err
+		}
+		if linked {
+			linkedCount++
+		}
+	}
+	for _, cover := range covers {
+		if err := applyCopilotShutdownCoverToChildren(ctx, targetDB, cover.parentID, cover.maxShutdownAt); err != nil {
+			return linkedCount, err
+		}
+	}
+	return linkedCount, nil
 }
 
 func (w *Writer) collectArchivedCopilotSubagents(ctx context.Context, rootID string) ([]db.Session, error) {
@@ -315,22 +404,23 @@ func (w *Writer) collectArchivedCopilotSubagents(ctx context.Context, rootID str
 
 // resolveArchivedCopilotLaunchParent resolves a newly launched subagent's
 // parent session when its launching tool call lived in a pruned rotated
-// predecessor, and links tool_calls.subagent_session_id on that parent.
+// predecessor, returning the parent tool_calls link to apply once the write
+// commits (keeping PrepareSessionWrite read-only).
 func (w *Writer) resolveArchivedCopilotLaunchParent(
 	ctx context.Context, sess *db.Session, launchCallID string,
-) error {
+) (*pendingToolCallSubagentLink, error) {
 	if launchCallID == "" {
-		return nil
+		return nil, nil
 	}
 	rootID, _, ok := strings.Cut(sess.ID, ":subagent:")
 	if !ok || rootID == "" {
-		return nil
+		return nil, nil
 	}
 	store := w.historyStore()
 	candidates := []string{rootID}
 	children, err := w.collectArchivedCopilotSubagents(ctx, rootID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, child := range children {
 		if child.ID != sess.ID {
@@ -340,7 +430,7 @@ func (w *Writer) resolveArchivedCopilotLaunchParent(
 	for _, ownerID := range candidates {
 		msgs, err := store.GetAllMessages(ctx, ownerID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, m := range msgs {
 			for _, tc := range m.ToolCalls {
@@ -348,12 +438,16 @@ func (w *Writer) resolveArchivedCopilotLaunchParent(
 					parent := ownerID
 					sess.ParentSessionID = &parent
 					sess.RelationshipType = string(parser.RelSubagent)
-					return w.recordToolCallSubagentLink(ctx, ownerID, launchCallID, sess.ID)
+					return &pendingToolCallSubagentLink{
+						sessionID:         ownerID,
+						toolUseID:         launchCallID,
+						subagentSessionID: sess.ID,
+					}, nil
 				}
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func truncatedCopilotHasArchivedData(stored *db.Session) bool {
@@ -572,15 +666,15 @@ func (w *Writer) keepTruncatedCopilotUsage(
 	prepared *ingest.PreparedSession,
 	parsedSess parser.ParsedSession,
 	history ingest.HistoryResult,
-) (bool, error) {
+) (bool, []pendingCopilotShutdownCover, error) {
 	s := &prepared.Session
 	prior, err := w.historyStore().GetSessionFull(ctx, s.ID)
 	if err != nil || prior == nil {
-		return false, err
+		return false, nil, err
 	}
 	archivedEvents, err := w.archivedUsageEvents(ctx, s.ID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	priorStart := history.TruncatedCopilotPriorStart
 	if priorStart == nil {
@@ -672,20 +766,34 @@ func (w *Writer) keepTruncatedCopilotUsage(
 
 	// Adjust root cumulative reported shutdown cost by deducting all archived
 	// plus newly parsed subagent charges so pruned subagents are never double-counted.
-	adjustRootReportedCost := func(ev *db.UsageEvent) bool {
-		if isSubagent || !parsedSess.HasCopilotShutdownRawCost {
-			return true
+	var cachedSubagents []db.Session
+	var subagentsLoaded bool
+	loadSubagents := func() ([]db.Session, error) {
+		if subagentsLoaded {
+			return cachedSubagents, nil
 		}
-		subagents, subErr := w.collectArchivedCopilotSubagents(ctx, s.ID)
+		subs, subErr := w.collectArchivedCopilotSubagents(ctx, s.ID)
 		if subErr != nil {
-			return true
+			return nil, subErr
+		}
+		cachedSubagents = subs
+		subagentsLoaded = true
+		return cachedSubagents, nil
+	}
+	adjustRootReportedCost := func(ev *db.UsageEvent) (bool, error) {
+		if isSubagent || !parsedSess.HasCopilotShutdownRawCost {
+			return true, nil
+		}
+		subagents, subErr := loadSubagents()
+		if subErr != nil {
+			return false, subErr
 		}
 		archByChild := make(map[string]int64, len(subagents))
 		archEndByChild := make(map[string]*string, len(subagents))
 		for _, child := range subagents {
 			childEvents, evErr := w.archivedUsageEvents(ctx, child.ID)
 			if evErr != nil {
-				continue
+				return false, evErr
 			}
 			var micros int64
 			for _, ce := range childEvents {
@@ -700,7 +808,10 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		for _, req := range parsedSess.CopilotChildRequestCosts {
 			cID := ApplyIDPrefixToID(w.IDPrefix, req.SessionID)
 			cEnd, wasArchived := archEndByChild[cID]
-			if !wasArchived || cEnd == nil || req.OccurredAt == "" || ingest.SessionTimeAfter(&req.OccurredAt, cEnd) {
+			// When a child was archived before any cumulative shutdown
+			// (archByChild[cID] == 0), its parsed requests are receiving their
+			// first reported charge and must be deducted from the root.
+			if !wasArchived || archByChild[cID] == 0 || cEnd == nil || req.OccurredAt == "" || ingest.SessionTimeAfter(&req.OccurredAt, cEnd) {
 				newNanoByChild[cID] += req.NanoAIU
 			}
 		}
@@ -720,11 +831,11 @@ func (w *Writer) keepTruncatedCopilotUsage(
 			ev.Cost = nil
 			ev.CostStatus = ""
 			ev.CostSource = ""
-			return false
+			return false, nil
 		}
 		cost := money.Money{Microdollars: parentMicros}
 		ev.Cost = &cost
-		return true
+		return true, nil
 	}
 
 	hasNewStore := slices.ContainsFunc(prepared.UsageEvents, func(ev db.UsageEvent) bool {
@@ -784,13 +895,85 @@ func (w *Writer) keepTruncatedCopilotUsage(
 	var latestNewReportedAt string
 	var newAcceptedReceipts []db.UsageEvent
 	var newAcceptedModelShutdowns []db.UsageEvent
+	hasArchivedReceipts := slices.ContainsFunc(archivedEvents, func(ev db.UsageEvent) bool {
+		return ev.Source == "session-store" || ev.Source == "usage-record"
+	})
+	hasIncomingReceipts := hasNewStore || slices.ContainsFunc(prepared.UsageEvents, func(ev db.UsageEvent) bool {
+		return ev.Source == "usage-record"
+	})
 	unknownExcess := 0
+	recomputeOutputRemainder := func() {
+		// Drop any existing transcript-output-remainder rows and recompute
+		// fresh from kept billed events and covered assistant replies so
+		// store recovery and receipt reconciliation never drop or double-count
+		// excess transcript output.
+		filtered := kept[:0]
+		for _, ev := range kept {
+			if ev.Source == "transcript-output-remainder" {
+				continue
+			}
+			filtered = append(filtered, ev)
+		}
+		kept = filtered
 
+		billedOutput := make(map[string]int)
+		for _, ev := range kept {
+			billedOutput[ev.Model] += ev.OutputTokens
+		}
+		type observedModel struct {
+			tokens int
+			at     string
+		}
+		observed := make(map[string]observedModel)
+		unknownObs := 0
+		for i, m := range prepared.Messages {
+			if m.Role != "assistant" || m.OutputTokens <= 0 || !covered[i] {
+				continue
+			}
+			if m.Model == "" {
+				unknownObs += m.OutputTokens
+				continue
+			}
+			v := observed[m.Model]
+			v.tokens += m.OutputTokens
+			if m.Timestamp != "" && (v.at == "" || ingest.SessionTimeAfter(&m.Timestamp, &v.at)) {
+				v.at = m.Timestamp
+			}
+			observed[m.Model] = v
+		}
+		models := make([]string, 0, len(observed))
+		for model := range observed {
+			models = append(models, model)
+		}
+		sort.Strings(models)
+		for _, model := range models {
+			v := observed[model]
+			if extra := v.tokens - billedOutput[model]; extra > 0 {
+				rem := db.UsageEvent{
+					SessionID:    s.ID,
+					Source:       "transcript-output-remainder",
+					Model:        model,
+					OutputTokens: extra,
+					OccurredAt:   v.at,
+					DedupKey:     fmt.Sprintf("remainder:%s:%s", s.ID, model),
+				}
+				allocKey(&rem)
+				kept = append(kept, rem)
+			}
+			billedOutput[model] = max(billedOutput[model]-v.tokens, 0)
+		}
+		for _, tokens := range billedOutput {
+			unknownObs -= tokens
+		}
+		unknownExcess = max(unknownObs, 0)
+	}
+
+	var pendingCovers []pendingCopilotShutdownCover
 	if hasNewStore {
 		// Session-store recovery path: merge all session-store rows by durable
 		// DedupKey (never gated by priorEnd), replace overlapping usage-record
-		// and shutdown token snapshots, retain earlier uncovered historical
-		// receipts and exact reported/settled charges, and recompute
+		// and shutdown token snapshots, retain uncovered historical and later
+		// receipts plus exact reported/settled charges, and recompute
 		// transcript-output-remainder fresh.
 		storeKeys := make(map[string]bool)
 		var minStoreAt, maxStoreAt string
@@ -833,8 +1016,12 @@ func (w *Writer) keepTruncatedCopilotUsage(
 			}
 			if ev.Source == "usage-record" {
 				// Retain historical receipts strictly before the recovered store
-				// window; drop overlapping observations replaced by store rows.
-				if minStoreAt == "" || (ev.OccurredAt != "" && ingest.SessionTimeAfter(&minStoreAt, &ev.OccurredAt)) {
+				// window and newer receipts strictly after it; drop only
+				// overlapping observations replaced by store rows.
+				outsideStoreWindow := minStoreAt == "" ||
+					(ev.OccurredAt != "" && (ingest.SessionTimeAfter(&minStoreAt, &ev.OccurredAt) ||
+						(maxStoreAt != "" && ingest.SessionTimeAfter(&ev.OccurredAt, &maxStoreAt))))
+				if outsideStoreWindow {
 					if ev.DedupKey != "" {
 						usedKeys[ev.DedupKey] = true
 					}
@@ -843,7 +1030,10 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				continue
 			}
 			if ev.Source == "shutdown" {
-				if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+				if (ev.CostSource == parser.CopilotReportedCostSource || ev.CostSource == "copilot-settled") && ev.Cost != nil {
+					// Zero token fields on retained reported and settled shutdown
+					// rows because recovered session-store rows replace shutdown
+					// token snapshots while exact dollar charges remain valid.
 					ev.InputTokens = 0
 					ev.OutputTokens = 0
 					ev.CacheCreationInputTokens = 0
@@ -853,20 +1043,22 @@ func (w *Writer) keepTruncatedCopilotUsage(
 						usedKeys[ev.DedupKey] = true
 					}
 					kept = append(kept, ev)
-				} else if ev.CostSource == "copilot-settled" && ev.Cost != nil {
-					if ev.DedupKey != "" {
-						usedKeys[ev.DedupKey] = true
-					}
-					kept = append(kept, ev)
 				}
 			}
 		}
 
+		childStoreReqIdx := 0
+		var newChildStoreNanoAIU int64
 		for _, ev := range prepared.UsageEvents {
 			if ev.Source == "transcript-output-remainder" {
 				continue
 			}
 			if ev.Source == "session-store" {
+				var reqNano int64
+				if isSubagent && childStoreReqIdx < len(parsedSess.CopilotChildRequestCosts) {
+					reqNano = parsedSess.CopilotChildRequestCosts[childStoreReqIdx].NanoAIU
+					childStoreReqIdx++
+				}
 				if ev.DedupKey != "" && storeKeys[ev.DedupKey] {
 					continue
 				}
@@ -877,6 +1069,7 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				} else {
 					allocKey(&ev)
 				}
+				newChildStoreNanoAIU += reqNano
 				if ev.OccurredAt != "" && (latestNewReceiptAt == "" || ingest.SessionTimeAfter(&ev.OccurredAt, &latestNewReceiptAt)) {
 					latestNewReceiptAt = ev.OccurredAt
 				}
@@ -893,11 +1086,23 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				ev.CacheReadInputTokens = 0
 				ev.ReasoningTokens = 0
 				if !isSubagent {
-					if !adjustRootReportedCost(&ev) {
+					ok, adjErr := adjustRootReportedCost(&ev)
+					if adjErr != nil {
+						return false, nil, adjErr
+					}
+					if !ok {
 						continue
 					}
-				} else if archivedReportedMicros > 0 && latestNewReceiptAt == "" {
-					continue
+				} else if archivedReportedMicros > 0 {
+					if latestNewReceiptAt == "" {
+						continue
+					}
+					deltaMicros := ev.Cost.Microdollars
+					if len(parsedSess.CopilotChildRequestCosts) > 0 {
+						deltaMicros = copilotNanoAIUToMicros(newChildStoreNanoAIU)
+					}
+					sumCost := money.Money{Microdollars: archivedReportedMicros + deltaMicros}
+					ev.Cost = &sumCost
 				}
 				clearReportedCost()
 				ev.SessionID = s.ID
@@ -926,82 +1131,48 @@ func (w *Writer) keepTruncatedCopilotUsage(
 			}
 		}
 
-		// Recompute transcript-output-remainder fresh from merged store/billed
-		// rows and retained messages up through maxStoreAt.
-		storeOutput := make(map[string]int)
-		for _, ev := range kept {
-			storeOutput[ev.Model] += ev.OutputTokens
-		}
-		type observedModel struct {
-			tokens int
-			at     string
-		}
-		observed := make(map[string]observedModel)
-		unknownObs := 0
-		for i, m := range prepared.Messages {
-			if m.Role != "assistant" || m.OutputTokens <= 0 || !covered[i] {
-				continue
-			}
-			if m.Model == "" {
-				unknownObs += m.OutputTokens
-				continue
-			}
-			v := observed[m.Model]
-			v.tokens += m.OutputTokens
-			if m.Timestamp != "" && (v.at == "" || ingest.SessionTimeAfter(&m.Timestamp, &v.at)) {
-				v.at = m.Timestamp
-			}
-			observed[m.Model] = v
-		}
-		models := make([]string, 0, len(observed))
-		for model := range observed {
-			models = append(models, model)
-		}
-		sort.Strings(models)
-		for _, model := range models {
-			v := observed[model]
-			if extra := v.tokens - storeOutput[model]; extra > 0 {
-				rem := db.UsageEvent{
-					SessionID:    s.ID,
-					Source:       "transcript-output-remainder",
-					Model:        model,
-					OutputTokens: extra,
-					OccurredAt:   v.at,
-					DedupKey:     fmt.Sprintf("remainder:%s:%s", s.ID, model),
-				}
-				allocKey(&rem)
-				kept = append(kept, rem)
-			}
-			storeOutput[model] = max(storeOutput[model]-v.tokens, 0)
-		}
-		for _, tokens := range storeOutput {
-			unknownObs -= tokens
-		}
-		if unknownObs > 0 {
-			// Retain positive excess unknown-model output unpriced.
-			unknownExcess = unknownObs
-		}
+		recomputeOutputRemainder()
 	} else {
 		// Non-store path (usage-record and/or shutdown events).
 		kept = append(kept, archivedEvents...)
+		type shutdownTokenKey struct {
+			model, occurredAt                     string
+			in, out, cacheCreate, cacheRead, reas int
+		}
+		makeShutdownTokenKey := func(ev db.UsageEvent) shutdownTokenKey {
+			return shutdownTokenKey{
+				model:       ev.Model,
+				occurredAt:  ev.OccurredAt,
+				in:          ev.InputTokens,
+				out:         ev.OutputTokens,
+				cacheCreate: ev.CacheCreationInputTokens,
+				cacheRead:   ev.CacheReadInputTokens,
+				reas:        ev.ReasoningTokens,
+			}
+		}
 		archivedVals := make(map[copilotUsageValKey]int, len(archivedEvents))
-		hasArchivedReceipts := false
-		for _, ev := range archivedEvents {
+		archivedShutdowns := make(map[shutdownTokenKey][]int)
+		for i, ev := range archivedEvents {
 			if ev.DedupKey != "" {
 				usedKeys[ev.DedupKey] = true
 			}
-			if ev.Source == "session-store" || ev.Source == "usage-record" {
-				hasArchivedReceipts = true
-			}
 			archivedVals[makeCopilotUsageValKey(ev)]++
+			if ev.Source == "shutdown" && copilotEventHasTokens(ev) {
+				sk := makeShutdownTokenKey(ev)
+				archivedShutdowns[sk] = append(archivedShutdowns[sk], i)
+			}
 		}
-		hasIncomingReceipts := slices.ContainsFunc(prepared.UsageEvents, func(ev db.UsageEvent) bool {
-			return ev.Source == "usage-record"
-		})
 
+		childReqIdx := 0
+		var newChildNanoAIU int64
 		for _, ev := range prepared.UsageEvents {
 			if ev.Source == "transcript-output-remainder" {
 				continue
+			}
+			var reqNano int64
+			if isSubagent && ev.Source == "usage-record" && childReqIdx < len(parsedSess.CopilotChildRequestCosts) {
+				reqNano = parsedSess.CopilotChildRequestCosts[childReqIdx].NanoAIU
+				childReqIdx++
 			}
 			if ev.Source == "shutdown" && (hasArchivedReceipts || hasIncomingReceipts) {
 				if ev.CostSource != parser.CopilotReportedCostSource || ev.Cost == nil {
@@ -1019,6 +1190,24 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				archivedVals[vk]--
 				continue
 			}
+			if ev.Source == "shutdown" && copilotEventHasTokens(ev) {
+				sk := makeShutdownTokenKey(ev)
+				if idxs := archivedShutdowns[sk]; len(idxs) > 0 {
+					idx := idxs[0]
+					archivedShutdowns[sk] = idxs[1:]
+					// Match shutdown rows independently of cost allocation so
+					// resumption settlement updates in place rather than
+					// appending a duplicate token row.
+					if ev.CostSource == "copilot-settled" && ev.Cost != nil && kept[idx].CostSource == "" {
+						c := *ev.Cost
+						kept[idx].Cost = &c
+						kept[idx].CostStatus = ev.CostStatus
+						kept[idx].CostSource = ev.CostSource
+						usageChanged = true
+					}
+					continue
+				}
+			}
 			inRestoredPrefix := priorStart != nil && ev.OccurredAt != "" && ingest.SessionTimeAfter(priorStart, &ev.OccurredAt)
 			atOrAfterEnd := priorEnd == nil || (ev.OccurredAt != "" && !ingest.SessionTimeAfter(priorEnd, &ev.OccurredAt))
 			if isReportedCost {
@@ -1030,17 +1219,25 @@ func (w *Writer) keepTruncatedCopilotUsage(
 					continue
 				}
 				if !isSubagent {
-					if !adjustRootReportedCost(&ev) {
+					ok, adjErr := adjustRootReportedCost(&ev)
+					if adjErr != nil {
+						return false, nil, adjErr
+					}
+					if !ok {
 						continue
 					}
 				} else if archivedReportedMicros > 0 {
-					// Subagent reported cost from the truncated parse reflects
-					// only requests seen in the head; add to archived child cost
-					// only when new child receipts were accepted.
+					// Add only the delta from newly accepted child receipts so
+					// overlapping receipts present in both archive and head are
+					// never charged twice.
 					if len(newAcceptedReceipts) == 0 {
 						continue
 					}
-					sumCost := money.Money{Microdollars: archivedReportedMicros + ev.Cost.Microdollars}
+					deltaMicros := ev.Cost.Microdollars
+					if len(parsedSess.CopilotChildRequestCosts) > 0 {
+						deltaMicros = copilotNanoAIUToMicros(newChildNanoAIU)
+					}
+					sumCost := money.Money{Microdollars: archivedReportedMicros + deltaMicros}
 					ev.Cost = &sumCost
 				}
 			} else if !atOrAfterEnd && !inRestoredPrefix {
@@ -1059,6 +1256,7 @@ func (w *Writer) keepTruncatedCopilotUsage(
 					}
 				}
 			} else if ev.Source == "usage-record" {
+				newChildNanoAIU += reqNano
 				if !inRestoredPrefix {
 					newAcceptedReceipts = append(newAcceptedReceipts, ev)
 				}
@@ -1217,8 +1415,13 @@ func (w *Writer) keepTruncatedCopilotUsage(
 			}
 		}
 
-		// Newly accepted model-backed shutdown covers replies at or before it.
+		// Newly accepted model-backed shutdown covers replies at or before it
+		// on both the parent and any already-archived subagents.
+		var maxShutdownAt string
 		for _, sh := range newAcceptedModelShutdowns {
+			if sh.OccurredAt != "" && (maxShutdownAt == "" || ingest.SessionTimeAfter(&sh.OccurredAt, &maxShutdownAt)) {
+				maxShutdownAt = sh.OccurredAt
+			}
 			for i := range prepared.Messages {
 				if covered[i] {
 					continue
@@ -1236,17 +1439,36 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				}
 			}
 		}
+		if !isSubagent && len(newAcceptedModelShutdowns) > 0 {
+			pendingCovers = append(pendingCovers, pendingCopilotShutdownCover{
+				parentID:      s.ID,
+				maxShutdownAt: maxShutdownAt,
+			})
+		}
+		if hasArchivedReceipts || hasIncomingReceipts {
+			recomputeOutputRemainder()
+		}
 	}
 
-	// If the session resumed with a new receipt or assistant reply strictly
-	// after the latest cumulative copilot-reported shutdown charge without a
-	// newer shutdown replacing it, settle model-backed shutdown rows (matching
-	// copilot.go's settleCoveredRows) so exact historical charges survive while
-	// newly uncovered replies price from catalog rates.
-	if latestArchivedReportedAt != "" {
-		resumedAfterReported := latestNewReceiptAt != "" &&
-			ingest.SessionTimeAfter(&latestNewReceiptAt, &latestArchivedReportedAt)
-		if !resumedAfterReported {
+	// Resumption handling after an authoritative cumulative copilot-reported
+	// shutdown charge, matching copilot.go:
+	// - Receipt-backed sessions clear the shutdown charge ONLY when a new
+	//   receipt arrives strictly after latestArchivedReportedAt (never on a
+	//   reply-only continuation).
+	// - Receipt-free model-backed shutdown sessions settle unsettled covered
+	//   shutdown rows when an uncovered reply or later uncharged shutdown
+	//   arrives strictly after latestArchivedReportedAt, preserving any
+	//   earlier settled charges and never dropping bare zero-token reports.
+	if latestArchivedReportedAt != "" &&
+		(latestNewReportedAt == "" || !ingest.SessionTimeAfter(&latestNewReportedAt, &latestArchivedReportedAt)) {
+		if hasArchivedReceipts || hasIncomingReceipts {
+			if latestNewReceiptAt != "" && ingest.SessionTimeAfter(&latestNewReceiptAt, &latestArchivedReportedAt) {
+				if clearReportedCost() {
+					usageChanged = true
+				}
+			}
+		} else {
+			resumedAfterReported := false
 			for _, m := range prepared.Messages {
 				if m.Role == "assistant" && m.OutputTokens > 0 && m.Timestamp != "" &&
 					ingest.SessionTimeAfter(&m.Timestamp, &latestArchivedReportedAt) {
@@ -1254,53 +1476,65 @@ func (w *Writer) keepTruncatedCopilotUsage(
 					break
 				}
 			}
-		}
-		if resumedAfterReported && (latestNewReportedAt == "" ||
-			!ingest.SessionTimeAfter(&latestNewReportedAt, &latestArchivedReportedAt)) {
-			var modelIdxs []int
-			var modelRows []parser.ParsedUsageEvent
-			var reportedTotal money.Money
-			hasReported := false
-			for i, ev := range kept {
-				if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
-					reportedTotal.Microdollars += ev.Cost.Microdollars
-					hasReported = true
-				}
-				if ev.Source == "shutdown" && copilotEventHasTokens(ev) &&
-					(ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
-					modelIdxs = append(modelIdxs, i)
-					modelRows = append(modelRows, parser.ParsedUsageEvent{
-						Source:                   ev.Source,
-						Model:                    ev.Model,
-						InputTokens:              ev.InputTokens,
-						OutputTokens:             ev.OutputTokens,
-						CacheCreationInputTokens: ev.CacheCreationInputTokens,
-						CacheReadInputTokens:     ev.CacheReadInputTokens,
-						ReasoningTokens:          ev.ReasoningTokens,
-					})
+			if !resumedAfterReported {
+				for _, sh := range newAcceptedModelShutdowns {
+					if sh.OccurredAt != "" && ingest.SessionTimeAfter(&sh.OccurredAt, &latestArchivedReportedAt) {
+						resumedAfterReported = true
+						break
+					}
 				}
 			}
-			if hasReported && len(modelIdxs) > 0 {
-				costs := copilot.SettleShutdownCost(modelRows, reportedTotal)
-				for k, idx := range modelIdxs {
-					c := costs[k]
-					kept[idx].Cost = &c
-					kept[idx].CostStatus = "exact"
-					kept[idx].CostSource = "copilot-settled"
-				}
-				// Drop any bare zero-token reported-cost carrier row now that
-				// the charge is settled onto the model-backed rows.
-				filtered := kept[:0]
-				for _, ev := range kept {
-					if ev.Source == "shutdown" && ev.CostSource == parser.CopilotReportedCostSource && !copilotEventHasTokens(ev) {
+			if resumedAfterReported {
+				var modelIdxs []int
+				var modelRows []parser.ParsedUsageEvent
+				var reportedTotal money.Money
+				var alreadySettledMicros int64
+				hasReported := false
+				for i, ev := range kept {
+					if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+						reportedTotal.Microdollars += ev.Cost.Microdollars
+						hasReported = true
+					}
+					if ev.Source == "shutdown" && ev.CostSource == "copilot-settled" && ev.Cost != nil &&
+						(ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
+						alreadySettledMicros += ev.Cost.Microdollars
 						continue
 					}
-					filtered = append(filtered, ev)
+					if ev.Source == "shutdown" && copilotEventHasTokens(ev) &&
+						(ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
+						modelIdxs = append(modelIdxs, i)
+						modelRows = append(modelRows, parser.ParsedUsageEvent{
+							Source:                   ev.Source,
+							Model:                    ev.Model,
+							InputTokens:              ev.InputTokens,
+							OutputTokens:             ev.OutputTokens,
+							CacheCreationInputTokens: ev.CacheCreationInputTokens,
+							CacheReadInputTokens:     ev.CacheReadInputTokens,
+							ReasoningTokens:          ev.ReasoningTokens,
+						})
+					}
 				}
-				kept = filtered
-				usageChanged = true
-			} else if clearReportedCost() {
-				usageChanged = true
+				if hasReported && len(modelIdxs) > 0 {
+					deltaTotal := money.Money{Microdollars: max(0, reportedTotal.Microdollars-alreadySettledMicros)}
+					costs := copilot.SettleShutdownCost(modelRows, deltaTotal)
+					for k, idx := range modelIdxs {
+						c := costs[k]
+						kept[idx].Cost = &c
+						kept[idx].CostStatus = "exact"
+						kept[idx].CostSource = "copilot-settled"
+					}
+					// Drop any bare zero-token reported-cost carrier row now that
+					// the charge is settled onto the model-backed rows.
+					filtered := kept[:0]
+					for _, ev := range kept {
+						if ev.Source == "shutdown" && ev.CostSource == parser.CopilotReportedCostSource && !copilotEventHasTokens(ev) {
+							continue
+						}
+						filtered = append(filtered, ev)
+					}
+					kept = filtered
+					usageChanged = true
+				}
 			}
 		}
 	}
@@ -1326,11 +1560,13 @@ func (w *Writer) keepTruncatedCopilotUsage(
 	}
 
 	uncoveredMsgOutput := 0
+	observedMsgOutput := 0
 	for i := range prepared.Messages {
 		m := &prepared.Messages[i]
 		if m.Role != "assistant" || m.OutputTokens <= 0 {
 			continue
 		}
+		observedMsgOutput += m.OutputTokens
 		if !covered[i] {
 			uncoveredMsgOutput += m.OutputTokens
 			if m.Model != "" && len(m.TokenUsage) == 0 {
@@ -1345,11 +1581,20 @@ func (w *Writer) keepTruncatedCopilotUsage(
 	}
 	prepared.UsageEvents = kept
 	totalOut := keptOutput + uncoveredMsgOutput + unknownExcess
+	if !hasArchivedReceipts && !hasIncomingReceipts && !isSubagent && len(parsedSess.CopilotChildRequestCosts) == 0 {
+		subagents, subErr := loadSubagents()
+		if subErr != nil {
+			return false, nil, subErr
+		}
+		if len(subagents) == 0 && observedMsgOutput > totalOut {
+			totalOut = observedMsgOutput
+		}
+	}
 	switch {
 	case hasBilledKept:
 		s.TotalOutputTokens = totalOut
 		s.HasTotalOutputTokens = totalOut > 0 || prior.HasTotalOutputTokens
-	case uncoveredMsgOutput > 0:
+	case uncoveredMsgOutput > 0 || observedMsgOutput > 0:
 		s.TotalOutputTokens = totalOut
 		s.HasTotalOutputTokens = true
 	default:
@@ -1362,7 +1607,7 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		s.PeakContextTokens != prior.PeakContextTokens {
 		usageChanged = true
 	}
-	return usageChanged, nil
+	return usageChanged, pendingCovers, nil
 }
 
 func (w *Writer) reconcileProviderHistoryContext(
@@ -1400,6 +1645,11 @@ func (w *Writer) reconcileProviderHistoryContext(
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},
+			}
+			if agent == parser.AgentCopilot {
+				prior.LoadUsageEvents = func(ctx context.Context) ([]db.UsageEvent, error) {
+					return w.archivedUsageEvents(ctx, candidate.Session.ID)
+				}
 			}
 		}
 	}

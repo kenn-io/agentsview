@@ -23,9 +23,11 @@ import (
 // Keep local reconciliation metadata out of immutable hosted ingest payloads.
 type preparedSessionWrite struct {
 	ingest.PreparedSession
-	codexForkState *db.CodexForkState
-	stagedToolKeys map[string]string
-	imagePolicy    config.ToolResultImages
+	codexForkState        *db.CodexForkState
+	stagedToolKeys        map[string]string
+	imagePolicy           config.ToolResultImages
+	copilotSubagentLinks  []pendingToolCallSubagentLink
+	copilotShutdownCovers []pendingCopilotShutdownCover
 }
 
 const CodexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."

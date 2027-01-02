@@ -90,6 +90,7 @@ type Writer struct {
 	UnresolvedCodexForks         unresolvedCodexForkTracker
 	toolCallSubagentLinkMu       gosync.Mutex
 	pendingToolCallSubagentLinks []pendingToolCallSubagentLink
+	pendingCopilotShutdownCovers []pendingCopilotShutdownCover
 	parseRetentionOnce           gosync.Once
 	ParseRetentionBudget         *ParseRetentionBudget
 	// ActiveRetention points at the budget the in-flight pass admits parses

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,8 +81,8 @@ func TestCopilotStoreFingerprintWorkScalesWithChangedUsage(t *testing.T) {
 
 func TestCopilotStoreFreshnessPredecessorErrorsAndTimestampSelection(t *testing.T) {
 	t.Run("unreadable predecessor is never cached as verified and recovers on chmod", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root bypasses file read permissions")
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0000 does not block reads on Windows or as root")
 		}
 		root := t.TempDir()
 		sessDir := filepath.Join(root, copilotStateDir, "pred-err")
@@ -116,12 +117,12 @@ func TestCopilotStoreFreshnessPredecessorErrorsAndTimestampSelection(t *testing.
 		require.NoError(t, os.MkdirAll(sessDir, 0o755))
 		seg1 := filepath.Join(sessDir, "events.1.jsonl")
 		head := filepath.Join(sessDir, "events.jsonl")
-		// Pre-store timestamp in predecessor (2025) must win over post-store
-		// timestamp in head (2026), and non-object/journal_link timestamps must be ignored.
+		// Non-object and journal_link timestamps (2020) must be ignored so a
+		// valid post-cutoff session (2026-09-05) still selects store usage.
 		require.NoError(t, os.WriteFile(seg1, []byte(
 			`["not-an-object"]`+"\n"+
 				`{"timestamp":"2020-01-01T00:00:00Z"}`+"\n"+
-				`{"type":"session.start","timestamp":"2025-01-01T10:00:00Z","data":{"sessionId":"ts-order"}}`+"\n"), 0o644))
+				`{"type":"session.start","timestamp":"2026-09-05T09:00:00Z","data":{"sessionId":"ts-order"}}`+"\n"), 0o644))
 		require.NoError(t, os.WriteFile(head, []byte(
 			`{"type":"session.journal_link","timestamp":"2020-01-01T00:00:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"ts-order","version":1}}`+"\n"+
 				`{"type":"user.message","timestamp":"2026-09-05T10:00:00Z","data":{"content":"hi"}}`+"\n"), 0o644))
@@ -129,6 +130,17 @@ func TestCopilotStoreFreshnessPredecessorErrorsAndTimestampSelection(t *testing.
 		cache := newCopilotSourceCache()
 		info, err := os.Stat(head)
 		require.NoError(t, err)
+		fpPost, err := cache.transcript(t.Context(), head, info, nil)
+		require.NoError(t, err)
+		assert.True(t, fpPost.UsesStore, "invalid/journal_link pre-cutoff timestamps must not disable store pricing for a post-cutoff session")
+
+		// Pre-store valid timestamp in predecessor (2025) must win over
+		// post-store timestamp in head (2026).
+		require.NoError(t, os.WriteFile(seg1, []byte(
+			`["not-an-object"]`+"\n"+
+				`{"timestamp":"2020-01-01T00:00:00Z"}`+"\n"+
+				`{"type":"session.start","timestamp":"2025-01-01T10:00:00Z","data":{"sessionId":"ts-order"}}`+"\n"), 0o644))
+		cache = newCopilotSourceCache()
 		fp, err := cache.transcript(t.Context(), head, info, nil)
 		require.NoError(t, err)
 		assert.False(t, fp.UsesStore, "earliest valid event timestamp in predecessor (2025) must disable store pricing")

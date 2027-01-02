@@ -866,10 +866,13 @@ func (e *Engine) resyncBuildLocked(
 	pendingLinksUpdated += e.reconcileCommitTrailersLocked(ctx)
 	e.writer.DB = origDB
 
-	// Re-link subagent sessions after orphan copy so copied
-	// tool_calls.subagent_session_id references are resolved.
+	// Replay deferred Copilot launch links and inclusive shutdown coverage
+	// once orphaned parents/children have been copied into newDB, then re-link
+	// subagent sessions so copied tool_calls.subagent_session_id references resolve.
 	var repaired int
-	if len(orphaned) > 0 {
+	var copilotPostLinked int
+	copilotPostLinked, err = e.writer.FlushPendingCopilotPostOrphanWork(ctx, newDB)
+	if err == nil && (len(orphaned) > 0 || copilotPostLinked > 0) {
 		reportResyncPhase(
 			PhaseCopyingOrphans,
 			"Relinking archived subagent sessions",

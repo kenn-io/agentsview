@@ -34,6 +34,11 @@ type PriorSession struct {
 	// needs them. It takes precedence over Messages; callers own read errors
 	// and any caching needed across reconciliation and later preservation.
 	LoadMessages func(context.Context) ([]db.Message, error)
+	// UsageEvents and LoadUsageEvents optionally supply retained usage events
+	// when a provider history policy must verify that independent usage or
+	// reported charges were not lost from a shortened rotated journal.
+	UsageEvents     []db.UsageEvent
+	LoadUsageEvents func(context.Context) ([]db.UsageEvent, error)
 }
 
 func (p *PriorSession) loadMessages(ctx context.Context) error {
@@ -49,6 +54,22 @@ func (p *PriorSession) loadMessages(ctx context.Context) error {
 	}
 	p.Messages = messages
 	p.LoadMessages = nil
+	return nil
+}
+
+func (p *PriorSession) loadUsageEvents(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.LoadUsageEvents == nil {
+		return nil
+	}
+	events, err := p.LoadUsageEvents(ctx)
+	if err != nil {
+		return err
+	}
+	p.UsageEvents = events
+	p.LoadUsageEvents = nil
 	return nil
 }
 
@@ -88,11 +109,12 @@ func IsEmptiedTranscript(c Candidate) bool {
 	case parser.AgentFactory, parser.AgentCodeBuddy, parser.AgentGrok, parser.AgentJunie, parser.AgentTau:
 		return false
 	case parser.AgentCopilot:
-		// An incomplete rotated head segment may hold only late tool
-		// completions or late usage/shutdown events; let
+		// An incomplete or rotated head segment may hold only late tool
+		// completions, late usage/shutdown events, or workspace metadata
+		// updates (such as a renamed workspace.yaml); let
 		// reconcileTruncatedCopilotHistory merge those updates instead of
 		// short-circuiting as an emptied transcript.
-		if s.IsTruncated && (len(c.Parsed.Messages) > 0 || len(c.Parsed.UsageEvents) > 0) {
+		if s.IsTruncated || s.HasRotatedJournal {
 			return false
 		}
 		return true
@@ -205,7 +227,14 @@ func ReconcileProviderHistory(
 			if err := prior.loadMessages(ctx); err != nil {
 				return HistoryResult{}, err
 			}
-			if !copilotCandidateRetainsPrior(prior.Session, prior.Messages, candidate.Session, candidate.Messages, options) {
+			if err := prior.loadUsageEvents(ctx); err != nil {
+				return HistoryResult{}, err
+			}
+			if !copilotCandidateRetainsPrior(
+				prior.Session, prior.Messages, prior.UsageEvents,
+				candidate.Session, candidate.Messages, candidate.Parsed.UsageEvents,
+				options,
+			) {
 				return reconcileTruncatedCopilotHistory(ctx, candidate, prior, options)
 			}
 		}
@@ -1020,11 +1049,41 @@ func copilotTruncatedMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	}
 	if usageOnly {
 		return cur.OutputTokens == prev.OutputTokens &&
-			cur.ContextTokens == prev.ContextTokens &&
-			string(cur.TokenUsage) == string(prev.TokenUsage)
+			cur.ContextTokens == prev.ContextTokens
 	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		copilotToolCallIDsMatch(cur.ToolCalls, prev.ToolCalls)
+}
+
+func copilotToolCallsRetainPrior(cand, prior []db.ToolCall, omitContent bool) bool {
+	if len(cand) != len(prior) {
+		return false
+	}
+	for i := range prior {
+		p := prior[i]
+		c := cand[i]
+		if c.ToolUseID != p.ToolUseID || c.ToolName != p.ToolName {
+			return false
+		}
+		if p.SubagentSessionID != "" && c.SubagentSessionID != p.SubagentSessionID {
+			return false
+		}
+		if !omitContent {
+			pLen := db.ResolveResultContentLength(p.ResultContent, p.ResultContentLength)
+			cLen := db.ResolveResultContentLength(c.ResultContent, c.ResultContentLength)
+			if pLen > 0 && cLen < pLen {
+				return false
+			}
+		}
+		for _, pEv := range p.ResultEvents {
+			if !slices.ContainsFunc(c.ResultEvents, func(cEv db.ToolResultEvent) bool {
+				return copilotResultEventMatches(cEv, pEv, omitContent)
+			}) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func copilotPriorEndTime(prior *PriorSession) *string {
@@ -1039,29 +1098,42 @@ func copilotPriorEndTime(prior *PriorSession) *string {
 }
 
 func copilotPriorStartTime(prior *PriorSession) *string {
-	start := cloneStringPtr(prior.Session.StartedAt)
+	var start *string
 	for i := range prior.Messages {
 		ts := prior.Messages[i].Timestamp
 		if ts != "" {
 			start = earlierSessionTime(start, &ts)
 		}
 	}
-	return start
+	if start != nil {
+		return start
+	}
+	return cloneStringPtr(prior.Session.StartedAt)
 }
 
 func copilotCandidateRetainsPrior(
-	priorSess db.Session, priorMsgs []db.Message,
-	candSess db.Session, candMsgs []db.Message,
+	priorSess db.Session, priorMsgs []db.Message, priorUsage []db.UsageEvent,
+	candSess db.Session, candMsgs []db.Message, candUsage []parser.ParsedUsageEvent,
 	options ContentOptions,
 ) bool {
+	if priorSess.TotalOutputTokens > candSess.TotalOutputTokens {
+		return false
+	}
+	if !copilotCandidateRetainsUsage(priorUsage, candUsage) {
+		return false
+	}
 	if len(priorMsgs) == 0 {
 		return true
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
+	omitContent := options.ArchiveContent.OmitsToolContent()
 	_, projPrior := db.ProjectSessionForStoragePolicy(priorSess, priorMsgs, options.ArchiveContent)
 	_, projCand := db.ProjectSessionForStoragePolicy(candSess, candMsgs, options.ArchiveContent)
 	if len(projPrior) == 0 {
 		return true
+	}
+	if len(projCand) == 0 {
+		return false
 	}
 	if len(projCand) < len(projPrior) {
 		return false
@@ -1074,7 +1146,76 @@ func copilotCandidateRetainsPrior(
 		if j == len(projCand) {
 			return false
 		}
+		if !usageOnly && !copilotToolCallsRetainPrior(projCand[j].ToolCalls, projPrior[i].ToolCalls, omitContent) {
+			return false
+		}
 		j++
+	}
+	return true
+}
+
+func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser.ParsedUsageEvent) bool {
+	if len(priorUsage) == 0 {
+		return true
+	}
+	var priorCostMicros int64
+	var latestPriorReportedAt string
+	var priorEventOut, priorEventIn int
+	priorReceipts := 0
+	for _, ev := range priorUsage {
+		if ev.Source == "transcript-output-remainder" {
+			continue
+		}
+		priorEventOut += ev.OutputTokens
+		priorEventIn += ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
+		if ev.Source == "usage-record" || ev.Source == "session-store" {
+			priorReceipts++
+		}
+		if (ev.CostSource == parser.CopilotReportedCostSource || ev.CostSource == "copilot-settled") && ev.Cost != nil {
+			priorCostMicros += ev.Cost.Microdollars
+			if ev.OccurredAt != "" && (latestPriorReportedAt == "" || SessionTimeAfter(&ev.OccurredAt, &latestPriorReportedAt)) {
+				latestPriorReportedAt = ev.OccurredAt
+			}
+		}
+	}
+
+	var candCostMicros int64
+	var candEventOut, candEventIn int
+	candReceipts := 0
+	candHasStore := false
+	candHasPostReportedReceipt := false
+	for _, ev := range candUsage {
+		if ev.Source == "transcript-output-remainder" {
+			continue
+		}
+		candEventOut += ev.OutputTokens
+		candEventIn += ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
+		switch ev.Source {
+		case "session-store":
+			candHasStore = true
+			candReceipts++
+		case "usage-record":
+			candReceipts++
+		}
+		if (ev.Source == "usage-record" || ev.Source == "session-store") &&
+			latestPriorReportedAt != "" && ev.OccurredAt != "" &&
+			SessionTimeAfter(&ev.OccurredAt, &latestPriorReportedAt) {
+			candHasPostReportedReceipt = true
+		}
+		if (ev.CostSource == parser.CopilotReportedCostSource || ev.CostSource == "copilot-settled") && ev.Cost != nil {
+			candCostMicros += ev.Cost.Microdollars
+		}
+	}
+	if priorCostMicros > 0 && candCostMicros < priorCostMicros && !candHasPostReportedReceipt {
+		return false
+	}
+	if !candHasStore {
+		if priorReceipts > candReceipts {
+			return false
+		}
+		if priorEventOut > candEventOut || priorEventIn > candEventIn {
+			return false
+		}
 	}
 	return true
 }
@@ -1272,6 +1413,7 @@ func reconcileTruncatedCopilotHistory(
 	// archived turn (e.g. events.2.jsonl restored while events.1.jsonl remains missing).
 	var prefix []db.Message
 	prefixLimit := len(candidate.Messages)
+	prefixMatched := false
 	if len(prior.Messages) > 0 && len(candidate.Messages) > 0 {
 		firstPrior := prior.Messages[0]
 		if !usageOnly {
@@ -1282,6 +1424,7 @@ func reconcileTruncatedCopilotHistory(
 				for j, m := range matchCand {
 					if copilotTruncatedMessageMatches(m, target, false) {
 						prefixLimit = j
+						prefixMatched = true
 						break
 					}
 				}
@@ -1291,12 +1434,19 @@ func reconcileTruncatedCopilotHistory(
 				_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[j:j+1], options.ArchiveContent)
 				if len(projected) == 1 && copilotTruncatedMessageMatches(projected[0], firstPrior, true) {
 					prefixLimit = j
+					prefixMatched = true
 					break
 				}
 			}
 		}
 	}
-	if priorStart != nil {
+	if prefixMatched {
+		for _, m := range candidate.Messages[:prefixLimit] {
+			if priorStart == nil || m.Timestamp == "" || !SessionTimeAfter(&m.Timestamp, priorStart) {
+				prefix = append(prefix, m)
+			}
+		}
+	} else if priorStart != nil {
 		for _, m := range candidate.Messages[:prefixLimit] {
 			if m.Timestamp != "" && SessionTimeAfter(priorStart, &m.Timestamp) {
 				prefix = append(prefix, m)

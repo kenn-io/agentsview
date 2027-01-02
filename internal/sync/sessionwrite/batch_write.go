@@ -172,8 +172,9 @@ func (w *Writer) WriteBatchContext(
 ) (outcome BatchOutcome) {
 	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	outcome = BatchOutcome{
-		Written:  make([]bool, len(batch)),
-		Resolved: make([]bool, len(batch)),
+		Written:   make([]bool, len(batch)),
+		Resolved:  make([]bool, len(batch)),
+		Preserved: make([]bool, len(batch)),
 	}
 	if ctx.Err() != nil {
 		return outcome
@@ -260,6 +261,9 @@ func (w *Writer) WriteBatchContext(
 		outcome.CwdFiltered += written.CwdFiltered
 		outcome.Written[i] = written.Written[0]
 		outcome.Resolved[i] = written.Resolved[0]
+		if len(written.Preserved) > 0 {
+			outcome.Preserved[i] = written.Preserved[0]
+		}
 		if written.Err != nil {
 			outcome.Err = errors.Join(outcome.Err, written.Err)
 		}

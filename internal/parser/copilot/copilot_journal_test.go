@@ -336,9 +336,11 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		provider := newCopilotTestProvider(t, localRoot)
 		results, err := provider.parseSessions(t.Context(), eventsPath, "local", filepath.Join(localRoot, "session-store.db"))
 		require.NoError(t, err)
-		require.Len(t, results, 1)
+		require.Len(t, results, 2)
 		assert.True(t, results[0].Session.IsTruncated)
 		assert.Equal(t, 10, results[0].Session.TotalOutputTokens, "missing subagent store usage must not be reassigned onto parent")
+		assert.Equal(t, "copilot:sess-torn-sub:subagent:sub-1", results[1].Session.ID)
+		assert.Equal(t, 50, results[1].Session.TotalOutputTokens, "child-attributed store usage must stay on an on-demand child session")
 	})
 
 	t.Run("mid-read failure in predecessor discards partial segment without doubling checkpoint usage", func(t *testing.T) {
@@ -358,13 +360,15 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 
 		segments, incomplete, err := readCopilotJournalChainWithReader(t.Context(), eventsPath, func(ctx context.Context, p string) (copilotJournalSegment, error) {
 			if filepath.Base(p) == "events.1.jsonl" {
+				info, statErr := os.Stat(p)
+				require.NoError(t, statErr)
 				failAfter := &errAfterReader{
 					r: strings.NewReader("" +
 						`{"type":"session.start","id":"e0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}` + "\n" +
 						`{"type":"session.usage_record","id":"u1","timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}` + "\n"),
 					err: errors.New("injected read error"),
 				}
-				return readCopilotJournalSegmentFromReader(ctx, p, nil, failAfter)
+				return readCopilotJournalSegmentFromReader(ctx, p, info, failAfter)
 			}
 			return readCopilotJournalSegment(ctx, p)
 		})
@@ -381,11 +385,11 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 
 	t.Run("meaningless predecessor marks chain incomplete", func(t *testing.T) {
 		t.Parallel()
-		sessDir := filepath.Join(root, copilotStateDir, "sess-empty-pred")
+		sessDir := filepath.Join(root, copilotStateDir, "sess-meaningless-pred")
 		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), `{"type":"assistant.message"}`+"\n")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, eventsPath, ""+
-			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-empty-pred","version":1}}`+"\n"+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-meaningless-pred","version":1}}`+"\n"+
 			`{"type":"user.message","timestamp":"2026-09-01T10:05:01Z","data":{"content":"After rotation"}}`+"\n")
 
 		_, incomplete, err := readCopilotJournalChain(t.Context(), eventsPath)

@@ -21,6 +21,7 @@ type Verdict int
 const (
 	OK Verdict = iota
 	sessionWritePreserved
+	sessionWritePreservedResolved
 	sessionWritePreservedNeedsFullReparse
 	sessionWritePreservedFromArchive
 	SessionWriteCwdFiltered
@@ -261,16 +262,20 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		candidate.Parsed.Session.SubagentLaunchCallID != "" &&
 		strings.Contains(prepared.Session.ID, ":subagent:") {
-		if err := w.resolveArchivedCopilotLaunchParent(
+		link, err := w.resolveArchivedCopilotLaunchParent(
 			ctx, &prepared.Session, candidate.Parsed.Session.SubagentLaunchCallID,
-		); err != nil {
+		)
+		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if link != nil {
+			prepared.copilotSubagentLinks = append(prepared.copilotSubagentLinks, *link)
 		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		history.TruncatedCopilotMerged &&
 		history.Action == ingest.HistoryMerge {
-		usageChanged, err := w.keepTruncatedCopilotUsage(
+		usageChanged, covers, err := w.keepTruncatedCopilotUsage(
 			ctx, &prepared.PreparedSession,
 			candidate.Parsed.Session,
 			history,
@@ -278,11 +283,14 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
-		if !history.TruncatedCopilotContentChanged && !usageChanged {
+		if len(covers) > 0 {
+			prepared.copilotShutdownCovers = append(prepared.copilotShutdownCovers, covers...)
+		}
+		if !history.TruncatedCopilotContentChanged && !usageChanged && len(prepared.copilotSubagentLinks) == 0 {
 			if w.ArchiveStore != nil {
 				return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 			}
-			return preparedSessionWrite{}, sessionWritePreserved, nil
+			return preparedSessionWrite{}, sessionWritePreservedResolved, nil
 		}
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {

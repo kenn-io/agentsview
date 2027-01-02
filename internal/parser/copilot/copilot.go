@@ -1230,13 +1230,14 @@ func (p *copilotProvider) parseJournalSegments(
 		seenIDs = make(map[string]bool)
 		seenKeys = make(map[string]bool)
 	}
+	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
+	allowOrphanSubagents := incomplete || hasRotatedJournal
 	for i := range chain {
 		skippedLines += chain[i].skippedLines
-		replayJournalSegment(ctx, chain[i], b, seenIDs, seenKeys, incomplete, i > 0, i < len(chain)-1)
+		replayJournalSegment(ctx, chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0, i < len(chain)-1)
 		chain[i].lines = nil
 	}
 
-	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
 	rawSessionID := b.sessionID
 	if rawSessionID == "" {
 		rawSessionID = sessionIDFromPath(path)
@@ -1260,7 +1261,7 @@ func (p *copilotProvider) parseJournalSegments(
 	if !hasContent && !incomplete {
 		return nil, nil
 	}
-	if !incomplete {
+	if !allowOrphanSubagents {
 		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
 			return len(child.messages) == 0
 		})
@@ -1282,14 +1283,14 @@ func (p *copilotProvider) parseJournalSegments(
 		if b.receiptAfterReportedCost && (requests[0].Source == "usage-record" || len(b.children) > 0) {
 			b.clearReportedCost()
 		}
-		b.applyRequests(requests, sessionID, incomplete)
+		b.applyRequests(requests, sessionID, allowOrphanSubagents)
 	} else if len(b.charges) > 0 {
 		latest := b.charges[len(b.charges)-1]
 		if latest.hasModels && (len(b.usageEvents) > latest.end || b.hasUncoveredReply()) {
 			b.settleCoveredRows()
 		}
 	}
-	if incomplete {
+	if allowOrphanSubagents {
 		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
 			return len(child.messages) == 0 && len(child.usageEvents) == 0
 		})
@@ -1332,6 +1333,7 @@ func (p *copilotProvider) parseJournalSegments(
 		result.Session.IsTruncated = incomplete
 		result.Session.HasRotatedJournal = hasRotatedJournal
 		result.Session.SubagentLaunchCallID = child.launchCallID
+		result.Session.CopilotChildRequestCosts = child.childRequestCosts
 		byCall[child.launchCallID] = len(results)
 		results = append(results, result)
 	}
@@ -1410,36 +1412,27 @@ func replayJournalSegment(
 	}
 }
 
-func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, incomplete bool) {
+func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, allowOrphanSubagents bool) {
 	shutdowns := b.usageEvents
 	b.usageEvents = nil
 	shared := len(b.uncoveredShutdownUsage) > 0
-	var skippedChildNanoAIU int64
 	for _, request := range requests {
 		reqAt := parser.ParseTimestamp(request.OccurredAt)
 		owner := b.children[request.agentID]
 		if owner == nil {
-			if incomplete && request.agentID != "" {
-				if request.Source == "usage-record" {
-					// Keep child-only receipts from an incomplete rotated head
-					// on an on-demand child builder so already-archived children
-					// receive their new receipts instead of dropping them or
-					// reassigning them to the parent.
-					if b.children == nil {
-						b.children = make(map[string]*copilotSessionBuilder)
-					}
-					owner = &copilotSessionBuilder{
-						startedAt: reqAt,
-						endedAt:   reqAt,
-					}
-					b.children[request.agentID] = owner
-				} else {
-					// A subagent whose launch or messages lived in a missing or
-					// torn predecessor may still be archived separately; never
-					// reassign its attributed store usage onto the parent session.
-					skippedChildNanoAIU += request.nanoAIU
-					continue
+			if allowOrphanSubagents && request.agentID != "" {
+				// Keep child-attributed receipts and session-store rows on an
+				// on-demand child builder when an earlier segment was rotated
+				// or missing, so child usage is neither discarded on first
+				// import nor reassigned to the parent.
+				if b.children == nil {
+					b.children = make(map[string]*copilotSessionBuilder)
 				}
+				owner = &copilotSessionBuilder{
+					startedAt: reqAt,
+					endedAt:   reqAt,
+				}
+				b.children[request.agentID] = owner
 			} else {
 				shared = shared || request.unattributed || request.agentID != ""
 				owner = b
@@ -1447,12 +1440,16 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 		}
 		owner.usageEvents = append(owner.usageEvents, request.ParsedUsageEvent)
 		owner.nanoAIU += request.nanoAIU
-		if owner != b && request.agentID != "" && request.nanoAIU > 0 {
-			b.childRequestCosts = append(b.childRequestCosts, parser.CopilotChildRequestCost{
+		if owner != b && request.agentID != "" {
+			reqCost := parser.CopilotChildRequestCost{
 				SessionID:  rootSessionID + ":subagent:" + request.agentID,
 				OccurredAt: request.OccurredAt,
 				NanoAIU:    request.nanoAIU,
-			})
+			}
+			owner.childRequestCosts = append(owner.childRequestCosts, reqCost)
+			if request.nanoAIU > 0 {
+				b.childRequestCosts = append(b.childRequestCosts, reqCost)
+			}
 		}
 		b.markUsageCoveredAt(reqAt)
 		if owner != b {
@@ -1501,9 +1498,6 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 		parentCost := *event.Cost
 		for _, child := range b.children {
 			parentCost.Microdollars -= copilotCost(child.nanoAIU).Microdollars
-		}
-		if skippedChildNanoAIU > 0 {
-			parentCost.Microdollars -= copilotCost(skippedChildNanoAIU).Microdollars
 		}
 		if parentCost.Microdollars < 0 {
 			break
