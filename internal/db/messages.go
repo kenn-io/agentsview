@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -3345,10 +3346,99 @@ type pinRestoreContext struct {
 	unchangedSource      bool
 	sameMessageCount     bool
 	gptmeTimezoneUpgrade bool
+	gptmeEvidence        GptmeTimestampEvidence
 	usageOnly            bool
 	storedMsgs           []Message
 	newMsgs              []Message
 	archiveSalt          string
+}
+
+// GptmeTimestampEvidence classifies canonical UTC timestamps observed in a
+// gptme conversation.jsonl file by whether the source wrote naive local wall
+// time (which shifted between v261 and v262) or an explicit timezone offset
+// (which parsed identically in both versions).
+type GptmeTimestampEvidence struct {
+	Known       bool
+	NaiveUTC    map[string]bool
+	ExplicitUTC map[string]bool
+}
+
+// LoadGptmeTimestampEvidence scans a gptme conversation.jsonl file and records
+// which UTC timestamps originated from naive local wall-clock strings versus
+// explicit timezone offsets. Missing or unreadable files return Known=false.
+func LoadGptmeTimestampEvidence(ctx context.Context, filePath string) GptmeTimestampEvidence {
+	if filePath == "" {
+		return GptmeTimestampEvidence{}
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return GptmeTimestampEvidence{}
+	}
+	defer f.Close()
+
+	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+
+	var naiveUTC, explicitUTC map[string]bool
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var row struct {
+			Timestamp string `json:"timestamp"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil || row.Timestamp == "" {
+			continue
+		}
+		s := strings.Replace(row.Timestamp, " ", "T", 1)
+		if t, err := time.ParseInLocation("2006-01-02T15:04:05.999999", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
+			if naiveUTC == nil {
+				naiveUTC = make(map[string]bool)
+			}
+			naiveUTC[t.UTC().Format(time.RFC3339Nano)] = true
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			if explicitUTC == nil {
+				explicitUTC = make(map[string]bool)
+			}
+			explicitUTC[t.UTC().Format(time.RFC3339Nano)] = true
+			continue
+		}
+		if t, err := time.ParseInLocation("2006-01-02T15:04:05", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
+			if naiveUTC == nil {
+				naiveUTC = make(map[string]bool)
+			}
+			naiveUTC[t.UTC().Format(time.RFC3339Nano)] = true
+		}
+	}
+	if lr.Err() != nil || (len(naiveUTC) == 0 && len(explicitUTC) == 0) {
+		return GptmeTimestampEvidence{}
+	}
+	return GptmeTimestampEvidence{
+		Known:       true,
+		NaiveUTC:    naiveUTC,
+		ExplicitUTC: explicitUTC,
+	}
+}
+
+// AllowsConvertedTo reports whether a v262+ UTC timestamp may match a pre-v262
+// timestamp via naive local-to-UTC conversion. Explicit-offset timestamps in
+// the source file are rejected; timestamps absent from the current file fall
+// back to allowed.
+func (e GptmeTimestampEvidence) AllowsConvertedTo(v262TS string) bool {
+	if !e.Known || v262TS == "" {
+		return true
+	}
+	k := canonicalTimestampKey(v262TS)
+	if !e.NaiveUTC[k] && !e.ExplicitUTC[k] {
+		return true
+	}
+	return e.NaiveUTC[k]
 }
 
 func canonicalTimestampKey(ts string) string {
@@ -3453,7 +3543,8 @@ func MatchGptmeTimezoneUpgradePin(
 	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
 ) (Message, bool) {
 	return matchGptmeTimezoneUpgradePin(
-		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, false, false,
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary,
+		false, false, GptmeTimestampEvidence{},
 	)
 }
 
@@ -3464,8 +3555,24 @@ func MatchGptmeTimezoneUpgradePinForPolicy(
 	oldMsgs, newMsgs []Message,
 	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary, targetUsageOnly bool,
 ) (Message, bool) {
+	return MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary,
+		targetUsageOnly, GptmeTimestampEvidence{},
+	)
+}
+
+// MatchGptmeTimezoneUpgradePinForPolicyWithEvidence extends
+// MatchGptmeTimezoneUpgradePinForPolicy with source timestamp evidence so
+// explicitly dated replies are never conflated with timezone-converted naive
+// replies in either UTC- or UTC+ local timezones.
+func MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+	oldMsgs, newMsgs []Message,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary, targetUsageOnly bool,
+	evidence GptmeTimestampEvidence,
+) (Message, bool) {
 	if target, ok := matchGptmeTimezoneUpgradePin(
-		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, false, false,
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary,
+		false, false, evidence,
 	); ok {
 		return target, true
 	}
@@ -3475,7 +3582,8 @@ func MatchGptmeTimezoneUpgradePinForPolicy(
 		return Message{}, false
 	}
 	return matchGptmeTimezoneUpgradePin(
-		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, true, !targetUsageOnly,
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary,
+		true, !targetUsageOnly, evidence,
 	)
 }
 
@@ -3483,6 +3591,7 @@ func matchGptmeTimezoneUpgradePin(
 	oldMsgs, newMsgs []Message,
 	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
 	ignoreContent, requireNonEmptyTarget bool,
+	evidence GptmeTimestampEvidence,
 ) (Message, bool) {
 	if pinnedTS == "" {
 		return Message{}, false
@@ -3532,7 +3641,11 @@ func matchGptmeTimezoneUpgradePin(
 	slices.Sort(oldKeys)
 	convKey := make(map[string]string, len(oldKeys))
 	for _, k := range oldKeys {
-		convKey[k] = gptmeLocalToUTC(k)
+		ck := gptmeLocalToUTC(k)
+		if ck != "" && !evidence.AllowsConvertedTo(ck) {
+			ck = ""
+		}
+		convKey[k] = ck
 	}
 
 	resolved := make(map[string][]Message, len(oldKeys))
@@ -4036,9 +4149,10 @@ func restorePinsTx(
 					}
 				}
 			}
-			if target, ok := MatchGptmeTimezoneUpgradePinForPolicy(
+			if target, ok := MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
 				rctx.storedMsgs, rctx.newMsgs,
 				sp.ordinal, sp.Role, sp.content, sp.timestamp, sp.ordinary, rctx.usageOnly,
+				rctx.gptmeEvidence,
 			); ok {
 				if _, err := insertPinAtOrdinal(sp, target.Ordinal, "gptme timezone"); err != nil {
 					return err

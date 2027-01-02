@@ -1073,65 +1073,24 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 func prepareCopiedUsageTurnIdentities(
 	ctx context.Context, tx *sql.Tx, inCopied string,
 ) error {
-	var hasCandidates int
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM messages
-			WHERE session_id`+inCopied+`
-				AND role = 'assistant'
-				AND (is_system = 0 OR source_subtype = 'withdrawn')
-				AND COALESCE(source_uuid, '') = ''
-				AND COALESCE(timestamp, '') = ''
-				AND content != ''
-		)`).Scan(&hasCandidates); err != nil {
+	idRows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT session_id FROM messages
+		WHERE session_id`+inCopied+`
+			AND role = 'assistant'
+			AND (is_system = 0 OR source_subtype = 'withdrawn')
+			AND COALESCE(source_uuid, '') = ''
+			AND COALESCE(timestamp, '') = ''
+			AND content != ''
+		ORDER BY session_id`)
+	if err != nil {
 		return err
 	}
-	if hasCandidates == 0 {
-		return nil
+	qualifyingIDs, err := ScanStrings(idRows)
+	if err != nil || len(qualifyingIDs) == 0 {
+		return err
 	}
 	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, session_id, role, content, is_system, COALESCE(source_subtype, ''),
-		       COALESCE(source_uuid, ''), COALESCE(timestamp, ''), is_compact_boundary
-		FROM messages
-		WHERE session_id`+inCopied+`
-			AND session_id IN (
-				SELECT DISTINCT session_id FROM messages
-				WHERE session_id`+inCopied+`
-					AND role = 'assistant'
-					AND (is_system = 0 OR source_subtype = 'withdrawn')
-					AND COALESCE(source_uuid, '') = ''
-					AND COALESCE(timestamp, '') = ''
-					AND content != ''
-			)
-		ORDER BY session_id, ordinal`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type turnRow struct {
-		id         int64
-		sessionID  string
-		role       string
-		content    string
-		isSystem   int
-		subtype    string
-		sourceUUID string
-		timestamp  string
-		isCompact  int
-	}
-	var scanned []turnRow
-	for rows.Next() {
-		var r turnRow
-		if err := rows.Scan(&r.id, &r.sessionID, &r.role, &r.content, &r.isSystem, &r.subtype, &r.sourceUUID, &r.timestamp, &r.isCompact); err != nil {
-			return err
-		}
-		scanned = append(scanned, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(scanned) == 0 {
 		return err
 	}
 	hasOldMeta := OldDBHasTable(ctx, tx, "archive_metadata")
@@ -1141,58 +1100,83 @@ func prepareCopiedUsageTurnIdentities(
 	).Scan(&hasCodexMap); err != nil {
 		return err
 	}
-	effectiveIDBySession := make(map[string]string)
-	type turnUpdate struct {
-		id  int64
-		key string
+	effectiveIDBySession := make(map[string]string, len(qualifyingIDs))
+	for _, sid := range qualifyingIDs {
+		liveID, err := effectiveUsageTurnIdentitySessionIDTx(ctx, tx, sid, hasOldMeta, hasCodexMap != 0)
+		if err != nil {
+			return err
+		}
+		effectiveIDBySession[sid] = liveID
 	}
-	var (
-		updates    []turnUpdate
-		curSession string
-		curLiveID  string
-	)
-	prefix := NewOrdinaryPrefixHasher()
-	for _, r := range scanned {
-		if r.sessionID != curSession {
-			curSession = r.sessionID
-			prefix.Reset()
-			liveID, ok := effectiveIDBySession[curSession]
-			if !ok {
-				var err error
-				liveID, err = effectiveUsageTurnIdentitySessionIDTx(ctx, tx, curSession, hasOldMeta, hasCodexMap != 0)
-				if err != nil {
-					return err
-				}
-				effectiveIDBySession[curSession] = liveID
-			}
-			curLiveID = liveID
-		}
-		if r.isCompact != 0 {
-			prefix.Reset()
-			prefix.Append("compact", r.content)
-			continue
-		}
-		ordinary := r.isSystem == 0 || r.subtype == parser.SourceSubtypeWithdrawn
-		if !ordinary || (r.role != "user" && r.role != "assistant") {
-			continue
-		}
-		if r.role == "assistant" && r.sourceUUID == "" && r.timestamp == "" && r.content != "" {
-			key := UsageTurnIdentityKeyFromPrefix(curLiveID, prefix.Digest(), r.role, r.content, scope.ArchiveSalt)
-			updates = append(updates, turnUpdate{id: r.id, key: key})
-		}
-		prefix.Append(r.role, r.content)
-	}
-	if len(updates) == 0 {
-		return nil
-	}
+
 	stmt, err := tx.PrepareContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
-	for _, u := range updates {
-		if _, err := stmt.ExecContext(ctx, u.key, u.id); err != nil {
+
+	type turnUpdate struct {
+		id  int64
+		key string
+	}
+	// Process one session at a time so transcript content is released after
+	// each row and never buffered across sessions.
+	scanSession := func(sid, liveID string) ([]turnUpdate, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, role, content, is_system, COALESCE(source_subtype, ''),
+			       COALESCE(source_uuid, ''), COALESCE(timestamp, ''), is_compact_boundary
+			FROM messages
+			WHERE session_id = ?
+			ORDER BY ordinal`, sid)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var updates []turnUpdate
+		prefix := NewOrdinaryPrefixHasher()
+		for rows.Next() {
+			var (
+				id         int64
+				role       string
+				content    string
+				isSystem   int
+				subtype    string
+				sourceUUID string
+				timestamp  string
+				isCompact  int
+			)
+			if err := rows.Scan(&id, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp, &isCompact); err != nil {
+				return nil, err
+			}
+			if isCompact != 0 {
+				prefix.Reset()
+				prefix.Append("compact", content)
+				continue
+			}
+			ordinary := isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
+			if !ordinary || (role != "user" && role != "assistant") {
+				continue
+			}
+			if role == "assistant" && sourceUUID == "" && timestamp == "" && content != "" {
+				key := UsageTurnIdentityKeyFromPrefix(liveID, prefix.Digest(), role, content, scope.ArchiveSalt)
+				updates = append(updates, turnUpdate{id: id, key: key})
+			}
+			prefix.Append(role, content)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return updates, nil
+	}
+	for _, sid := range qualifyingIDs {
+		updates, err := scanSession(sid, effectiveIDBySession[sid])
+		if err != nil {
 			return err
+		}
+		for _, u := range updates {
+			if _, err := stmt.ExecContext(ctx, u.key, u.id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

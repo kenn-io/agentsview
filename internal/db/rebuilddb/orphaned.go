@@ -4241,8 +4241,11 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				if err != nil {
 					return fmt.Errorf("loading old gptme messages for %s: %w", oldSID, err)
 				}
-				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicy(
-					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly,
+				var gptmeFilePath string
+				_ = tx.QueryRowContext(ctx, `SELECT COALESCE(file_path, '') FROM sessions WHERE id = ?`, newSID).Scan(&gptmeFilePath)
+				gptmeEvidence := db.LoadGptmeTimestampEvidence(ctx, gptmeFilePath)
+				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly, gptmeEvidence,
 				); ok {
 					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
 						return fmt.Errorf("copying changed gptme timezone pin for %s: %w", newSID, err)

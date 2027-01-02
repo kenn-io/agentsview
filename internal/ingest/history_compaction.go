@@ -61,7 +61,32 @@ func reconcileCompactedArchive(
 	var frozen, live []db.Message
 	start := last
 	if history.knows(last) {
-		frozen, live = archived[:history.lastMark], fresh[last:]
+		frozen = archived[:history.lastMark]
+		live = slices.Clone(fresh[last:])
+		// Carry forward archived turn identities (e.g. pre-compaction
+		// usage-turn keys) onto matching post-compaction rows across repeat syncs.
+		prevTail := archived[history.lastMark+1:]
+		if len(prevTail) > 0 && len(live) > 1 {
+			prevKeys := compactionKeys(candidate.Session, prevTail, options, copiesInFront)
+			liveTail := live[1:]
+			liveKeys := compactionKeys(candidate.Session, liveTail, options, copiesInFront)
+			pi := 0
+			for li := range liveTail {
+				if usageOnly && liveTail[li].Role != "assistant" {
+					continue
+				}
+				if pi >= len(prevTail) {
+					break
+				}
+				if liveKeys[li] != prevKeys[pi] {
+					break
+				}
+				if liveTail[li].SourceUUID == "" && prevTail[pi].SourceUUID != "" {
+					liveTail[li].SourceUUID = prevTail[pi].SourceUUID
+				}
+				pi++
+			}
+		}
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
@@ -76,11 +101,30 @@ func reconcileCompactedArchive(
 		frozen = archived
 		if copiesInFront {
 			start = unsyncedCopies(stored, segment, source[:last])
+			live = fresh[start:]
 		} else {
 			start = min(last, history.firstNew(stored, source))
-			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
+			rep := repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)
+			frozen = archived[:len(archived)-rep]
+			live = slices.Clone(fresh[start:])
+			if rep > 0 {
+				// Preserve archived turn identities (such as usage-turn keys
+				// assigned before compaction) on retained turns moved behind
+				// the new compaction summary.
+				dropped := archived[len(archived)-rep:]
+				retainedStart := last + 1 - start
+				di := 0
+				for li := retainedStart; li < len(live) && di < len(dropped); li++ {
+					if usageOnly && live[li].Role != "assistant" {
+						continue
+					}
+					if live[li].SourceUUID == "" && dropped[di].SourceUUID != "" {
+						live[li].SourceUUID = dropped[di].SourceUUID
+					}
+					di++
+				}
+			}
 		}
-		live = fresh[start:]
 	}
 
 	merged := make([]db.Message, 0, len(frozen)+len(live)+1)
@@ -89,8 +133,15 @@ func reconcileCompactedArchive(
 		restoreCopiedToolCalls(merged, fresh[:start])
 		merged = fillMissingToolResults(merged, fresh[:last])
 	} else if !usageOnly {
+		oldStart := start
 		merged, start = history.restoreText(merged, fresh, start)
-		live = fresh[start:]
+		if start != oldStart {
+			if start > oldStart && start-oldStart <= len(live) {
+				live = live[start-oldStart:]
+			} else {
+				live = slices.Clone(fresh[start:])
+			}
+		}
 	}
 	credit := history.credit(merged, fresh[:start])
 	for _, m := range live {

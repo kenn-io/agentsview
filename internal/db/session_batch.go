@@ -948,11 +948,16 @@ func (db *DB) writeOneSessionBatchTx(
 		gptmeTZUpgrade := priorAgent == string(parser.AgentGptme) &&
 			priorDataVersion > 0 && priorDataVersion < 262 &&
 			write.DataVersion >= 262
+		var gptmeEvidence GptmeTimestampEvidence
+		if gptmeTZUpgrade && write.Session.FilePath != nil && *write.Session.FilePath != "" {
+			gptmeEvidence = LoadGptmeTimestampEvidence(ctx, *write.Session.FilePath)
+		}
 		if err := restorePinsTx(
 			queries, write.Session.ID, pins, pinRestoreContext{
 				unchangedSource:      unchangedSource,
 				sameMessageCount:     sameMessageCount,
 				gptmeTimezoneUpgrade: gptmeTZUpgrade,
+				gptmeEvidence:        gptmeEvidence,
 				usageOnly:            usageOnly,
 				storedMsgs:           stored,
 				newMsgs:              write.Messages,
