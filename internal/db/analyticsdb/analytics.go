@@ -2648,7 +2648,7 @@ func (store *Analytics) analyticsToolRows(
 	return store.toolRowsFor(ctx, f, sessions, ids)
 }
 
-const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
+const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(trends_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
 
 const toolSessionDateSQL = "COALESCE(NULLIF(started_at, ''), created_at)"
 
