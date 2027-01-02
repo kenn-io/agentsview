@@ -28,8 +28,9 @@ const (
 // PriorSession is the normalized state previously accepted from this exact
 // source member. Callers own loading it and surfacing any read error.
 type PriorSession struct {
-	Session  db.Session
-	Messages []db.Message
+	Session          db.Session
+	Messages         []db.Message
+	UsageTurnDigests map[string]string
 	// LoadMessages optionally supplies retained rows only when a history policy
 	// needs them. It takes precedence over Messages; callers own read errors
 	// and any caching needed across reconciliation and later preservation.

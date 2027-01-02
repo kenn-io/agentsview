@@ -293,6 +293,17 @@ func extractDeepSeekTUIContent(
 				parts = append(parts,
 					"[Thinking]\n"+thinking+"\n[/Thinking]")
 			}
+		case "image_url":
+			imgField := block.Get("image_url")
+			urlField := imgField.Get("url")
+			if !imgField.IsObject() || !urlField.Exists() || urlField.Type != gjson.String || urlField.Str == "" {
+				malformed = true
+				return true
+			}
+			if detail := imgField.Get("detail"); detail.Exists() && detail.Type != gjson.Null && detail.Type != gjson.String {
+				malformed = true
+				return true
+			}
 		case "tool_use", "server_tool_use":
 			if call, ok := deepSeekTUIToolCall(block); ok {
 				hasToolUse = true
@@ -321,11 +332,15 @@ func extractDeepSeekTUIContent(
 }
 
 func deepSeekTUIToolCall(block gjson.Result) (parser.ParsedToolCall, bool) {
+	idField := block.Get("id")
+	if !idField.Exists() || idField.Type != gjson.String || idField.Str == "" {
+		return parser.ParsedToolCall{}, false
+	}
 	nameField := block.Get("name")
 	if !nameField.Exists() {
 		nameField = block.Get("tool_name")
 	}
-	if nameField.Type != gjson.String || nameField.Str == "" {
+	if !nameField.Exists() || nameField.Type != gjson.String || nameField.Str == "" {
 		return parser.ParsedToolCall{}, false
 	}
 	name := nameField.Str
@@ -333,8 +348,11 @@ func deepSeekTUIToolCall(block gjson.Result) (parser.ParsedToolCall, bool) {
 	if !input.Exists() {
 		input = block.Get("parameters")
 	}
+	if !input.Exists() || input.Type == gjson.Null {
+		return parser.ParsedToolCall{}, false
+	}
 	return parser.ParsedToolCall{
-		ToolUseID: block.Get("id").Str,
+		ToolUseID: idField.Str,
 		ToolName:  name,
 		Category:  parser.NormalizeToolCategory(name),
 		InputJSON: input.Raw,
@@ -349,7 +367,7 @@ func deepSeekTUIToolResult(block gjson.Result) (parser.ParsedToolResult, bool) {
 	if !idField.Exists() {
 		idField = block.Get("id")
 	}
-	if idField.Type != gjson.String || idField.Str == "" {
+	if !idField.Exists() || idField.Type != gjson.String || idField.Str == "" {
 		return parser.ParsedToolResult{}, false
 	}
 	toolUseID := idField.Str
@@ -360,6 +378,9 @@ func deepSeekTUIToolResult(block gjson.Result) (parser.ParsedToolResult, bool) {
 	}
 	if !content.Exists() {
 		content = block.Get("output")
+	}
+	if !content.Exists() || content.Type == gjson.Null {
+		return parser.ParsedToolResult{}, false
 	}
 	return parser.ParsedToolResult{
 		ToolUseID:     toolUseID,

@@ -125,6 +125,59 @@ func UsageTurnIdentityKeyFromPrefix(sessionID string, prefixDigest [sha256.Size]
 	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, mac.Sum(nil))
 }
 
+// UsageTurnContentDigest returns a keyed HMAC-SHA256 digest of a message's
+// non-thinking text and tool-call IDs so usage-only compaction can verify
+// whether a post-compaction reply matches an archived reply without storing
+// message text.
+func UsageTurnContentDigest(sessionID string, m Message, salt string) string {
+	if salt == "" {
+		return ""
+	}
+	text := SanitizeUTF8(m.Content)
+	if m.HasThinking {
+		text = strings.TrimPrefix(text, "[Thinking]\n"+SanitizeUTF8(m.ThinkingText)+"\n[/Thinking]")
+	}
+	text = strings.TrimSpace(text)
+	if text == "" && len(m.ToolCalls) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write([]byte("usage-turn-content-v1\x00"))
+	mac.Write([]byte(sessionID))
+	mac.Write([]byte{0})
+	mac.Write([]byte(m.Role))
+	mac.Write([]byte{0})
+	mac.Write([]byte(text))
+	for _, call := range m.ToolCalls {
+		mac.Write([]byte{0})
+		mac.Write([]byte(call.ToolUseID))
+	}
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+// CollectUsageTurnDigests computes usage-turn content digests for assistant
+// messages that carry a derived usage-turn identity and non-empty content.
+func CollectUsageTurnDigests(messages []Message, sessionID, salt string) map[string]string {
+	if salt == "" || len(messages) == 0 {
+		return nil
+	}
+	var digests map[string]string
+	for _, m := range messages {
+		if !IsUsageTurnIdentity(m.SourceUUID) || m.Role != "assistant" {
+			continue
+		}
+		d := UsageTurnContentDigest(cmp.Or(sessionID, m.SessionID), m, salt)
+		if d == "" {
+			continue
+		}
+		if digests == nil {
+			digests = make(map[string]string)
+		}
+		digests[m.SourceUUID] = d
+	}
+	return digests
+}
+
 // PrepareUsageTurnIdentities returns messages with opaque archive-scoped turn
 // identities assigned to undated, UUID-less ordinary assistant messages before
 // usage-only projection clears text.
@@ -240,15 +293,27 @@ func (db *DB) SessionForStorage(session Session) Session {
 func (db *DB) sessionAndMessagesForStorage(
 	session Session, messages []Message, cutoff time.Time,
 ) (Session, []Message) {
+	sess, msgs, _ := db.sessionMessagesAndDigestsForStorage(session, messages, cutoff)
+	return sess, msgs
+}
+
+func (db *DB) sessionMessagesAndDigestsForStorage(
+	session Session, messages []Message, cutoff time.Time,
+) (Session, []Message, map[string]string) {
 	projected := db.ProjectToolPayloads(messages, cutoff)
+	var digests map[string]string
 	if db.UsageOnlyStorage() {
 		if salt := db.CachedArchiveSalt(); salt != "" {
 			projected = PrepareUsageTurnIdentities(projected, session.ID, salt)
+			if session.Agent == string(parser.AgentForge) {
+				digests = CollectUsageTurnDigests(projected, session.ID, salt)
+			}
 		}
 	}
-	return ProjectSessionForStoragePolicy(
+	sess, msgs := ProjectSessionForStoragePolicy(
 		session, projected, db.ArchiveContent(),
 	)
+	return sess, msgs, digests
 }
 
 // ToolPayloadStripped distinguishes discarded payloads from edits during later syncs.

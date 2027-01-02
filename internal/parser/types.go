@@ -1795,6 +1795,15 @@ type CodexMessageOrigin struct {
 	TurnContext int
 }
 
+// GptmeTimestampObservation records whether one emitted gptme message line
+// carried a naive local wall-clock timestamp or an explicit timezone offset.
+type GptmeTimestampObservation struct {
+	Role       RoleType
+	UTC        string
+	Content    string
+	IsExplicit bool
+}
+
 // ParsedSession holds session metadata extracted from a JSONL file.
 type ParsedSession struct {
 	RecordedProject bool           `json:"-"`
@@ -1898,6 +1907,11 @@ type ParsedSession struct {
 	// empty message or tool-result body content, so sync preserves previously
 	// archived transcript content instead of overwriting it with placeholders.
 	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
+
+	// GptmeTimestampObservations records parse-time timestamp format evidence
+	// (naive local wall clock vs explicit timezone offset) for emitted gptme
+	// messages so write transactions never reopen the source file.
+	GptmeTimestampObservations []GptmeTimestampObservation `json:"-"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

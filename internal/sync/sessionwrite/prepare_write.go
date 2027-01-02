@@ -198,10 +198,21 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	// Keep arguments through repository attribution and timestamp validation.
 	// Fork digests and signals must describe the rows that will be stored.
 	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
+	var gptmeEvidence db.GptmeTimestampEvidence
+	if len(pw.Sess.GptmeTimestampObservations) > 0 {
+		salt := w.DB.CachedArchiveSalt()
+		if salt == "" {
+			if loaded, saltErr := w.DB.GetArchiveSalt(ctx); saltErr == nil {
+				salt = loaded
+			}
+		}
+		gptmeEvidence = db.BuildGptmeTimestampEvidence(pw.Sess.GptmeTimestampObservations, salt)
+	}
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
 		stagedToolKeys: stagedToolKeys, usageTurnAliases: history.UsageTurnAliases,
-		imagePolicy: imagePolicy,
+		gptmeEvidence: gptmeEvidence,
+		imagePolicy:   imagePolicy,
 	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that

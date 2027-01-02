@@ -258,8 +258,20 @@ func (w *Writer) reconcileProviderHistoryContext(
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
+			var usageTurnDigests map[string]string
+			if agent == parser.AgentForge && options.ArchiveContent.UsageOnly() {
+				if reader, ok := store.(interface {
+					LoadUsageTurnDigests(context.Context, string) (map[string]string, error)
+				}); ok {
+					usageTurnDigests, err = reader.LoadUsageTurnDigests(ctx, candidate.Session.ID)
+					if err != nil {
+						return ingest.HistoryResult{}, err
+					}
+				}
+			}
 			prior = &ingest.PriorSession{
-				Session: *stored,
+				Session:          *stored,
+				UsageTurnDigests: usageTurnDigests,
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},

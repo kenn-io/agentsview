@@ -1665,6 +1665,10 @@ func (store *Rebuild) CopySessionMetadataFrom(
 		}
 	}
 
+	if err := mergeRebuiltReconciliationMetadataTx(ctx, tx); err != nil {
+		return err
+	}
+
 	if err := store.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
 		return err
 	}
@@ -1743,6 +1747,9 @@ func (store *Rebuild) CopySessionMetadataFrom(
 				'worktree_mapping_publication_revision'
 			)
 			AND key NOT GLOB 'remote_import_data_version:*'
+			AND key NOT GLOB 'usage_turn_aliases:*'
+			AND key NOT GLOB 'usage_turn_digests:*'
+			AND key NOT GLOB 'gptme_ts_evidence:*'
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
 				created_at = excluded.created_at,
@@ -4259,14 +4266,12 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				if err != nil {
 					return fmt.Errorf("loading old gptme messages for %s: %w", oldSID, err)
 				}
-				var gptmeFilePath string
-				_ = tx.QueryRowContext(ctx, `SELECT COALESCE(file_path, '') FROM sessions WHERE id = ?`, newSID).Scan(&gptmeFilePath)
-				gptmeEvidence, err := db.SaveGptmeTimestampEvidenceTx(ctx, tx, newSID, db.LoadGptmeTimestampEvidence(ctx, gptmeFilePath))
+				gptmeEvidence, err := db.LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, newSID)
 				if err != nil {
 					return fmt.Errorf("loading gptme timestamp evidence for %s: %w", newSID, err)
 				}
 				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
-					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly, gptmeEvidence,
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly, gptmeEvidence, salt,
 				); ok {
 					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
 						return fmt.Errorf("copying changed gptme timezone pin for %s: %w", newSID, err)
@@ -4493,6 +4498,86 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 		db.IdentifyLegacyVSCodePins(legacy, db.MatchLegacyVSCodeReplyAnchors(old, incoming))
 		if err := db.RestorePinsTx(tx, id, legacy); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// mergeRebuiltReconciliationMetadataTx merges usage-turn aliases, usage-turn
+// content digests, and gptme timestamp evidence from old_db into main before
+// pin restoration and replaced-copy reconciliation run, so rebuilt compactions
+// and timestamp observations combine monotonically with historical metadata.
+func mergeRebuiltReconciliationMetadataTx(ctx context.Context, tx *sql.Tx) error {
+	if !db.OldDBHasTable(ctx, tx, "archive_metadata") {
+		return nil
+	}
+	type metaRow struct {
+		key       string
+		value     string
+		createdAt string
+		updatedAt string
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT key, value, created_at, updated_at
+		FROM old_db.archive_metadata
+		WHERE key GLOB 'usage_turn_aliases:*'
+		   OR key GLOB 'usage_turn_digests:*'
+		   OR key GLOB 'gptme_ts_evidence:*'`)
+	if err != nil {
+		return fmt.Errorf("reading old reconciliation metadata: %w", err)
+	}
+	defer rows.Close()
+	var oldRows []metaRow
+	for rows.Next() {
+		var r metaRow
+		if err := rows.Scan(&r.key, &r.value, &r.createdAt, &r.updatedAt); err != nil {
+			return fmt.Errorf("scanning old reconciliation metadata: %w", err)
+		}
+		oldRows = append(oldRows, r)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating old reconciliation metadata: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing old reconciliation metadata: %w", err)
+	}
+	for _, r := range oldRows {
+		var curVal string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM main.archive_metadata WHERE key = ?`, r.key).Scan(&curVal)
+		if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO main.archive_metadata (key, value, created_at, updated_at)
+				VALUES (?, ?, ?, ?)`,
+				r.key, r.value, r.createdAt, r.updatedAt,
+			); err != nil {
+				return fmt.Errorf("copying reconciliation metadata %s: %w", r.key, err)
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("reading current reconciliation metadata %s: %w", r.key, err)
+		}
+		var merged string
+		switch {
+		case strings.HasPrefix(r.key, db.UsageTurnAliasesMetadataPrefix):
+			merged, err = db.MergeUsageTurnAliasesJSON(r.value, curVal)
+		case strings.HasPrefix(r.key, db.UsageTurnDigestsMetadataPrefix):
+			merged, err = db.MergeUsageTurnDigestsJSON(r.value, curVal)
+		case strings.HasPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix):
+			merged, err = db.MergeGptmeTimestampEvidenceJSON(r.value, curVal)
+		default:
+			merged = curVal
+		}
+		if err != nil {
+			return fmt.Errorf("merging reconciliation metadata %s: %w", r.key, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE main.archive_metadata
+			SET value = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE key = ?`,
+			merged, r.key,
+		); err != nil {
+			return fmt.Errorf("updating merged reconciliation metadata %s: %w", r.key, err)
 		}
 	}
 	return nil

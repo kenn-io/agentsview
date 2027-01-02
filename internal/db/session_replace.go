@@ -104,7 +104,11 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil {
 		return "", err
 	}
-	if transcriptMessagesEqual(stored, write.Messages) && (!db.UsageOnlyStorage() || write.Session.MessageCount >= src.MessageCount) {
+	gptmeTZUpgrade := src.Agent == string(parser.AgentGptme) &&
+		src.DataVersion > 0 && src.DataVersion < 262 &&
+		write.DataVersion >= 262 &&
+		(src.FileHash == nil || *src.FileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != *src.FileHash)
+	if !gptmeTZUpgrade && transcriptMessagesEqual(stored, write.Messages) && (!db.UsageOnlyStorage() || write.Session.MessageCount >= src.MessageCount) {
 		return "", ErrReplaceUnchanged
 	}
 
@@ -975,9 +979,6 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		}
 	}
 
-	var liveFilePath string
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(file_path, '') FROM sessions WHERE id = ?`, liveID).Scan(&liveFilePath)
-
 	var liveAgent string
 	var liveDV int
 	var liveEvents []UsageEvent
@@ -1106,11 +1107,7 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 
 	var gptmeEvidence GptmeTimestampEvidence
 	if hasGptme {
-		var observed GptmeTimestampEvidence
-		if liveFilePath != "" {
-			observed = LoadGptmeTimestampEvidence(ctx, liveFilePath)
-		}
-		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, liveID, observed)
+		gptmeEvidence, err = LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveID)
 		if err != nil {
 			return nil, err
 		}
@@ -1168,6 +1165,7 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 				priorDataVersion: copySess.DataVersion,
 				liveDataVersion:  pool.dataVersion,
 				gptmeEvidence:    gptmeEvidence,
+				archiveSalt:      archiveSalt,
 				usageTurnAliases: usageTurnAliases,
 			}
 			var stripped int
@@ -1500,6 +1498,7 @@ type usageMigrationContext struct {
 	priorDataVersion int
 	liveDataVersion  int
 	gptmeEvidence    GptmeTimestampEvidence
+	archiveSalt      string
 	usageTurnAliases UsageTurnAliasGraph
 }
 
@@ -1520,28 +1519,39 @@ func (m usageMigrationContext) isGptmeTimezoneUpgrade() bool {
 	return m.gptmeTimezoneDirection() != 0
 }
 
-func (m usageMigrationContext) matchesGptmeTimezone(priorTS, liveTS string) bool {
+func (m usageMigrationContext) matchesGptmeTimezone(role, priorTS, liveTS, priorContent, liveContent string) bool {
 	switch m.gptmeTimezoneDirection() {
 	case 1:
-		return m.gptmeEvidence.AllowsConvertedTo(liveTS) && gptmePre262MatchesLiveTimestamp(priorTS, liveTS)
+		return m.gptmeEvidence.AllowsConvertedTo(role, liveTS, liveContent, m.archiveSalt) &&
+			gptmePre262MatchesLiveTimestamp(priorTS, liveTS)
 	case -1:
-		return m.gptmeEvidence.AllowsConvertedTo(priorTS) && gptmePre262MatchesLiveTimestamp(liveTS, priorTS)
+		return m.gptmeEvidence.AllowsConvertedTo(role, priorTS, priorContent, m.archiveSalt) &&
+			gptmePre262MatchesLiveTimestamp(liveTS, priorTS)
 	default:
 		return false
 	}
 }
 
-func (m usageMigrationContext) prefersGptmeConverted(priorTS, liveTS string) bool {
-	if !m.gptmeEvidence.Known || !m.matchesGptmeTimezone(priorTS, liveTS) {
+func (m usageMigrationContext) allowsGptmeRawTimestamp(role, priorTS, liveTS, priorContent, liveContent string) bool {
+	switch m.gptmeTimezoneDirection() {
+	case 1:
+		return m.gptmeEvidence.AllowsRawMatch(role, liveTS, liveContent, m.archiveSalt)
+	case -1:
+		return m.gptmeEvidence.AllowsRawMatch(role, priorTS, priorContent, m.archiveSalt)
+	default:
+		return true
+	}
+}
+
+func (m usageMigrationContext) prefersGptmeConverted(role, priorTS, liveTS, priorContent, liveContent string) bool {
+	if !m.gptmeEvidence.Known || !m.matchesGptmeTimezone(role, priorTS, liveTS, priorContent, liveContent) {
 		return false
 	}
 	switch m.gptmeTimezoneDirection() {
 	case 1:
-		return m.gptmeEvidence.NaiveUTC[canonicalTimestampKey(liveTS)] &&
-			!m.gptmeEvidence.ExplicitUTC[canonicalTimestampKey(priorTS)]
+		return m.gptmeEvidence.PrefersConverted(role, priorTS, liveTS, liveContent, m.archiveSalt)
 	case -1:
-		return m.gptmeEvidence.NaiveUTC[canonicalTimestampKey(priorTS)] &&
-			!m.gptmeEvidence.ExplicitUTC[canonicalTimestampKey(liveTS)]
+		return m.gptmeEvidence.PrefersConverted(role, liveTS, priorTS, priorContent, m.archiveSalt)
 	default:
 		return false
 	}
@@ -1677,6 +1687,10 @@ func (a hermesTokenTuple) add(b hermesTokenTuple) hermesTokenTuple {
 	}
 }
 
+func (a hermesTokenTuple) total() int {
+	return a.in + a.out + a.cacheCreate + a.cacheRead + a.reasoning
+}
+
 func (a hermesTokenTuple) ge(b hermesTokenTuple) bool {
 	return a.in >= b.in && a.out >= b.out && a.cacheCreate >= b.cacheCreate && a.cacheRead >= b.cacheRead && a.reasoning >= b.reasoning
 }
@@ -1685,62 +1699,86 @@ func (a hermesTokenTuple) gt(b hermesTokenTuple) bool {
 	return a.ge(b) && (a.in > b.in || a.out > b.out || a.cacheCreate > b.cacheCreate || a.cacheRead > b.cacheRead || a.reasoning > b.reasoning)
 }
 
-func hermesProvidersCompatible(a, b string) bool {
-	return a == "" || b == "" || a == b
+type hermesPrimaryProfile struct {
+	isLive            bool
+	rank              int
+	count             int
+	totalTokens       int
+	hasLedger         bool
+	ledgerTotalTokens int
 }
 
-// hermesPrimaryAggregate sums all foreground and voice_chat usage across every
-// model and provider (including uncovered session: remainders) while excluding
-// auxiliary background tasks that do not roll into Hermes session totals.
-func hermesPrimaryAggregate(agent string, events []UsageEvent) (sum hermesTokenTuple, count int, hasLedger, hasSummary bool) {
-	for _, ev := range events {
+// hermesPrimaryProfileOf summarizes a member's foreground and voice_chat
+// cumulative usage (both session: summaries/remainders and primary ledger rows)
+// while excluding auxiliary background tasks.
+func hermesPrimaryProfileOf(agent string, m hermesFamilyMember) hermesPrimaryProfile {
+	var sum, ledgerSum hermesTokenTuple
+	p := hermesPrimaryProfile{isLive: m.isLive, rank: m.rank}
+	for _, ev := range m.events {
 		isSummary, isPrimaryLedger, _ := hermesEventBucket(agent, ev)
 		if !isSummary && !isPrimaryLedger {
 			continue
 		}
-		sum = sum.add(hermesTokensOf(ev))
-		count++
+		tok := hermesTokensOf(ev)
+		sum = sum.add(tok)
+		p.count++
 		if isPrimaryLedger {
-			hasLedger = true
-		}
-		if isSummary {
-			hasSummary = true
+			p.hasLedger = true
+			ledgerSum = ledgerSum.add(tok)
 		}
 	}
-	return sum, count, hasLedger, hasSummary
+	p.totalTokens = sum.total()
+	p.ledgerTotalTokens = ledgerSum.total()
+	return p
 }
 
-func hermesEventDominatedByMember(
-	agent string, ev UsageEvent, selfRank int, selfEvents []UsageEvent, other hermesFamilyMember,
-) bool {
-	evIsSummary, evIsPrimaryLedger, evIsAuxLedger := hermesEventBucket(agent, ev)
-	if !evIsSummary && !evIsPrimaryLedger && !evIsAuxLedger {
-		return false
+// hermesPrimaryWinner returns the single winning member for Category A
+// (primary cumulative snapshot: session: summary/remainder + primary ledger
+// rows) using a strict transitive total order so partial backfills keep both
+// their per-model ledger rows and uncovered remainder while model switches and
+// downward billing corrections never double-count.
+func hermesPrimaryWinner(agent string, members []hermesFamilyMember) (hermesPrimaryProfile, bool) {
+	var best hermesPrimaryProfile
+	found := false
+	better := func(a, b hermesPrimaryProfile) bool {
+		if a.totalTokens != b.totalTokens {
+			return a.totalTokens > b.totalTokens
+		}
+		if a.isLive != b.isLive {
+			return a.isLive
+		}
+		if a.hasLedger != b.hasLedger {
+			return a.hasLedger
+		}
+		if a.ledgerTotalTokens != b.ledgerTotalTokens {
+			return a.ledgerTotalTokens > b.ledgerTotalTokens
+		}
+		return a.rank < b.rank
 	}
-	evKey := strings.TrimPrefix(ev.DedupKey, "legacy:")
-	evIsLedger := evIsPrimaryLedger || evIsAuxLedger
-	evTok := hermesTokensOf(ev)
+	for _, m := range members {
+		prof := hermesPrimaryProfileOf(agent, m)
+		if prof.count == 0 {
+			continue
+		}
+		if !found || better(prof, best) {
+			best = prof
+			found = true
+		}
+	}
+	return best, found
+}
 
-	// 1. Same-key dominance (session: vs session:, or exact same ledger: route).
-	// Auxiliary background tasks only ever match an identical auxiliary route;
-	// they never roll into or get covered by session: summaries.
-	// Cost is intentionally ignored so downward billing corrections (e.g. $0.01 -> $0.008)
-	// on the same running total still supersede earlier snapshots.
+func hermesAuxEventDominatedByMember(
+	agent string, ev UsageEvent, selfRank int, other hermesFamilyMember,
+) bool {
+	evKey := strings.TrimPrefix(ev.DedupKey, "legacy:")
+	evTok := hermesTokensOf(ev)
 	for _, o := range other.events {
-		if !isHermesCumulativeAgentEvent(agent, o) {
+		_, _, oIsAux := hermesEventBucket(agent, o)
+		if !oIsAux || o.Model != ev.Model || o.ProviderID != ev.ProviderID {
 			continue
 		}
-		if o.Model != ev.Model {
-			continue
-		}
-		oKey := strings.TrimPrefix(o.DedupKey, "legacy:")
-		if oKey != evKey {
-			continue
-		}
-		if evIsLedger && o.ProviderID != ev.ProviderID {
-			continue
-		}
-		if !evIsLedger && !hermesProvidersCompatible(ev.ProviderID, o.ProviderID) {
+		if strings.TrimPrefix(o.DedupKey, "legacy:") != evKey {
 			continue
 		}
 		oTok := hermesTokensOf(o)
@@ -1751,50 +1789,40 @@ func hermesEventDominatedByMember(
 			return true
 		}
 	}
-	if evIsAuxLedger {
-		return false
-	}
-
-	// 2. Cross-format dominance between whole-session summaries (session:) and
-	// backfilled foreground/voice_chat ledger rows across all models/providers.
-	selfSum, _, selfHasLedger, _ := hermesPrimaryAggregate(agent, selfEvents)
-	otherSum, otherCount, otherHasLedger, otherHasSummary := hermesPrimaryAggregate(agent, other.events)
-	if otherCount == 0 {
-		return false
-	}
-	if evIsSummary && otherHasLedger && otherSum.ge(evTok) && otherSum.ge(selfSum) {
-		if other.isLive || otherSum.gt(selfSum) || (otherSum == selfSum && (!selfHasLedger || other.rank < selfRank)) {
-			return true
-		}
-	}
-	if evIsPrimaryLedger && otherHasSummary && otherSum.ge(selfSum) {
-		if otherSum.gt(selfSum) || (other.isLive && otherSum.ge(selfSum)) {
-			return true
-		}
-	}
 	return false
 }
 
-// filterHermesDominatedCopyEvents drops cumulative Hermes/Augure session and
-// ledger events from a copy when another active family member (live or a
-// higher-total/higher-priority restored copy) covers the same running total,
-// including ledger backfills and downward billing corrections.
+// filterHermesDominatedCopyEvents reconciles cumulative Hermes/Augure session
+// and ledger events across all active family members. Exactly one winning
+// active member retains its primary cumulative snapshot (per-model foreground/
+// voice_chat ledger rows plus any uncovered session: remainder), while
+// auxiliary background-task rows deduplicate independently by exact route key.
 func filterHermesDominatedCopyEvents(
 	events []UsageEvent, selfRank int, members []hermesFamilyMember, agent, copyID string,
 ) ([]UsageEvent, bool) {
 	if len(events) == 0 || len(members) <= 1 {
 		return events, false
 	}
+	primaryWinner, hasPrimaryWinner := hermesPrimaryWinner(agent, members)
+	selfWinsPrimary := hasPrimaryWinner && !primaryWinner.isLive && primaryWinner.rank == selfRank
+
 	dropped := false
 	var kept []UsageEvent
 	for _, ev := range events {
-		if isHermesCumulativeAgentEvent(agent, ev) {
+		isSummary, isPrimaryLedger, isAuxLedger := hermesEventBucket(agent, ev)
+		switch {
+		case isSummary || isPrimaryLedger:
+			if hasPrimaryWinner && !selfWinsPrimary {
+				dropped = true
+				continue
+			}
+		case isAuxLedger:
 			dominated := false
 			for _, other := range members {
 				if !other.isLive && other.rank == selfRank {
 					continue
 				}
-				if hermesEventDominatedByMember(agent, ev, selfRank, events, other) {
+				if hermesAuxEventDominatedByMember(agent, ev, selfRank, other) {
 					dominated = true
 					break
 				}
@@ -1811,39 +1839,6 @@ func filterHermesDominatedCopyEvents(
 		return events, false
 	}
 	return kept, true
-}
-
-func hermesCumulativeCoveredBy(prior, live UsageEvent, mig usageMigrationContext) bool {
-	if prior.Source != live.Source {
-		return false
-	}
-	pSummary, pPrimary, pAux := hermesEventBucket(mig.agent, prior)
-	lSummary, lPrimary, lAux := hermesEventBucket(mig.agent, live)
-	if (!pSummary && !pPrimary && !pAux) || (!lSummary && !lPrimary && !lAux) {
-		return false
-	}
-	pKey := strings.TrimPrefix(prior.DedupKey, "legacy:")
-	lKey := strings.TrimPrefix(live.DedupKey, "legacy:")
-	if pAux || lAux {
-		if !pAux || !lAux {
-			return false
-		}
-		if pKey != lKey || mig.normalizeModel(prior.Model) != mig.normalizeModel(live.Model) || prior.ProviderID != live.ProviderID {
-			return false
-		}
-		return hermesTokensOf(live).ge(hermesTokensOf(prior))
-	}
-	if mig.normalizeModel(prior.Model) != mig.normalizeModel(live.Model) {
-		return false
-	}
-	if pPrimary && lPrimary {
-		if pKey != lKey || prior.ProviderID != live.ProviderID {
-			return false
-		}
-	} else if !hermesProvidersCompatible(prior.ProviderID, live.ProviderID) {
-		return false
-	}
-	return hermesTokensOf(live).ge(hermesTokensOf(prior))
 }
 
 func (m usageMigrationContext) normalizeModel(model string) string {
@@ -2007,13 +2002,26 @@ func filterSharedCopyUsageEvents(
 	gptmeTZ := mig.isGptmeTimezoneUpgrade()
 	openCodePre105 := mig.isOpenCodePreV105UUIDUpgrade()
 	openCodePre179 := mig.isOpenCodePreV179ReasoningUpgrade()
+	priorContentByOrd := make(map[int]string, len(priorMsgs))
+	for _, m := range priorMsgs {
+		priorContentByOrd[m.Ordinal] = m.Content
+	}
+	liveContentByOrd := make(map[int]string, len(liveMsgs))
+	for _, m := range liveMsgs {
+		liveContentByOrd[m.Ordinal] = m.Content
+	}
+	eventContent := func(ev UsageEvent, byOrd map[int]string) string {
+		if ev.MessageOrdinal == nil {
+			return ""
+		}
+		return byOrd[*ev.MessageOrdinal]
+	}
 	liveUsed := make([]bool, len(live))
 	liveExact := make(map[keyedValue][]int)
 	liveByVal := make(map[usageEventValueKey][]int)
 	liveNoTS := make(map[usageEventValueKey][]int)
 	liveGrokMig := make(map[grokMigKey][]int)
 	liveGrokLegacy := make(map[grokMigKey][]int)
-	var liveHermes []int
 	for i, ev := range live {
 		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
 			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
@@ -2034,9 +2042,6 @@ func filterSharedCopyUsageEvents(
 				liveGrokLegacy[gk] = append(liveGrokLegacy[gk], i)
 			}
 		}
-		if mig.isHermesCumulativeEvent(ev) {
-			liveHermes = append(liveHermes, i)
-		}
 	}
 
 	omitted := make([]bool, len(prior))
@@ -2048,9 +2053,11 @@ func filterSharedCopyUsageEvents(
 	// identical replies while preserving explicit-TZ timestamps.
 	if gptmeTZ && len(live) > 0 {
 		findRaw := func(ev UsageEvent) int {
+			pContent := eventContent(ev, priorContentByOrd)
 			for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
 				for _, idx := range liveByVal[vk] {
-					if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
+					if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
+						mig.allowsGptmeRawTimestamp("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, eventContent(live[idx], liveContentByOrd)) {
 						return idx
 					}
 				}
@@ -2061,11 +2068,13 @@ func filterSharedCopyUsageEvents(
 			if ev.OccurredAt == "" {
 				return -1
 			}
+			pContent := eventContent(ev, priorContentByOrd)
 			for _, ntk := range makeUsageEventValueKeys(ev, mig, false) {
 				for _, idx := range liveNoTS[ntk] {
+					lContent := eventContent(live[idx], liveContentByOrd)
 					if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
-						mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) &&
-						(!preferOnly || mig.prefersGptmeConverted(ev.OccurredAt, live[idx].OccurredAt)) {
+						mig.matchesGptmeTimezone("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, lContent) &&
+						(!preferOnly || mig.prefersGptmeConverted("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, lContent)) {
 						return idx
 					}
 				}
@@ -2128,18 +2137,21 @@ func filterSharedCopyUsageEvents(
 	}
 
 	// Pass 1: exact (value + dedupKey) match so keyed events consume their own
-	// exact live counterpart first.
+	// exact live counterpart first. Cumulative Hermes/Augure events are
+	// reconciled family-wide by filterHermesDominatedCopyEvents.
 	for i, ev := range prior {
-		if omitted[i] {
+		if omitted[i] || mig.isHermesCumulativeEvent(ev) {
 			continue
 		}
+		pContent := eventContent(ev, priorContentByOrd)
 		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
 			kv := keyedValue{value: vk, dedupKey: ev.DedupKey}
 			matched := false
-			for len(liveExact[kv]) > 0 {
-				idx := liveExact[kv][0]
-				liveExact[kv] = liveExact[kv][1:]
+			for _, idx := range liveExact[kv] {
 				if liveUsed[idx] {
+					continue
+				}
+				if gptmeTZ && !mig.allowsGptmeRawTimestamp("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, eventContent(live[idx], liveContentByOrd)) {
 					continue
 				}
 				liveUsed[idx] = true
@@ -2157,9 +2169,10 @@ func filterSharedCopyUsageEvents(
 	// Pass 2: allow keyless, shifted positional keys, or verified migration
 	// transforms without merging distinct provider IDs.
 	for i, ev := range prior {
-		if omitted[i] {
+		if omitted[i] || mig.isHermesCumulativeEvent(ev) {
 			continue
 		}
+		pContent := eventContent(ev, priorContentByOrd)
 		matched := false
 		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
 			for _, idx := range liveByVal[vk] {
@@ -2167,6 +2180,9 @@ func filterSharedCopyUsageEvents(
 					continue
 				}
 				if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
+					continue
+				}
+				if gptmeTZ && !mig.allowsGptmeRawTimestamp("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, eventContent(live[idx], liveContentByOrd)) {
 					continue
 				}
 				liveUsed[idx] = true
@@ -2186,7 +2202,7 @@ func filterSharedCopyUsageEvents(
 					if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
 						continue
 					}
-					if !mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
+					if !mig.matchesGptmeTimezone("assistant", ev.OccurredAt, live[idx].OccurredAt, pContent, eventContent(live[idx], liveContentByOrd)) {
 						continue
 					}
 					liveUsed[idx] = true
@@ -2229,18 +2245,6 @@ func filterSharedCopyUsageEvents(
 					if max(live[idx].InputTokens-ev.CacheCreationInputTokens, 0) != ev.InputTokens {
 						continue
 					}
-					liveUsed[idx] = true
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched && mig.isHermesCumulativeEvent(ev) {
-			for _, idx := range liveHermes {
-				if liveUsed[idx] {
-					continue
-				}
-				if hermesCumulativeCoveredBy(ev, live[idx], mig) {
 					liveUsed[idx] = true
 					matched = true
 					break
@@ -2335,15 +2339,28 @@ func filterSharedCopyUsageEvents(
 					return false
 				}
 			}
+			pContent := ""
+			if hasPM {
+				pContent = pmEntry.msg.Content
+			}
+			role := sm.msg.Role
+			if role == "" {
+				role = "assistant"
+			}
 			if convertedTS {
-				if !gptmeTZ || evTS == "" || sm.msg.Timestamp == "" || !mig.matchesGptmeTimezone(evTS, sm.msg.Timestamp) {
+				if !gptmeTZ || evTS == "" || sm.msg.Timestamp == "" || !mig.matchesGptmeTimezone(role, evTS, sm.msg.Timestamp, pContent, sm.msg.Content) {
 					return false
 				}
-				if preferConvOnly && !mig.prefersGptmeConverted(evTS, sm.msg.Timestamp) {
+				if preferConvOnly && !mig.prefersGptmeConverted(role, evTS, sm.msg.Timestamp, pContent, sm.msg.Content) {
 					return false
 				}
-			} else if evTS != sm.msg.Timestamp {
-				return false
+			} else {
+				if evTS != sm.msg.Timestamp {
+					return false
+				}
+				if gptmeTZ && !mig.allowsGptmeRawTimestamp(role, evTS, sm.msg.Timestamp, pContent, sm.msg.Content) {
+					return false
+				}
 			}
 			if requireContent && !omitContent && hasPM && pmEntry.msg.Content != "" && sm.msg.Content != "" {
 				if pmEntry.msg.Content != sm.msg.Content {
@@ -2819,6 +2836,9 @@ func stripSharedMessageUsage(
 				if requireUUIDLessLive && liveHasUUID[idx] {
 					continue
 				}
+				if gptmeTZ && !mig.allowsGptmeRawTimestamp(m.Role, m.Timestamp, live[idx].Timestamp, m.Content, live[idx].Content) {
+					continue
+				}
 				return idx
 			}
 		}
@@ -2833,8 +2853,8 @@ func stripSharedMessageUsage(
 				list = liveTZ[key]
 			}
 			for _, idx := range list {
-				if !liveUsed[idx] && mig.matchesGptmeTimezone(m.Timestamp, live[idx].Timestamp) &&
-					(!preferOnly || mig.prefersGptmeConverted(m.Timestamp, live[idx].Timestamp)) {
+				if !liveUsed[idx] && mig.matchesGptmeTimezone(m.Role, m.Timestamp, live[idx].Timestamp, m.Content, live[idx].Content) &&
+					(!preferOnly || mig.prefersGptmeConverted(m.Role, m.Timestamp, live[idx].Timestamp, m.Content, live[idx].Content)) {
 					return idx
 				}
 			}

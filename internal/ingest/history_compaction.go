@@ -74,12 +74,12 @@ func reconcileCompactedArchive(
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
-		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
-		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
+		stored := compactionKeys(candidate.Session, archived, options, copiesInFront, prior.UsageTurnDigests, true)
+		source := compactionKeys(candidate.Session, fresh, options, copiesInFront, nil, false)
 		kept, keptKeys := fresh[last+1:], source[last+1:]
 		if usageOnly {
 			kept = slices.DeleteFunc(slices.Clone(kept), func(m db.Message) bool { return m.Role != "assistant" })
-			keptKeys = compactionKeys(candidate.Session, kept, options, copiesInFront)
+			keptKeys = compactionKeys(candidate.Session, kept, options, copiesInFront, nil, false)
 		}
 		segment := history.lastMark + 1
 		frozen = archived
@@ -330,9 +330,14 @@ func (h *compactionHistory) firstNew(stored, source []string) int {
 
 // compactionKeys identifies each message by its role, text and tool calls. The
 // reasoning counts for CodeWhale only, because Forge copies the last removed
-// reasoning into the first reply it keeps. A usage archive has no text, so there
-// the model and tokens count.
-func compactionKeys(session db.Session, messages []db.Message, options ContentOptions, reasoning bool) []string {
+// reasoning into the first reply it keeps. A usage archive has no text, so
+// there the model, tokens, and (when an archive salt is present) a salted
+// content digest count so unrelated replies with identical token counts never
+// collapse onto each other across a new compaction summary.
+func compactionKeys(
+	session db.Session, messages []db.Message, options ContentOptions,
+	reasoning bool, turnDigests map[string]string, isArchived bool,
+) []string {
 	usageOnly := options.ArchiveContent.UsageOnly()
 	if !usageOnly {
 		_, messages = db.ProjectSessionForStoragePolicy(session, messages, options.ArchiveContent)
@@ -349,6 +354,19 @@ func compactionKeys(session db.Session, messages []db.Message, options ContentOp
 			text = fmt.Sprintf("%s %d %d %d", db.SanitizeUTF8(m.Model), usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens)
 		}
 		key.WriteString(m.Role + "\x00" + strings.TrimSpace(text))
+		if usageOnly && options.ArchiveSalt != "" && m.Role == "assistant" {
+			digest := db.UsageTurnContentDigest(session.ID, m, options.ArchiveSalt)
+			if digest == "" && isArchived && m.SourceUUID != "" {
+				digest = turnDigests[m.SourceUUID]
+			}
+			if digest != "" {
+				key.WriteString("\x00d:" + digest)
+			} else if isArchived {
+				key.WriteString("\x00unverified-archived")
+			} else {
+				key.WriteString("\x00unverified-fresh")
+			}
+		}
 		if reasoning && m.HasThinking {
 			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
 		}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,12 +28,14 @@ type SessionBatchWrite struct {
 	ExternalParentSessionID *string
 	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
-	StagedToolKeys    map[string]string
-	UsageTurnAliases  []UsageTurnAlias
-	ArchiveProvenance *ArchiveSessionProvenance
-	Session           Session
-	Messages          []Message
-	UsageEvents       []UsageEvent
+	StagedToolKeys         map[string]string
+	UsageTurnAliases       []UsageTurnAlias
+	UsageTurnDigests       map[string]string
+	GptmeTimestampEvidence GptmeTimestampEvidence
+	ArchiveProvenance      *ArchiveSessionProvenance
+	Session                Session
+	Messages               []Message
+	UsageEvents            []UsageEvent
 	// PlanUsage replaces the session's plan usage row; nil removes it.
 	PlanUsage *SessionPlanUsage
 	// CodexCloudAccount records the Codex cloud account key of an imported
@@ -115,7 +118,17 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time
 	if db.ArchiveContent().OmitsToolContent() {
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
-	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages, cutoff)
+	var digests map[string]string
+	write.Session, write.Messages, digests = db.sessionMessagesAndDigestsForStorage(write.Session, write.Messages, cutoff)
+	if len(digests) > 0 {
+		if write.UsageTurnDigests == nil {
+			write.UsageTurnDigests = digests
+		} else {
+			merged := maps.Clone(write.UsageTurnDigests)
+			maps.Copy(merged, digests)
+			write.UsageTurnDigests = merged
+		}
+	}
 	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
@@ -768,6 +781,19 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
+			if !needsPinRemap && hasPins != 0 &&
+				priorAgent == string(parser.AgentGptme) &&
+				priorDataVersion > 0 && priorDataVersion < 262 &&
+				write.DataVersion >= 262 &&
+				(priorFileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != priorFileHash) {
+				// Pre-v262 gptme stored naive local timestamps as UTC; in a
+				// non-UTC timezone a replaced naive turn shifted by the local
+				// offset can produce the exact same UTC timestamp string as the
+				// stored v261 row. Route pinned upgrades with a changed source
+				// through full pin restoration so timestamp evidence can reject
+				// raw naive collisions.
+				needsPinRemap = true
+			}
 			if !needsPinRemap && usageOnly && write.KeepTrashedCopyOnlyOnPinLoss &&
 				(priorFileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != priorFileHash) {
 				// Usage-only storage clears message text, so a rewritten source
@@ -952,13 +978,14 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	}
+	if !isCopy && len(write.UsageTurnDigests) > 0 {
+		if err := SaveUsageTurnDigestsTx(ctx, tx, write.Session.ID, write.UsageTurnDigests); err != nil {
+			return 0, err
+		}
+	}
 	var gptmeEvidence GptmeTimestampEvidence
 	if !isCopy && (write.Session.Agent == string(parser.AgentGptme) || priorAgent == string(parser.AgentGptme)) {
-		var observed GptmeTimestampEvidence
-		if write.Session.FilePath != nil && *write.Session.FilePath != "" {
-			observed = LoadGptmeTimestampEvidence(ctx, *write.Session.FilePath)
-		}
-		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, write.Session.ID, observed)
+		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, write.Session.ID, write.GptmeTimestampEvidence)
 		if err != nil {
 			return 0, err
 		}

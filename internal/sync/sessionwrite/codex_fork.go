@@ -26,6 +26,7 @@ type preparedSessionWrite struct {
 	codexForkState   *db.CodexForkState
 	stagedToolKeys   map[string]string
 	usageTurnAliases []db.UsageTurnAlias
+	gptmeEvidence    db.GptmeTimestampEvidence
 	imagePolicy      config.ToolResultImages
 }
 
