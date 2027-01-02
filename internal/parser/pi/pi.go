@@ -3,6 +3,7 @@ package pi
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -517,19 +519,26 @@ func parsePiLikeSessionContext(
 				summaries := collectPrimeSiblingChildSummaries(
 					ctx, artifactsDir, parentRawID, path, sess.ID, idPrefix, messages, roots, readSidecar,
 				)
+				attrCopy := attr
+				sess.PrimeChildParentAttr = &attrCopy
+				if len(summaries) > 1 {
+					sess.PrimeChildSiblings = summaries[1:]
+				}
 				matched := parser.MatchPrimeChildAttributions(attr, summaries)
 				matchedOrdinals := matched[sess.ID]
 				if matchedOrdinals == nil {
 					matchedOrdinals = matched[filepath.Clean(path)]
 				}
-				var totalWithUsage, suppressed int
+				var suppressedOrdinals []int
+				var suppressedUsage parser.PrimeTokenUsage
 				for i := range messages {
-					if !parser.ParsePrimeTokenUsageJSON(messages[i].TokenUsage).NonZero() {
+					u := parser.ParsePrimeTokenUsageJSON(messages[i].TokenUsage)
+					if !u.NonZero() {
 						continue
 					}
-					totalWithUsage++
 					if matchedOrdinals[messages[i].Ordinal] {
-						suppressed++
+						suppressedOrdinals = append(suppressedOrdinals, messages[i].Ordinal)
+						suppressedUsage = suppressedUsage.Add(u)
 						messages[i].TokenUsage = nil
 						messages[i].OutputTokens = 0
 						messages[i].HasOutputTokens = false
@@ -537,8 +546,8 @@ func parsePiLikeSessionContext(
 						messages[i].HasContextTokens = false
 					}
 				}
-				if totalWithUsage > 0 && suppressed == totalWithUsage {
-					sess.SourceVersion = "prime-parent-attributed"
+				if len(suppressedOrdinals) > 0 {
+					sess.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrdinals, suppressedUsage)
 				}
 			case primeAttributionMissing:
 				sess.SourceVersion = "prime-parent-missing"
@@ -1804,6 +1813,87 @@ func piUsageHasFields(usage gjson.Result) bool {
 		usage.Get("cache.write").Exists() ||
 		usage.Get("cacheCreation").Exists() ||
 		usage.Get("cacheWrite").Exists()
+}
+
+// ReadPrimeParentAttribution inspects a Prime Agent parent transcript file on
+// disk and returns its applied child_usage_attributed entries and net delta.
+func ReadPrimeParentAttribution(ctx context.Context, path string) (parser.PrimeParentAttribution, bool) {
+	matched, _, attr := piInspectPrimeParentFile(ctx, path, "", nil)
+	return attr, matched && len(attr.Entries) > 0 && attr.TotalDelta.NonZero()
+}
+
+// primeSiblingArtifactsFingerprint returns a deterministic digest of sibling
+// child transcripts under <artifactsDir>/<parentRawID> so a child's fingerprint
+// invalidates whenever a sibling arrives, disappears, or changes.
+func primeSiblingArtifactsFingerprint(
+	ctx context.Context,
+	artifactsDir, parentRawID, currentPath string,
+	roots []string,
+	readSidecar piSidecarReader,
+) string {
+	cleanCurrent := filepath.Clean(currentPath)
+	parentArtifactsDir := filepath.Join(artifactsDir, parentRawID)
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				return nil, fs.ErrNotExist
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				return nil, openErr
+			}
+			defer rootFS.Close()
+			return fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+		}
+		return os.ReadDir(dir)
+	}
+	childDirs, err := readDir(parentArtifactsDir)
+	if err != nil {
+		return ""
+	}
+	var entries []string
+	for _, childDir := range childDirs {
+		if err := ctx.Err(); err != nil {
+			return ""
+		}
+		if !childDir.IsDir() {
+			continue
+		}
+		subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+		files, err := readDir(subDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if err := ctx.Err(); err != nil {
+				return ""
+			}
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Clean(filepath.Join(subDir, f.Name()))
+			if candidate == cleanCurrent {
+				continue
+			}
+			rel := childDir.Name() + "/" + f.Name()
+			if readSidecar != nil {
+				if data, ok := readSidecar(candidate); ok {
+					sum := sha256.Sum256(data)
+					entries = append(entries, fmt.Sprintf("%s:%d:%x", rel, len(data), sum[:8]))
+				}
+				continue
+			}
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				entries = append(entries, fmt.Sprintf("%s:%d:%d", rel, info.Size(), info.ModTime().UnixNano()))
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	slices.Sort(entries)
+	return strings.Join(entries, "|")
 }
 
 // piInspectPrimeParentFile verifies that path belongs to wantSessionID and

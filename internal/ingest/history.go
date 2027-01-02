@@ -127,46 +127,27 @@ func ReconcileProviderHistory(
 			err = prior.loadMessages(ctx)
 		}
 		if emptied || err != nil || len(prior.Messages) > 0 {
-			if err == nil &&
-				agent == parser.AgentPrimeAgent &&
-				candidate.Session.RelationshipType == string(parser.RelSubagent) &&
-				candidate.Session.SourceVersion == "prime-parent-attributed" &&
-				prior.Session.SourceVersion != "prime-parent-attributed" {
-				if loadErr := prior.loadMessages(ctx); loadErr != nil {
-					return HistoryResult{}, loadErr
-				}
-				merged := candidate
-				merged.Session = prior.Session
-				merged.Session.FileSize = candidate.Session.FileSize
-				merged.Session.FileMtime = candidate.Session.FileMtime
-				merged.Session.FileHash = candidate.Session.FileHash
-				merged.Messages = append([]db.Message(nil), prior.Messages...)
-				if options.ArchiveContent == config.ArchiveContentUsage {
-					merged.Parsed.Session.CountsAuthoritative = true
-				}
-				suppressPrimeCandidateUsage(&merged)
-				result.Candidate = merged
-				result.Action, result.PriorContributed = HistoryMerge, true
-				return result, ctx.Err()
+			if err == nil && agent == parser.AgentPrimeAgent {
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
 			}
 			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
 			result.Action, result.PriorContributed = HistoryPreserve, true
 			return result, cmp.Or(err, ctx.Err())
 		}
 	}
-	// Preserve established Prime Agent parent attribution when the parent
-	// transcript is pruned or truncated on disk while the archived parent still
-	// owns the rolled-up usage. Runs after IsEmptiedTranscript so a truncated
-	// child transcript still preserves its archived messages.
-	if agent == parser.AgentPrimeAgent &&
-		candidate.Session.RelationshipType == string(parser.RelSubagent) &&
-		candidate.Session.SourceVersion == "prime-parent-missing" &&
-		prior.Session.SourceVersion == "prime-parent-attributed" {
-		suppressPrimeCandidateUsage(&candidate)
-		result.Candidate = candidate
-		result.Action = HistoryMerge
-		result.PriorContributed = true
-		return result, nil
+	if agent == parser.AgentPrimeAgent {
+		if candidate.Session.MessageCount < prior.Session.MessageCount {
+			return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+		}
+		// Preserve established Prime Agent per-ordinal parent attribution when
+		// the parent transcript is pruned or truncated on disk while the
+		// archived parent still owns the rolled-up usage. Only previously
+		// attributed ordinals are suppressed so partial attribution and new
+		// child turns appended after pruning keep their own tokens.
+		if candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+			candidate.Session.SourceVersion == "prime-parent-missing" {
+			return reconcilePrimeMissingParent(ctx, candidate, prior)
+		}
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
@@ -1001,8 +982,122 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }
 
-func suppressPrimeCandidateUsage(candidate *Candidate) {
+func reconcileTruncatedPrimeArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	merged := candidate
+	merged.Session = prior.Session
+	merged.Session.FileSize = candidate.Session.FileSize
+	merged.Session.FileMtime = candidate.Session.FileMtime
+	merged.Session.FileHash = candidate.Session.FileHash
+	merged.Messages = append([]db.Message(nil), prior.Messages...)
+	if options.ArchiveContent == config.ArchiveContentUsage {
+		merged.Parsed.Session.CountsAuthoritative = true
+	}
+	if candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+		candidate.Parsed.Session.PrimeChildParentAttr != nil &&
+		candidate.Parsed.Session.PrimeChildParentAttr.TotalDelta.NonZero() {
+		attr := *candidate.Parsed.Session.PrimeChildParentAttr
+		priorOrds, priorUsage, priorAll, _ := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+		self := parser.PrimeChildUsageSummary{
+			ID:                        merged.Session.ID,
+			AlreadyAttributed:         priorAll,
+			AlreadyAttributedOrdinals: priorOrds,
+			AlreadyAttributedUsage:    priorUsage,
+		}
+		if merged.Session.FilePath != nil {
+			self.Path = *merged.Session.FilePath
+		}
+		for _, m := range merged.Messages {
+			if m.Role != "assistant" {
+				continue
+			}
+			u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+			if !u.NonZero() && !priorAll && !priorOrds[m.Ordinal] {
+				continue
+			}
+			self.Messages = append(self.Messages, parser.PrimeChildMessageUsage{
+				Ordinal:   m.Ordinal,
+				Usage:     u,
+				Timestamp: parser.ParseTimestamp(m.Timestamp),
+			})
+		}
+		summaries := make([]parser.PrimeChildUsageSummary, 0, 1+len(candidate.Parsed.Session.PrimeChildSiblings))
+		summaries = append(summaries, self)
+		summaries = append(summaries, candidate.Parsed.Session.PrimeChildSiblings...)
+		matched := parser.MatchPrimeChildAttributions(attr, summaries)
+		ordinals := matched[self.ID]
+		if ordinals == nil && self.Path != "" {
+			ordinals = matched[self.Path]
+		}
+		if len(ordinals) > 0 {
+			var allOrds []int
+			for ord := range priorOrds {
+				allOrds = append(allOrds, ord)
+			}
+			totalSuppressed := priorUsage
+			changed := false
+			for i := range merged.Messages {
+				if !ordinals[merged.Messages[i].Ordinal] {
+					continue
+				}
+				u := parser.ParsePrimeTokenUsageJSON(merged.Messages[i].TokenUsage)
+				if !u.NonZero() {
+					continue
+				}
+				changed = true
+				allOrds = append(allOrds, merged.Messages[i].Ordinal)
+				totalSuppressed = totalSuppressed.Add(u)
+				merged.Messages[i].TokenUsage = nil
+				merged.Messages[i].OutputTokens = 0
+				merged.Messages[i].HasOutputTokens = false
+				merged.Messages[i].ContextTokens = 0
+				merged.Messages[i].HasContextTokens = false
+			}
+			if changed {
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(allOrds, totalSuppressed)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+					return HistoryResult{}, err
+				}
+				syncPrimeParsedTotals(&merged)
+				return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+			}
+		}
+	}
+	return HistoryResult{Candidate: merged, Action: HistoryPreserve, PriorContributed: true}, ctx.Err()
+}
+
+func reconcilePrimeMissingParent(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+) (HistoryResult, error) {
+	ordinals, usage, allMessages, ok := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+	if !ok {
+		candidate.Session.SourceVersion = ""
+		candidate.Parsed.Session.SourceVersion = ""
+		return HistoryResult{Candidate: candidate, Action: HistoryReplace}, ctx.Err()
+	}
+	var suppressedOrds []int
+	var suppressedUsage parser.PrimeTokenUsage
 	for i := range candidate.Messages {
+		ord := candidate.Messages[i].Ordinal
+		match := ordinals[ord] || (allMessages && (prior.Session.NextOrdinal == 0 || ord < prior.Session.NextOrdinal))
+		if !match {
+			continue
+		}
+		u := parser.ParsePrimeTokenUsageJSON(candidate.Messages[i].TokenUsage)
+		if u.NonZero() {
+			suppressedOrds = append(suppressedOrds, ord)
+			suppressedUsage = suppressedUsage.Add(u)
+		}
 		candidate.Messages[i].TokenUsage = nil
 		candidate.Messages[i].OutputTokens = 0
 		candidate.Messages[i].HasOutputTokens = false
@@ -1010,23 +1105,37 @@ func suppressPrimeCandidateUsage(candidate *Candidate) {
 		candidate.Messages[i].HasContextTokens = false
 	}
 	for i := range candidate.Parsed.Messages {
+		ord := candidate.Parsed.Messages[i].Ordinal
+		match := ordinals[ord] || (allMessages && (prior.Session.NextOrdinal == 0 || ord < prior.Session.NextOrdinal))
+		if !match {
+			continue
+		}
 		candidate.Parsed.Messages[i].TokenUsage = nil
 		candidate.Parsed.Messages[i].OutputTokens = 0
 		candidate.Parsed.Messages[i].HasOutputTokens = false
 		candidate.Parsed.Messages[i].ContextTokens = 0
 		candidate.Parsed.Messages[i].HasContextTokens = false
 	}
-	candidate.Session.TotalOutputTokens = 0
-	candidate.Session.HasTotalOutputTokens = false
-	candidate.Session.PeakContextTokens = 0
-	candidate.Session.HasPeakContextTokens = false
-	candidate.Session.HasContextData = false
-	candidate.Session.SourceVersion = "prime-parent-attributed"
-	candidate.Parsed.Session.TotalOutputTokens = 0
-	candidate.Parsed.Session.HasTotalOutputTokens = false
-	candidate.Parsed.Session.PeakContextTokens = 0
-	candidate.Parsed.Session.HasPeakContextTokens = false
+	if len(suppressedOrds) > 0 {
+		candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrds, suppressedUsage)
+	} else if !allMessages && usage.NonZero() {
+		candidate.Session.SourceVersion = prior.Session.SourceVersion
+	} else {
+		candidate.Session.SourceVersion = prior.Session.SourceVersion
+	}
+	candidate.Parsed.Session.SourceVersion = candidate.Session.SourceVersion
+	if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, candidate.Messages); err != nil {
+		return HistoryResult{}, err
+	}
+	syncPrimeParsedTotals(&candidate)
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+}
+
+func syncPrimeParsedTotals(candidate *Candidate) {
+	candidate.Parsed.Session.TotalOutputTokens = candidate.Session.TotalOutputTokens
+	candidate.Parsed.Session.HasTotalOutputTokens = candidate.Session.HasTotalOutputTokens
+	candidate.Parsed.Session.PeakContextTokens = candidate.Session.PeakContextTokens
+	candidate.Parsed.Session.HasPeakContextTokens = candidate.Session.HasPeakContextTokens
 	candidate.Parsed.Session.UsageEvents = nil
-	candidate.Parsed.Session.SourceVersion = "prime-parent-attributed"
 	candidate.Parsed.UsageEvents = nil
 }

@@ -309,7 +309,7 @@ func TestPrimeAgentPerChildAttributionPreservesUnattributedSiblings(t *testing.T
 		got := parseOutputs()
 		assert.Equal(t, 7, got["prime-agent:parent-two"].TotalOutputTokens)
 		assert.Equal(t, 0, got["prime-agent:child-one"].TotalOutputTokens)
-		assert.Equal(t, "prime-parent-attributed", got["prime-agent:child-one"].SourceVersion)
+		assert.Equal(t, "prime-parent-attributed:1:20:6:0:0", got["prime-agent:child-one"].SourceVersion)
 		assert.Equal(t, 9, got["prime-agent:child-two"].TotalOutputTokens)
 		assert.Empty(t, got["prime-agent:child-two"].SourceVersion)
 
@@ -320,7 +320,7 @@ func TestPrimeAgentPerChildAttributionPreservesUnattributedSiblings(t *testing.T
 		assert.Equal(t, 16, got["prime-agent:parent-two"].TotalOutputTokens)
 		assert.Equal(t, 0, got["prime-agent:child-one"].TotalOutputTokens)
 		assert.Equal(t, 0, got["prime-agent:child-two"].TotalOutputTokens)
-		assert.Equal(t, "prime-parent-attributed", got["prime-agent:child-two"].SourceVersion)
+		assert.Equal(t, "prime-parent-attributed:1:40:9:0:0", got["prime-agent:child-two"].SourceVersion)
 	})
 
 	t.Run("two children with identical usage only suppress the attributed one", func(t *testing.T) {

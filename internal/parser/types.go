@@ -1892,6 +1892,14 @@ type ParsedSession struct {
 	// a Prime Agent parent transcript so sync can reconcile archived children
 	// even if their transcript files were pruned before late attribution.
 	PrimeAttribution *PrimeParentAttribution `json:"-"`
+	// PrimeChildParentAttr holds applied parent child_usage_attributed entries
+	// observed while parsing a Prime Agent subagent child so archive history
+	// reconciliation can suppress newly attributed tail messages when the child
+	// transcript was truncated on disk.
+	PrimeChildParentAttr *PrimeParentAttribution `json:"-"`
+	// PrimeChildSiblings holds sibling child usage summaries observed alongside
+	// a Prime Agent subagent child for truncated-child attribution matching.
+	PrimeChildSiblings []PrimeChildUsageSummary `json:"-"`
 	// ClaudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.

@@ -367,27 +367,42 @@ func (w *Writer) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentPrimeAgent:
-			if prior != nil ||
-				candidate.Session.RelationshipType != string(parser.RelSubagent) ||
-				candidate.Session.SourceVersion != "prime-parent-missing" {
+			if prior != nil {
 				break
 			}
-			stored, err := w.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			store := w.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
-			if stored != nil && stored.SourceVersion == "prime-parent-attributed" {
-				prior = &ingest.PriorSession{Session: *stored}
+			if stored != nil {
+				if candidate.Session.MessageCount < stored.MessageCount ||
+					(candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+						candidate.Session.SourceVersion == "prime-parent-missing") {
+					prior = &ingest.PriorSession{
+						Session: *stored,
+						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+							return store.GetAllMessages(ctx, candidate.Session.ID)
+						},
+					}
+				}
 				break
 			}
-			attributed, attrErr := w.primeMissingParentAlreadyAttributed(ctx, candidate)
+			if candidate.Session.RelationshipType != string(parser.RelSubagent) ||
+				candidate.Session.SourceVersion != "prime-parent-missing" {
+				break
+			}
+			attrVersion, attrErr := w.primeMissingParentAttribution(ctx, candidate)
 			if attrErr != nil {
 				return ingest.HistoryResult{}, attrErr
 			}
-			if attributed {
+			if attrVersion != "" {
 				prior = &ingest.PriorSession{
-					Session: db.Session{SourceVersion: "prime-parent-attributed"},
+					Session: db.Session{SourceVersion: attrVersion},
 				}
+			} else {
+				candidate.Session.SourceVersion = ""
+				candidate.Parsed.Session.SourceVersion = ""
 			}
 		case parser.AgentVSCopilot:
 			store := w.historyStore()
@@ -454,55 +469,74 @@ func (w *Writer) reconcileProviderHistoryContext(
 	return result, nil
 }
 
-func primeTokenUsageFromDBMessages(msgs []db.Message) parser.PrimeTokenUsage {
-	var total parser.PrimeTokenUsage
-	for _, m := range msgs {
-		total = total.Add(parser.ParsePrimeTokenUsageJSON(m.TokenUsage))
-	}
-	return total
-}
-
-// primeMissingParentAlreadyAttributed reports whether an archived Prime Agent
-// parent whose transcript file is no longer on disk already includes this
-// subagent's token usage:
-//   - For parents archived at DataVersion >= Prime Agent subagent support, the
-//     parent's SourceVersion records its exact attributed child delta. Parents
-//     without that marker had no child_usage_attributed and must not suppress.
-//   - For parents archived before subagent archiving existed (e.g. DataVersion
-//     294) and pruned before upgrade, older Prime Agent builds rolled child
-//     usage directly into the parent without recording SourceVersion; suppress
-//     when the archived parent's recorded token usage covers the child's usage.
-func (w *Writer) primeMissingParentAlreadyAttributed(
+// primeMissingParentAttribution returns a child attribution marker for a
+// newly discovered Prime Agent subagent whose parent transcript is already
+// missing from disk. Only parents carrying an explicit v295
+// prime-attributed:<delta> budget suppress child usage, and only up to the
+// remaining budget after subtracting usage already attributed to sibling
+// children. Pruned pre-295 parents carry no attribution marker and must not
+// guess by suppressing legitimate child usage.
+func (w *Writer) primeMissingParentAttribution(
 	ctx context.Context,
 	candidate ingest.Candidate,
-) (bool, error) {
+) (string, error) {
 	if candidate.Session.ParentSessionID == nil || *candidate.Session.ParentSessionID == "" {
-		return false, nil
-	}
-	childUsage := primeTokenUsageFromDBMessages(candidate.Messages)
-	if !childUsage.NonZero() {
-		return false, nil
+		return "", nil
 	}
 	store := w.historyStore()
 	parent, err := store.GetSessionFull(ctx, *candidate.Session.ParentSessionID)
 	if err != nil || parent == nil {
-		return false, err
+		return "", err
 	}
-	if budget, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); ok {
-		return budget.Covers(childUsage), nil
+	budget, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion)
+	if !ok || !budget.NonZero() {
+		return "", nil
 	}
-	if parent.DataVersion >= db.AgentDataVersion(parser.AgentPrimeAgent) {
-		return false, nil
+	seenSiblings := make(map[string]struct{})
+	addSiblingConsumption := func(siblings []db.Session) {
+		for _, sibling := range siblings {
+			if sibling.ID == candidate.Session.ID ||
+				sibling.Agent != string(parser.AgentPrimeAgent) ||
+				sibling.RelationshipType != string(parser.RelSubagent) {
+				continue
+			}
+			if _, ok := seenSiblings[sibling.ID]; ok {
+				continue
+			}
+			seenSiblings[sibling.ID] = struct{}{}
+			_, consumed, _, hasAttr := parser.ParsePrimeChildAttributionSourceVersion(sibling.SourceVersion)
+			if hasAttr && consumed.NonZero() {
+				budget = budget.SubClamped(consumed)
+			}
+		}
 	}
-	parentMsgs, err := store.GetAllMessages(ctx, parent.ID)
-	if err != nil {
-		return false, err
+	if siblings, err := w.DB.GetChildSessions(ctx, parent.ID); err == nil {
+		addSiblingConsumption(siblings)
 	}
-	parentUsage := primeTokenUsageFromDBMessages(parentMsgs)
-	if parentUsage.NonZero() {
-		return parentUsage.Covers(childUsage), nil
+	if store != w.DB {
+		if siblings, err := store.GetChildSessions(ctx, parent.ID); err == nil {
+			addSiblingConsumption(siblings)
+		}
 	}
-	return parent.TotalOutputTokens > 0 &&
-		int64(parent.TotalOutputTokens) >= childUsage.Output &&
-		childUsage.Input == 0 && childUsage.CacheRead == 0 && childUsage.CacheWrite == 0, nil
+	if !budget.NonZero() {
+		return "", nil
+	}
+	var matchedOrds []int
+	var matchedUsage parser.PrimeTokenUsage
+	for _, m := range candidate.Messages {
+		u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+		if !u.NonZero() || !budget.Covers(u) {
+			continue
+		}
+		matchedOrds = append(matchedOrds, m.Ordinal)
+		matchedUsage = matchedUsage.Add(u)
+		budget = budget.SubClamped(u)
+		if !budget.NonZero() {
+			break
+		}
+	}
+	if len(matchedOrds) == 0 {
+		return "", nil
+	}
+	return parser.FormatPrimeChildAttributionSourceVersion(matchedOrds, matchedUsage), nil
 }

@@ -199,15 +199,18 @@ func (p *piProvider) appendPrimeArtifactChildren(
 		if !ok {
 			continue
 		}
-		if _, _, isChild := primeAgentArtifactParentForRoots(src.Path, p.Config.Roots); isChild {
-			continue
-		}
-		parentID, valid := piSessionHeaderID(ctx, src.Path)
-		if !valid {
-			continue
-		}
-		if parentID == "" {
-			parentID = piSessionIDFromPath("", src.Path)
+		var parentID string
+		if _, parentRawID, isChild := primeAgentArtifactParentForRoots(src.Path, p.Config.Roots); isChild {
+			parentID = parentRawID
+		} else {
+			var valid bool
+			parentID, valid = piSessionHeaderID(ctx, src.Path)
+			if !valid {
+				continue
+			}
+			if parentID == "" {
+				parentID = piSessionIDFromPath("", src.Path)
+			}
 		}
 		if parentID == "" {
 			continue
@@ -419,11 +422,15 @@ func (p *piProvider) Fingerprint(
 	switch p.Def.Type { //nolint:exhaustive // Only Prime Agent and OMO fold companion sidecars into fingerprints.
 	case parser.AgentPrimeAgent:
 		if artifactsDir, parentRawID, isChild := primeAgentArtifactParentForRoots(path, p.Config.Roots); isChild {
+			sidecar := p.sidecarLookup(ctx, nil)
 			state, attr := primeParentAttributionInfo(
-				ctx, artifactsDir, parentRawID, p.Config.Roots, nil, p.sidecarLookup(ctx, nil),
+				ctx, artifactsDir, parentRawID, p.Config.Roots, nil, sidecar,
+			)
+			siblings := primeSiblingArtifactsFingerprint(
+				ctx, artifactsDir, parentRawID, path, p.Config.Roots, sidecar,
 			)
 			h := sha256.New()
-			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attribution=%d\x00%s", fp.Hash, state, attr.FingerprintString())
+			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attribution=%d\x00%s\x00siblings=%s", fp.Hash, state, attr.FingerprintString(), siblings)
 			fp.Hash = hex.EncodeToString(h.Sum(nil))
 		}
 	case parser.AgentOMO:

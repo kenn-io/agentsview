@@ -1,6 +1,6 @@
 {
   "version": 295,
-  "digest": "cc4f9dcd578c0e08253f3154f139458971d094cbba5d4af3a9c67a0c2ed05708",
+  "digest": "f3b6c854c62e8fa482e3c43c187eeac4760af1de070285e321042518412e0597",
   "bump": true,
   "providers": {
     "aider": {
@@ -343,7 +343,7 @@
     },
     "prime-agent": {
       "019c1111-file.jsonl": "6ec9b31ab373795342217dfe63ad80f9d840cbc265d0cf179f4a6f8b2ab7c984",
-      "session-artifacts/019c1234-session/child-old/child.jsonl": "63453797d1ef8383adf256a26183be2ca026fa7e4f100adc990696b6ef4d5e21",
+      "session-artifacts/019c1234-session/child-old/child.jsonl": "82ce65b504842a44979597fd65b47309bac0b1954bddb135fdfe431defd8e433",
       "session-artifacts/pi-test-session-uuid/child-new/child.jsonl": "bd353b03c5b06b429cd8b8d36c3163daec76a01a4e5c0018f2e41de3b9dec338",
       "session.jsonl": "101093a9c3e25c8e85367550ca9a4a847c72bb147f7427c3639959c0cebff034"
     },

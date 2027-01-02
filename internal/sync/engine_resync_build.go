@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/pi"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -811,6 +812,9 @@ func (e *Engine) resyncBuildLocked(
 		e.mu.Unlock()
 		return stats, err
 	}
+	if err := reconcileRebuiltPrimeOrphans(ctx, newDB, orphaned); err != nil {
+		return abortPreserved(fmt.Errorf("reconcile prime orphan attribution: %w", err))
+	}
 	var demoteIDs []string
 	for _, id := range stats.deferredPreservedIDs {
 		stored, readErr := newDB.GetSessionFull(ctx, id)
@@ -1280,4 +1284,68 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 		}
 	}
 	return agents
+}
+
+// reconcileRebuiltPrimeOrphans reconciles Prime Agent child token attribution
+// after CopyOrphanedDataFromExcluding restores archived orphan sessions into a
+// rebuilt database. When a child transcript was pruned or truncated before its
+// parent gained child_usage_attributed, the parent is written into the rebuilt
+// database before the orphan child is copied back; reconciling here suppresses
+// duplicate child usage while keeping the archived child messages intact.
+func reconcileRebuiltPrimeOrphans(
+	ctx context.Context,
+	targetDB *archivedb.DB,
+	orphanedIDs []string,
+) error {
+	if len(orphanedIDs) == 0 {
+		return nil
+	}
+	parentIDs := make(map[string]struct{})
+	for _, id := range orphanedIDs {
+		sess, err := targetDB.GetSessionFull(ctx, id)
+		if err != nil {
+			return err
+		}
+		if sess == nil || sess.Agent != string(parser.AgentPrimeAgent) {
+			continue
+		}
+		if sess.RelationshipType == string(parser.RelSubagent) &&
+			sess.ParentSessionID != nil && *sess.ParentSessionID != "" {
+			parentIDs[*sess.ParentSessionID] = struct{}{}
+			continue
+		}
+		if delta, ok := parser.ParsePrimeParentAttributionSourceVersion(sess.SourceVersion); ok && delta.NonZero() {
+			parentIDs[sess.ID] = struct{}{}
+		}
+	}
+	for parentID := range parentIDs {
+		parent, err := targetDB.GetSessionFull(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		if parent == nil || parent.Agent != string(parser.AgentPrimeAgent) {
+			continue
+		}
+		var attr parser.PrimeParentAttribution
+		var ok bool
+		if parent.FilePath != nil && *parent.FilePath != "" {
+			attr, ok = pi.ReadPrimeParentAttribution(ctx, *parent.FilePath)
+		}
+		if !ok {
+			if delta, hasDelta := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); hasDelta && delta.NonZero() {
+				attr = parser.PrimeParentAttribution{
+					Entries:    []parser.PrimeAttributionEntry{{Usage: delta}},
+					TotalDelta: delta,
+				}
+				ok = true
+			}
+		}
+		if !ok {
+			continue
+		}
+		if err := sessionwrite.ReconcilePrimeAttributedChildren(ctx, targetDB, parentID, attr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
