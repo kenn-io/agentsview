@@ -1102,37 +1102,95 @@ func reconcilePGFrictionOnDBWithHook(
 			return nil
 		}
 	}
-	_ = staleFindingSessions
 	if afterPreScan != nil {
 		afterPreScan()
 	}
+	_, err = retryPGCuration(ctx, func() (struct{}, error) {
+		pendingStaleSessions := staleFindingSessions
+		for attempt := range 3 {
+			// Scrub stale unverified friction_findings and update sessions
+			// rows BEFORE taking the friction advisory lock so startup
+			// reconciliation never acquires sessions row locks while holding
+			// lockPGFrictionWriteTx (avoiding lock-order deadlocks with
+			// concurrent softDeleteSessions / restoreSession).
+			if len(pendingStaleSessions) > 0 {
+				if err := scrubStalePGUnverifiedFindings(ctx, beginTx, pendingStaleSessions); err != nil {
+					return struct{}{}, err
+				}
+			}
+			recheckSessions, err := reconcilePGFrictionLockedPass(
+				ctx, beginTx, hasInsights, requireUnconditionalGrants, seatPatterns,
+			)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if len(recheckSessions) == 0 {
+				return struct{}{}, nil
+			}
+			if attempt == 2 {
+				return struct{}{}, errors.New("reconciling friction startup: stale unverified findings persisted after 3 scrub passes")
+			}
+			pendingStaleSessions = recheckSessions
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func scrubStalePGUnverifiedFindings(
+	ctx context.Context,
+	beginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+	sessionIDs []string,
+) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	sorted := slices.Clone(sessionIDs)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+
 	tx, err := beginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("beginning startup friction reconcile tx: %w", err)
+		return fmt.Errorf("beginning stale friction scrub tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var isCockroach bool
-	if err := tx.QueryRowContext(ctx, `SELECT version() LIKE 'CockroachDB%'`).Scan(&isCockroach); err != nil {
-		return fmt.Errorf("checking database engine for friction reconciliation: %w", err)
-	}
-	if !isCockroach {
-		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
-			return err
+	// Lock sessions rows in deterministic ID order without holding the
+	// friction advisory lock so concurrent Trash/Restore cannot deadlock.
+	var locked []string
+	if err := func() error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id FROM sessions
+			WHERE id = ANY($1)
+			ORDER BY id
+			FOR UPDATE`, sorted)
+		if err != nil {
+			return fmt.Errorf("locking sessions for stale friction scrub: %w", err)
 		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			locked = append(locked, id)
+		}
+		return rows.Err()
+	}(); err != nil {
+		return err
 	}
-	// Revalidate all targets under the friction write lock so a concurrent
-	// digest rebuild committed after the pre-lock scan is never erased.
-	orphans, trashed, staleFindingIDs, staleFindingSessions, staleSignals, staleInsightIDs, err = findPGFrictionReconcileWork(
-		ctx, tx, hasInsights, requireUnconditionalGrants,
-	)
+	if len(locked) == 0 {
+		return tx.Commit()
+	}
+	staleIDs, staleSessions, err := staleUnverifiedPGFindingsForIDs(ctx, tx, locked)
 	if err != nil {
 		return err
 	}
-	if len(staleFindingIDs) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE id = ANY($1)`, staleFindingIDs); err != nil {
+	if len(staleIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE id = ANY($1)`, staleIDs); err != nil {
 			return fmt.Errorf("deleting stale unverified friction findings: %w", err)
 		}
-		for _, sid := range staleFindingSessions {
+		slices.Sort(staleSessions)
+		for _, sid := range staleSessions {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE sessions
 				SET friction_hash = '',
@@ -1143,53 +1201,92 @@ func reconcilePGFrictionOnDBWithHook(
 			}
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing stale friction scrub tx: %w", err)
+	}
+	return nil
+}
+
+func reconcilePGFrictionLockedPass(
+	ctx context.Context,
+	beginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+	hasInsights, requireUnconditionalGrants bool,
+	seatPatterns []friction.SeatPattern,
+) ([]string, error) {
+	tx, err := beginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("beginning startup friction reconcile tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var isCockroach bool
+	if err := tx.QueryRowContext(ctx, `SELECT version() LIKE 'CockroachDB%'`).Scan(&isCockroach); err != nil {
+		return nil, fmt.Errorf("checking database engine for friction reconciliation: %w", err)
+	}
+	if !isCockroach {
+		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	// Revalidate all targets under the friction write lock so a concurrent
+	// digest rebuild committed after the pre-lock scan is never erased.
+	orphans, trashed, staleFindingIDs, staleFindingSessions, staleSignals, staleInsightIDs, err := findPGFrictionReconcileWork(
+		ctx, tx, hasInsights, requireUnconditionalGrants,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(staleFindingIDs) > 0 && len(staleFindingSessions) > 0 {
+		// Release the advisory lock and scrub these newly observed sessions
+		// outside lockPGFrictionWriteTx to preserve the global lock order.
+		return staleFindingSessions, nil
+	}
 	if len(orphans) > 0 {
 		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, orphans, true, seatPatterns); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(trashed) > 0 {
 		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, trashed, false, seatPatterns); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(staleSignals) > 0 {
 		if err := reconcilePGStaleDigestSignalsTx(ctx, tx, staleSignals, seatPatterns); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(staleInsightIDs) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM insights WHERE id = ANY($1)`, staleInsightIDs); err != nil {
-			return fmt.Errorf("deleting stale startup friction review insights: %w", err)
+			return nil, fmt.Errorf("deleting stale startup friction review insights: %w", err)
 		}
 	}
 	toDelete, toUpsert, snapshots, err := driftedPGFrictionPatterns(ctx, tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(toDelete) > 0 || len(toUpsert) > 0 {
 		store := &pgFrictionReconcileStore{tx: tx, isCockroach: isCockroach}
 		repairedFPs := make(map[string]bool, len(toDelete)+len(toUpsert))
 		for _, fp := range toDelete {
 			if err := store.DeleteEmptyPattern(ctx, fp); err != nil {
-				return err
+				return nil, err
 			}
 			repairedFPs[fp] = true
 		}
 		for _, fp := range slices.Sorted(maps.Keys(toUpsert)) {
 			if err := store.UpsertRecomputedPattern(ctx, fp, toUpsert[fp]); err != nil {
-				return err
+				return nil, err
 			}
 			repairedFPs[fp] = true
 		}
 		if err := friction.PruneStaleCountedForFingerprints(ctx, store, snapshots, repairedFPs); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing startup friction reconcile tx: %w", err)
+		return nil, fmt.Errorf("committing startup friction reconcile tx: %w", err)
 	}
-	return nil
+	return nil, nil
 }
 
 func findPGFrictionReconcileWork(
@@ -2274,19 +2371,20 @@ func (s *pgFrictionReconcileStore) LoadRestoredSignals(
 				false)`).Scan(&canDeleteFindings); err != nil {
 			return nil, fmt.Errorf("checking friction_findings delete privilege: %w", err)
 		}
-		if canDeleteFindings {
-			if _, err := s.tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE id = ANY($1)`, staleIDs); err != nil {
-				return nil, fmt.Errorf("deleting stale restored friction findings: %w", err)
-			}
-			for _, sid := range staleSessions {
-				if _, err := s.tx.ExecContext(ctx, `
-					UPDATE sessions
-					SET friction_hash = '',
-					    friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = $1)
-					WHERE id = $1`, sid,
-				); err != nil {
-					return nil, fmt.Errorf("updating stale restored friction count for %s: %w", sid, err)
-				}
+		if !canDeleteFindings {
+			return nil, fmt.Errorf("scrubbing stale restored friction findings: role lacks DELETE privilege on friction_findings or UPDATE privilege on sessions: %w", errInsufficientFrictionPrivileges)
+		}
+		if _, err := s.tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE id = ANY($1)`, staleIDs); err != nil {
+			return nil, fmt.Errorf("deleting stale restored friction findings: %w", err)
+		}
+		for _, sid := range staleSessions {
+			if _, err := s.tx.ExecContext(ctx, `
+				UPDATE sessions
+				SET friction_hash = '',
+				    friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = $1)
+				WHERE id = $1`, sid,
+			); err != nil {
+				return nil, fmt.Errorf("updating stale restored friction count for %s: %w", sid, err)
 			}
 		}
 	}

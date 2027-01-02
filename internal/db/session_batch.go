@@ -943,7 +943,7 @@ func (db *DB) writeOneSessionBatchTx(
 				}
 			} else if diffPlan.mutatesStoredMessages() {
 				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
-				if err := pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+				if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
 					return 0, err
 				}
 			}
@@ -959,7 +959,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 		} else if diffPlan.mutatesStoredMessages() {
 			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
-			if err := pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
 				return 0, err
 			}
 		}

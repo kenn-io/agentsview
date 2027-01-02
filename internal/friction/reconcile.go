@@ -639,6 +639,7 @@ func rebuildSnapshot(
 	hadAllowedSignal := map[string]bool{}
 	keptAllowedSignal := map[string]bool{}
 	droppedAllowedSignal := map[string]bool{}
+	reloadedChanged := map[string]bool{}
 
 	for _, sig := range prior.Signals {
 		if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession {
@@ -647,6 +648,15 @@ func rebuildSnapshot(
 		}
 		if !isLive(sig.SubjectID) {
 			touchedFPs[sig.Fingerprint()] = true
+			continue
+		}
+		if !dropChanged && len(allowedSignals) == 0 && changedSet[sig.SubjectID] {
+			// A session trashed on an earlier release can still sit in
+			// prior.Signals when restored after upgrade; always reload and
+			// verify its findings through LoadRestoredSignals instead of
+			// trusting stale snapshot text.
+			touchedFPs[sig.Fingerprint()] = true
+			reloadedChanged[sig.SubjectID] = true
 			continue
 		}
 		if allowed, ok := allowedSignals[sig.SubjectID]; ok {
@@ -678,7 +688,7 @@ func rebuildSnapshot(
 	}
 	slices.Sort(dropMemberIDs)
 	for _, ps := range prior.Counted {
-		if ps.SubjectID != "" && (!isLive(ps.SubjectID) || droppedAllowedSignal[ps.SubjectID]) {
+		if ps.SubjectID != "" && (!isLive(ps.SubjectID) || droppedAllowedSignal[ps.SubjectID] || reloadedChanged[ps.SubjectID]) {
 			touchedFPs[ps.Fingerprint] = true
 		}
 	}
@@ -763,7 +773,7 @@ func rebuildSnapshot(
 
 	countedSet := map[PatternSubject]bool{}
 	for _, ps := range prior.Counted {
-		if ps.SubjectID != "" && isLive(ps.SubjectID) && !droppedAllowedSignal[ps.SubjectID] && !touchedFPs[ps.Fingerprint] {
+		if ps.SubjectID != "" && isLive(ps.SubjectID) && !droppedAllowedSignal[ps.SubjectID] && !reloadedChanged[ps.SubjectID] && !touchedFPs[ps.Fingerprint] {
 			countedSet[ps] = true
 		}
 	}
@@ -1305,4 +1315,49 @@ func StaleSignalSessionIDs(
 	}
 	slices.Sort(stale)
 	return stale
+}
+
+// DroppedStaleMemberIDs returns sorted session IDs from allowedSignals that
+// appear in snap's session signals and retain zero surviving signals after
+// per-signal stale filtering. Read-only date-filtered finding queries use this
+// to match writable reconciliation, which removes digest membership when all of
+// a session's signals on that date are pruned.
+func DroppedStaleMemberIDs(
+	snap StoredSnapshot,
+	allowedSignals map[string]map[FindingSignature]int,
+) []string {
+	if len(allowedSignals) == 0 {
+		return nil
+	}
+	remAllowed := map[string]map[FindingSignature]int{}
+	had := map[string]bool{}
+	kept := map[string]bool{}
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession || sig.SubjectID == "" {
+			continue
+		}
+		allowed, ok := allowedSignals[sig.SubjectID]
+		if !ok {
+			continue
+		}
+		had[sig.SubjectID] = true
+		rem, initialized := remAllowed[sig.SubjectID]
+		if !initialized {
+			rem = maps.Clone(allowed)
+			remAllowed[sig.SubjectID] = rem
+		}
+		fSig := FindingSignatureFromSignal(sig)
+		if rem[fSig] > 0 {
+			rem[fSig]--
+			kept[sig.SubjectID] = true
+		}
+	}
+	var dropped []string
+	for sid := range had {
+		if !kept[sid] {
+			dropped = append(dropped, sid)
+		}
+	}
+	slices.Sort(dropped)
+	return dropped
 }

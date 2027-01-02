@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -53,6 +54,31 @@ func (s *Store) ListFrictionFindings(
 			}
 		} else if len(staleIDs) > 0 {
 			preds = append(preds, "NOT (ff.id = ANY("+pb.add(staleIDs)+"))")
+		}
+		if f.Date != "" {
+			staleAllowed, staleAllowedErr := stalePGDigestSignalSignatures(ctx, s.pg, nil)
+			if staleAllowedErr != nil {
+				if !isUndefinedTable(staleAllowedErr) {
+					return nil, "", staleAllowedErr
+				}
+			} else if len(staleAllowed) > 0 {
+				var rawSnap string
+				err := s.pg.QueryRowContext(ctx,
+					`SELECT snapshot_json FROM friction_digests WHERE date = $1`, f.Date,
+				).Scan(&rawSnap)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) && !isUndefinedTable(err) {
+					return nil, "", fmt.Errorf("reading friction digest %s for finding date filter: %w", f.Date, err)
+				}
+				if trimmed := strings.TrimSpace(rawSnap); trimmed != "" && trimmed != "{}" {
+					snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
+					if err != nil {
+						return nil, "", fmt.Errorf("decoding friction digest %s for finding date filter: %w", f.Date, err)
+					}
+					if dropped := friction.DroppedStaleMemberIDs(snap, staleAllowed); len(dropped) > 0 {
+						preds = append(preds, "NOT (ff.session_id = ANY("+pb.add(dropped)+"))")
+					}
+				}
+			}
 		}
 	}
 	limitParam := pb.add(limit + 1)

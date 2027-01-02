@@ -2040,7 +2040,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		); err != nil {
 			return false, err
 		}
-		if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, nil, update.ReplaceFromOrdinal, false); err != nil {
+		if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, nil, update.ReplaceFromOrdinal, false); err != nil {
 			return false, err
 		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
@@ -2383,7 +2383,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 				}
 			} else if plan.mutatesStoredMessages() {
 				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
-				if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
+				if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
 					return err
 				}
 			}
@@ -2784,7 +2784,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			}
 		} else if plan.mutatesStoredMessages() {
 			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
-			if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
 				return err
 			}
 		}

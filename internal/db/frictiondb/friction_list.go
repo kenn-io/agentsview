@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -167,7 +168,10 @@ func (store *Friction) ListFrictionFindings(
 	if f.Fingerprint != "" {
 		add("ff.fingerprint = ?", f.Fingerprint)
 	}
-	var staleSet map[int64]bool
+	var (
+		staleSet        map[int64]bool
+		droppedSessions map[string]bool
+	)
 	if store.ReadOnly() {
 		staleIDs, _, staleErr := db.StaleUnverifiedSQLiteFindings(ctx, store.Reader(), store.ArchiveContent(), f.SessionID)
 		if staleErr != nil {
@@ -185,10 +189,44 @@ func (store *Friction) ListFrictionFindings(
 				staleSet[id] = true
 			}
 		}
+		if f.Date != "" {
+			staleAllowed, staleAllowedErr := db.StaleSQLiteDigestSignalSignatures(ctx, store.Reader(), nil, store.ArchiveContent())
+			if staleAllowedErr != nil {
+				return nil, "", staleAllowedErr
+			}
+			if len(staleAllowed) > 0 {
+				var rawSnap string
+				err := store.Reader().QueryRowContext(ctx,
+					`SELECT snapshot_json FROM friction_digests WHERE date = ?`, f.Date,
+				).Scan(&rawSnap)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return nil, "", fmt.Errorf("reading friction digest %s for finding date filter: %w", f.Date, err)
+				}
+				if trimmed := strings.TrimSpace(rawSnap); trimmed != "" && trimmed != "{}" {
+					snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
+					if err != nil {
+						return nil, "", fmt.Errorf("decoding friction digest %s for finding date filter: %w", f.Date, err)
+					}
+					dropped := friction.DroppedStaleMemberIDs(snap, staleAllowed)
+					if len(dropped) > 0 && len(dropped)+len(args) <= db.MaxSQLVars-16 {
+						ph := strings.TrimSuffix(strings.Repeat("?,", len(dropped)), ",")
+						preds = append(preds, "ff.session_id NOT IN ("+ph+")")
+						for _, sid := range dropped {
+							args = append(args, sid)
+						}
+					} else if len(dropped) > 0 {
+						droppedSessions = make(map[string]bool, len(dropped))
+						for _, sid := range dropped {
+							droppedSessions[sid] = true
+						}
+					}
+				}
+			}
+		}
 	}
 	retryCols, retryJoin := FrictionRetrySQL(true)
 	pageLimit := "LIMIT ? OFFSET ?"
-	if len(staleSet) > 0 {
+	if len(staleSet) > 0 || len(droppedSessions) > 0 {
 		pageLimit = ""
 	}
 	query := `WITH page AS (
@@ -203,7 +241,7 @@ func (store *Friction) ListFrictionFindings(
 			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version, ` + retryCols + `
 		FROM page ff ` + retryJoin + `
 		ORDER BY ff.session_id, ff.seq, ff.id`
-	if len(staleSet) == 0 {
+	if len(staleSet) == 0 && len(droppedSessions) == 0 {
 		args = append(args, limit+1, offset)
 	}
 	rows, err := store.Reader().QueryContext(ctx, query, args...)
@@ -213,6 +251,7 @@ func (store *Friction) ListFrictionFindings(
 	defer rows.Close()
 	out := make([]db.FrictionFinding, 0, limit+1)
 	skipped := 0
+	inMemoryFilter := len(staleSet) > 0 || len(droppedSessions) > 0
 	for rows.Next() {
 		var (
 			rowID                    int64
@@ -226,10 +265,10 @@ func (store *Friction) ListFrictionFindings(
 			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion, &retryOrdinal, &retryIndex); err != nil {
 			return nil, "", fmt.Errorf("scanning friction finding: %w", err)
 		}
-		if staleSet[rowID] {
+		if staleSet[rowID] || droppedSessions[r.SessionID] {
 			continue
 		}
-		if len(staleSet) > 0 && skipped < offset {
+		if inMemoryFilter && skipped < offset {
 			skipped++
 			continue
 		}
@@ -244,7 +283,7 @@ func (store *Friction) ListFrictionFindings(
 			r.OccurredAt = &ts
 		}
 		out = append(out, r)
-		if len(staleSet) > 0 && len(out) > limit {
+		if inMemoryFilter && len(out) > limit {
 			break
 		}
 	}

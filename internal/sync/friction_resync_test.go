@@ -1021,3 +1021,153 @@ func TestFullResyncAfterAppendPreservesHistoricalPatternsOutsideCatchUpWindow(t 
 	require.Len(t, pats, 1)
 	assert.Equal(t, 1, pats[0].SessionCount)
 }
+
+func TestPartialRewriteSameOrdinalTwoCallsAndTruncatedCorrectionWindow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	// 1. Two failing Bash calls inside one assistant message (same ordinal).
+	// Fixing only the first call must preserve the surviving error in findings,
+	// digest membership, SessionsScanned, and pattern counts.
+	const fixedMarker = "bash: SAME-ORD-FIX: command not found"
+	const keepMarker = "bash: SAME-ORD-KEEP: command not found"
+	buildTwoCalls := func(firstResult string) string {
+		return testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-15T10:00:00Z", "run two checks").
+			AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
+				{
+					"type": "tool_use", "id": "toolu_a", "name": "Bash",
+					"input": map[string]string{"command": "cmd-a"},
+				},
+				{
+					"type": "tool_use", "id": "toolu_b", "name": "Bash",
+					"input": map[string]string{"command": "cmd-b"},
+				},
+			}, "2026-09-15T10:00:01Z")).
+			AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_a", firstResult, "2026-09-15T10:00:02Z")).
+			AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_b", keepMarker, "2026-09-15T10:00:03Z")).
+			String()
+	}
+	sameOrdPath := filepath.Join(fx.claudeDir, "proj", "same-ord-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sameOrdPath), 0o755))
+	require.NoError(t, os.WriteFile(sameOrdPath, []byte(buildTwoCalls(fixedMarker)), 0o644))
+
+	// 2. A correction anchored before the final assistant response. Truncating
+	// that final response invalidates the correction window and must scrub it
+	// immediately so manual filing cannot send it.
+	corrPrefix := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-15T11:00:00Z", "build the widget").
+		AddClaudeAssistant("2026-09-15T11:00:01Z", "I built the widget with option A.").
+		AddClaudeUser("2026-09-15T11:00:02Z", "No, don't use option A, use option B instead. CORR-TRUNC-MARKER")
+	corrFull := corrPrefix.String() + testjsonl.NewSessionBuilder().
+		AddClaudeAssistant("2026-09-15T11:00:03Z", "Got it, switching to option B.").
+		String()
+	corrPath := filepath.Join(fx.claudeDir, "proj", "corr-trunc-1.jsonl")
+	require.NoError(t, os.WriteFile(corrPath, []byte(corrFull), 0o644))
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	origCorrPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindCorrection)})
+	require.NoError(t, err)
+	require.Len(t, origCorrPats, 1)
+	corrFP := origCorrPats[0].Fingerprint
+
+	// Rewrite both transcripts and run ordinary SyncAll without BackfillFriction.
+	require.NoError(t, os.WriteFile(sameOrdPath, []byte(buildTwoCalls("ok")), 0o644))
+	require.NoError(t, os.WriteFile(corrPath, []byte(corrPrefix.String()), 0o644))
+	future := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(sameOrdPath, future, future))
+	require.NoError(t, os.Chtimes(corrPath, future, future))
+	fx.engine.SyncAll(ctx, nil)
+
+	// Surviving sibling Bash error on the mutated ordinal must stay intact.
+	sameOrdFindings, err := fx.db.SessionFrictionFindings(ctx, "same-ord-1")
+	require.NoError(t, err)
+	require.Len(t, sameOrdFindings, 1)
+	assert.Contains(t, sameOrdFindings[0].Text, "SAME-ORD-KEEP")
+
+	// Truncated correction must be gone from findings, digest, patterns, and filing.
+	corrFindings, err := fx.db.SessionFrictionFindings(ctx, "corr-trunc-1")
+	require.NoError(t, err)
+	assert.Empty(t, corrFindings)
+
+	d, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Equal(t, 1, d.SessionsScanned)
+	assert.Contains(t, string(d.SnapshotJSON), "SAME-ORD-KEEP")
+	assert.NotContains(t, string(d.SnapshotJSON), "SAME-ORD-FIX")
+	assert.NotContains(t, string(d.SnapshotJSON), "CORR-TRUNC-MARKER")
+
+	errPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, errPats, 1)
+	assert.Equal(t, 1, errPats[0].SessionCount)
+	assert.Contains(t, errPats[0].Title, "SAME-ORD-KEEP")
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: fx.db, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) },
+	}
+	_, err = filer.File(ctx, corrFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestReadOnlySQLiteDateFilterExcludesReplacedSessionNewFindings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const oldMarker = "bash: RO-DATE-OLD: command not found"
+	const newMarker = "bash: RO-DATE-NEW: command not found"
+	path := writeTimedFrictionClaudeSession(t, fx.claudeDir, "ro-date-1", "2026-09-15T10:00:", oldMarker)
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	// Simulate pre-reconciliation replacement: messages and friction_findings
+	// now hold only the newer error, while 2026-09-15 digest & membership still
+	// hold the replaced error.
+	_ = path
+	newSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "ro-date-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: newMarker, Ordinal: new(1),
+	}
+	_, err = fx.db.Writer().Exec(ctx, `DELETE FROM friction_findings WHERE session_id = 'ro-date-1'`)
+	require.NoError(t, err)
+	_, err = fx.db.Writer().Exec(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('ro-date-1', 'error', 'error', 1, 'Bash', '', ?, '', ?, ?, '2026-09-17T10:00:00Z', 0, ?)`,
+		newMarker, newSig.Title(), newSig.Fingerprint(), friction.RulesVersion)
+	require.NoError(t, err)
+
+	dbPath := fx.db.Path()
+	require.NoError(t, fx.db.Close())
+
+	roDB, err := archivedb.Wrap(db.OpenReadOnly(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = roDB.Close() })
+
+	roD, err := roDB.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, roD)
+	assert.Zero(t, roD.SessionsScanned)
+
+	roFindings, _, err := roDB.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Date: "2026-09-15"})
+	require.NoError(t, err)
+	assert.Empty(t, roFindings, "read-only date-filtered findings must not return replacement findings for a dropped member")
+}

@@ -359,11 +359,13 @@ func clearSessionFrictionAndReconcileTx(ctx context.Context, tx *sql.Tx, session
 	return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, nil)
 }
 
-// pruneSessionFrictionAndReconcileTx deletes friction findings backed by
-// mutated or truncated message ordinals while leaving untouched prefix and
-// unchanged ordinals intact, then reconciles any saved digests whose signals
-// are no longer backed by the surviving findings.
-func pruneSessionFrictionAndReconcileTx(
+// pruneSessionFrictionAndReconcileTx re-verifies stored friction findings
+// against the session's current messages after a partial transcript rewrite or
+// suffix truncation. Only findings no longer backed by the current transcript
+// are deleted, so sibling findings on the same ordinal survive while findings
+// whose cross-message window was invalidated (such as corrections anchored
+// before a truncated suffix) are removed immediately.
+func (db *DB) pruneSessionFrictionAndReconcileTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
@@ -374,44 +376,134 @@ func pruneSessionFrictionAndReconcileTx(
 	if replaceFrom != nil && *replaceFrom <= 0 {
 		return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
 	}
-	var deleted int64
-	if len(mutatedOrdinals) > 0 {
-		for chunk := range slices.Chunk(mutatedOrdinals, MaxSQLVars-1) {
-			args := make([]any, 0, len(chunk)+1)
-			args = append(args, sessionID)
-			for _, ord := range chunk {
-				args = append(args, ord)
-			}
-			ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-			res, err := tx.ExecContext(ctx,
-				`DELETE FROM friction_findings WHERE session_id = ? AND message_ordinal IN (`+ph+`)`,
-				args...,
-			)
-			if err != nil {
-				return fmt.Errorf("pruning mutated friction findings for %s: %w", sessionID, err)
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			deleted += n
+	if len(mutatedOrdinals) == 0 && replaceFrom == nil {
+		if !forceReconcile {
+			return nil
 		}
-	}
-	if replaceFrom != nil {
-		res, err := tx.ExecContext(ctx,
-			`DELETE FROM friction_findings WHERE session_id = ? AND message_ordinal >= ?`,
-			sessionID, *replaceFrom,
-		)
-		if err != nil {
-			return fmt.Errorf("pruning suffix friction findings for %s: %w", sessionID, err)
-		}
-		n, err := res.RowsAffected()
+		surviving, err := loadSessionFrictionFindingsTx(ctx, tx, sessionID)
 		if err != nil {
 			return err
 		}
-		deleted += n
+		return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, surviving)
 	}
-	if deleted > 0 {
+
+	type existingFinding struct {
+		id      int64
+		finding FrictionFinding
+		sig     friction.FindingSignature
+	}
+	var existing []existingFinding
+	if err := func() error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, kind, detector, message_ordinal, tool_name, label, text, evidence
+			FROM friction_findings
+			WHERE session_id = ?
+			ORDER BY seq, id`, sessionID)
+		if err != nil {
+			return fmt.Errorf("loading existing friction findings for %s: %w", sessionID, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				row existingFinding
+				ord sql.NullInt64
+			)
+			if err := rows.Scan(
+				&row.id, &row.finding.Kind, &row.finding.Detector, &ord,
+				&row.finding.ToolName, &row.finding.Label, &row.finding.Text, &row.finding.Evidence,
+			); err != nil {
+				return err
+			}
+			ordVal := -1
+			if ord.Valid {
+				v := int(ord.Int64)
+				row.finding.MessageOrdinal = &v
+				ordVal = v
+			}
+			row.sig = friction.NormalizeFindingSignature(friction.FindingSignature{
+				Kind:           row.finding.Kind,
+				Detector:       row.finding.Detector,
+				MessageOrdinal: ordVal,
+				ToolName:       row.finding.ToolName,
+				Label:          row.finding.Label,
+				Text:           row.finding.Text,
+				Evidence:       row.finding.Evidence,
+			})
+			existing = append(existing, row)
+		}
+		return rows.Err()
+	}(); err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		if !forceReconcile {
+			return nil
+		}
+		return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, nil)
+	}
+
+	ok, err := frictionVerifyBudgetSQLite(ctx, tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
+	}
+
+	var (
+		sess     Session
+		parent   sql.NullString
+		pressure sql.NullFloat64
+	)
+	if err := tx.QueryRowContext(ctx, `
+		SELECT id, agent, machine, parent_session_id, relationship_type,
+		       context_pressure_max, message_count
+		FROM sessions
+		WHERE id = ?`, sessionID,
+	).Scan(&sess.ID, &sess.Agent, &sess.Machine, &parent, &sess.RelationshipType, &pressure, &sess.MessageCount); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
+		}
+		return fmt.Errorf("loading session metadata for friction prune %s: %w", sessionID, err)
+	}
+	if parent.Valid {
+		sess.ParentSessionID = &parent.String
+	}
+	if pressure.Valid {
+		sess.ContextPressureMax = &pressure.Float64
+	}
+	msgs, err := AllMessagesWithQuerier(ctx, tx, sessionID, SelectTranscriptMessageCols)
+	if err != nil {
+		return err
+	}
+	derived := DeriveFindingSignaturesFromMessages(sess, msgs, db.ArchiveContent())
+	rem := maps.Clone(derived)
+	var (
+		staleIDs  []int64
+		surviving []FrictionFinding
+	)
+	for _, row := range existing {
+		if rem[row.sig] > 0 {
+			rem[row.sig]--
+			surviving = append(surviving, row.finding)
+		} else {
+			staleIDs = append(staleIDs, row.id)
+		}
+	}
+	if len(staleIDs) > 0 {
+		for chunk := range slices.Chunk(staleIDs, MaxSQLVars) {
+			args := make([]any, 0, len(chunk))
+			for _, id := range chunk {
+				args = append(args, id)
+			}
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM friction_findings WHERE id IN (`+ph+`)`,
+				args...,
+			); err != nil {
+				return fmt.Errorf("pruning invalidated friction findings for %s: %w", sessionID, err)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sessions
 			SET friction_hash = '',
@@ -421,12 +513,8 @@ func pruneSessionFrictionAndReconcileTx(
 			return fmt.Errorf("updating pruned friction count for %s: %w", sessionID, err)
 		}
 	}
-	if deleted == 0 && !forceReconcile {
+	if len(staleIDs) == 0 && !forceReconcile {
 		return nil
-	}
-	surviving, err := loadSessionFrictionFindingsTx(ctx, tx, sessionID)
-	if err != nil {
-		return err
 	}
 	return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, surviving)
 }

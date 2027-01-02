@@ -2574,3 +2574,220 @@ func TestPGPartialRewriteRestoreAndOversizedUnverifiedFailClosed(t *testing.T) {
 	require.ErrorIs(t, err, filing.ErrPatternNotFound)
 	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
 }
+
+func TestPGReadOnlyDateFilterRestrictedRestoreAndReconcileTrashNoDeadlock(t *testing.T) {
+	t.Parallel()
+	const (
+		schema = "agentsview_friction_rodate_restr_dl"
+		role   = "av_restr_restore_role"
+		pass   = "av_restr_restore_pw"
+	)
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+	store.DetectFrictionAvailability(ctx)
+	require.True(t, store.FrictionAvailable())
+
+	// 1. Read-only PG ListFrictionFindings(Date) must exclude sessions whose
+	// signals on that date were replaced with a newer finding.
+	oldSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-rodate-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-RODATE-OLD", Ordinal: new(1),
+	}
+	newSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-rodate-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-RODATE-NEW", Ordinal: new(1),
+	}
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-rodate-1', 'proj', 'm1', 'claude', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', 2, 1, $1, 'h')`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-rodate-1', 'error', 'error', 1, 'Bash', '', 'PG-RODATE-NEW', '', $1, $2, '2026-09-17T10:00:00Z', 0, $3)`,
+		newSig.Title(), newSig.Fingerprint(), friction.RulesVersion)
+	require.NoError(t, err)
+	oldSnap := friction.StoredSnapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{oldSig},
+		Counted: []friction.PatternSubject{{Fingerprint: oldSig.Fingerprint(), SubjectID: "pg-rodate-1"}},
+	}
+	oldJSON, err := friction.EncodeStoredSnapshot(oldSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: oldJSON, SummaryJSON: friction.RenderSummaryJSON(oldSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(oldSnap.DigestSnapshot), MarkdownSHA256: "sha-rd1", RunID: "run-rd1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-rodate-1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: oldSig.Fingerprint(), Kind: "error", Title: oldSig.Title(), Date: "2026-09-15",
+		SubjectID: "pg-rodate-1", Ordinal: oldSig.Ordinal, Occurrences: 1,
+	}}))
+
+	roStore := &Store{pg: pg, ownedDB: pg}
+	roStore.runtimeState().frictionAvailable.Store(false)
+	roD, err := roStore.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Zero(t, roD.SessionsScanned)
+	roFindings, _, err := roStore.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Date: "2026-09-15"})
+	require.NoError(t, err)
+	assert.Empty(t, roFindings)
+
+	// 2. Restricted PG restore of a rewritten, pre-upgrade trashed session
+	// (still present in prior.Signals) must fail closed without DELETE on
+	// friction_findings or insights instead of keeping stale stored data.
+	resSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-restr-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-RESTR-STALE", Ordinal: new(1),
+	}
+	resFP := resSig.Fingerprint()
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, deleted_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-restr-1', 'proj', 'm1', 'claude', '2026-09-16T10:00:00Z', '2026-09-16T11:00:00Z', '2026-09-16T12:00:00Z', 2, 1, '', 'h')`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+		VALUES ('pg-restr-1', 0, 'user', 'hi', '2026-09-16T10:00:00Z', 2),
+		       ('pg-restr-1', 1, 'assistant', 'clean', '2026-09-16T10:00:01Z', 5)`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-restr-1', 'error', 'error', 1, 'Bash', '', 'PG-RESTR-STALE', '', $1, $2, '2026-09-16T10:01:00Z', 0, $3)`,
+		resSig.Title(), resFP, friction.RulesVersion)
+	require.NoError(t, err)
+	resSnap := friction.StoredSnapshot{
+		Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{resSig},
+		Counted: []friction.PatternSubject{{Fingerprint: resFP, SubjectID: "pg-restr-1"}},
+	}
+	resJSON, err := friction.EncodeStoredSnapshot(resSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: resJSON, SummaryJSON: friction.RenderSummaryJSON(resSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(resSnap.DigestSnapshot), MarkdownSHA256: "sha-rs1", RunID: "run-rs1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-restr-1", Date: "2026-09-16", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: resFP, Kind: "error", Title: resSig.Title(), Date: "2026-09-16",
+		SubjectID: "pg-restr-1", Ordinal: resSig.Ordinal, Occurrences: 1,
+	}}))
+	_, err = store.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review", DateFrom: "2026-09-16", DateTo: "2026-09-16",
+		Content: "stale summary PG-RESTR-STALE", ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"1"}}`,
+	})
+	require.NoError(t, err)
+
+	_, _ = pg.ExecContext(ctx, "DROP OWNED BY "+role)
+	_, _ = pg.ExecContext(ctx, "DROP ROLE IF EXISTS "+role)
+	_, err = pg.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN PASSWORD '"+pass+"'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pg.ExecContext(context.WithoutCancel(ctx), "DROP OWNED BY "+role)
+		_, _ = pg.ExecContext(context.WithoutCancel(ctx), "DROP ROLE IF EXISTS "+role)
+	})
+	_, err = pg.ExecContext(ctx, `
+		GRANT USAGE ON SCHEMA `+schema+` TO `+role+`;
+		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA `+schema+` TO `+role+`;
+		GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA `+schema+` TO `+role+`;
+		REVOKE DELETE ON `+schema+`.friction_findings, `+schema+`.insights FROM `+role+`;`)
+	require.NoError(t, err)
+
+	roleURL, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	roleURL.User = url.UserPassword(role, pass)
+	restrPG, err := Open(ctx, roleURL.String(), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, restrPG.Close()) })
+	restrStore := &Store{pg: restrPG, ownedDB: restrPG}
+
+	// Without DELETE on friction_findings, RestoreSession must fail closed.
+	_, err = restrStore.RestoreSession(ctx, "pg-restr-1")
+	require.Error(t, err)
+
+	// Grant DELETE on friction_findings but keep insights DELETE revoked:
+	// RestoreSession must still fail closed because cached insight exists.
+	_, err = pg.ExecContext(ctx, `GRANT DELETE ON `+schema+`.friction_findings TO `+role)
+	require.NoError(t, err)
+	_, err = restrStore.RestoreSession(ctx, "pg-restr-1")
+	require.Error(t, err)
+
+	// With full privileges, RestoreSession succeeds and scrubs all stale data.
+	_, err = store.RestoreSession(ctx, "pg-restr-1")
+	require.NoError(t, err)
+	cleanD, err := store.GetFrictionDigest(ctx, "2026-09-16")
+	require.NoError(t, err)
+	assert.NotContains(t, string(cleanD.SnapshotJSON), "PG-RESTR-STALE")
+	cleanPats, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{resFP}})
+	require.NoError(t, err)
+	assert.Empty(t, cleanPats)
+	var remainingFindings, remainingInsights int
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM friction_findings WHERE session_id = 'pg-restr-1'`).Scan(&remainingFindings))
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM insights WHERE date_from = '2026-09-16' AND kind = 'friction_review'`).Scan(&remainingInsights))
+	assert.Zero(t, remainingFindings)
+	assert.Zero(t, remainingInsights)
+
+	// 3. Concurrent ReconcileFriction (with stale unverified findings) and
+	// SoftDeleteSessions on the same session must not deadlock (SQLSTATE 40P01).
+	dlSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-dl-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-DL-STALE", Ordinal: new(1),
+	}
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-dl-1', 'proj', 'm1', 'claude', '2026-09-17T10:00:00Z', '2026-09-17T11:00:00Z', 2, 1, '', 'h')`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+		VALUES ('pg-dl-1', 0, 'user', 'hi', '2026-09-17T10:00:00Z', 2),
+		       ('pg-dl-1', 1, 'assistant', 'clean', '2026-09-17T10:00:01Z', 5)`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-dl-1', 'error', 'error', 1, 'Bash', '', 'PG-DL-STALE', '', $1, $2, '2026-09-17T10:01:00Z', 0, $3)`,
+		dlSig.Title(), dlSig.Fingerprint(), friction.RulesVersion)
+	require.NoError(t, err)
+	dlSnap := friction.StoredSnapshot{
+		Date: "2026-09-17", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{dlSig},
+		Counted: []friction.PatternSubject{{Fingerprint: dlSig.Fingerprint(), SubjectID: "pg-dl-1"}},
+	}
+	dlJSON, err := friction.EncodeStoredSnapshot(dlSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-17", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: dlJSON, SummaryJSON: friction.RenderSummaryJSON(dlSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(dlSnap.DigestSnapshot), MarkdownSHA256: "sha-dl1", RunID: "run-dl1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-dl-1", Date: "2026-09-17", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: dlSig.Fingerprint(), Kind: "error", Title: dlSig.Title(), Date: "2026-09-17",
+		SubjectID: "pg-dl-1", Ordinal: dlSig.Ordinal, Occurrences: 1,
+	}}))
+
+	start := make(chan struct{})
+	errCh := make(chan error, 2)
+	go func() {
+		<-start
+		errCh <- store.ReconcileFriction(ctx)
+	}()
+	go func() {
+		<-start
+		_, err := store.SoftDeleteSessions(ctx, []string{"pg-dl-1"})
+		errCh <- err
+	}()
+	close(start)
+	require.NoError(t, <-errCh)
+	require.NoError(t, <-errCh)
+}
