@@ -1,0 +1,2 @@
+{"role":"user","content":"Check config.json schema"}
+{"role":"assistant","content":"Schema is valid."}

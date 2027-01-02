@@ -251,3 +251,125 @@ func TestPrimeAgentParentSessionUsesSiblingHeaderID(t *testing.T) {
 	require.NotEmpty(t, parentID)
 	assert.Equal(t, parentID, childParentID)
 }
+
+func TestPrimeAgentPerChildAttributionPreservesUnattributedSiblings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("two children with distinct usage attributed one at a time", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "parent-two.jsonl")
+		child1Path := filepath.Join(artifactsDir, "parent-two", "sub-1", "child.jsonl")
+		child2Path := filepath.Join(artifactsDir, "parent-two", "sub-2", "child.jsonl")
+
+		parentStage1 := strings.Join([]string{
+			`{"type":"session","version":3,"id":"parent-two","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"delegate"}}`,
+			`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}`,
+			`{"type":"child_usage_attributed","id":"attr-1","parentId":"a1","timestamp":"2026-08-06T12:00:04Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":7}}`,
+			"",
+		}, "\n")
+		testkit.WriteSourceFile(t, parentPath, parentStage1)
+		testkit.WriteSourceFile(t, child1Path, strings.Join([]string{
+			`{"type":"session","version":3,"id":"child-one","timestamp":"2026-08-06T12:00:02Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"c1u","parentId":null,"timestamp":"2026-08-06T12:00:02Z","message":{"role":"user","content":"first"}}`,
+			`{"type":"message","id":"c1a","parentId":"c1u","timestamp":"2026-08-06T12:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"done 1"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`,
+			"",
+		}, "\n"))
+		testkit.WriteSourceFile(t, child2Path, strings.Join([]string{
+			`{"type":"session","version":3,"id":"child-two","timestamp":"2026-08-06T12:00:05Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"c2u","parentId":null,"timestamp":"2026-08-06T12:00:05Z","message":{"role":"user","content":"second"}}`,
+			`{"type":"message","id":"c2a","parentId":"c2u","timestamp":"2026-08-06T12:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"interrupted"}],"model":"intellect-3","usage":{"input":40,"output":9}}}`,
+			"",
+		}, "\n"))
+
+		provider, ok := newTestProvider(parser.AgentPrimeAgent, parser.ProviderConfig{
+			Roots: []string{sessionsDir, artifactsDir},
+		})
+		require.True(t, ok)
+
+		parseOutputs := func() map[string]parser.ParsedSession {
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 3)
+			out := make(map[string]parser.ParsedSession, 3)
+			for _, src := range sources {
+				parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: src})
+				require.NoError(t, err)
+				require.Len(t, parsed.Results, 1)
+				s := parsed.Results[0].Result.Session
+				out[s.ID] = s
+			}
+			return out
+		}
+
+		// Stage 1: only child-one has reached the parent; child-two keeps its tokens.
+		got := parseOutputs()
+		assert.Equal(t, 7, got["prime-agent:parent-two"].TotalOutputTokens)
+		assert.Equal(t, 0, got["prime-agent:child-one"].TotalOutputTokens)
+		assert.Equal(t, "prime-parent-attributed:1:20:6:0:0", got["prime-agent:child-one"].SourceVersion)
+		assert.Equal(t, 9, got["prime-agent:child-two"].TotalOutputTokens)
+		assert.Empty(t, got["prime-agent:child-two"].SourceVersion)
+
+		// Stage 2: parent records child-two's attribution; both children suppress.
+		testkit.WriteSourceFile(t, parentPath, parentStage1+
+			`{"type":"child_usage_attributed","id":"attr-2","parentId":"attr-1","timestamp":"2026-08-06T12:00:07Z","targetId":"a1","childUsage":{"input":40,"output":9},"aggregateUsage":{"input":70,"output":16}}`+"\n")
+		got = parseOutputs()
+		assert.Equal(t, 16, got["prime-agent:parent-two"].TotalOutputTokens)
+		assert.Equal(t, 0, got["prime-agent:child-one"].TotalOutputTokens)
+		assert.Equal(t, 0, got["prime-agent:child-two"].TotalOutputTokens)
+		assert.Equal(t, "prime-parent-attributed:1:40:9:0:0", got["prime-agent:child-two"].SourceVersion)
+	})
+
+	t.Run("two children with identical usage only suppress the attributed one", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "parent-same.jsonl")
+		child1Path := filepath.Join(artifactsDir, "parent-same", "sub-1", "child.jsonl")
+		child2Path := filepath.Join(artifactsDir, "parent-same", "sub-2", "child.jsonl")
+
+		testkit.WriteSourceFile(t, parentPath, strings.Join([]string{
+			`{"type":"session","version":3,"id":"parent-same","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"delegate"}}`,
+			`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}`,
+			`{"type":"child_usage_attributed","id":"attr-1","parentId":"a1","timestamp":"2026-08-06T12:00:04Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":7}}`,
+			"",
+		}, "\n"))
+		testkit.WriteSourceFile(t, child1Path, strings.Join([]string{
+			`{"type":"session","version":3,"id":"same-1","timestamp":"2026-08-06T12:00:02Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"c1u","parentId":null,"timestamp":"2026-08-06T12:00:02Z","message":{"role":"user","content":"first"}}`,
+			`{"type":"message","id":"c1a","parentId":"c1u","timestamp":"2026-08-06T12:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"done 1"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`,
+			"",
+		}, "\n"))
+		testkit.WriteSourceFile(t, child2Path, strings.Join([]string{
+			`{"type":"session","version":3,"id":"same-2","timestamp":"2026-08-06T12:00:05Z","cwd":"/work/project"}`,
+			`{"type":"message","id":"c2u","parentId":null,"timestamp":"2026-08-06T12:00:05Z","message":{"role":"user","content":"second"}}`,
+			`{"type":"message","id":"c2a","parentId":"c2u","timestamp":"2026-08-06T12:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"done 2"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`,
+			"",
+		}, "\n"))
+
+		provider, ok := newTestProvider(parser.AgentPrimeAgent, parser.ProviderConfig{
+			Roots: []string{sessionsDir, artifactsDir},
+		})
+		require.True(t, ok)
+
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 3)
+
+		totals := make(map[string]int, 3)
+		for _, src := range sources {
+			parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: src})
+			require.NoError(t, err)
+			s := parsed.Results[0].Result.Session
+			totals[s.ID] = s.TotalOutputTokens
+		}
+		assert.Equal(t, 7, totals["prime-agent:parent-same"])
+		assert.Equal(t, 0, totals["prime-agent:same-1"])
+		assert.Equal(t, 6, totals["prime-agent:same-2"])
+	})
+}

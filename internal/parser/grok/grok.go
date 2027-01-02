@@ -144,9 +144,17 @@ func ParseGrokSummary(
 
 	firstPrompt := ""
 	for _, msg := range messages {
-		if msg.Role == parser.RoleUser && strings.TrimSpace(msg.Content) != "" {
+		if msg.Role == parser.RoleUser && !msg.IsSystem && strings.TrimSpace(msg.Content) != "" {
 			firstPrompt = strings.TrimSpace(msg.Content)
 			break
+		}
+	}
+	if firstPrompt == "" {
+		for _, msg := range messages {
+			if msg.Role == parser.RoleUser && msg.SourceSubtype != "agent_message" && strings.TrimSpace(msg.Content) != "" {
+				firstPrompt = strings.TrimSpace(msg.Content)
+				break
+			}
 		}
 	}
 	if firstPrompt == "" {
@@ -484,7 +492,7 @@ func parseGrokChatHistory(ctx context.Context, path string) ([]parser.ParsedMess
 				}
 				continue
 			}
-			if reason != "" && reason != "interjection" {
+			if reason != "" && reason != "interjection" && reason != "agent_message" {
 				continue
 			}
 			content := grokUserContent(root.Get("content"))
@@ -493,12 +501,20 @@ func parseGrokChatHistory(ctx context.Context, path string) ([]parser.ParsedMess
 				// skills catalog) are not real user turns.
 				continue
 			}
-			messages = append(messages, parser.ParsedMessage{
+			msg := parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
 				Content:       content,
 				ContentLength: len(content),
-			})
+			}
+			if reason == "agent_message" {
+				// Messages routed to a subagent after its initial task come
+				// primarily from the parent agent; keep them visible without
+				// counting them as user prompts.
+				msg.IsSystem = true
+				msg.SourceSubtype = "agent_message"
+			}
+			messages = append(messages, msg)
 			ordinal++
 
 		case "reasoning":

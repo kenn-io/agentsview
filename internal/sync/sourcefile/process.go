@@ -1714,8 +1714,10 @@ func (fp *Processor) ProcessProviderFile(
 				RetentionLease: lease,
 			}, true
 		}
-	} else if (file.Agent == parser.AgentIcodemate ||
-		file.Agent == parser.AgentCodebuff) && outcome.ForceReplace &&
+	} else if ((file.Agent == parser.AgentIcodemate ||
+		file.Agent == parser.AgentCodebuff) && outcome.ForceReplace ||
+		file.Agent == parser.AgentDevin ||
+		file.Agent == parser.AgentMiMoCode) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 		if file.Agent == parser.AgentCodebuff {
 			missingMembers, err = fp.codebuffSourceMissingMembers(

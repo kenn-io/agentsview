@@ -682,7 +682,7 @@ var Registry = []AgentDef{
 		DisplayName: "Prime Agent",
 		EnvVar:      "PRIME_AGENT_SESSION_DIR",
 		ConfigKey:   "prime_agent_dirs",
-		DefaultDirs: []string{".prime/agent/sessions"},
+		DefaultDirs: []string{".prime/agent/sessions", ".prime/agent/session-artifacts"},
 		IDPrefix:    "prime-agent:",
 		FileBased:   true,
 	},
@@ -700,7 +700,7 @@ var Registry = []AgentDef{
 		DisplayName: "OMO",
 		EnvVar:      "OMO_DIR",
 		ConfigKey:   "omo_dirs",
-		DefaultDirs: []string{".omo/agent/sessions"},
+		DefaultDirs: []string{".omo/agent/sessions", ".omo/agent/projects"},
 		IDPrefix:    "omo:",
 		FileBased:   true,
 	},
@@ -1888,6 +1888,23 @@ type ParsedSession struct {
 	// ClaudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	ClaudeRenameSeen bool `json:"-"`
+	// PrimeAttribution holds applied child_usage_attributed entries parsed from
+	// a Prime Agent parent transcript so sync can reconcile archived children
+	// even if their transcript files were pruned before late attribution.
+	PrimeAttribution *PrimeParentAttribution `json:"-"`
+	// PrimeChildParentAttr holds applied parent child_usage_attributed entries
+	// observed while parsing a Prime Agent subagent child so archive history
+	// reconciliation can suppress newly attributed tail messages when the child
+	// transcript was truncated on disk.
+	PrimeChildParentAttr *PrimeParentAttribution `json:"-"`
+	// PrimeChildSiblings holds sibling child usage summaries observed alongside
+	// a Prime Agent subagent child for truncated-child attribution matching.
+	PrimeChildSiblings []PrimeChildUsageSummary `json:"-"`
+	// PrimeChildOriginalUsage retains the pre-suppression per-ordinal token
+	// usage for assistant messages suppressed during parsing so archive
+	// reconciliation can restore legitimate tokens when an archived sibling
+	// already consumed the parent's attribution budget.
+	PrimeChildOriginalUsage []PrimeChildOriginalMessageUsage `json:"-"`
 	// ClaudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.

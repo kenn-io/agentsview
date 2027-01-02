@@ -55,13 +55,18 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 		if info.IsDir() {
 			return nil
 		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
 		mtime := info.ModTime().UnixNano()
 		totalSize += info.Size()
 		if mtime > maxMtime {
 			maxMtime = mtime
 		}
 		manifest = append(manifest, fmt.Sprintf(
-			"%s:%d:%d", rel, info.Size(), mtime,
+			"%s:%d:%d:%x", rel, info.Size(), mtime, sum,
 		))
 		return nil
 	}
@@ -95,6 +100,29 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 				filepath.Join(eventsDir, entry.Name()), err,
 			)
 		}
+	}
+
+	// Nested subagents inherit parent ID and fallback cwd from enclosing
+	// parent base_state.json files; fold ancestor base_state.json content
+	// into the fingerprint so backfilling, editing, or removing older
+	// ancestor metadata always refreshes descendants.
+	for depth, cur := 1, sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; depth++ {
+		parentDir := filepath.Dir(filepath.Dir(cur))
+		parentBase := filepath.Join(parentDir, "base_state.json")
+		if info, err := os.Stat(parentBase); err == nil && !info.IsDir() {
+			mtime := info.ModTime().UnixNano()
+			if mtime > maxMtime {
+				maxMtime = mtime
+			}
+			data, _ := os.ReadFile(parentBase)
+			sum := sha256.Sum256(data)
+			manifest = append(manifest, fmt.Sprintf(
+				"ancestor%d/base_state.json:%d:%d:%x", depth, info.Size(), mtime, sum,
+			))
+		} else {
+			manifest = append(manifest, fmt.Sprintf("ancestor%d/base_state.json:absent", depth))
+		}
+		cur = parentDir
 	}
 
 	h := sha256.New()
@@ -242,6 +270,30 @@ func (p *openHandsProvider) parseSession(
 		return nil, nil, nil
 	}
 
+	var parentSessionID string
+	var relationshipType parser.RelationshipType
+	for cur := sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; {
+		parentDir := filepath.Dir(filepath.Dir(cur))
+		parentBase := readOpenHandsJSON(filepath.Join(parentDir, "base_state.json"))
+		if parentSessionID == "" {
+			parentID := parentBase.Get("id").Str
+			if parentID == "" {
+				parentID = normalizeOpenHandsSessionID(filepath.Base(parentDir))
+			}
+			if parentID != "" && parentID != sessionID {
+				parentSessionID = "openhands:" + parentID
+				relationshipType = parser.RelSubagent
+			}
+		}
+		if cwd == "" {
+			cwd = openHandsBaseStateCwd(parentBase)
+		}
+		if parentSessionID != "" && cwd != "" {
+			break
+		}
+		cur = parentDir
+	}
+
 	project := ""
 	if cwd != "" {
 		project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
@@ -255,6 +307,8 @@ func (p *openHandsProvider) parseSession(
 		Project:          project,
 		Machine:          machine,
 		Agent:            parser.AgentOpenHands,
+		ParentSessionID:  parentSessionID,
+		RelationshipType: relationshipType,
 		Cwd:              cwd,
 		FirstMessage:     firstMessage,
 		StartedAt:        startedAt,

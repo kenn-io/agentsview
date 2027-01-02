@@ -25,7 +25,7 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	engine := sessionsync.NewEngine(ctx, database, cfg)
 	stats := engine.SyncAll(ctx, nil)
 	engine.Close()
-	require.Equal(t, 1, stats.Synced)
+	require.Equal(t, 2, stats.Synced)
 	const sid = "openhands:086c7ecf-6cb7-46b6-9fbc-b900358d1247"
 	before, err := database.GetSessionFull(ctx, sid)
 	require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := sessionsync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(upgraded.Close)
-	require.Equal(t, 1, upgraded.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 2, upgraded.SyncAll(ctx, nil).Synced)
 	after, err := reopened.GetSessionFull(ctx, sid)
 	require.NoError(t, err)
 	require.NotNil(t, after)

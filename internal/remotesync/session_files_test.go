@@ -195,3 +195,56 @@ func TestNestedCodexRunHomePreservesIndexAndMetadata(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Equal(t, new("Renamed title"), session.SessionName)
 }
+
+func TestSubagentSessionEntriesAllowedInRemoteSync(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile := func(path, content string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		return path
+	}
+
+	// Vibe subagent files and intermediate directories under <session>/agents/<subagent>/
+	assert.True(t, sessionEntry(parser.AgentVibe, root, "session_20260613_120000_p1/agents", true))
+	assert.True(t, sessionEntry(parser.AgentVibe, root, "session_20260613_120000_p1/agents/sub1", true))
+	assert.True(t, sessionEntry(parser.AgentVibe, root, "session_20260613_120000_p1/agents/sub1/messages.jsonl", false))
+	assert.True(t, sessionEntry(parser.AgentVibe, root, "session_20260613_120000_p1/agents/sub1/meta.json", false))
+
+	// OpenHands nested subagent & grandchild directories and files
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents", true))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1", true))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/subagents", true))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/subagents/grand1", true))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/subagents/grand1/events", true))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/base_state.json", false))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/events/event-00000.json", false))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/subagents/grand1/base_state.json", false))
+	assert.True(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/subagents/grand1/events/event-00001.json", false))
+	assert.False(t, sessionEntry(parser.AgentOpenHands, root, "conv1/subagents/child1/auth.json", false))
+
+	// Prime Agent session-artifacts child session & directories
+	artifactsRoot := filepath.Join(root, "session-artifacts")
+	writeFile(filepath.Join(artifactsRoot, "parent-1", "child-1", "child.jsonl"), `{"type":"session","version":3,"id":"child-1"}`+"\n")
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, artifactsRoot, "parent-1", true))
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, artifactsRoot, "parent-1/child-1", true))
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, artifactsRoot, "parent-1/child-1/child.jsonl", false))
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, root, "session-artifacts", true))
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, root, "session-artifacts/parent-1/child-1", true))
+	assert.True(t, sessionEntry(parser.AgentPrimeAgent, root, "session-artifacts/parent-1/child-1/child.jsonl", false))
+	writeFile(filepath.Join(root, "project", "legacy.jsonl"), `{"type":"session","version":3,"id":"legacy"}`+"\n")
+	assert.False(t, sessionEntry(parser.AgentPrimeAgent, root, "project/legacy.jsonl", false))
+
+	// OMO delegated task metadata and child transcript
+	omoProjects := filepath.Join(root, "projects")
+	writeFile(filepath.Join(omoProjects, "demo", "senpi-task", "tasks", "task-1.json"), `{"task_id":"task-1","parent_session_id":"p1"}`)
+	writeFile(filepath.Join(omoProjects, "demo", "senpi-task", "children", "task-1", "sessions", "task-1", "child.jsonl"), `{"type":"session","version":3,"id":"c1"}`+"\n")
+	assert.True(t, sessionEntry(parser.AgentOMO, omoProjects, "demo/senpi-task/tasks", true))
+	assert.True(t, sessionEntry(parser.AgentOMO, omoProjects, "demo/senpi-task/tasks/task-1.json", false))
+	assert.True(t, sessionEntry(parser.AgentOMO, omoProjects, "demo/senpi-task/children/task-1/sessions/task-1/child.jsonl", false))
+
+	// Reasonix subagent metadata
+	assert.True(t, sessionEntry(parser.AgentReasonix, root, "projects/demo/sessions/subagents", true))
+	assert.True(t, sessionEntry(parser.AgentReasonix, root, "projects/demo/sessions/subagents/sub-1.jsonl", false))
+	assert.True(t, sessionEntry(parser.AgentReasonix, root, "projects/demo/sessions/subagents/sub-1.meta.json", false))
+}

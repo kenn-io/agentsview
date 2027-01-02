@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"prime-child-new","timestamp":"2025-01-01T10:00:03Z","cwd":"/workspace/code/my-project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:03Z","message":{"role":"user","content":"Inspect auth tests"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2025-01-01T10:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Auth tests verified."}],"model":"intellect-3","usage":{"input":200,"output":75}}}

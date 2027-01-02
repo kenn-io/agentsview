@@ -1077,10 +1077,6 @@ func ClaudeProjectHintFromPath(root, path string) (string, bool) {
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) == 2 && strings.HasSuffix(parts[1], ".jsonl") {
-		stem := strings.TrimSuffix(parts[1], ".jsonl")
-		if strings.HasPrefix(stem, "agent-") {
-			return "", false
-		}
 		return parts[0], true
 	}
 	if len(parts) >= 4 && parts[2] == "subagents" &&

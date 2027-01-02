@@ -103,9 +103,6 @@ func ProjectJSONLSessionFiles(
 					continue
 				}
 			}
-			if strings.HasPrefix(stem, "agent-") {
-				continue
-			}
 			files = append(files, parser.DiscoveredFile{
 				Path:    filepath.Join(projDir, name),
 				Project: entry.Name(),
@@ -226,7 +223,55 @@ func ClaudeSubagentTranscriptPaths(sessionPath string) []string {
 		},
 	)
 	sort.Strings(paths)
+	// Claude Code 2.0 wrote sidechain subagent transcripts directly in the
+	// project directory as <project>/agent-<id>.jsonl carrying sessionId equal
+	// to the parent session ID. Include matching siblings for root sessions.
+	if !strings.HasPrefix(stem, "agent-") {
+		projDir := filepath.Dir(sessionPath)
+		if entries, err := os.ReadDir(projDir); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() {
+					continue
+				}
+				name := entry.Name()
+				if !strings.HasPrefix(name, "agent-") || !strings.HasSuffix(name, ".jsonl") {
+					continue
+				}
+				candidate := filepath.Join(projDir, name)
+				if filepath.Clean(candidate) == cleanSessionPath {
+					continue
+				}
+				if claudeTopLevelAgentMatchesParent(candidate, stem) {
+					paths = append(paths, candidate)
+				}
+			}
+			sort.Strings(paths)
+		}
+	}
 	return paths
+}
+
+func claudeTopLevelAgentMatchesParent(path, parentSessionID string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	lr := parser.NewLineReader(f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	for range 8 {
+		line, ok := lr.Next()
+		if !ok {
+			return false
+		}
+		if strings.TrimSpace(line) == "" || !gjson.Valid(line) {
+			continue
+		}
+		if sid := gjson.Get(line, "sessionId").Str; sid != "" {
+			return sid == parentSessionID
+		}
+	}
+	return false
 }
 
 func claudeEnclosingSubagentsDir(sessionPath string) string {

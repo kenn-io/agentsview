@@ -108,7 +108,7 @@ func (p *devinProvider) Parse(
 		return parser.ParseOutcome{}, fmt.Errorf("stat %s: %w", src.DBPath, err)
 	}
 	machine := parser.FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
-	sess, msgs, err := parseDevinSession(ctx, src.DBPath, src.SessionID, machine)
+	results, err := parseDevinSessionResults(ctx, src.DBPath, src.SessionID, machine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return parser.ParseOutcome{
 			ResultSetComplete: true,
@@ -122,7 +122,7 @@ func (p *devinProvider) Parse(
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}
-	if sess == nil {
+	if len(results) == 0 {
 		// An empty message-node fallback leaves the source row present.
 		// Skip it without treating any archived transcript as missing.
 		return parser.ParseOutcome{
@@ -130,14 +130,18 @@ func (p *devinProvider) Parse(
 			SkipReason:        parser.SkipNoSession,
 		}, nil
 	}
-	if req.Fingerprint.Hash != "" {
-		sess.File.Hash = req.Fingerprint.Hash
+	outcomes := make([]parser.ParseResultOutcome, 0, len(results))
+	for _, res := range results {
+		if req.Fingerprint.Hash != "" {
+			res.Session.File.Hash = req.Fingerprint.Hash
+		}
+		outcomes = append(outcomes, parser.ParseResultOutcome{
+			Result:      res,
+			DataVersion: parser.DataVersionCurrent,
+		})
 	}
 	return parser.ParseOutcome{
-		Results: []parser.ParseResultOutcome{{
-			Result:      parser.ParseResult{Session: *sess, Messages: msgs},
-			DataVersion: parser.DataVersionCurrent,
-		}},
+		Results:           outcomes,
 		ResultSetComplete: true,
 		ForceReplace:      true,
 	}, nil
@@ -313,6 +317,10 @@ func (s devinSourceSet) FindSource(
 	if err := ctx.Err(); err != nil {
 		return parser.SourceRef{}, false, err
 	}
+	parentLookupID, subagentID, isSubagent := strings.Cut(req.RawSessionID, ":")
+	if !isSubagent || parentLookupID == "" || subagentID == "" {
+		parentLookupID, subagentID, isSubagent = req.RawSessionID, "", false
+	}
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
 			continue
@@ -323,7 +331,7 @@ func (s devinSourceSet) FindSource(
 				continue
 			}
 			src := ref.Opaque.(devinSource)
-			if req.RawSessionID != "" && src.SessionID != req.RawSessionID {
+			if req.RawSessionID != "" && src.SessionID != parentLookupID {
 				continue
 			}
 			if req.RequireFreshSource {
@@ -334,6 +342,15 @@ func (s devinSourceSet) FindSource(
 				if !fresh {
 					continue
 				}
+				if isSubagent {
+					exists, err := devinSubagentHeadExists(ctx, src.DBPath, src.SessionID, subagentID)
+					if err != nil {
+						return parser.SourceRef{}, false, err
+					}
+					if !exists {
+						continue
+					}
+				}
 			}
 			return ref, true, nil
 		}
@@ -342,11 +359,21 @@ func (s devinSourceSet) FindSource(
 		return parser.SourceRef{}, false, nil
 	}
 	for _, root := range s.roots {
-		ref, ok, err := s.findByRawSessionID(ctx, root, req.RawSessionID, req.RequireFreshSource)
+		ref, ok, err := s.findByRawSessionID(ctx, root, parentLookupID, req.RequireFreshSource)
 		if err != nil {
 			return parser.SourceRef{}, false, err
 		}
 		if ok {
+			if req.RequireFreshSource && isSubagent {
+				src := ref.Opaque.(devinSource)
+				exists, err := devinSubagentHeadExists(ctx, src.DBPath, src.SessionID, subagentID)
+				if err != nil {
+					return parser.SourceRef{}, false, err
+				}
+				if !exists {
+					continue
+				}
+			}
 			return ref, true, nil
 		}
 	}
@@ -457,6 +484,9 @@ func devinFingerprintHash(ctx context.Context,
 		if err := devinAppendMessageNodesFingerprint(ctx, h, dbPath, meta.RawSessionID); err != nil {
 			return "", err
 		}
+		if err := devinAppendSubagentHeadsFingerprint(ctx, h, dbPath, meta.RawSessionID); err != nil {
+			return "", err
+		}
 		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 	if _, err := fmt.Fprintf(
@@ -475,7 +505,29 @@ func devinFingerprintHash(ctx context.Context,
 	if _, err := io.Copy(h, f); err != nil {
 		return "", newDevinTranscriptError("hash", err)
 	}
+	if err := devinAppendSubagentHeadsFingerprint(ctx, h, dbPath, meta.RawSessionID); err != nil {
+		return "", err
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func devinAppendSubagentHeadsFingerprint(ctx context.Context, h io.Writer, dbPath, rawSessionID string) error {
+	heads, err := listDevinSubagentHeads(ctx, dbPath, rawSessionID)
+	if err != nil {
+		return err
+	}
+	if len(heads) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(h, "subagent_heads\x00count\x00%d\x00", len(heads)); err != nil {
+		return err
+	}
+	for _, head := range heads {
+		if _, err := fmt.Fprintf(h, "agent\x00%s\x00chain\x00%d\x00", head.AgentID, head.ChainNodeID); err != nil {
+			return err
+		}
+	}
+	return devinAppendMessageNodesFingerprint(ctx, h, dbPath, rawSessionID)
 }
 
 func devinAppendMessageNodesFingerprint(ctx context.Context, h io.Writer, dbPath, rawSessionID string) error {
@@ -643,12 +695,14 @@ func (s devinSource) virtualPath() string {
 func devinProviderCapabilities() parser.Capabilities {
 	source := sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
 	source.StreamingDiscovery = parser.CapabilitySupported
+	source.MultiSessionSource = parser.CapabilitySupported
 	return parser.Capabilities{
 		Source: source,
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
 			Cwd:                  parser.CapabilitySupported,
+			Relationships:        parser.CapabilitySupported,
 			Thinking:             parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,
 			ToolResults:          parser.CapabilitySupported,

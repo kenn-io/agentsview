@@ -2,6 +2,8 @@ package vibe
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -79,6 +81,95 @@ func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.Source
 
 type vibeSourceSet struct{ sourceset.SingleFileSourceSet }
 
+func (s vibeSourceSet) ComputeMultiFileStatHash(path string) uint64 {
+	var paths []string
+	if vibeIsUnifiedAnchor(path) {
+		var err error
+		paths, err = vibeUnifiedParseInputs(filepath.Dir(path))
+		if err != nil || len(paths) == 0 {
+			return 0
+		}
+	} else {
+		metaPath := vibeMetaPath(path)
+		paths = []string{path, metaPath}
+		subDir := filepath.Dir(path)
+		if filepath.Base(filepath.Dir(subDir)) == "agents" {
+			parentMetaPath := filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
+			paths = append(paths, parentMetaPath)
+		}
+	}
+	for _, p := range paths {
+		if info, err := os.Lstat(p); err == nil && !info.Mode().IsRegular() {
+			return 0
+		}
+	}
+	return parser.FileStatTupleDigest(0x56, paths...)
+}
+
+func (s vibeSourceSet) SourcesForChangedPath(
+	ctx context.Context,
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	sources, err := s.SingleFileSourceSet.SourcesForChangedPath(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Base(filepath.Clean(req.Path)) != "meta.json" {
+		return sources, nil
+	}
+	// When a parent session's meta.json updates — including before the parent's
+	// own messages.jsonl exists — also emit its nested subagents under
+	// <parent>/agents/<subagent>/messages.jsonl so inherited parent ID and cwd
+	// stay fresh.
+	seen := make(map[string]struct{}, len(sources))
+	for _, src := range sources {
+		seen[src.Key] = struct{}{}
+	}
+	var extra []parser.SourceRef
+	appendSubagents := func(root, parentDir string) {
+		agentsDir := filepath.Join(parentDir, "agents")
+		entries, readErr := os.ReadDir(agentsDir)
+		if readErr != nil {
+			return
+		}
+		for _, entry := range entries {
+			if !parser.IsDirOrSymlink(entry, agentsDir) || !isVibeSubagentDirName(entry.Name()) {
+				continue
+			}
+			subPath := filepath.Join(agentsDir, entry.Name(), "messages.jsonl")
+			if match, ok := vibeStrictMatch(root, subPath); ok {
+				ref := s.SourceRef(root, match)
+				if _, dup := seen[ref.Key]; !dup {
+					seen[ref.Key] = struct{}{}
+					extra = append(extra, ref)
+				}
+			}
+		}
+	}
+	for _, src := range sources {
+		fileSrc, ok := s.SourceFromRef(src)
+		if !ok || filepath.Base(fileSrc.Path) != "messages.jsonl" {
+			continue
+		}
+		parentDir := filepath.Dir(fileSrc.Path)
+		if filepath.Base(filepath.Dir(parentDir)) == "agents" {
+			continue
+		}
+		appendSubagents(fileSrc.Root, parentDir)
+	}
+	for _, root := range s.Roots {
+		rel, ok := vibeRelPath(root, req.Path)
+		if !ok {
+			continue
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) == 2 && isVibeSessionDirName(parts[0]) && parts[1] == "meta.json" {
+			appendSubagents(root, filepath.Join(filepath.Clean(root), parts[0]))
+		}
+	}
+	return append(sources, extra...), nil
+}
+
 // Within a unified session directory only CURRENT, meta.json, and journal
 // segments change a parse; generation documents and chunks are immutable
 // once CURRENT names them. Session leases live under active/.
@@ -121,9 +212,30 @@ func vibeDiscoverEach(
 		}
 		path := filepath.Join(root, entry.Name(), "messages.jsonl")
 		if match, ok := vibeStrictMatch(root, path); ok {
-			return yield(match)
+			if err := yield(match); err != nil {
+				return err
+			}
 		}
-		return nil
+		agentsDir := filepath.Join(root, entry.Name(), "agents")
+		return parser.StreamDirectoryEntries(ctx, agentsDir, func(sub os.DirEntry) error {
+			if !isVibeSubagentDirName(sub.Name()) {
+				return nil
+			}
+			isSubDir, subErr := parser.StreamingDirCandidateOrIncomplete(
+				parser.AgentVibe, "Vibe subagent directory", sub, agentsDir,
+			)
+			if subErr != nil {
+				return subErr
+			}
+			if !isSubDir {
+				return nil
+			}
+			subPath := filepath.Join(agentsDir, sub.Name(), "messages.jsonl")
+			if match, ok := vibeStrictMatch(root, subPath); ok {
+				return yield(match)
+			}
+			return nil
+		})
 	}); err != nil {
 		return err
 	}
@@ -183,6 +295,23 @@ func vibeClassifyPath(
 		}, true
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) == 4 && isVibeSessionDirName(parts[0]) && parts[1] == "agents" && isVibeSubagentDirName(parts[2]) {
+		messagesPath := filepath.Join(filepath.Clean(root), parts[0], "agents", parts[2], "messages.jsonl")
+		switch parts[3] {
+		case "messages.jsonl":
+			if allowMissing {
+				return sourceset.SingleFileMatch{Path: messagesPath, ProjectHint: parts[2]}, true
+			}
+			return vibeStrictMatch(root, messagesPath)
+		case "meta.json":
+			if allowMissing && !isVibeMessagesFile(messagesPath) {
+				return sourceset.SingleFileMatch{Path: messagesPath, ProjectHint: parts[2]}, true
+			}
+			return vibeStrictMatch(root, messagesPath)
+		default:
+			return sourceset.SingleFileMatch{}, false
+		}
+	}
 	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) {
 		return sourceset.SingleFileMatch{}, false
 	}
@@ -204,7 +333,7 @@ func vibeClassifyPath(
 }
 
 // vibeStrictMatch requires the messages.jsonl to exist as a regular file under a
-// session directory before classifying it.
+// session directory (or <session>/agents/<subagent>/) before classifying it.
 func vibeStrictMatch(root, path string) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -216,11 +345,19 @@ func vibeStrictMatch(root, path string) (sourceset.SingleFileMatch, bool) {
 		return sourceset.SingleFileMatch{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) == 4 && isVibeSessionDirName(parts[0]) && parts[1] == "agents" &&
+		isVibeSubagentDirName(parts[2]) && parts[3] == "messages.jsonl" {
+		return sourceset.SingleFileMatch{Path: path, ProjectHint: parts[2]}, true
+	}
 	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) ||
 		parts[1] != "messages.jsonl" {
 		return sourceset.SingleFileMatch{}, false
 	}
 	return vibeMatchFromSessionDir(parts[0], path)
+}
+
+func isVibeSubagentDirName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, ".") && parser.IsSafeSinglePathComponent(name)
 }
 
 func vibeMatchFromSessionDir(sessionDir, path string) (sourceset.SingleFileMatch, bool) {
@@ -264,13 +401,33 @@ func findVibeSourceFile(root, sessionID string) string {
 			continue
 		}
 		messagesPath := filepath.Join(root, entry.Name(), "messages.jsonl")
-		if !isVibeMessagesFile(messagesPath) {
+		if isVibeMessagesFile(messagesPath) {
+			metaPath := filepath.Join(root, entry.Name(), "meta.json")
+			if meta, err := parseVibeMetadata(metaPath); err == nil &&
+				meta.SessionID == sessionID {
+				return messagesPath
+			}
+		}
+		agentsDir := filepath.Join(root, entry.Name(), "agents")
+		subEntries, err := os.ReadDir(agentsDir)
+		if err != nil {
 			continue
 		}
-		metaPath := filepath.Join(root, entry.Name(), "meta.json")
-		if meta, err := parseVibeMetadata(metaPath); err == nil &&
-			meta.SessionID == sessionID {
-			return messagesPath
+		for _, sub := range subEntries {
+			if !parser.IsDirOrSymlink(sub, agentsDir) || !isVibeSubagentDirName(sub.Name()) {
+				continue
+			}
+			subMessages := filepath.Join(agentsDir, sub.Name(), "messages.jsonl")
+			if !isVibeMessagesFile(subMessages) {
+				continue
+			}
+			if sub.Name() == sessionID {
+				return subMessages
+			}
+			subMeta := filepath.Join(agentsDir, sub.Name(), "meta.json")
+			if meta, err := parseVibeMetadata(subMeta); err == nil && meta.SessionID == sessionID {
+				return subMessages
+			}
 		}
 	}
 	return ""
@@ -311,6 +468,35 @@ func vibeFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) 
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
+	// Always fold own meta.json content into the fingerprint so equal-size
+	// preserved-mtime metadata writes (e.g. cwd updates) refresh both parent
+	// and subagent sessions. Subagent transcripts under
+	// <parent>/agents/<subagent>/messages.jsonl also inherit parent session ID
+	// and cwd from <parent>/meta.json, so fold parent meta.json too.
+	extraPaths := []string{metaPath}
+	subDir := filepath.Dir(src.Path)
+	parentMetaPath := ""
+	if filepath.Base(filepath.Dir(subDir)) == "agents" {
+		parentMetaPath = filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
+		extraPaths = append(extraPaths, parentMetaPath)
+	}
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s", hash)
+	for _, extraPath := range extraPaths {
+		var data []byte
+		if extraInfo, statErr := os.Stat(extraPath); statErr == nil && !extraInfo.IsDir() {
+			if extraPath == parentMetaPath {
+				size += extraInfo.Size()
+				if extraMTime := extraInfo.ModTime().UnixNano(); extraMTime > mtime {
+					mtime = extraMTime
+				}
+			}
+			data, _ = os.ReadFile(extraPath)
+		}
+		_, _ = fmt.Fprintf(h, "\x00%s=", filepath.Base(filepath.Dir(extraPath)))
+		_, _ = h.Write(data)
+	}
+	hash = hex.EncodeToString(h.Sum(nil))
 	return parser.SourceFingerprint{
 		Size:    size,
 		MTimeNS: mtime,
@@ -387,6 +573,7 @@ func vibeProviderCapabilities() parser.Capabilities {
 			ChangedPathRelevance: parser.CapabilitySupported,
 			FindSource:           parser.CapabilitySupported,
 			CompositeFingerprint: parser.CapabilitySupported,
+			MultiFileStatHash:    parser.CapabilitySupported,
 			MultiSessionSource:   parser.CapabilityNotApplicable,
 			PerSessionErrors:     parser.CapabilityNotApplicable,
 			ExcludedSessions:     parser.CapabilitySupported,
@@ -405,6 +592,9 @@ func vibeProviderCapabilities() parser.Capabilities {
 			ToolResultEvents:     parser.CapabilitySupported,
 			AggregateUsageEvents: parser.CapabilitySupported,
 			Model:                parser.CapabilitySupported,
+		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashRequiredForFreshness: true,
 		},
 	}
 }

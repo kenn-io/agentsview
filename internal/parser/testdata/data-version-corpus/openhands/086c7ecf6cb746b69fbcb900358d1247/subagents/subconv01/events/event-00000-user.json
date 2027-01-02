@@ -1,0 +1,7 @@
+{
+  "id": "se0",
+  "timestamp": "2026-04-02T15:25:41.000000",
+  "source": "user",
+  "llm_message": {"role": "user", "content": [{"type": "text", "text": "Check config loader"}]},
+  "kind": "MessageEvent"
+}

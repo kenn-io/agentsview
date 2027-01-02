@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
+	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -167,6 +171,11 @@ func (w *Writer) writeBatchWithResolver(
 	batchBytesLimit := w.RetentionBudget().writeBatchBytesLimit()
 	var assembledBytes int64
 
+	type primeParentReconcile struct {
+		parentID string
+		attr     parser.PrimeParentAttribution
+	}
+	var primeParents []primeParentReconcile
 	flushWrites := func() bool {
 		if len(writes) == 0 {
 			return true
@@ -203,6 +212,28 @@ func (w *Writer) writeBatchWithResolver(
 				pendingIndex := pendingIndexes[writtenIndex]
 				outcome.Written[pendingIndex] = true
 				outcome.Resolved[pendingIndex] = true
+				if pw := batch[pendingIndex]; pw.Sess.Agent == parser.AgentPrimeAgent {
+					if attr, ok := parser.ParsePrimeParentAttributionSourceVersion(writes[writtenIndex].Session.SourceVersion); ok &&
+						attr.TotalDelta.NonZero() && len(attr.Entries) > 0 {
+						if pw.Sess.PrimeAttribution != nil && len(pw.Sess.PrimeAttribution.DiskSiblings) > 0 {
+							attr.DiskSiblings = pw.Sess.PrimeAttribution.DiskSiblings
+						}
+						if w.IDPrefix != "" && len(attr.DiskSiblings) > 0 {
+							prefixed := make([]parser.PrimeChildUsageSummary, len(attr.DiskSiblings))
+							for i, sib := range attr.DiskSiblings {
+								if sib.ID != "" {
+									sib.ID = ApplyIDPrefixToID(w.IDPrefix, sib.ID)
+								}
+								prefixed[i] = sib
+							}
+							attr.DiskSiblings = prefixed
+						}
+						primeParents = append(primeParents, primeParentReconcile{
+							parentID: writes[writtenIndex].Session.ID,
+							attr:     attr,
+						})
+					}
+				}
 			}
 		}
 		for _, id := range result.FailedIDs {
@@ -377,7 +408,8 @@ func (w *Writer) writeBatchWithResolver(
 			return true
 		}
 		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
-			agent == parser.AgentQwenPaw && pw.Sess.SourceVersion == "qwenpaw-2" {
+			agent == parser.AgentQwenPaw && pw.Sess.SourceVersion == "qwenpaw-2" ||
+			agent == parser.AgentPrimeAgent {
 			return true
 		}
 		if len(pw.Msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
@@ -583,5 +615,239 @@ func (w *Writer) writeBatchWithResolver(
 		chunkStart = chunkEnd
 	}
 	flushWrites()
+	var fallbackStore archivedb.Store
+	if hs := w.historyStore(); hs != w.DB {
+		fallbackStore = hs
+	}
+	for _, pp := range primeParents {
+		if err := ReconcilePrimeAttributedChildren(ctx, w.DB, fallbackStore, pp.parentID, pp.attr); err != nil {
+			outcome.Err = errors.Join(outcome.Err, err)
+			log.Printf("reconcile prime attributed children for %s: %v", pp.parentID, err)
+			if canceledWrite(err) {
+				break
+			}
+		}
+	}
 	return outcome
+}
+
+// ReconcilePrimeAttributedChildren suppresses duplicate token usage on archived
+// Prime Agent subagent children when their parent records child_usage_attributed
+// after a child's transcript has already been pruned or truncated on disk (or
+// after a rebuild copies archived orphan children back into a new database).
+// fallbackStore, when non-nil (such as origDB during resync rebuild), supplies
+// read-only summaries for archived siblings not yet copied into store so
+// survivor children are never over-suppressed mid-rebuild.
+// Archived child messages remain intact.
+func ReconcilePrimeAttributedChildren(
+	ctx context.Context,
+	store *archivedb.DB,
+	fallbackStore archivedb.Store,
+	parentID string,
+	attr parser.PrimeParentAttribution,
+) error {
+	if !attr.TotalDelta.NonZero() || len(attr.Entries) == 0 {
+		return nil
+	}
+	children, err := store.GetChildSessions(ctx, parentID)
+	if err != nil {
+		return err
+	}
+	type childRecord struct {
+		session     db.Session
+		messages    []db.Message
+		priorOrds   map[int]bool
+		priorUsage  parser.PrimeTokenUsage
+		priorPerOrd map[int]parser.PrimeTokenUsage
+	}
+	var records []childRecord
+	var summaries []parser.PrimeChildUsageSummary
+	seenDBIDs := make(map[string]struct{}, len(children))
+	seenDBPaths := make(map[string]struct{}, len(children))
+	for _, child := range children {
+		if child.Agent != string(parser.AgentPrimeAgent) ||
+			child.RelationshipType != string(parser.RelSubagent) {
+			continue
+		}
+		seenDBIDs[child.ID] = struct{}{}
+		if child.FilePath != nil && *child.FilePath != "" {
+			seenDBPaths[*child.FilePath] = struct{}{}
+		}
+		msgs, err := store.GetAllMessages(ctx, child.ID)
+		if err != nil {
+			return err
+		}
+		priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
+		records = append(records, childRecord{
+			session:     child,
+			messages:    msgs,
+			priorOrds:   priorOrds,
+			priorUsage:  priorUsage,
+			priorPerOrd: priorPerOrd,
+		})
+		summary := parser.PrimeChildUsageSummary{
+			ID:                            child.ID,
+			AlreadyAttributed:             priorAll,
+			AlreadyAttributedOrdinals:     priorOrds,
+			AlreadyAttributedUsage:        priorUsage,
+			AlreadyAttributedOrdinalUsage: priorPerOrd,
+		}
+		if child.FilePath != nil {
+			summary.Path = *child.FilePath
+		}
+		for _, m := range msgs {
+			if m.Role != "assistant" {
+				continue
+			}
+			u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+			if !u.NonZero() && !priorAll && !priorOrds[m.Ordinal] {
+				continue
+			}
+			summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+				Ordinal:   m.Ordinal,
+				Usage:     u,
+				Timestamp: parser.ParseTimestamp(m.Timestamp),
+			})
+		}
+		summaries = append(summaries, summary)
+	}
+	if len(records) == 0 {
+		return nil
+	}
+	// During rebuild, archived siblings still sitting in origDB (not yet copied
+	// to targetDB) must reserve their already-attributed budgets so survivor
+	// children written earlier in the rebuild are not over-suppressed.
+	if fallbackStore != nil {
+		extraChildren, err := fallbackStore.GetChildSessions(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		for _, child := range extraChildren {
+			if child.Agent != string(parser.AgentPrimeAgent) ||
+				child.RelationshipType != string(parser.RelSubagent) {
+				continue
+			}
+			if _, exists := seenDBIDs[child.ID]; exists {
+				continue
+			}
+			seenDBIDs[child.ID] = struct{}{}
+			if child.FilePath != nil && *child.FilePath != "" {
+				seenDBPaths[*child.FilePath] = struct{}{}
+			}
+			msgs, err := fallbackStore.GetAllMessages(ctx, child.ID)
+			if err != nil {
+				return err
+			}
+			priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
+			summary := parser.PrimeChildUsageSummary{
+				ID:                            child.ID,
+				AlreadyAttributed:             priorAll,
+				AlreadyAttributedOrdinals:     priorOrds,
+				AlreadyAttributedUsage:        priorUsage,
+				AlreadyAttributedOrdinalUsage: priorPerOrd,
+			}
+			if child.FilePath != nil {
+				summary.Path = *child.FilePath
+			}
+			for _, m := range msgs {
+				if m.Role != "assistant" {
+					continue
+				}
+				u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+				if !u.NonZero() && !priorAll && !priorOrds[m.Ordinal] {
+					continue
+				}
+				summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+					Ordinal:   m.Ordinal,
+					Usage:     u,
+					Timestamp: parser.ParseTimestamp(m.Timestamp),
+				})
+			}
+			summaries = append(summaries, summary)
+		}
+	}
+	// Include on-disk siblings not yet written to SQLite so survivor-first
+	// write order never over-suppresses a later sibling before its attributed
+	// sibling is persisted.
+	for _, sib := range attr.DiskSiblings {
+		if sib.ID != "" {
+			if _, exists := seenDBIDs[sib.ID]; exists {
+				continue
+			}
+		}
+		if sib.Path != "" {
+			if _, exists := seenDBPaths[sib.Path]; exists {
+				continue
+			}
+		}
+		summaries = append(summaries, sib)
+	}
+	matched := parser.MatchPrimeChildAttributions(attr, summaries)
+	if len(matched) == 0 {
+		return nil
+	}
+	var writes []db.SessionBatchWrite
+	for _, rec := range records {
+		ordinals := matched[rec.session.ID]
+		if len(ordinals) == 0 {
+			continue
+		}
+		updatedMsgs := slices.Clone(rec.messages)
+		var allOrds []int
+		for ord := range rec.priorOrds {
+			allOrds = append(allOrds, ord)
+		}
+		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(rec.priorPerOrd))
+		maps.Copy(allPerOrd, rec.priorPerOrd)
+		totalSuppressed := rec.priorUsage
+		changed := 0
+		for i := range updatedMsgs {
+			u := parser.ParsePrimeTokenUsageJSON(updatedMsgs[i].TokenUsage)
+			if !u.NonZero() {
+				continue
+			}
+			if !ordinals[updatedMsgs[i].Ordinal] {
+				continue
+			}
+			changed++
+			allOrds = append(allOrds, updatedMsgs[i].Ordinal)
+			totalSuppressed = totalSuppressed.Add(u)
+			allPerOrd[updatedMsgs[i].Ordinal] = u
+			updatedMsgs[i].TokenUsage = nil
+			updatedMsgs[i].OutputTokens = 0
+			updatedMsgs[i].HasOutputTokens = false
+			updatedMsgs[i].ContextTokens = 0
+			updatedMsgs[i].HasContextTokens = false
+		}
+		if changed == 0 {
+			continue
+		}
+		full, err := store.GetSessionFull(ctx, rec.session.ID)
+		if err != nil {
+			return err
+		}
+		if full == nil {
+			continue
+		}
+		if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, full, updatedMsgs); err != nil {
+			return err
+		}
+		full.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
+		keepImages := config.ToolResultImagesKeep
+		writes = append(writes, db.SessionBatchWrite{
+			Session:             *full,
+			Messages:            updatedMsgs,
+			ReplaceMessages:     true,
+			ReplaceSessionTotal: true,
+			DataVersion:         full.DataVersion,
+			SkipSignalUpdates:   true,
+			ToolResultImages:    &keepImages,
+			ResultsFiltered:     true,
+		})
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	_, err = store.WriteSessionBatchContext(ctx, writes)
+	return err
 }

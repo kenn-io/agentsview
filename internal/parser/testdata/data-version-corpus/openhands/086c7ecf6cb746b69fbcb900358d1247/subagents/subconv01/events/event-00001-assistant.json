@@ -1,0 +1,7 @@
+{
+  "id": "se1",
+  "timestamp": "2026-04-02T15:25:42.000000",
+  "source": "agent",
+  "llm_message": {"role": "assistant", "content": [{"type": "text", "text": "Config loader is missing a default path."}]},
+  "kind": "MessageEvent"
+}

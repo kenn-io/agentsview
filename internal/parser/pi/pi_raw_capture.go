@@ -166,9 +166,22 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(
 		return p.SourcesForChangedPath(ctx, req)
 	}
 	// Raw custody includes invalid physical bytes; normalized discovery still filters headers.
-	sources, err := p.sources.SourcesForChangedPath(ctx, req)
-	if err != nil || len(sources) == 0 {
-		return sources, err
+	var sources []parser.SourceRef
+	if p.Def.Type == parser.AgentOMO {
+		sources = p.omoSourcesForTaskMetadataPath(ctx, req)
+	}
+	if len(sources) == 0 {
+		var err error
+		sources, err = p.sources.SourcesForChangedPath(ctx, req)
+		if err != nil || len(sources) == 0 {
+			return sources, err
+		}
+	}
+	// When a Prime Agent parent session updates (e.g. appending
+	// child_usage_attributed), also recapture its artifact children so their
+	// _prime_parent sidecar stays current in hosted replay.
+	if p.Def.Type == parser.AgentPrimeAgent && len(sources) > 0 {
+		sources = p.appendPrimeArtifactChildren(ctx, sources)
 	}
 	filtered := sources[:0]
 	for _, source := range sources {
@@ -362,6 +375,178 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 	if valid && gjson.Valid(header) {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver)
 	}
+	// Capture a Prime Agent artifact child's parent transcript as a sidecar
+	// dependency so hosted replay evaluates child_usage_attributed identically
+	// to local sync even when the parent lives in a sibling sessions directory.
+	if p.Def.Type == parser.AgentPrimeAgent && readErr == nil {
+		if artifactsDir, parentRawID, ok := primeAgentArtifactParentForRoots(src.Path, p.sources.Roots); ok {
+			parentAttributed := false
+			if parentPath, found := findPrimeParentFile(
+				ctx, artifactsDir, parentRawID, p.sources.Roots,
+				p.Config.StoredPathResolver, p.Config.PathRewriter != nil,
+			); found {
+				if resolved, evalErr := filepath.EvalSymlinks(parentPath); evalErr == nil {
+					if info, statErr := os.Stat(resolved); statErr == nil && info.Mode().IsRegular() {
+						parentDir := filepath.Dir(resolved)
+						if parentRootFS, openErr := os.OpenRoot(parentDir); openErr == nil {
+							if f, fErr := parentRootFS.Open(filepath.Base(resolved)); fErr == nil {
+								hdr, hdrOK, _ := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: f})
+								_ = f.Close()
+								if hdrOK && gjson.Valid(hdr) {
+									if matched, _, attr := piInspectPrimeParentFile(ctx, resolved, parentRawID, nil); matched && len(attr.Entries) > 0 && attr.TotalDelta.NonZero() {
+										parentAttributed = true
+									}
+									logical := primeCapturedParentDirName + "/" + parentRawID + ".jsonl"
+									if relArt, under := parser.RelUnder(cleanRoot, filepath.Clean(artifactsDir)); under && relArt != "." {
+										logical = filepath.ToSlash(filepath.Join(relArt, primeCapturedParentDirName, parentRawID+".jsonl"))
+									}
+									if !seen[logical] &&
+										rawpath.Validate(logical, rawpath.DefaultMaxBytes) == nil &&
+										rawpath.ClaimEntry(logical, filePaths, directoryPaths) == nil {
+										seen[logical] = true
+										if !parser.RawCapturePathWithin(cleanRoot, resolved) &&
+											!parser.RawCapturePathWithin(canonicalRoot, resolved) &&
+											!slices.Contains(plan.SidecarRoots, parentDir) {
+											plan.SidecarRoots = append(plan.SidecarRoots, parentDir)
+										}
+										plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+											Path:       logical,
+											LocalPath:  resolved,
+											Appendable: false,
+										})
+									}
+								}
+							}
+							_ = parentRootFS.Close()
+						}
+					}
+				}
+			}
+			// Capture sibling child transcripts under <artifactsDir>/<parentRawID>
+			// when the parent attributes child usage so hosted replay allocates
+			// the parent's attribution budget across the same sibling set as local sync.
+			if parentAttributed {
+				cleanPrimary := filepath.Clean(src.Path)
+				parentArtifactsDir := filepath.Join(artifactsDir, parentRawID)
+				if childDirs, err := os.ReadDir(parentArtifactsDir); err == nil {
+					for _, childDir := range childDirs {
+						if err := ctx.Err(); err != nil {
+							readErr = err
+							break
+						}
+						if !childDir.IsDir() || childDir.Name() == primeCapturedParentDirName {
+							continue
+						}
+						subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+						files, err := os.ReadDir(subDir)
+						if err != nil {
+							continue
+						}
+						for _, entry := range files {
+							if err := ctx.Err(); err != nil {
+								readErr = err
+								break
+							}
+							if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+								continue
+							}
+							candidate := filepath.Clean(filepath.Join(subDir, entry.Name()))
+							if candidate == cleanPrimary {
+								continue
+							}
+							info, statErr := os.Stat(candidate)
+							if statErr != nil || !info.Mode().IsRegular() {
+								continue
+							}
+							resolved, evalErr := filepath.EvalSymlinks(candidate)
+							if evalErr != nil {
+								continue
+							}
+							rel, inRoot := parser.RelUnder(cleanRoot, candidate)
+							resolvedRel, resolvedUnder := parser.RelUnder(canonicalRoot, resolved)
+							if !inRoot || !resolvedUnder {
+								continue
+							}
+							logical := filepath.ToSlash(rel)
+							if seen[logical] {
+								continue
+							}
+							key := strings.ReplaceAll(source.Key, `\`, "/")
+							if len(logical) > len(plan.Entries[0].Path) && strings.HasSuffix(key, "/"+logical) {
+								continue
+							}
+							if rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
+								continue
+							}
+							file, openErr := directory.Open(resolvedRel)
+							if openErr != nil {
+								continue
+							}
+							hdr, hdrOK, scanErr := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: file})
+							_ = file.Close()
+							if scanErr != nil && !errors.Is(scanErr, bufio.ErrTooLong) {
+								if ctx.Err() != nil {
+									readErr = scanErr
+									break
+								}
+								continue
+							}
+							if !hdrOK || !gjson.Valid(hdr) {
+								continue
+							}
+							if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+								continue
+							}
+							seen[logical] = true
+							plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+								Path:       logical,
+								LocalPath:  resolved,
+								Appendable: false,
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	// Capture OMO senpi-task sidecar metadata (<stateDir>/tasks/<taskId>.json)
+	// alongside delegated child transcripts so hosted replay preserves parent
+	// linkage and task title.
+	if p.Def.Type == parser.AgentOMO && readErr == nil {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(src.Path); ok {
+			recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+			if resolver := p.Config.StoredPathResolver; resolver != nil {
+				if local, found := resolver(recordPath); found {
+					recordPath = local
+				}
+			}
+			cleanRecord := filepath.Clean(recordPath)
+			if rel, inRoot := parser.RelUnder(cleanRoot, cleanRecord); inRoot {
+				if info, statErr := os.Stat(cleanRecord); statErr == nil && info.Mode().IsRegular() {
+					if resolved, evalErr := filepath.EvalSymlinks(cleanRecord); evalErr == nil {
+						if resolvedRel, resolvedUnder := parser.RelUnder(canonicalRoot, resolved); resolvedUnder {
+							logical := filepath.ToSlash(rel)
+							if !seen[logical] && rawpath.Validate(logical, rawpath.DefaultMaxBytes) == nil {
+								if file, openErr := directory.Open(resolvedRel); openErr == nil {
+									data, readDataErr := io.ReadAll(ctxio.Reader{Context: ctx, Reader: file})
+									_ = file.Close()
+									if readDataErr == nil && gjson.ValidBytes(data) &&
+										rawpath.ClaimEntry(logical, filePaths, directoryPaths) == nil {
+										seen[logical] = true
+										plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+											Path:       logical,
+											LocalPath:  resolved,
+											Appendable: false,
+										})
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	if readErr != nil {
 		return parser.RawCapturePlan{}, readErr
 	}
@@ -407,5 +592,47 @@ func (p *piProvider) parentHeaderLookup(ctx context.Context, resolve func(string
 			return header, ok
 		}
 		return "", false
+	}
+}
+
+func (p *piProvider) sidecarLookup(ctx context.Context, resolve func(string) (string, bool)) piSidecarReader {
+	if p.Config.PathRewriter == nil {
+		return nil
+	}
+	return func(target string) ([]byte, bool) {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		if resolve != nil {
+			if local, ok := resolve(target); ok {
+				target = local
+			}
+		}
+		for _, root := range p.Config.Roots {
+			rel, ok := parser.RelUnder(root, target)
+			if !ok {
+				continue
+			}
+			directory, err := os.OpenRoot(root)
+			if err != nil {
+				return nil, false
+			}
+			defer directory.Close()
+			file, err := directory.Open(rel)
+			if err != nil {
+				return nil, false
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, false
+			}
+			data, err := io.ReadAll(ctxio.Reader{Context: ctx, Reader: file})
+			if err != nil {
+				return nil, false
+			}
+			return data, true
+		}
+		return nil, false
 	}
 }

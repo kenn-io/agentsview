@@ -203,6 +203,38 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// Prime Agent artifact children fold parent attribution status into
+		// their fingerprint hash; OMO delegated children fold task metadata
+		// JSON into their fingerprint hash.
+		parser.AgentPrimeAgent: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		parser.AgentOMO: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		// OpenHands nested subagents fold ancestor base_state.json content into
+		// their fingerprint hash without inflating size, so freshness must
+		// compare the composite hash even when size and max mtime match.
+		parser.AgentOpenHands: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		// Vibe subagents fold parent meta.json content into their fingerprint
+		// hash, so same-size older metadata edits require hash freshness.
+		parser.AgentVibe: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		// Reasonix folds .jsonl.meta, <ref>.meta.json, and .events.jsonl into
+		// its composite fingerprint hash, so same-size metadata rewrites
+		// require hash freshness.
+		parser.AgentReasonix: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		// Cline folds <id>.json, <id>.messages.json, and teammate transcripts
+		// into its composite fingerprint hash, so equal-size metadata or
+		// teammate rewrites require hash freshness.
+		parser.AgentCline: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

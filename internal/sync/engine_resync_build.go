@@ -811,6 +811,9 @@ func (e *Engine) resyncBuildLocked(
 		e.mu.Unlock()
 		return stats, err
 	}
+	if err := reconcileRebuiltPrimeOrphans(ctx, newDB, orphaned); err != nil {
+		return abortPreserved(fmt.Errorf("reconcile prime orphan attribution: %w", err))
+	}
 	var demoteIDs []string
 	for _, id := range stats.deferredPreservedIDs {
 		stored, readErr := newDB.GetSessionFull(ctx, id)
@@ -1280,4 +1283,57 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 		}
 	}
 	return agents
+}
+
+// reconcileRebuiltPrimeOrphans reconciles Prime Agent child token attribution
+// after CopyOrphanedDataFromExcluding restores archived orphan sessions into a
+// rebuilt database. When a child transcript was pruned or truncated before its
+// parent gained child_usage_attributed, the parent is written into the rebuilt
+// database before the orphan child is copied back; reconciling here suppresses
+// duplicate child usage while keeping the archived child messages intact.
+func reconcileRebuiltPrimeOrphans(
+	ctx context.Context,
+	targetDB *archivedb.DB,
+	orphanedIDs []string,
+) error {
+	if len(orphanedIDs) == 0 {
+		return nil
+	}
+	parentIDs := make(map[string]struct{})
+	for _, id := range orphanedIDs {
+		sess, err := targetDB.GetSessionFull(ctx, id)
+		if err != nil {
+			return err
+		}
+		if sess == nil || sess.Agent != string(parser.AgentPrimeAgent) {
+			continue
+		}
+		if sess.RelationshipType == string(parser.RelSubagent) &&
+			sess.ParentSessionID != nil && *sess.ParentSessionID != "" {
+			parentIDs[*sess.ParentSessionID] = struct{}{}
+			continue
+		}
+		if attr, ok := parser.ParsePrimeParentAttributionSourceVersion(sess.SourceVersion); ok && attr.TotalDelta.NonZero() {
+			parentIDs[sess.ID] = struct{}{}
+		}
+	}
+	for parentID := range parentIDs {
+		parent, err := targetDB.GetSessionFull(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		if parent == nil || parent.Agent != string(parser.AgentPrimeAgent) {
+			continue
+		}
+		// Apply only attributions owned by the committed archived parent row;
+		// never read rejected on-disk parent attributions during rebuild.
+		attr, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion)
+		if !ok || !attr.TotalDelta.NonZero() || len(attr.Entries) == 0 {
+			continue
+		}
+		if err := sessionwrite.ReconcilePrimeAttributedChildren(ctx, targetDB, nil, parentID, attr); err != nil {
+			return err
+		}
+	}
+	return nil
 }

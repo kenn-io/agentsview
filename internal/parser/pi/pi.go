@@ -3,15 +3,18 @@ package pi
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,8 +35,10 @@ func parsePiLikeSession(
 	idPrefix string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
 	read := PiHeaderLookup(func(p string) (string, bool) { return PiSessionHeader(ctx, p) })
-	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, read, nil)
+	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, read, nil, nil, nil)
 }
+
+type piSidecarReader func(path string) ([]byte, bool)
 
 func parsePiLikeSessionContext(
 	ctx context.Context,
@@ -42,6 +47,8 @@ func parsePiLikeSessionContext(
 	idPrefix string,
 	read PiHeaderLookup,
 	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
+	roots []string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -95,9 +102,15 @@ func parsePiLikeSessionContext(
 		project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	}
 
-	parentSessionID, isOMPSubagent, isPiSubagent, parentFound := resolvePiLineage(
-		path, headerLine, agent, idPrefix, read, resolve,
+	parentSessionID, isOMPSubagent, isPiSubagent, parentFound := resolvePiLineageWithSidecar(
+		path, headerLine, agent, idPrefix, read, resolve, readSidecar, roots,
 	)
+	var omoTaskName string
+	if agent == parser.AgentOMO {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(path); ok {
+			_, omoTaskName = readOMOTaskRecord(stateDir, taskID, readSidecar)
+		}
+	}
 	// Parent header reads stop at cancellation and report no header, so a
 	// lineage built after it is not trusted.
 	if err := ctx.Err(); err != nil {
@@ -112,17 +125,24 @@ func parsePiLikeSessionContext(
 
 	// --- Main message loop ---
 	var (
-		messages      []parser.ParsedMessage
-		firstMessage  string
-		sessionName   string
-		ordinal       int
-		userCount     int
-		currentModel  string
-		currentEffort string
-		assistantByID map[string]int
-		toolUsage     []parser.ParsedUsageEvent
+		messages         []parser.ParsedMessage
+		firstMessage     string
+		sessionName      string
+		ordinal          int
+		userCount        int
+		currentModel     string
+		currentEffort    string
+		assistantByID    map[string]int
+		toolUsage        []parser.ParsedUsageEvent
+		primeBaseUsage   map[string]parser.PrimeTokenUsage
+		primeCurrUsage   map[string]parser.PrimeTokenUsage
+		primeAttrTargets map[string]struct{}
+		primeAttrEntries []parser.PrimeAttributionEntry
 	)
 	assistantByID = make(map[string]int)
+	primeBaseUsage = make(map[string]parser.PrimeTokenUsage)
+	primeCurrUsage = make(map[string]parser.PrimeTokenUsage)
+	primeAttrTargets = make(map[string]struct{})
 	// Pi emits metadata rows that stay in the tree, so bridge them to the
 	// nearest visible ancestor before assigning SourceParentUUID.
 	visibleAncestorByID := map[string]string{}
@@ -207,6 +227,11 @@ func parsePiLikeSessionContext(
 				if entryID != "" {
 					assistantByID[entryID] = len(messages) - 1
 					visibleAncestorByID[entryID] = entryID
+					if agent == parser.AgentPrimeAgent {
+						u := parser.ParsePrimeTokenUsageJSON(msg.TokenUsage)
+						primeBaseUsage[entryID] = u
+						primeCurrUsage[entryID] = u
+					}
 				}
 				ordinal++
 
@@ -335,11 +360,28 @@ func parsePiLikeSessionContext(
 				continue
 			}
 			targetID := gjson.Get(line, "targetId").Str
+			aggResult := gjson.Get(line, "aggregateUsage")
 			if index, ok := assistantByID[targetID]; ok &&
-				index >= 0 && index < len(messages) {
-				applyPiUsage(
-					&messages[index], gjson.Get(line, "aggregateUsage"),
-				)
+				index >= 0 && index < len(messages) &&
+				piUsageHasFields(aggResult) {
+				applyPiUsage(&messages[index], aggResult)
+				agg := primeTokenUsageFromGJSON(aggResult)
+				childUsageRes := gjson.Get(line, "childUsage")
+				explicit := piUsageHasFields(childUsageRes)
+				var entryUsage parser.PrimeTokenUsage
+				if explicit {
+					entryUsage = primeTokenUsageFromGJSON(childUsageRes)
+				} else {
+					entryUsage = agg.SubClamped(primeCurrUsage[targetID])
+				}
+				primeCurrUsage[targetID] = agg
+				primeAttrTargets[targetID] = struct{}{}
+				primeAttrEntries = append(primeAttrEntries, parser.PrimeAttributionEntry{
+					Usage:              entryUsage,
+					Timestamp:          piTimestamp(line),
+					ExplicitChildUsage: explicit,
+					TargetID:           targetID,
+				})
 			}
 
 		default:
@@ -389,6 +431,9 @@ func parsePiLikeSessionContext(
 	// meaningful label is the agent name, which is the transcript's filename.
 	if isOMPSubagent && sessionName == "" {
 		sessionName = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	}
+	if agent == parser.AgentOMO && sessionName == "" && omoTaskName != "" {
+		sessionName = omoTaskName
 	}
 
 	// V1 fallback: derive session ID from filename.
@@ -446,6 +491,83 @@ func parsePiLikeSessionContext(
 	}
 	if isOMPSubagent || isPiSubagent || (agent == parser.AgentStepCode && isStepCodeChildSessionID(sessionID)) {
 		sess.RelationshipType = parser.RelSubagent
+	}
+
+	// Older Prime Agent builds already rolled child token usage into the
+	// parent transcript via child_usage_attributed entries. Record the applied
+	// attribution budget on parent sessions, and when parsing a child session
+	// suppress only the messages whose usage the parent demonstrably includes
+	// so sibling subagents interrupted before attribution keep their tokens.
+	// When the parent file is missing from disk, mark the candidate so archive
+	// history reconciliation can preserve previously established attribution
+	// or reconcile against a pruned archived parent.
+	if agent == parser.AgentPrimeAgent {
+		var totalDelta parser.PrimeTokenUsage
+		for targetID := range primeAttrTargets {
+			totalDelta = totalDelta.Add(primeCurrUsage[targetID].SubClamped(primeBaseUsage[targetID]))
+		}
+		if len(primeAttrEntries) > 0 && totalDelta.NonZero() {
+			attr := parser.PrimeParentAttribution{
+				Entries:      primeAttrEntries,
+				TotalDelta:   totalDelta,
+				DiskSiblings: collectPrimeParentDiskChildSummaries(ctx, path, sessionID, idPrefix, roots, readSidecar),
+			}
+			sess.PrimeAttribution = &attr
+			sess.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(attr)
+		}
+		if artifactsDir, parentRawID, ok := primeAgentArtifactParentForRoots(path, roots); ok {
+			state, attr := primeParentAttributionInfo(ctx, artifactsDir, parentRawID, roots, resolve, readSidecar)
+			switch state {
+			case primeAttributionConfirmed:
+				summaries := collectPrimeSiblingChildSummaries(
+					ctx, artifactsDir, parentRawID, path, sess.ID, idPrefix, messages, roots, readSidecar,
+				)
+				attrCopy := attr
+				sess.PrimeChildParentAttr = &attrCopy
+				if len(summaries) > 1 {
+					sess.PrimeChildSiblings = summaries[1:]
+				}
+				matched := parser.MatchPrimeChildAttributions(attr, summaries)
+				matchedOrdinals := matched[sess.ID]
+				if matchedOrdinals == nil {
+					matchedOrdinals = matched[filepath.Clean(path)]
+				}
+				var suppressedOrdinals []int
+				var suppressedUsage parser.PrimeTokenUsage
+				suppressedPerOrd := make(map[int]parser.PrimeTokenUsage)
+				for i := range messages {
+					u := parser.ParsePrimeTokenUsageJSON(messages[i].TokenUsage)
+					if !u.NonZero() {
+						continue
+					}
+					if matchedOrdinals[messages[i].Ordinal] {
+						sess.PrimeChildOriginalUsage = append(sess.PrimeChildOriginalUsage, parser.PrimeChildOriginalMessageUsage{
+							Ordinal:          messages[i].Ordinal,
+							TokenUsage:       slices.Clone(messages[i].TokenUsage),
+							OutputTokens:     messages[i].OutputTokens,
+							HasOutputTokens:  messages[i].HasOutputTokens,
+							ContextTokens:    messages[i].ContextTokens,
+							HasContextTokens: messages[i].HasContextTokens,
+						})
+						suppressedOrdinals = append(suppressedOrdinals, messages[i].Ordinal)
+						suppressedUsage = suppressedUsage.Add(u)
+						suppressedPerOrd[messages[i].Ordinal] = u
+						messages[i].TokenUsage = nil
+						messages[i].OutputTokens = 0
+						messages[i].HasOutputTokens = false
+						messages[i].ContextTokens = 0
+						messages[i].HasContextTokens = false
+					}
+				}
+				if len(suppressedOrdinals) > 0 {
+					sess.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(suppressedOrdinals, suppressedUsage, suppressedPerOrd)
+				}
+			case primeAttributionMissing:
+				sess.SourceVersion = "prime-parent-missing"
+			case primeAttributionUnattributed:
+				// Parent exists with messages and no applied attribution; keep child usage.
+			}
+		}
 	}
 
 	parser.AccumulateMessageTokenUsage(sess, messages)
@@ -1205,6 +1327,18 @@ func resolvePiLineage(
 	read PiHeaderLookup,
 	resolve func(string) (string, bool),
 ) (string, bool, bool, bool) {
+	return resolvePiLineageWithSidecar(path, headerLine, agent, idPrefix, read, resolve, nil, nil)
+}
+
+func resolvePiLineageWithSidecar(
+	path, headerLine string,
+	agent parser.AgentType,
+	idPrefix string,
+	read PiHeaderLookup,
+	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
+	roots []string,
+) (string, bool, bool, bool) {
 	sessionID := gjson.Get(headerLine, "id").Str
 	// OMP's directory layout identifies subagents independently of whether
 	// their headers also carry lineage.
@@ -1267,7 +1401,751 @@ func resolvePiLineage(
 		}
 	}
 
+	// Prime Agent saves RLM child sessions under
+	// <agent_dir>/session-artifacts/<parent_session_id>/<child_id>/*.jsonl.
+	// The directory name is already the parent session's canonical header ID
+	// (rlm_child_session_dir receives parent_session_id), so use it directly
+	// rather than reading an arbitrary file that happens to share that name.
+	if agent == parser.AgentPrimeAgent {
+		if _, parentRawID, ok := primeAgentArtifactParentForRoots(path, roots); ok {
+			isPiSubagent = true
+			if parentSessionID == "" {
+				parentSessionID = idPrefix + parentRawID
+			}
+		}
+	}
+
+	// OMO saves senpi-task child sessions under
+	// <state_dir>/children/<task_id>/sessions/<task_id>/*.jsonl with task
+	// metadata in <state_dir>/tasks/<task_id>.json.
+	if agent == parser.AgentOMO {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(path); ok {
+			isPiSubagent = true
+			if parentSessionID == "" {
+				if taskParent, _ := readOMOTaskRecord(stateDir, taskID, readSidecar); taskParent != "" {
+					parentSessionID = idPrefix + taskParent
+				}
+			}
+		}
+	}
+
 	return parentSessionID, isOMPSubagent, isPiSubagent, parentFound
+}
+
+// primeAgentArtifactParent parses a Prime Agent RLM child transcript path of
+// the form .../<agent_dir>/session-artifacts/<parent_id>/<child_id>/<file>.jsonl.
+func primeAgentArtifactParent(path string) (artifactsDir, parentRawID string, ok bool) {
+	childDir := filepath.Dir(filepath.Clean(path))
+	parentDir := filepath.Dir(childDir)
+	artifactsDir = filepath.Dir(parentDir)
+	if filepath.Base(artifactsDir) != "session-artifacts" {
+		return "", "", false
+	}
+	parentRawID = filepath.Base(parentDir)
+	childID := filepath.Base(childDir)
+	if parentRawID == "" || parentRawID == "." || childID == "" || childID == "." {
+		return "", "", false
+	}
+	return artifactsDir, parentRawID, true
+}
+
+// primeAgentArtifactParentForRoots also recognizes hosted-replay layouts where
+// a captured session-artifacts root is materialized under a generic directory
+// name as <root>/<parent_id>/<child_id>/<file>.jsonl.
+func primeAgentArtifactParentForRoots(path string, roots []string) (artifactsDir, parentRawID string, ok bool) {
+	if artifactsDir, parentRawID, ok := primeAgentArtifactParent(path); ok {
+		return artifactsDir, parentRawID, true
+	}
+	cleanPath := filepath.Clean(path)
+	for _, root := range roots {
+		rel, under := parser.RelUnder(root, cleanPath)
+		if !under {
+			continue
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) == 3 && parts[0] != "" && parts[1] != "" {
+			return filepath.Clean(root), parts[0], true
+		}
+	}
+	return "", "", false
+}
+
+type primeParentAttribution uint8
+
+const (
+	primeAttributionMissing primeParentAttribution = iota
+	primeAttributionUnattributed
+	primeAttributionConfirmed
+)
+
+const primeCapturedParentDirName = "_prime_parent"
+
+func primeParentCandidateDirs(artifactsDir string, roots []string) []string {
+	var dirs []string
+	seen := make(map[string]struct{})
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+	cleanArtifacts := filepath.Clean(artifactsDir)
+	if len(roots) == 0 {
+		// Direct parser calls without configured provider roots fall back to
+		// the conventional sibling sessions directory layout.
+		baseDir := filepath.Dir(cleanArtifacts)
+		add(filepath.Join(baseDir, "sessions"))
+		add(baseDir)
+		return dirs
+	}
+	// Only inspect configured roots that can actually discover parent
+	// transcripts. When only session-artifacts is configured, an unconfigured
+	// sibling sessions/ directory is not synced, so probing it would suppress
+	// child usage without syncing the parent.
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(root)
+		if cleanRoot == cleanArtifacts || isPrimeAgentArtifactsRoot(cleanRoot) {
+			continue
+		}
+		add(cleanRoot)
+	}
+	return dirs
+}
+
+func primeDirWithinRoots(dir string, roots []string) (string, string, bool) {
+	cleanDir := filepath.Clean(dir)
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(root)
+		if cleanDir == cleanRoot {
+			return cleanRoot, ".", true
+		}
+		if rel, ok := parser.RelUnder(cleanRoot, cleanDir); ok {
+			return cleanRoot, rel, true
+		}
+	}
+	return "", "", false
+}
+
+func primeParentAttributionInfo(
+	ctx context.Context,
+	artifactsDir, parentRawID string,
+	roots []string,
+	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
+) (primeParentAttribution, parser.PrimeParentAttribution) {
+	classify := func(hasMessages bool, attr parser.PrimeParentAttribution) (primeParentAttribution, parser.PrimeParentAttribution) {
+		if len(attr.Entries) > 0 && attr.TotalDelta.NonZero() {
+			return primeAttributionConfirmed, attr
+		}
+		if !hasMessages {
+			return primeAttributionMissing, parser.PrimeParentAttribution{}
+		}
+		return primeAttributionUnattributed, parser.PrimeParentAttribution{}
+	}
+	// Check the hosted-replay captured parent dependency inside artifactsDir
+	// before probing configured parent directories.
+	capturedParent := filepath.Join(artifactsDir, primeCapturedParentDirName, parentRawID+".jsonl")
+	if matched, hasMessages, attr := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, readSidecar); matched {
+		return classify(hasMessages, attr)
+	}
+
+	for _, dir := range primeParentCandidateDirs(artifactsDir, roots) {
+		directPath := filepath.Join(dir, parentRawID+".jsonl")
+		if resolve != nil {
+			if local, ok := resolve(directPath); ok {
+				directPath = local
+			}
+		}
+		if matched, hasMessages, attr := piInspectPrimeParentFile(ctx, directPath, parentRawID, readSidecar); matched {
+			return classify(hasMessages, attr)
+		}
+		// Header-based fallback for renamed parent files. When readSidecar is
+		// active (remote import / hosted replay), confine directory listing to
+		// configured roots via os.OpenRoot so replay never escapes its sandbox.
+		var entries []os.DirEntry
+		var err error
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				continue
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				continue
+			}
+			entries, err = fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+			_ = rootFS.Close()
+		} else {
+			entries, err = os.ReadDir(dir)
+		}
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return primeAttributionMissing, parser.PrimeParentAttribution{}
+			}
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Join(dir, entry.Name())
+			if candidate == directPath {
+				continue
+			}
+			if matched, hasMessages, attr := piInspectPrimeParentFile(ctx, candidate, parentRawID, readSidecar); matched {
+				return classify(hasMessages, attr)
+			}
+		}
+	}
+	return primeAttributionMissing, parser.PrimeParentAttribution{}
+}
+
+func primeTokenUsageFromGJSON(usage gjson.Result) parser.PrimeTokenUsage {
+	if !usage.Exists() {
+		return parser.PrimeTokenUsage{}
+	}
+	cacheReadField := usage.Get("cache.read")
+	if !cacheReadField.Exists() {
+		cacheReadField = usage.Get("cacheRead")
+	}
+	cacheWriteField := usage.Get("cache.write")
+	if !cacheWriteField.Exists() {
+		cacheWriteField = usage.Get("cacheCreation")
+	}
+	if !cacheWriteField.Exists() {
+		cacheWriteField = usage.Get("cacheWrite")
+	}
+	return parser.PrimeTokenUsage{
+		Input:      max(usage.Get("input").Int(), 0),
+		Output:     max(usage.Get("output").Int(), 0),
+		CacheRead:  max(cacheReadField.Int(), 0),
+		CacheWrite: max(cacheWriteField.Int(), 0),
+	}
+}
+
+func collectPrimeParentDiskChildSummaries(
+	ctx context.Context,
+	parentPath, parentRawID, idPrefix string,
+	roots []string,
+	readSidecar piSidecarReader,
+) []parser.PrimeChildUsageSummary {
+	if parentRawID == "" {
+		return nil
+	}
+	var candidateDirs []string
+	seenDirs := make(map[string]struct{})
+	addDir := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if _, dup := seenDirs[clean]; dup {
+			return
+		}
+		seenDirs[clean] = struct{}{}
+		candidateDirs = append(candidateDirs, clean)
+	}
+	if len(roots) == 0 {
+		cleanParent := filepath.Clean(parentPath)
+		addDir(filepath.Join(filepath.Dir(filepath.Dir(cleanParent)), "session-artifacts", parentRawID))
+		addDir(filepath.Join(filepath.Dir(cleanParent), "session-artifacts", parentRawID))
+	} else {
+		for _, root := range roots {
+			cleanRoot := filepath.Clean(root)
+			if isPrimeAgentArtifactsRoot(cleanRoot) {
+				addDir(filepath.Join(cleanRoot, parentRawID))
+			} else {
+				addDir(filepath.Join(cleanRoot, "session-artifacts", parentRawID))
+				addDir(filepath.Join(cleanRoot, parentRawID))
+			}
+		}
+	}
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				return nil, fs.ErrNotExist
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				return nil, openErr
+			}
+			defer rootFS.Close()
+			return fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+		}
+		return os.ReadDir(dir)
+	}
+	seenFiles := make(map[string]struct{})
+	var summaries []parser.PrimeChildUsageSummary
+	for _, parentArtifactsDir := range candidateDirs {
+		childDirs, err := readDir(parentArtifactsDir)
+		if err != nil {
+			continue
+		}
+		for _, childDir := range childDirs {
+			if err := ctx.Err(); err != nil {
+				return summaries
+			}
+			if !childDir.IsDir() {
+				continue
+			}
+			subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+			files, err := readDir(subDir)
+			if err != nil {
+				continue
+			}
+			for _, f := range files {
+				if err := ctx.Err(); err != nil {
+					return summaries
+				}
+				if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+					continue
+				}
+				candidate := filepath.Clean(filepath.Join(subDir, f.Name()))
+				if _, dup := seenFiles[candidate]; dup {
+					continue
+				}
+				seenFiles[candidate] = struct{}{}
+				if summary, ok := scanPrimeChildUsageSummary(ctx, candidate, idPrefix, readSidecar); ok {
+					summaries = append(summaries, summary)
+				}
+			}
+		}
+	}
+	return summaries
+}
+
+func collectPrimeSiblingChildSummaries(
+	ctx context.Context,
+	artifactsDir, parentRawID, currentPath, currentSessionID, idPrefix string,
+	currentMessages []parser.ParsedMessage,
+	roots []string,
+	readSidecar piSidecarReader,
+) []parser.PrimeChildUsageSummary {
+	cleanCurrent := filepath.Clean(currentPath)
+	current := parser.PrimeChildUsageSummary{
+		ID:   currentSessionID,
+		Path: cleanCurrent,
+	}
+	for _, m := range currentMessages {
+		u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+		if !u.NonZero() {
+			continue
+		}
+		current.Messages = append(current.Messages, parser.PrimeChildMessageUsage{
+			Ordinal:   m.Ordinal,
+			Usage:     u,
+			Timestamp: m.Timestamp,
+		})
+	}
+	summaries := []parser.PrimeChildUsageSummary{current}
+
+	parentArtifactsDir := filepath.Join(artifactsDir, parentRawID)
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				return nil, fs.ErrNotExist
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				return nil, openErr
+			}
+			defer rootFS.Close()
+			return fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+		}
+		return os.ReadDir(dir)
+	}
+	childDirs, err := readDir(parentArtifactsDir)
+	if err != nil {
+		return summaries
+	}
+	for _, childDir := range childDirs {
+		if err := ctx.Err(); err != nil {
+			return summaries
+		}
+		if !childDir.IsDir() {
+			continue
+		}
+		subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+		files, err := readDir(subDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if err := ctx.Err(); err != nil {
+				return summaries
+			}
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Clean(filepath.Join(subDir, f.Name()))
+			if candidate == cleanCurrent {
+				continue
+			}
+			if summary, ok := scanPrimeChildUsageSummary(ctx, candidate, idPrefix, readSidecar); ok {
+				summaries = append(summaries, summary)
+			}
+		}
+	}
+	return summaries
+}
+
+func scanPrimeChildUsageSummary(
+	ctx context.Context,
+	path, idPrefix string,
+	readSidecar piSidecarReader,
+) (parser.PrimeChildUsageSummary, bool) {
+	var r io.Reader
+	if readSidecar != nil {
+		data, ok := readSidecar(path)
+		if !ok {
+			return parser.PrimeChildUsageSummary{}, false
+		}
+		r = strings.NewReader(string(data))
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return parser.PrimeChildUsageSummary{}, false
+		}
+		defer f.Close()
+		r = f
+	}
+	lr := parser.NewLineReaderContext(ctx, r, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	headerLine, _, ok := piHeaderCandidate(lr.Next)
+	if !ok || !gjson.Valid(headerLine) || gjson.Get(headerLine, "type").Str != "session" {
+		return parser.PrimeChildUsageSummary{}, false
+	}
+	sessionID := gjson.Get(headerLine, "id").Str
+	if sessionID == "" {
+		sessionID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	}
+	summary := parser.PrimeChildUsageSummary{
+		ID:   idPrefix + sessionID,
+		Path: filepath.Clean(path),
+	}
+	ordinal := 0
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			return summary, true
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		if gjson.Get(line, "type").Str != "message" || gjson.Get(line, "message.role").Str != "assistant" {
+			continue
+		}
+		msg := parsePiAssistantMessage(ctx, line, ordinal, "", "", gjson.Get(line, "id").Str, "", "")
+		if msg == nil {
+			continue
+		}
+		u := parser.ParsePrimeTokenUsageJSON(msg.TokenUsage)
+		if u.NonZero() {
+			summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+				Ordinal:   ordinal,
+				Usage:     u,
+				Timestamp: msg.Timestamp,
+			})
+		}
+		ordinal++
+	}
+}
+
+func findPrimeParentFile(
+	ctx context.Context,
+	artifactsDir, parentRawID string,
+	roots []string,
+	resolve func(string) (string, bool),
+	confineToRoots bool,
+) (string, bool) {
+	capturedParent := filepath.Join(artifactsDir, primeCapturedParentDirName, parentRawID+".jsonl")
+	if matched, _, _ := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, nil); matched {
+		return capturedParent, true
+	}
+	for _, dir := range primeParentCandidateDirs(artifactsDir, roots) {
+		if confineToRoots {
+			if _, _, within := primeDirWithinRoots(dir, roots); !within {
+				continue
+			}
+		}
+		directPath := filepath.Join(dir, parentRawID+".jsonl")
+		if resolve != nil {
+			if local, ok := resolve(directPath); ok {
+				directPath = local
+			}
+		}
+		if matched, _, _ := piInspectPrimeParentFile(ctx, directPath, parentRawID, nil); matched {
+			return directPath, true
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return "", false
+			}
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Join(dir, entry.Name())
+			if candidate == directPath {
+				continue
+			}
+			if matched, _, _ := piInspectPrimeParentFile(ctx, candidate, parentRawID, nil); matched {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
+}
+
+func piUsageHasFields(usage gjson.Result) bool {
+	if !usage.Exists() {
+		return false
+	}
+	return usage.Get("input").Exists() ||
+		usage.Get("output").Exists() ||
+		usage.Get("cache.read").Exists() ||
+		usage.Get("cacheRead").Exists() ||
+		usage.Get("cache.write").Exists() ||
+		usage.Get("cacheCreation").Exists() ||
+		usage.Get("cacheWrite").Exists()
+}
+
+// ReadPrimeParentAttribution inspects a Prime Agent parent transcript file on
+// disk and returns its applied child_usage_attributed entries and net delta.
+func ReadPrimeParentAttribution(ctx context.Context, path string) (parser.PrimeParentAttribution, bool) {
+	matched, _, attr := piInspectPrimeParentFile(ctx, path, "", nil)
+	return attr, matched && len(attr.Entries) > 0 && attr.TotalDelta.NonZero()
+}
+
+// primeSiblingArtifactsFingerprint returns a deterministic digest of sibling
+// child transcripts under <artifactsDir>/<parentRawID> so a child's fingerprint
+// invalidates whenever a sibling arrives, disappears, or changes.
+func primeSiblingArtifactsFingerprint(
+	ctx context.Context,
+	artifactsDir, parentRawID, currentPath string,
+	roots []string,
+	readSidecar piSidecarReader,
+) string {
+	cleanCurrent := filepath.Clean(currentPath)
+	parentArtifactsDir := filepath.Join(artifactsDir, parentRawID)
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if readSidecar != nil {
+			matchedRoot, relDir, within := primeDirWithinRoots(dir, roots)
+			if !within {
+				return nil, fs.ErrNotExist
+			}
+			rootFS, openErr := os.OpenRoot(matchedRoot)
+			if openErr != nil {
+				return nil, openErr
+			}
+			defer rootFS.Close()
+			return fs.ReadDir(rootFS.FS(), filepath.ToSlash(relDir))
+		}
+		return os.ReadDir(dir)
+	}
+	childDirs, err := readDir(parentArtifactsDir)
+	if err != nil {
+		return ""
+	}
+	var entries []string
+	for _, childDir := range childDirs {
+		if err := ctx.Err(); err != nil {
+			return ""
+		}
+		if !childDir.IsDir() {
+			continue
+		}
+		subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+		files, err := readDir(subDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if err := ctx.Err(); err != nil {
+				return ""
+			}
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Clean(filepath.Join(subDir, f.Name()))
+			if candidate == cleanCurrent {
+				continue
+			}
+			rel := childDir.Name() + "/" + f.Name()
+			if readSidecar != nil {
+				if data, ok := readSidecar(candidate); ok {
+					sum := sha256.Sum256(data)
+					entries = append(entries, fmt.Sprintf("%s:%d:%x", rel, len(data), sum[:8]))
+				}
+				continue
+			}
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				entries = append(entries, fmt.Sprintf("%s:%d:%d", rel, info.Size(), info.ModTime().UnixNano()))
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	slices.Sort(entries)
+	return strings.Join(entries, "|")
+}
+
+// piInspectPrimeParentFile verifies that path belongs to wantSessionID and
+// reports whether the file contains any messages and all applied
+// child_usage_attributed entries whose targetId matches an earlier emitted
+// assistant message and carries usage fields (matching the parent parser's
+// exact application criteria).
+func piInspectPrimeParentFile(
+	ctx context.Context,
+	path, wantSessionID string,
+	readSidecar piSidecarReader,
+) (matched, hasMessages bool, attr parser.PrimeParentAttribution) {
+	var r io.Reader
+	if readSidecar != nil {
+		data, ok := readSidecar(path)
+		if !ok {
+			return false, false, parser.PrimeParentAttribution{}
+		}
+		r = strings.NewReader(string(data))
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return false, false, parser.PrimeParentAttribution{}
+		}
+		defer f.Close()
+		r = f
+	}
+	lr := parser.NewLineReaderContext(ctx, r, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	headerLine, _, ok := piHeaderCandidate(lr.Next)
+	if !ok || !gjson.Valid(headerLine) || gjson.Get(headerLine, "type").Str != "session" {
+		return false, false, parser.PrimeParentAttribution{}
+	}
+	headerID := gjson.Get(headerLine, "id").Str
+	if wantSessionID != "" {
+		if headerID != "" {
+			if headerID != wantSessionID {
+				return false, false, parser.PrimeParentAttribution{}
+			}
+		} else if strings.TrimSuffix(filepath.Base(path), ".jsonl") != wantSessionID {
+			return false, false, parser.PrimeParentAttribution{}
+		}
+	}
+	baseUsage := make(map[string]parser.PrimeTokenUsage)
+	currUsage := make(map[string]parser.PrimeTokenUsage)
+	attrTargets := make(map[string]struct{})
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			for targetID := range attrTargets {
+				attr.TotalDelta = attr.TotalDelta.Add(currUsage[targetID].SubClamped(baseUsage[targetID]))
+			}
+			return true, hasMessages, attr
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		switch gjson.Get(line, "type").Str {
+		case "message":
+			hasMessages = true
+			if gjson.Get(line, "message.role").Str != "assistant" {
+				continue
+			}
+			entryID := gjson.Get(line, "id").Str
+			if entryID == "" {
+				continue
+			}
+			if msg := parsePiAssistantMessage(ctx, line, 0, "", "", entryID, "", ""); msg != nil {
+				u := parser.ParsePrimeTokenUsageJSON(msg.TokenUsage)
+				baseUsage[entryID] = u
+				currUsage[entryID] = u
+			}
+		case "child_usage_attributed":
+			targetID := gjson.Get(line, "targetId").Str
+			aggResult := gjson.Get(line, "aggregateUsage")
+			if _, ok := baseUsage[targetID]; ok && piUsageHasFields(aggResult) {
+				agg := primeTokenUsageFromGJSON(aggResult)
+				childUsageRes := gjson.Get(line, "childUsage")
+				explicit := piUsageHasFields(childUsageRes)
+				var entryUsage parser.PrimeTokenUsage
+				if explicit {
+					entryUsage = primeTokenUsageFromGJSON(childUsageRes)
+				} else {
+					entryUsage = agg.SubClamped(currUsage[targetID])
+				}
+				currUsage[targetID] = agg
+				attrTargets[targetID] = struct{}{}
+				attr.Entries = append(attr.Entries, parser.PrimeAttributionEntry{
+					Usage:              entryUsage,
+					Timestamp:          piTimestamp(line),
+					ExplicitChildUsage: explicit,
+					TargetID:           targetID,
+				})
+			}
+		}
+	}
+}
+
+// omoDelegatedTaskInfo parses an OMO senpi-task child transcript path of the
+// form .../<state_dir>/children/<task_id>/sessions/<task_id>/<file>.jsonl.
+func omoDelegatedTaskInfo(path string) (stateDir, taskID string, ok bool) {
+	sessionTaskDir := filepath.Dir(filepath.Clean(path))
+	sessionsDir := filepath.Dir(sessionTaskDir)
+	childTaskDir := filepath.Dir(sessionsDir)
+	childrenDir := filepath.Dir(childTaskDir)
+	stateDir = filepath.Dir(childrenDir)
+	if filepath.Base(sessionsDir) != "sessions" || filepath.Base(childrenDir) != "children" {
+		return "", "", false
+	}
+	taskID = filepath.Base(childTaskDir)
+	if taskID == "" || taskID == "." || filepath.Base(sessionTaskDir) != taskID {
+		return "", "", false
+	}
+	return stateDir, taskID, true
+}
+
+func readOMOTaskRecord(
+	stateDir, taskID string,
+	readSidecar piSidecarReader,
+) (parentSessionID, name string) {
+	recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+	var data []byte
+	if readSidecar != nil {
+		var ok bool
+		data, ok = readSidecar(recordPath)
+		if !ok {
+			return "", ""
+		}
+	} else {
+		var err error
+		data, err = os.ReadFile(recordPath)
+		if err != nil {
+			return "", ""
+		}
+	}
+	if !gjson.ValidBytes(data) {
+		return "", ""
+	}
+	parentSessionID = strings.TrimSpace(gjson.GetBytes(data, "parent_session_id").Str)
+	if parentSessionID == "" {
+		parentSessionID = strings.TrimSpace(gjson.GetBytes(data, "root_session_id").Str)
+	}
+	name = strings.TrimSpace(gjson.GetBytes(data, "name").Str)
+	if name == "" {
+		name = strings.TrimSpace(gjson.GetBytes(data, "agent_type").Str)
+	}
+	return parentSessionID, name
 }
 
 // PiHeaderLookup confines reads during hosted replay or records physical

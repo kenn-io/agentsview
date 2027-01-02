@@ -73,7 +73,9 @@ var sessionPatterns = map[parser.AgentType][]string{
 	},
 	parser.AgentShelley: {"shelley.db"},
 	parser.AgentVibe: {
-		"session_*_*/messages.jsonl", "session_*_*/meta.json", "unified/*/CURRENT",
+		"session_*_*/messages.jsonl", "session_*_*/meta.json",
+		"session_*_*/agents/*/messages.jsonl", "session_*_*/agents/*/meta.json",
+		"unified/*/CURRENT",
 		"unified/*/meta.json", "unified/*/generations/*/manifest.json",
 		"unified/*/generations/*/projection-state.json",
 		"unified/*/generations/*/runtime-state.json",
@@ -195,8 +197,26 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 		}
 		stem, ok := strings.CutSuffix(strings.TrimSuffix(name, ".zstd"), ".jsonl")
 		return dir && n < 3 || !dir && n == 3 && ok && (stem == "session" || strings.HasPrefix(stem, "session.v") && parser.IsDigits(stem[9:]))
+	case parser.AgentOpenHands:
+		return openHandsSessionEntry(parts, dir)
 	case parser.AgentPi, parser.AgentStepCode, parser.AgentOMO, parser.AgentDirectAPI, parser.AgentOMP, parser.AgentPrimeAgent:
-		if agent == parser.AgentPrimeAgent && (dir || n != 1) || agent == parser.AgentOMP && n == 1 && !dir {
+		if agent == parser.AgentPrimeAgent {
+			if dir {
+				if filepath.Base(root) == "session-artifacts" {
+					return n <= 2
+				}
+				return parts[0] == "session-artifacts" && n <= 3
+			}
+			file := filepath.Join(root, rel)
+			if !strings.HasSuffix(name, ".jsonl") || !regularRemoteSyncFile(file) || !pi.IsPiSessionFile(file) {
+				return false
+			}
+			if filepath.Base(root) == "session-artifacts" {
+				return n == 3
+			}
+			return n == 1 || (n == 4 && parts[0] == "session-artifacts")
+		}
+		if agent == parser.AgentOMP && n == 1 && !dir {
 			return false
 		}
 		if agent != parser.AgentOMP && slices.Contains(parts, "subagent-artifacts") {
@@ -204,6 +224,12 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 		}
 		if dir {
 			return true
+		}
+		// OMO delegated task metadata (<stateDir>/tasks/<taskId>.json) supplies
+		// parent_session_id and name for children/<taskId>/sessions/<taskId>/*.jsonl.
+		if agent == parser.AgentOMO && strings.HasSuffix(name, ".json") &&
+			n >= 3 && parts[n-2] == "tasks" && parts[n-3] == "senpi-task" {
+			return regularRemoteSyncFile(filepath.Join(root, rel))
 		}
 		file := filepath.Join(root, rel)
 		return strings.HasSuffix(name, ".jsonl") && regularRemoteSyncFile(file) && pi.IsPiSessionFile(file)
@@ -245,6 +271,10 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 		}
 		if n >= 4 && parts[0] == "projects" && parts[2] == "sessions" {
 			parts = parts[2:]
+		}
+		if len(parts) == 3 && parts[0] == "sessions" && parts[1] == "subagents" &&
+			strings.HasSuffix(name, ".meta.json") {
+			return true
 		}
 		return (len(parts) == 2 || len(parts) == 3) && (parts[0] == "sessions" || parts[0] == "archive") &&
 			strings.HasSuffix(strings.TrimSuffix(name, ".meta"), ".jsonl")
@@ -360,6 +390,40 @@ func openCodeSessionEntry(agent parser.AgentType, root string, parts []string, d
 	default:
 		return false
 	}
+}
+
+func openHandsSessionEntry(parts []string, dir bool) bool {
+	n := len(parts)
+	if n == 0 {
+		return false
+	}
+	// Walk any number of <conv>/subagents/<child> hops.
+	i := 0
+	for i < n {
+		if !parser.IsValidSessionID(parts[i]) {
+			return false
+		}
+		if i+1 == n {
+			return dir
+		}
+		switch parts[i+1] {
+		case "subagents":
+			if i+2 == n {
+				return dir
+			}
+			i += 2
+		case "base_state.json", "TASKS.json":
+			return !dir && i+2 == n
+		case "events":
+			if i+2 == n {
+				return dir
+			}
+			return !dir && i+3 == n && strings.HasSuffix(parts[i+2], ".json")
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func claudeSessionEntry(parts []string, dir bool) bool {

@@ -3,6 +3,8 @@ package ingest
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,10 +129,16 @@ func ReconcileProviderHistory(
 			err = prior.loadMessages(ctx)
 		}
 		if emptied || err != nil || len(prior.Messages) > 0 {
+			if err == nil && agent == parser.AgentPrimeAgent {
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, nil)
+			}
 			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
 			result.Action, result.PriorContributed = HistoryPreserve, true
 			return result, cmp.Or(err, ctx.Err())
 		}
+	}
+	if agent == parser.AgentPrimeAgent {
+		return reconcilePrimeArchiveHistory(ctx, candidate, prior, options)
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
@@ -963,4 +971,741 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 		return HistoryResult{}, err
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+}
+
+func primeMessagesMatch(priorMsg, candMsg db.Message, usageOnly, isSubagent bool) bool {
+	if priorMsg.Role != candMsg.Role {
+		return false
+	}
+	if priorMsg.SourceUUID != "" && candMsg.SourceUUID != "" {
+		if priorMsg.SourceUUID != candMsg.SourceUUID {
+			return false
+		}
+		if priorMsg.Timestamp != "" && candMsg.Timestamp != "" && priorMsg.Timestamp != candMsg.Timestamp {
+			return false
+		}
+		return true
+	}
+	if priorMsg.Timestamp != candMsg.Timestamp {
+		return false
+	}
+	if !usageOnly && priorMsg.Content != candMsg.Content {
+		return false
+	}
+	if usageOnly && isSubagent && priorMsg.Role == "assistant" {
+		pu := parser.ParsePrimeTokenUsageJSON(priorMsg.TokenUsage)
+		cu := parser.ParsePrimeTokenUsageJSON(candMsg.TokenUsage)
+		if pu.NonZero() && cu.NonZero() && pu != cu {
+			return false
+		}
+	}
+	return true
+}
+
+func primeTokenUsageMax(a, b parser.PrimeTokenUsage) parser.PrimeTokenUsage {
+	return parser.PrimeTokenUsage{
+		Input:      max(a.Input, b.Input),
+		Output:     max(a.Output, b.Output),
+		CacheRead:  max(a.CacheRead, b.CacheRead),
+		CacheWrite: max(a.CacheWrite, b.CacheWrite),
+	}
+}
+
+func marshalPrimeTokenUsageJSON(u parser.PrimeTokenUsage) []byte {
+	normalized := map[string]int64{
+		"input_tokens":                u.Input,
+		"output_tokens":               u.Output,
+		"cache_read_input_tokens":     u.CacheRead,
+		"cache_creation_input_tokens": u.CacheWrite,
+	}
+	j, err := json.Marshal(normalized, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	return j
+}
+
+func applyPrimeTokenUsageToDBMessage(msg *db.Message, u parser.PrimeTokenUsage) {
+	msg.TokenUsage = marshalPrimeTokenUsageJSON(u)
+	msg.OutputTokens = int(u.Output)
+	msg.HasOutputTokens = true
+	msg.ContextTokens = int(u.Input + u.CacheRead + u.CacheWrite)
+	msg.HasContextTokens = true
+}
+
+func applyPrimeTokenUsageToParsedMessage(msg *parser.ParsedMessage, u parser.PrimeTokenUsage) {
+	msg.TokenUsage = marshalPrimeTokenUsageJSON(u)
+	msg.OutputTokens = int(u.Output)
+	msg.HasOutputTokens = true
+	msg.ContextTokens = int(u.Input + u.CacheRead + u.CacheWrite)
+	msg.HasContextTokens = true
+}
+
+// primeRetargetedUsageByTarget returns, per target message ID, the amount of
+// on-disk attributed usage that was already archived in stored on another
+// target (for example when a removed turn's attribution record was retargeted
+// onto a surviving earlier turn). Subtracting this before taking componentwise
+// max prevents double-counting the archived attribution on both turns.
+func primeRetargetedUsageByTarget(stored, disk parser.PrimeParentAttribution) map[string]parser.PrimeTokenUsage {
+	if !stored.TotalDelta.NonZero() || !disk.TotalDelta.NonZero() {
+		return nil
+	}
+	for _, se := range stored.Entries {
+		if se.TargetID == "" {
+			return nil
+		}
+	}
+	diskByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, de := range disk.Entries {
+		if de.TargetID != "" {
+			diskByTarget[de.TargetID] = diskByTarget[de.TargetID].Add(de.Usage)
+		}
+	}
+	if len(diskByTarget) == 0 {
+		return nil
+	}
+	storedByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, se := range stored.Entries {
+		storedByTarget[se.TargetID] = storedByTarget[se.TargetID].Add(se.Usage)
+	}
+	newByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, ne := range parser.PrimeNewDiskAttributionEntries(stored, disk) {
+		if ne.TargetID != "" {
+			newByTarget[ne.TargetID] = newByTarget[ne.TargetID].Add(ne.Usage)
+		}
+	}
+	var retargeted map[string]parser.PrimeTokenUsage
+	for tid, du := range diskByTarget {
+		r := du.SubClamped(storedByTarget[tid]).SubClamped(newByTarget[tid])
+		if r.NonZero() {
+			if retargeted == nil {
+				retargeted = make(map[string]parser.PrimeTokenUsage)
+			}
+			retargeted[tid] = r
+		}
+	}
+	return retargeted
+}
+
+func reconcilePrimeArchiveHistory(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	usageOnly := options.ArchiveContent == config.ArchiveContentUsage
+	isSubagent := candidate.Session.RelationshipType == string(parser.RelSubagent)
+
+	priorMatched := make([]bool, len(prior.Messages))
+	candMatched := make([]bool, len(candidate.Messages))
+	priorForCand := make([]int, len(candidate.Messages))
+	for i := range priorForCand {
+		priorForCand[i] = -1
+	}
+	for pi, pm := range prior.Messages {
+		for ci, cm := range candidate.Messages {
+			if candMatched[ci] {
+				continue
+			}
+			if primeMessagesMatch(pm, cm, usageOnly, isSubagent) {
+				priorMatched[pi] = true
+				candMatched[ci] = true
+				priorForCand[ci] = pi
+				break
+			}
+		}
+	}
+
+	missingPrior := 0
+	for _, matched := range priorMatched {
+		if !matched {
+			missingPrior++
+		}
+	}
+
+	var newCandIndexes []int
+	for ci, cm := range candidate.Messages {
+		if candMatched[ci] {
+			continue
+		}
+		if usageOnly && cm.Role != "assistant" {
+			continue
+		}
+		newCandIndexes = append(newCandIndexes, ci)
+	}
+
+	// Pure truncation (archived messages missing, no genuinely new replies):
+	// preserve the archived transcript (and for children, apply any newly
+	// matched archived parent attribution without overwriting archived rows;
+	// for parents, merge any new disk attributions targeting surviving turns).
+	if (missingPrior > 0 || candidate.Session.MessageCount < prior.Session.MessageCount) &&
+		len(newCandIndexes) == 0 {
+		return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, priorForCand)
+	}
+
+	// Divergent rewrite (archived messages missing AND genuinely new replies
+	// appended, such as truncation followed by a different reply restoring the
+	// original message count): keep all archived messages and append only the
+	// new unmatched replies with fresh sequential ordinals.
+	if missingPrior > 0 && len(newCandIndexes) > 0 {
+		merged := candidate
+		merged.Session = prior.Session
+		merged.Session.FileSize = candidate.Session.FileSize
+		merged.Session.FileMtime = candidate.Session.FileMtime
+		merged.Session.FileHash = candidate.Session.FileHash
+		if candidate.Session.EndedAt != nil &&
+			(merged.Session.EndedAt == nil || *candidate.Session.EndedAt > *merged.Session.EndedAt) {
+			ended := *candidate.Session.EndedAt
+			merged.Session.EndedAt = &ended
+		}
+		merged.Messages = slices.Clone(prior.Messages)
+		nextOrd := prior.Session.NextOrdinal
+		for _, m := range merged.Messages {
+			if m.Ordinal >= nextOrd {
+				nextOrd = m.Ordinal + 1
+			}
+		}
+
+		priorOrds, priorUsage, priorPerOrd, _, priorHasChildAttr := parser.ParsePrimeChildAttributionDetails(prior.Session.SourceVersion)
+		candOrds, _, candAll, candHasChildAttr := parser.ParsePrimeChildAttributionSourceVersion(candidate.Session.SourceVersion)
+		origByOrd := make(map[int]parser.PrimeChildOriginalMessageUsage, len(candidate.Parsed.Session.PrimeChildOriginalUsage))
+		for _, orig := range candidate.Parsed.Session.PrimeChildOriginalUsage {
+			origByOrd[orig.Ordinal] = orig
+		}
+		var allOrds []int
+		for ord := range priorOrds {
+			allOrds = append(allOrds, ord)
+		}
+		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
+		maps.Copy(allPerOrd, priorPerOrd)
+		totalSuppressed := priorUsage
+		newSuppressed := false
+
+		var storedAttr, diskAttr parser.PrimeParentAttribution
+		var hasStored bool
+		if !isSubagent {
+			storedAttr, hasStored = parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+			if candidate.Parsed.Session.PrimeAttribution != nil {
+				diskAttr = *candidate.Parsed.Session.PrimeAttribution
+			}
+		}
+		retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
+
+		var gainedOverPrior parser.PrimeTokenUsage
+		gainedByIdx := make(map[int]parser.PrimeTokenUsage)
+		matchedIdxByUUID := make(map[string]int)
+		parentTargetIdx := -1
+		parentFallbackIdx := -1
+		if !isSubagent {
+			for ci, pi := range priorForCand {
+				if pi < 0 || merged.Messages[pi].Role != "assistant" {
+					continue
+				}
+				if merged.Messages[pi].SourceUUID != "" {
+					matchedIdxByUUID[merged.Messages[pi].SourceUUID] = pi
+				}
+				if parentFallbackIdx < 0 {
+					parentFallbackIdx = pi
+				}
+				pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
+				cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+				if r, ok := retargetedByTarget[merged.Messages[pi].SourceUUID]; ok {
+					cmUsage = cmUsage.SubClamped(r)
+				}
+				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+				if maxUsage != pmUsage {
+					delta := maxUsage.SubClamped(pmUsage)
+					gainedOverPrior = gainedOverPrior.Add(delta)
+					gainedByIdx[pi] = gainedByIdx[pi].Add(delta)
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[pi], maxUsage)
+					if parentTargetIdx < 0 {
+						parentTargetIdx = pi
+					}
+				} else if cmUsage != pmUsage && parentTargetIdx < 0 {
+					parentTargetIdx = pi
+				}
+			}
+		}
+
+		var newAsstUsages []parser.PrimeTokenUsage
+		newAsstUUIDs := make(map[string]struct{})
+		for _, ci := range newCandIndexes {
+			cm := candidate.Messages[ci]
+			if !isSubagent && cm.Role == "assistant" {
+				if u := parser.ParsePrimeTokenUsageJSON(cm.TokenUsage); u.NonZero() {
+					newAsstUsages = append(newAsstUsages, u)
+				}
+				if cm.SourceUUID != "" {
+					newAsstUUIDs[cm.SourceUUID] = struct{}{}
+				}
+			}
+			origOrd := cm.Ordinal
+			cm.Ordinal = nextOrd
+			nextOrd++
+			if isSubagent && candHasChildAttr && (candAll || candOrds[origOrd]) {
+				allOrds = append(allOrds, cm.Ordinal)
+				if orig, ok := origByOrd[origOrd]; ok {
+					origUsage := parser.ParsePrimeTokenUsageJSON(orig.TokenUsage)
+					totalSuppressed = totalSuppressed.Add(origUsage)
+					if origUsage.NonZero() {
+						allPerOrd[cm.Ordinal] = origUsage
+					}
+				}
+				newSuppressed = true
+			}
+			merged.Messages = append(merged.Messages, cm)
+		}
+		merged.Session.NextOrdinal = nextOrd
+		if isSubagent {
+			switch {
+			case newSuppressed:
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
+			case priorHasChildAttr:
+				merged.Session.SourceVersion = prior.Session.SourceVersion
+			}
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+		} else {
+			switch {
+			case hasStored && diskAttr.TotalDelta.NonZero():
+				mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+				if parser.PrimeParentAttributionRicher(storedAttr, diskAttr) &&
+					parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
+					mustLiveOnIdx := make(map[int]parser.PrimeTokenUsage)
+					var untargetedMustLive parser.PrimeTokenUsage
+					for _, de := range parser.PrimeNewDiskAttributionEntries(storedAttr, diskAttr) {
+						if de.TargetID != "" {
+							if _, onNew := newAsstUUIDs[de.TargetID]; onNew {
+								continue
+							}
+							if idx, onMatched := matchedIdxByUUID[de.TargetID]; onMatched {
+								mustLiveOnIdx[idx] = mustLiveOnIdx[idx].Add(de.Usage)
+								continue
+							}
+						}
+						coveredByNew := false
+						for _, nu := range newAsstUsages {
+							if nu.Covers(de.Usage) {
+								coveredByNew = true
+								break
+							}
+						}
+						if !coveredByNew {
+							untargetedMustLive = untargetedMustLive.Add(de.Usage)
+						}
+					}
+					remainingGained := gainedOverPrior
+					for idx, mustLive := range mustLiveOnIdx {
+						g := gainedByIdx[idx]
+						remainingGained = remainingGained.SubClamped(g)
+						if shortfall := mustLive.SubClamped(g); shortfall.NonZero() {
+							cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+							applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+						}
+					}
+					if shortfall := untargetedMustLive.SubClamped(remainingGained); shortfall.NonZero() {
+						idx := parentTargetIdx
+						if idx < 0 {
+							idx = parentFallbackIdx
+						}
+						if idx >= 0 {
+							cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+							applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+						}
+					}
+				}
+				merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			case diskAttr.TotalDelta.NonZero():
+				merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(diskAttr)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				attrCopy := diskAttr
+				merged.Parsed.Session.PrimeAttribution = &attrCopy
+			case hasStored:
+				merged.Session.SourceVersion = prior.Session.SourceVersion
+				merged.Parsed.Session.SourceVersion = prior.Session.SourceVersion
+				attrCopy := storedAttr
+				merged.Parsed.Session.PrimeAttribution = &attrCopy
+			}
+		}
+		if usageOnly {
+			addedTotal := len(newCandIndexes)
+			addedUsers := 0
+			candUsers := 0
+			for ci, cm := range candidate.Messages {
+				if cm.Role == "user" && !cm.IsSystem {
+					candUsers++
+				}
+				if candMatched[ci] || cm.Role != "user" {
+					continue
+				}
+				if prior.Session.EndedAt != nil && cm.Timestamp != "" {
+					if !sessionTimeAfter(&cm.Timestamp, prior.Session.EndedAt) {
+						continue
+					}
+				} else if cm.Ordinal < prior.Session.NextOrdinal {
+					continue
+				}
+				addedTotal++
+				if !cm.IsSystem {
+					addedUsers++
+				}
+			}
+			merged.Session.MessageCount = max(prior.Session.MessageCount+addedTotal, len(merged.Messages))
+			merged.Session.UserMessageCount = max(prior.Session.UserMessageCount+addedUsers, candUsers)
+			merged.Parsed.Session.CountsAuthoritative = true
+		} else {
+			total, users := 0, 0
+			for _, m := range merged.Messages {
+				total++
+				if m.Role == "user" && !m.IsSystem {
+					users++
+				}
+			}
+			merged.Session.MessageCount = total
+			merged.Session.UserMessageCount = users
+		}
+		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+			return HistoryResult{}, err
+		}
+		syncPrimeParsedTotals(&merged)
+		return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+	}
+
+	// All archived messages are still present in candidate (normal append or
+	// rewrite of parent attribution). If a Prime parent lost archived
+	// child_usage_attributed entries (even while appending new turns), carry
+	// forward the archived attributed usage on matched assistant messages and
+	// preserve the archived parent attribution metadata.
+	if !isSubagent {
+		storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+		var diskAttr parser.PrimeParentAttribution
+		if candidate.Parsed.Session.PrimeAttribution != nil {
+			diskAttr = *candidate.Parsed.Session.PrimeAttribution
+		}
+		if hasStored && parser.PrimeParentAttributionRicher(storedAttr, diskAttr) {
+			if candidate.Session.MessageCount == prior.Session.MessageCount &&
+				len(newCandIndexes) == 0 &&
+				!parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, priorForCand)
+			}
+			merged := candidate
+			merged.Messages = slices.Clone(candidate.Messages)
+			merged.Parsed.Messages = slices.Clone(candidate.Parsed.Messages)
+			mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
+			var totalRetargeted parser.PrimeTokenUsage
+			var recoveredOverDisk parser.PrimeTokenUsage
+			targetIdx := -1
+			fallbackIdx := -1
+			for ci, pi := range priorForCand {
+				if pi < 0 {
+					continue
+				}
+				pm := prior.Messages[pi]
+				if pm.Role != "assistant" {
+					continue
+				}
+				if fallbackIdx < 0 {
+					fallbackIdx = ci
+				}
+				pmUsage := parser.ParsePrimeTokenUsageJSON(pm.TokenUsage)
+				rawCmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[ci].TokenUsage)
+				cmUsage := rawCmUsage
+				if r, ok := retargetedByTarget[merged.Messages[ci].SourceUUID]; ok {
+					cmUsage = cmUsage.SubClamped(r)
+					totalRetargeted = totalRetargeted.Add(rawCmUsage.SubClamped(cmUsage))
+				}
+				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+				if maxUsage != cmUsage {
+					recoveredOverDisk = recoveredOverDisk.Add(maxUsage.SubClamped(cmUsage))
+				}
+				if maxUsage != rawCmUsage {
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[ci], maxUsage)
+					if ci < len(merged.Parsed.Messages) {
+						applyPrimeTokenUsageToParsedMessage(&merged.Parsed.Messages[ci], maxUsage)
+					}
+					if targetIdx < 0 {
+						targetIdx = ci
+					}
+				} else if cmUsage != pmUsage && targetIdx < 0 {
+					targetIdx = ci
+				}
+			}
+			missingFromDisk := mergedAttr.TotalDelta.SubClamped(diskAttr.TotalDelta.SubClamped(totalRetargeted))
+			if shortfall := missingFromDisk.SubClamped(recoveredOverDisk); shortfall.NonZero() {
+				idx := targetIdx
+				if idx < 0 {
+					idx = fallbackIdx
+				}
+				if idx >= 0 {
+					cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+					updated := cur.Add(shortfall)
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], updated)
+					if idx < len(merged.Parsed.Messages) {
+						applyPrimeTokenUsageToParsedMessage(&merged.Parsed.Messages[idx], updated)
+					}
+				}
+			}
+			merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+			merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+				return HistoryResult{}, err
+			}
+			syncPrimeParsedTotals(&merged)
+			return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+		}
+	}
+
+	// Preserve established Prime Agent per-ordinal parent attribution when
+	// the parent transcript is pruned or truncated on disk while the
+	// archived parent still owns the rolled-up usage. Only previously
+	// attributed ordinals are suppressed so partial attribution and new
+	// child turns appended after pruning keep their own tokens.
+	if isSubagent && candidate.Session.SourceVersion == "prime-parent-missing" {
+		return reconcilePrimeMissingParent(ctx, candidate, prior)
+	}
+	return HistoryResult{Candidate: candidate, Action: HistoryReplace}, ctx.Err()
+}
+
+func reconcileTruncatedPrimeArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+	priorForCand []int,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	merged := candidate
+	merged.Session = prior.Session
+	merged.Session.FileSize = candidate.Session.FileSize
+	merged.Session.FileMtime = candidate.Session.FileMtime
+	merged.Session.FileHash = candidate.Session.FileHash
+	merged.Messages = append([]db.Message(nil), prior.Messages...)
+	if options.ArchiveContent == config.ArchiveContentUsage {
+		merged.Parsed.Session.CountsAuthoritative = true
+	}
+	if candidate.Session.RelationshipType != string(parser.RelSubagent) {
+		storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+		var diskAttr parser.PrimeParentAttribution
+		if candidate.Parsed.Session.PrimeAttribution != nil {
+			diskAttr = *candidate.Parsed.Session.PrimeAttribution
+		}
+		changed := false
+		retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
+		var gainedOverPrior parser.PrimeTokenUsage
+		targetIdx := -1
+		fallbackIdx := -1
+		for ci, pi := range priorForCand {
+			if pi < 0 || pi >= len(merged.Messages) || merged.Messages[pi].Role != "assistant" {
+				continue
+			}
+			if fallbackIdx < 0 {
+				fallbackIdx = pi
+			}
+			pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
+			cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+			if r, ok := retargetedByTarget[merged.Messages[pi].SourceUUID]; ok {
+				cmUsage = cmUsage.SubClamped(r)
+			}
+			maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+			if maxUsage != pmUsage {
+				gainedOverPrior = gainedOverPrior.Add(maxUsage.SubClamped(pmUsage))
+				applyPrimeTokenUsageToDBMessage(&merged.Messages[pi], maxUsage)
+				changed = true
+				if targetIdx < 0 {
+					targetIdx = pi
+				}
+			} else if cmUsage != pmUsage && targetIdx < 0 {
+				targetIdx = pi
+			}
+		}
+		var mergedAttr parser.PrimeParentAttribution
+		attrChanged := false
+		switch {
+		case hasStored && parser.PrimeParentAttributionRicher(diskAttr, storedAttr):
+			mergedAttr = parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			attrChanged = true
+		case !hasStored && diskAttr.TotalDelta.NonZero():
+			mergedAttr = diskAttr
+			attrChanged = true
+		}
+		if attrChanged {
+			addedFromDisk := mergedAttr.TotalDelta.SubClamped(storedAttr.TotalDelta)
+			if shortfall := addedFromDisk.SubClamped(gainedOverPrior); shortfall.NonZero() {
+				idx := targetIdx
+				if idx < 0 {
+					idx = fallbackIdx
+				}
+				if idx >= 0 {
+					cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+				}
+			}
+			merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+			merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			changed = true
+		}
+		if changed {
+			if candidate.Session.EndedAt != nil &&
+				(merged.Session.EndedAt == nil || *candidate.Session.EndedAt > *merged.Session.EndedAt) {
+				ended := *candidate.Session.EndedAt
+				merged.Session.EndedAt = &ended
+			}
+			if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+				return HistoryResult{}, err
+			}
+			syncPrimeParsedTotals(&merged)
+			return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+		}
+	}
+	if candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+		candidate.Parsed.Session.PrimeChildParentAttr != nil &&
+		candidate.Parsed.Session.PrimeChildParentAttr.TotalDelta.NonZero() {
+		attr := *candidate.Parsed.Session.PrimeChildParentAttr
+		priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(prior.Session.SourceVersion)
+		self := parser.PrimeChildUsageSummary{
+			ID:                            merged.Session.ID,
+			AlreadyAttributed:             priorAll,
+			AlreadyAttributedOrdinals:     priorOrds,
+			AlreadyAttributedUsage:        priorUsage,
+			AlreadyAttributedOrdinalUsage: priorPerOrd,
+		}
+		if merged.Session.FilePath != nil {
+			self.Path = *merged.Session.FilePath
+		}
+		for _, m := range merged.Messages {
+			if m.Role != "assistant" {
+				continue
+			}
+			u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+			if !u.NonZero() && !priorAll && !priorOrds[m.Ordinal] {
+				continue
+			}
+			self.Messages = append(self.Messages, parser.PrimeChildMessageUsage{
+				Ordinal:   m.Ordinal,
+				Usage:     u,
+				Timestamp: parser.ParseTimestamp(m.Timestamp),
+			})
+		}
+		summaries := make([]parser.PrimeChildUsageSummary, 0, 1+len(candidate.Parsed.Session.PrimeChildSiblings))
+		summaries = append(summaries, self)
+		summaries = append(summaries, candidate.Parsed.Session.PrimeChildSiblings...)
+		matched := parser.MatchPrimeChildAttributions(attr, summaries)
+		ordinals := matched[self.ID]
+		if ordinals == nil && self.Path != "" {
+			ordinals = matched[self.Path]
+		}
+		if len(ordinals) > 0 {
+			var allOrds []int
+			for ord := range priorOrds {
+				allOrds = append(allOrds, ord)
+			}
+			allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
+			maps.Copy(allPerOrd, priorPerOrd)
+			totalSuppressed := priorUsage
+			changed := false
+			for i := range merged.Messages {
+				if !ordinals[merged.Messages[i].Ordinal] {
+					continue
+				}
+				u := parser.ParsePrimeTokenUsageJSON(merged.Messages[i].TokenUsage)
+				if !u.NonZero() {
+					continue
+				}
+				changed = true
+				allOrds = append(allOrds, merged.Messages[i].Ordinal)
+				totalSuppressed = totalSuppressed.Add(u)
+				allPerOrd[merged.Messages[i].Ordinal] = u
+				merged.Messages[i].TokenUsage = nil
+				merged.Messages[i].OutputTokens = 0
+				merged.Messages[i].HasOutputTokens = false
+				merged.Messages[i].ContextTokens = 0
+				merged.Messages[i].HasContextTokens = false
+			}
+			if changed {
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+					return HistoryResult{}, err
+				}
+				syncPrimeParsedTotals(&merged)
+				return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+			}
+		}
+	}
+	return HistoryResult{Candidate: merged, Action: HistoryPreserve, PriorContributed: true}, ctx.Err()
+}
+
+func reconcilePrimeMissingParent(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+) (HistoryResult, error) {
+	ordinals, _, allMessages, ok := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+	if !ok {
+		candidate.Session.SourceVersion = ""
+		candidate.Parsed.Session.SourceVersion = ""
+		return HistoryResult{Candidate: candidate, Action: HistoryReplace}, ctx.Err()
+	}
+	var suppressedOrds []int
+	var suppressedUsage parser.PrimeTokenUsage
+	suppressedPerOrd := make(map[int]parser.PrimeTokenUsage)
+	for i := range candidate.Messages {
+		ord := candidate.Messages[i].Ordinal
+		match := ordinals[ord] || (allMessages && (prior.Session.NextOrdinal == 0 || ord < prior.Session.NextOrdinal))
+		if !match {
+			continue
+		}
+		u := parser.ParsePrimeTokenUsageJSON(candidate.Messages[i].TokenUsage)
+		if u.NonZero() {
+			suppressedOrds = append(suppressedOrds, ord)
+			suppressedUsage = suppressedUsage.Add(u)
+			suppressedPerOrd[ord] = u
+		}
+		candidate.Messages[i].TokenUsage = nil
+		candidate.Messages[i].OutputTokens = 0
+		candidate.Messages[i].HasOutputTokens = false
+		candidate.Messages[i].ContextTokens = 0
+		candidate.Messages[i].HasContextTokens = false
+	}
+	for i := range candidate.Parsed.Messages {
+		ord := candidate.Parsed.Messages[i].Ordinal
+		match := ordinals[ord] || (allMessages && (prior.Session.NextOrdinal == 0 || ord < prior.Session.NextOrdinal))
+		if !match {
+			continue
+		}
+		candidate.Parsed.Messages[i].TokenUsage = nil
+		candidate.Parsed.Messages[i].OutputTokens = 0
+		candidate.Parsed.Messages[i].HasOutputTokens = false
+		candidate.Parsed.Messages[i].ContextTokens = 0
+		candidate.Parsed.Messages[i].HasContextTokens = false
+	}
+	if len(suppressedOrds) > 0 {
+		candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(suppressedOrds, suppressedUsage, suppressedPerOrd)
+	} else {
+		candidate.Session.SourceVersion = prior.Session.SourceVersion
+	}
+	candidate.Parsed.Session.SourceVersion = candidate.Session.SourceVersion
+	if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, candidate.Messages); err != nil {
+		return HistoryResult{}, err
+	}
+	syncPrimeParsedTotals(&candidate)
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+}
+
+func syncPrimeParsedTotals(candidate *Candidate) {
+	candidate.Parsed.Session.TotalOutputTokens = candidate.Session.TotalOutputTokens
+	candidate.Parsed.Session.HasTotalOutputTokens = candidate.Session.HasTotalOutputTokens
+	candidate.Parsed.Session.PeakContextTokens = candidate.Session.PeakContextTokens
+	candidate.Parsed.Session.HasPeakContextTokens = candidate.Session.HasPeakContextTokens
+	candidate.Parsed.Session.UsageEvents = nil
+	candidate.Parsed.UsageEvents = nil
 }

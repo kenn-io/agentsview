@@ -1,0 +1,4 @@
+{
+  "id": "subconv01-0000-0000-0000-000000000001",
+  "agent": {"llm": {"model": "litellm_proxy/claude-sonnet-4-6"}}
+}

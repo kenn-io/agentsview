@@ -282,7 +282,7 @@ func zedRelationshipType(parentID string) parser.RelationshipType {
 	if parentID == "" {
 		return parser.RelNone
 	}
-	return parser.RelContinuation
+	return parser.RelSubagent
 }
 
 // ZedSQLiteVirtualPath identifies one thread row inside a shared

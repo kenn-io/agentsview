@@ -10472,6 +10472,11 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
+		if hasher := e.writer.Sources().ProviderStatHashers[def.Type]; hasher != nil {
+			if token := hasher.ComputeMultiFileStatHash(path); token != 0 {
+				return int64(token)
+			}
+		}
 		_, mtime := sourcefile.ClineEffectiveStat(path, info)
 		return mtime
 	}
@@ -10613,6 +10618,11 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
+		if hasher := e.writer.Sources().ProviderStatHashers[def.Type]; hasher != nil {
+			if token := hasher.ComputeMultiFileStatHash(path); token != 0 {
+				return int64(token)
+			}
+		}
 		return sourcefile.VibeEffectiveInfo(path, info).ModTime().UnixNano()
 	}
 	if def.Type == parser.AgentReasonix {
@@ -10620,7 +10630,22 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
+		if hasher := e.writer.Sources().ProviderStatHashers[def.Type]; hasher != nil {
+			if token := hasher.ComputeMultiFileStatHash(path); token != 0 {
+				return int64(token)
+			}
+		}
 		return sourcefile.ReasonixEffectiveInfo(path, info).ModTime().UnixNano()
+	}
+	if def.Type == parser.AgentOMO || def.Type == parser.AgentOpenHands {
+		if _, err := os.Stat(path); err != nil {
+			return 0
+		}
+		if hasher := e.writer.Sources().ProviderStatHashers[def.Type]; hasher != nil {
+			if token := hasher.ComputeMultiFileStatHash(path); token != 0 {
+				return int64(token)
+			}
+		}
 	}
 
 	// FindSourceFile may return a virtual path (e.g. Visual Studio

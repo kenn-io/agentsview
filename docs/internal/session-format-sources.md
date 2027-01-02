@@ -179,6 +179,17 @@ through T3 Code carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Claude Code 2.0 flat subagent transcripts (checked 2027-01-01):** Claude
+  Code 2.0 saved sidechain subagents directly inside
+  `<project>/agent-<id>.jsonl` beside the main session instead of
+  `<project>/<session>/subagents/agent-<id>.jsonl` (observed in anonymized
+  v2.0.31–2.0.55 transcripts in
+  [claude-code-log](https://github.com/daaain/claude-code-log/blob/f01e961a44140cd90a0cce560a8cd303d2aa7966/test/test_data/real_projects/-Users-dain-workspace-JSSoundRecorder/agent-3430b97e.jsonl)).
+  Each entry carries `isSidechain: true` and `sessionId` naming the parent
+  session. Agentsview discovers flat `<project>/agent-*.jsonl` files, links
+  them to their parent as `subagent`, and excludes warmup-only files (a sole
+  `"Warmup"` prompt or a sole sidechain greeting with no tool calls).
+
 - **Recorded rewinds (Claude Code 2.1.357):** In an interactive recording, both
   a rewind to the first prompt and a later-turn rewind wrote a `last-prompt`
   record with `explicit: true` and an all-zero `leafUuid` after the
@@ -3061,6 +3072,13 @@ fixtures retain this field; missing identities remain source-local.
   2026-10-08 against the prompt-context parser and sync fixtures; automation
   requires script evidence rather than non-interactive launch mode.
 
+- **Agent messages (checked 2027-01-01):** `chat_history.jsonl` writes completed
+  subagent reports and peer agent handoffs as `role: "user"` rows with
+  `synthetic_reason: "agent_message"`. Agentsview preserves them as searchable
+  system rows (`source_subtype = 'agent_message'`) so they stay visible
+  without incrementing `user_message_count` or replacing `first_message`. Data
+  version 297 reparses stored Grok Build sessions.
+
 - **Subagent attribution (reverified 2026-10-09):** Grok Build stores each
   `spawn_subagent` child as a sibling session directory in the normal sessions
   tree. The parent also writes `subagents/<id>/meta.json` with
@@ -3227,6 +3245,16 @@ fixtures retain this field; missing identities remain source-local.
   create a session with `parentID`. AgentsView counts these sessions and
   [checkpoint-writer, ask-tool fork, and workflow children](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/session/session.ts#L528-L533)
   as subagents based on their recorded parent.
+- **Shared-session subagent messages (checked 2027-01-01):**
+  [MiMo-Code](https://github.com/XiaomiMiMo/MiMo-Code/blob/44ba96d6c4eb6d15a79889995be752dda9499f2a/packages/cli/src/session/session.sql.ts#L87-L103)
+  adds `agent_id TEXT NOT NULL DEFAULT 'main'` to `message` and shows only
+  `agent_id = 'main'` in the main chat. When that column is present,
+  Agentsview keeps `main` rows in the parent session and emits each distinct
+  non-`main` `agent_id` as a linked `subagent` session
+  (`mimocode:<session>:agent:<id>`) whose helper prompts are marked `IsSystem`
+  (`source_subtype = 'agent_message'`) so helper prompts do not inflate user
+  prompt counts while assistant token usage and cost stay counted. Data
+  version 297 reparses stored MiMo Code sessions.
 - **Agentsview:** `internal/parser/opencode/mimocode.go` delegates to
   `internal/parser/opencode/opencode.go`; compare MiMo's pinned schema with
   OpenCode whenever their shared parser changes.
@@ -4039,8 +4067,12 @@ schemas keep their existing ordering behavior.
   `origin.parentThreadId`. A continued run writes a new file that repeats the
   earlier messages; both files stay separate sessions, matching Cline's own
   session store. A `team_run_task` call is linked to its teammate session only
-  when that subagent has a single transcript. Deleted teammate transcripts are
-  tombstoned through complete-source ownership reconciliation.
+  when that subagent has a single transcript. Single-agent subagent
+  transcripts written as `<sessionDir>/agent_<uuid>.messages.json` are
+  archived alongside teammates as linked `subagent` sessions
+  (`<parent>__subagent__agent_<uuid>`). Deleted teammate and subagent
+  transcripts are tombstoned through complete-source ownership reconciliation.
+  Data version 297 reparses stored Cline sessions.
 
 ## OpenHands (`openhands`)
 
@@ -4074,6 +4106,13 @@ schemas keep their existing ordering behavior.
   token data, plus per-call and accumulated cost. Agentsview currently reads
   transcript events only and exposes none of those persisted metrics; that is
   a parser limitation.
+- **Subagent conversations (checked 2027-01-01):** Delegated OpenHands subagents
+  persist as nested conversation directories under
+  `<parent_conversation>/subagents/<subagent_conversation>/` with the same
+  `base_state.json` and `events/` layout. Agentsview discovers them
+  recursively, links each to its parent conversation as `subagent`, and
+  inherits the parent's working directory when the child records none. Data
+  version 297 reparses stored OpenHands sources.
 - **Agentsview:** `internal/parser/openhands/openhands.go` and
   `internal/parser/openhands/openhands_provider.go`; `TASKS.json` is legacy
   supplemental state rather than a requirement of the pinned current producer.
@@ -4975,6 +5014,16 @@ schemas keep their existing ordering behavior.
   Prime Agent full parses replace stored messages because a later append can
   retroactively update an earlier assistant message.
 
+- **RLM child sessions (checked 2027-01-01):** Current Prime Agent releases
+  write RLM child sessions under sibling
+  `~/.prime/agent/session-artifacts/<parent_session_id>/<child_id>/*.jsonl`
+  ([`rlm_host.rs`](https://github.com/PrimeIntellect-ai/prime-agent/blob/1e2bfc6b204c0e788a5d029886ce68ce9935b8fa/crates/pa-core/src/session_engine/rlm_host.rs#L389-L404))
+  and no longer write `child_usage_attributed` to the parent. Agentsview
+  adds `.prime/agent/session-artifacts` to the default roots, archives each
+  child linked to its parent as `subagent`, and suppresses child token totals
+  when the parent transcript already carries `child_usage_attributed` so older
+  archives never double-count usage. Data version 297 covers Prime Agent.
+
 - **Agentsview:** Prime Agent is registered through the Pi-family parser in
   `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`, with its
   own flat-root discovery, `prime-agent:` session identity, and
@@ -5025,6 +5074,19 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Assistant messages persist input, output, cache-read, and
   cache-write tokens with a model ID and a producer cost object, the same
   shape as Pi. Agentsview catalog-prices the tokens.
+
+- **Delegated child sessions (checked 2027-01-01):** OMO stores delegated child
+  transcripts under
+  `~/.omo/agent/projects/<project>/senpi-task/children/<task_id>/sessions/<task_id>/*.jsonl`;
+  see
+  [session-dir.ts](https://github.com/code-yeongyu/oh-my-openagent/blob/e07718f5bbb015cb02a9a13982a9674b22803193/packages/senpi-task/src/tools/output/transcript/session-dir.ts#L8-L14)
+  and
+  [project-state-directory.ts](https://github.com/code-yeongyu/oh-my-openagent/blob/e07718f5bbb015cb02a9a13982a9674b22803193/packages/senpi-task/src/store/project-state-directory.ts#L85-L110).
+  Task metadata lives in `senpi-task/tasks/<task_id>.json`
+  (`parent_session_id`, `root_session_id`, `name`). Agentsview adds
+  `.omo/agent/projects` to the default roots, discovers delegated child
+  transcripts, and links each to its parent as `subagent`. Data version 297
+  covers OMO.
 
 - **Agentsview:** OMO is registered through the Pi-family provider in
   `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go` with its
@@ -6694,6 +6756,15 @@ schemas keep their existing ordering behavior.
   identities are prefixed with the session id to stay unique under
   cross-session usage deduplication. Verified against a live Devin CLI
   database 2026-09-17.
+- **Subagent chains (checked 2027-01-01):** Newer Devin CLI databases record
+  each `run_subagent` chain in
+  `subagent_heads(session_id, agent_id, chain_node_id, updated_at)` pointing
+  into `message_nodes` (independently documented in
+  [deja-vu](https://github.com/vshulcz/deja-vu/blob/88a3f2fc74168098929287d7093f161c63536df3/internal/sources/devin.go#L48-L52)).
+  Agentsview walks each declared subagent chain (skipping any node already
+  on the main chain) and emits a linked `subagent` session
+  `devin:<session_id>:<agent_id>` so subagent messages and tokens are archived
+  once. Data version 297 reparses stored Devin sessions.
 - **Agentsview:** `internal/parser/devin/devin.go` and
   `internal/parser/devin/devin_provider.go`; metric aliases are implementation
   evidence because the upstream schema is unavailable.
@@ -6959,8 +7030,9 @@ schemas keep their existing ordering behavior.
   compressed JSON depending on generation.
 - **Compatibility:** Agentsview accepts the legacy five-column `threads` table
   (`id`, `summary`, `updated_at`, `data_type`, and `data`). Modern lineage and
-  metadata columns are optional; a present `parent_id` continues to exclude
-  child threads.
+  metadata columns are optional; threads with a non-empty `parent_id` are
+  archived and linked to `zed:<parent_id>` as `subagent` sessions (data
+  version 297).
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/zed-industries/zed.git` at
   `f14fea9bf3c93797d5161f7440ed418655bc6c57`; see
@@ -7967,6 +8039,13 @@ schemas keep their existing ordering behavior.
   `session_relocated` record written through the producer's
   `UnifiedSessionStore.relocate_session`.
 
+- **Legacy subagent directories (checked 2027-01-01):** Vibe 2 session
+  directories can hold delegated subagents under
+  `<session_dir>/agents/<subagent_dir>/messages.jsonl` with a sibling
+  `meta.json`. Agentsview discovers these directories, links each child to its
+  parent session as `subagent`, and inherits the parent's working directory
+  and project when the child omits them. Data version 297 covers Vibe.
+
 - **Agentsview:** `internal/parser/vibe/vibe.go`,
   `internal/parser/vibe/vibe_unified.go`, and
   `internal/parser/vibe/vibe_provider.go`.
@@ -8070,6 +8149,14 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** The consumed session records do not currently yield
   authoritative per-message token, cache, reasoning, credit, or monetary-cost
   events to Agentsview.
+- **Project subagents (checked 2027-01-01):** Reasonix persists project
+  subagents at `projects/<project>/sessions/subagents/<ref>.jsonl` with a
+  sibling `<ref>.meta.json` carrying `parentSession`, `parentToolCallId`,
+  `workspaceRoot`, `name`, `model`, `createdAt`, and `updatedAt`
+  ([`subagent_records.go`](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/subagent_records.go#L40-L137)).
+  Agentsview discovers these files, includes `<ref>.meta.json` in source
+  fingerprints and watch roots, and links each subagent to
+  `reasonix:<parentSession>` as `subagent`. Data version 297 covers Reasonix.
 - **Agentsview:** `internal/parser/reasonix/reasonix.go` and
   `internal/parser/reasonix/reasonix_provider.go`; discovery spans multiple
   roots and uses metadata sidecars for identity. The parser replays schemas 1,

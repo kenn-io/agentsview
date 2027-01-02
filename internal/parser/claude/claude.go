@@ -728,6 +728,7 @@ func ClaudeParseFile(
 			return nil, nil, err
 		}
 		if !r.Session.IsTruncated && (isUsageProbeSession(r.Messages) ||
+			isClaudeWarmupSubagentSession(path, r.Session.ID, r.Messages) ||
 			(lineage != nil && !lineage.marked &&
 				r.Session.ID == sessionID && len(r.Messages) == 0)) {
 			excluded = append(excluded, r.Session.ID)
@@ -3606,6 +3607,59 @@ func isUsageProbeSession(messages []parser.ParsedMessage) bool {
 		sawUsage = true
 	}
 	return sawUsage
+}
+
+// isClaudeWarmupSubagentSession reports whether a top-level Claude Code 2.0
+// agent-* sidechain transcript (<project>/agent-*.jsonl) contains only a
+// warmup exchange with no real work or tool use. Claude Code 2.0.31 wrote a
+// "Warmup" user message followed by a greeting; 2.0.42-2.0.44 wrote only the
+// sidechain assistant greeting.
+func isClaudeWarmupSubagentSession(path, sessionID string, messages []parser.ParsedMessage) bool {
+	if !strings.HasPrefix(sessionID, "agent-") ||
+		ClaudeCompanionParentSessionID(path, sessionID) != "" ||
+		len(messages) == 0 {
+		return false
+	}
+	var (
+		userCount          int
+		assistantCount     int
+		firstUserContent   string
+		firstAssistantText string
+		assistantSidechain bool
+	)
+	for _, m := range messages {
+		if m.HasToolUse || len(m.ToolResults) > 0 ||
+			m.SourceSubtype == "peer_message" ||
+			m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			return false
+		}
+		if parser.IsRealClaudeUserMessage(m) {
+			userCount++
+			if firstUserContent == "" {
+				firstUserContent = m.Content
+			}
+			continue
+		}
+		if m.Role == parser.RoleAssistant && !m.IsSystem {
+			assistantCount++
+			if firstAssistantText == "" {
+				firstAssistantText = m.Content
+				assistantSidechain = m.IsSidechain
+			}
+		}
+	}
+	if userCount == 1 && strings.TrimSpace(firstUserContent) == "Warmup" && assistantCount <= 1 {
+		return true
+	}
+	if userCount == 0 && assistantCount == 1 && assistantSidechain {
+		lower := strings.ToLower(firstAssistantText)
+		if strings.Contains(lower, "ready to help") ||
+			strings.Contains(lower, "ready to explore") ||
+			strings.Contains(lower, "what would you like me to") {
+			return true
+		}
+	}
+	return false
 }
 
 // extractCompactSummary extracts text from a Claude compact

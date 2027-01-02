@@ -199,6 +199,7 @@ type grokSegmentReducer struct {
 	userTimestamp    time.Time
 	userInterjection bool
 	userSynthetic    bool
+	userAgentMessage bool
 
 	agentText      strings.Builder
 	thinking       strings.Builder
@@ -304,15 +305,26 @@ func (r *grokSegmentReducer) onUserChunk(update gjson.Result, timestamp time.Tim
 	}
 	interjection := update.Get("_meta.interjection").Bool()
 	synthetic := update.Get("_meta.syntheticPrompt").Bool()
+	syntheticReason := strings.TrimSpace(parser.FirstNonEmptyJSONLString(
+		update.Get("_meta.syntheticReason").Str,
+		update.Get("_meta.synthetic_reason").Str,
+		update.Get("synthetic_reason").Str,
+	))
+	agentMessage := syntheticReason == "agent_message"
+	if agentMessage {
+		synthetic = false
+	}
 	isText := update.Get("content.type").Str == "text"
 	// Each interjection text chunk opens its own item, as Grok Build's
-	// rebuild does; synthetic prompts stay apart so they can be dropped.
+	// rebuild does; synthetic prompts and agent messages stay apart so each
+	// keeps its own classification.
 	if interjection != r.userInterjection || synthetic != r.userSynthetic ||
-		(interjection && isText) {
+		agentMessage != r.userAgentMessage || (interjection && isText) {
 		r.flushUser()
 	}
 	r.userInterjection = interjection
 	r.userSynthetic = synthetic
+	r.userAgentMessage = agentMessage
 	if !isText {
 		return
 	}
@@ -432,9 +444,9 @@ func (r *grokSegmentReducer) closeUserTurn() {
 }
 
 func (r *grokSegmentReducer) flushUser() {
-	parts, timestamp, synthetic := r.userParts, r.userTimestamp, r.userSynthetic
+	parts, timestamp, synthetic, agentMessage := r.userParts, r.userTimestamp, r.userSynthetic, r.userAgentMessage
 	r.userParts, r.userTimestamp = nil, time.Time{}
-	r.userInterjection, r.userSynthetic = false, false
+	r.userInterjection, r.userSynthetic, r.userAgentMessage = false, false, false
 	if len(parts) == 0 || synthetic {
 		return
 	}
@@ -442,12 +454,17 @@ func (r *grokSegmentReducer) flushUser() {
 	if content == "" {
 		return
 	}
-	r.messages = append(r.messages, parser.ParsedMessage{
+	msg := parser.ParsedMessage{
 		Role:          parser.RoleUser,
 		Content:       content,
 		ContentLength: len(content),
 		Timestamp:     timestamp,
-	})
+	}
+	if agentMessage {
+		msg.IsSystem = true
+		msg.SourceSubtype = "agent_message"
+	}
+	r.messages = append(r.messages, msg)
 }
 
 func (r *grokSegmentReducer) flushAgent() {
