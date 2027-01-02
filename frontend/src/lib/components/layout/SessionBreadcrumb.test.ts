@@ -2751,7 +2751,7 @@ describe("SessionBreadcrumb", () => {
       component.$destroy();
     });
 
-    it("keeps the newer cost when same-session responses resolve out of order", async () => {
+    it("shows the pending cost and then the newer one after a same-session update", async () => {
       const first = deferred<SessionUsage>();
       const second = deferred<SessionUsage>();
       sessionsService.getApiV1SessionsByIdUsage
@@ -2768,23 +2768,26 @@ describe("SessionBreadcrumb", () => {
       });
       await flushPromises();
 
-      // A live-session update bumps message_count and triggers a
-      // second fetch while the first is still in flight.
+      // A live-session update bumps message_count while the first
+      // fetch is still in flight; the second one waits for it.
       component.$set({
         session: makeSession("claude", { message_count: 3 }),
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+
+      first.resolve(makeUsage({ has_cost: true, cost: testMoney(1) }));
+      await vi.waitFor(() => {
+        const badge = document.querySelector(".cost-badge");
+        expect(badge?.textContent?.trim()).toBe("$1.00");
+        expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      });
 
       second.resolve(makeUsage({ has_cost: true, cost: testMoney(3.5) }));
       await vi.waitFor(() => {
         const badge = document.querySelector(".cost-badge");
         expect(badge?.textContent?.trim()).toBe("$3.50");
       });
-
-      first.resolve(makeUsage({ has_cost: true, cost: testMoney(1) }));
-      await flushPromises();
-      expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe("$3.50");
 
       component.$destroy();
     });

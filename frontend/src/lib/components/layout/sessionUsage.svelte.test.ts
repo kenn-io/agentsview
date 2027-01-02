@@ -53,6 +53,21 @@ function makeSession(id: string): Session {
   } as Session;
 }
 
+function deferredUsage() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function usageSignal(call: number): AbortSignal {
+  const options: unknown = sessionsService.getApiV1SessionsByIdUsage.mock.calls[call]![2];
+  return (options as { signal: AbortSignal }).signal;
+}
+
 describe("SessionUsage", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -161,5 +176,103 @@ describe("SessionUsage", () => {
     }
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("finishes the pending read across new messages, then reads once more", async () => {
+    const first = deferredUsage();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      for (const message_count of [3, 4]) {
+        active = { ...makeSession("sess-1"), message_count };
+        await flushAsync(0);
+      }
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+      expect(usageSignal(0).aborted).toBe(false);
+
+      const shown: unknown[] = [];
+      const stopWatching = $effect.root(() => {
+        $effect(() => {
+          shown.push(usage.cost);
+        });
+      });
+      first.resolve({ has_cost: true, cost: testMoney(1) });
+      await flushAsync(0);
+      stopWatching();
+      expect(shown).toContainEqual(testMoney(1));
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("aborts the pending read on a session switch and ignores its answer", async () => {
+    const first = deferredUsage();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      active = { ...makeSession("sess-1"), message_count: 3 };
+      await flushAsync(0);
+      active = makeSession("sess-2");
+      await flushAsync(0);
+      expect(usageSignal(0).aborted).toBe(true);
+
+      first.resolve({ has_cost: true, cost: testMoney(1) });
+      await flushAsync(0);
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("holds queued and new messages until the 503 retry delay ends", async () => {
+    const first = deferredUsage();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      active = { ...makeSession("sess-1"), message_count: 3 };
+      await flushAsync(0);
+      first.reject(
+        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 7000),
+      );
+      await flushAsync(0);
+      active = { ...makeSession("sess-1"), message_count: 4 };
+      await flushAsync(6999);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+
+      await flushAsync(1);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      expect(usage.cost).toEqual(testMoney(2));
+      await flushAsync(30_000);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
   });
 });
