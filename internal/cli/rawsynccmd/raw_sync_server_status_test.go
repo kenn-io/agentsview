@@ -247,8 +247,11 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 	}
 
 	t.Run("transport cause", func(t *testing.T) {
-		server := newRawSyncStatusTestServer(t, rawsync.Status{})
-		server.Close()
+		server := newRawSyncStatusTestServerWithHandler(t, func(http.ResponseWriter, *http.Request) {
+			// Abort the request while keeping the port bound so another test
+			// cannot replace the transport failure with an HTTP response.
+			panic(http.ErrAbortHandler)
+		})
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 		output, err := clitest.ExecuteCommand(
 			newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
@@ -257,7 +260,8 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 		assert.Empty(t, output)
 		require.Error(t, err)
 		cause, ok := errors.AsType[*url.Error](err)
-		require.True(t, ok)
+		require.True(t, ok, "expected a transport error, got %v", err)
+		require.ErrorIs(t, err, io.EOF)
 		assert.Contains(t, err.Error(), cause.Err.Error())
 	})
 
