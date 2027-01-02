@@ -92,6 +92,10 @@ class SyncStore {
     version: null,
   });
 
+  // What a local daemon is doing before it can serve sessions, such as
+  // updating a large archive after an upgrade.
+  daemonStarting: string | null = $state(null);
+
   get statusError(): string | null {
     return this.failedReads.status ?? this.failedReads.stats ?? this.failedReads.version;
   }
@@ -178,6 +182,12 @@ class SyncStore {
   }
 
   private markBackendFailure(error: unknown, read: SyncRead) {
+    if (error instanceof ApiError && error.code === "daemon_starting") {
+      this.clearBackendDegraded();
+      this.failedReads = { status: null, stats: null, version: null };
+      this.daemonStarting = error.message;
+      return;
+    }
     if (error instanceof ApiError && error.status >= 500) {
       this.markBackendDegraded();
       return;
@@ -198,6 +208,8 @@ class SyncStore {
       const status = await SyncService.getApiV1SyncStatus();
       this.markRemoteReachable(true);
       this.failedReads.status = null;
+      const restarted = this.daemonStarting !== null;
+      this.daemonStarting = null;
       if (this.serverVersion === null) {
         await this.loadVersion({ updateBackendHealth: false });
       }
@@ -232,7 +244,7 @@ class SyncStore {
         this.pendingHydration = false;
       } else if (statusProgress) {
         return;
-      } else if (statusProgressCompleted) {
+      } else if (statusProgressCompleted || restarted) {
         await this.loadStats();
         this.notifySyncComplete();
       } else if (changed && !isInitial) {

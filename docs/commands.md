@@ -944,7 +944,13 @@ the write after it finishes.
 During a full parser or archive-only preservation rebuild, the daemon serves
 the retained archive with stale warnings. Archive writes return HTTP 503 with
 `Retry-After`, and the CLI prints the server's message and exits. Scoped
-upgrades and schema repairs finish before the daemon starts listening.
+upgrades and schema repairs finish before the daemon serves the archive.
+
+While the daemon opens the archive, its address shows the current startup step
+and how long that step has run. This can take minutes after an update with a
+large archive. The page opens the web UI when the archive is ready. Until then,
+API requests return HTTP 503 with the code `daemon_starting`. A managed Caddy
+address starts later and does not show this page.
 
 CLI commands write one stale warning to stderr, and the dashboard, MCP, and the
 `X-Agentsview-Archive-Stale` HTTP header also flag stale results.

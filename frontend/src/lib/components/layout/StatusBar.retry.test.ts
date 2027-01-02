@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import StatusBar from "./StatusBar.svelte";
+import { ApiError } from "../../api/runtime.js";
 import { sync } from "../../stores/sync.svelte.js";
 
 describe("StatusBar degraded backend retry", () => {
@@ -114,6 +115,52 @@ describe("StatusBar unreachable remote server", () => {
     document.querySelector<HTMLButtonElement>(".remote-retry")!.click();
 
     expect(retry).toHaveBeenCalledOnce();
+    unmount(component);
+  });
+});
+
+describe("StatusBar while the daemon starts", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    sync.lastSync = null;
+  });
+
+  it("names the startup step, then reloads the page's data once the daemon answers", async () => {
+    const { MetadataService, SyncService } = await import("../../api/generated/index");
+    const starting = new ApiError(
+      503,
+      "AgentsView is starting: Updating database indexes",
+      "daemon_starting",
+    );
+    const status = vi.spyOn(SyncService, "getApiV1SyncStatus").mockRejectedValueOnce(starting);
+    const stats = vi.spyOn(MetadataService, "getApiV1Stats").mockRejectedValueOnce(starting);
+    vi.spyOn(MetadataService, "getApiV1Version").mockResolvedValue({
+      version: "test",
+      commit: "test",
+    } as Awaited<ReturnType<typeof MetadataService.getApiV1Version>>);
+    const reloaded = vi.fn();
+    sync.onSyncComplete(reloaded);
+    const component = mount(StatusBar, { target: document.body });
+
+    await sync.loadStatus();
+    await sync.loadStats();
+    await tick();
+    expect(document.body.textContent).toContain(
+      "AgentsView is starting: Updating database indexes",
+    );
+    expect(document.body.textContent).not.toContain("Session data unavailable");
+    expect(reloaded).not.toHaveBeenCalled();
+
+    status.mockResolvedValueOnce({ last_sync: "" } as Awaited<
+      ReturnType<typeof SyncService.getApiV1SyncStatus>
+    >);
+    stats.mockResolvedValueOnce({} as Awaited<ReturnType<typeof MetadataService.getApiV1Stats>>);
+    await sync.loadStatus();
+    await tick();
+    expect(document.body.textContent).not.toContain("AgentsView is starting");
+    expect(reloaded).toHaveBeenCalledOnce();
+
     unmount(component);
   });
 });

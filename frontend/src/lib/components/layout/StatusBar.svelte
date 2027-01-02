@@ -172,6 +172,10 @@
       </button>
       <span class="sep">&middot;</span>
     {/if}
+    {#if sync.daemonStarting}
+      <span class="archive-warn" role="status">{sync.daemonStarting}</span>
+      <span class="sep">&middot;</span>
+    {/if}
     {#if sync.backendDegraded}
       <button
         class="backend-warn"

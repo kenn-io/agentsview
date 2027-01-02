@@ -299,7 +299,28 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 
+	// Claim the port before opening the archive, which can take minutes after an
+	// update, so a browser sees what startup is doing. The owner lock above
+	// means the previous daemon has already released it.
+	var restartExplicitPort *int
+	if cfg.PortExplicit {
+		restartExplicitPort = new(cfg.Port)
+	}
+	preparedCfg, rtOpts, prepErr := daemonctl.PrepareRunServeRuntimeConfig(ctx,
+		cfg, restartPort, startupProgress.SetCaddyProcess,
+	)
+	if prepErr != nil {
+		cli.Fatal("%v", prepErr)
+	}
+	// The server closes this listener when it shuts down; this covers the
+	// returns before it starts serving.
+	defer rtOpts.Listener.Close()
+	cfg = preparedCfg
+	rtOpts.BasePath = opts.BasePath
 	startupProgress.SetPhase("opening database")
+	stopStartupPage := daemonctl.ServeStartupPage(ctx, rtOpts.Listener, startupProgress, time.Now)
+	defer stopStartupPage()
+
 	databaseProgress := syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 	database, writeLock, err := daemonctl.OpenServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
@@ -640,22 +661,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			)
 		}
 	}
-	var restartExplicitPort *int
-	if cfg.PortExplicit {
-		restartExplicitPort = new(cfg.Port)
-	}
-	preparedCfg, rtOpts, prepErr := daemonctl.PrepareRunServeRuntimeConfig(ctx,
-		cfg, restartPort, startupProgress.SetCaddyProcess,
-	)
-	if prepErr != nil {
-		cli.Fatal("%v", prepErr)
-	}
-	// The server closes this listener when it shuts down; this covers the
-	// returns before it starts serving.
-	defer rtOpts.Listener.Close()
-	cfg = preparedCfg
-	rtOpts.BasePath = opts.BasePath
-
 	telemetryCapture, startScreenClaimMigration := telemetryCaptureHandler(cfg, telemetryReporter.Enabled(), telemetryReporter.CaptureHandler())
 	srvOpts := []server.Option{
 		server.WithCodexCloudStatus(codexCloudStatus),
@@ -861,6 +866,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		return nil
 	}
 	startupProgress.SetPhase("starting HTTP server")
+	stopStartupPage()
 	rt, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, rtOpts)
 	if err != nil {
 		stopAudit()

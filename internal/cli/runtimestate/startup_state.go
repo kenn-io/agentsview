@@ -3,11 +3,13 @@
 package runtimestate
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"log"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -125,6 +127,14 @@ func (w *StartupStateWriter) SetPhaseDetail(phase, detail string) {
 	}
 	w.State.Phase, w.State.Detail = phase, detail
 	w.write()
+}
+
+// Step returns the current startup step as a sentence start, and when it began.
+func (w *StartupStateWriter) Step() (string, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	step := cmp.Or(w.State.Detail, w.State.Phase, "starting")
+	return strings.ToUpper(step[:1]) + step[1:], cmp.Or(w.State.UpdatedAt, w.State.StartedAt)
 }
 
 // SetCaddyProcess publishes the managed proxy identity as soon as it starts,
