@@ -59,6 +59,7 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 		{Kind: KindFrustration, SubjectID: "s2", Text: passphraseRaw},
 		{Kind: KindFrustration, SubjectID: "s3", Text: escapedPassRaw},
 		{Kind: KindError, SubjectID: "s4", ToolName: "Bash", Text: prefixedPEM},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker", Text: prefixedPEM},
 	}
 	for i, prose := range shortProse {
 		sigs = append(sigs, Signal{Kind: KindFrustration, SubjectID: "sp" + string(rune('1'+i)), Text: prose})
@@ -72,7 +73,9 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 		"- `sp1` — `" + shortProse[0] + "`\n" +
 		"- `sp2` — `" + shortProse[1] + "`\n" +
 		"- `sp3` — `" + shortProse[2] + "`\n" +
-		"- `sp4` — `wtf AKIA…7G8H parser reported unexpected token: EOF`\n"
+		"- `sp4` — `wtf AKIA…7G8H parser reported unexpected token: EOF`\n\n" +
+		"## Diagnostics\n\n" +
+		"- `worker`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
 	masked := RedactMarkdownWithSignals(storedV11, sigs)
 	assert.Contains(t, masked, "legacy_field: kept\n", "stored Markdown frontmatter must stay intact")
 	assert.NotContains(t, masked, key[4:9])
@@ -80,7 +83,8 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.NotContains(t, masked, pemBody)
 	assert.Contains(t, masked, "--password …`")
 	assert.Contains(t, masked, `--password \"…`+"`")
-	assert.Contains(t, masked, "[redacted private key block]")
+	assert.Equal(t, 2, strings.Count(masked, "[redacted private key block]"))
+	assert.Contains(t, masked, "- `worker`: `web-1  | [redacted private key block]` x1\n")
 	assert.Contains(t, masked, "wtf… parser reported unexpected token: return")
 	assert.Contains(t, masked, "wtf • missing key: project")
 	assert.Contains(t, masked, "wtf…parser reported unexpected token: EOF")
@@ -89,6 +93,11 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	// Empty snapshot signals must keep stored Markdown content intact.
 	cleanStored := "---\ndate: 2026-09-15\nsignals_captured: 1\n---\n\n## Errors\n\n- `s1` / `Bash`: `exit status 1`\n"
 	assert.Equal(t, cleanStored, RedactMarkdownWithSignals(cleanStored, nil))
+
+	// A partial snapshot sharing a subject ID must not overwrite an unrelated bullet.
+	partialMD := "## Errors\n\n- `s1` / `Bash`: `exit status 1`\n- `s1` / `Bash`: `exit status 2`\n"
+	partialSigs := []Signal{{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: "exit status 2"}}
+	assert.Equal(t, partialMD, RedactMarkdownWithSignals(partialMD, partialSigs))
 }
 
 func TestCode(t *testing.T) {

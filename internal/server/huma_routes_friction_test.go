@@ -710,6 +710,7 @@ func TestFrictionRoutesV11DigestMarkdownMatchesSnapshotTruncation(t *testing.T) 
 			{Kind: friction.KindFrustration, SubjectID: "claude:s4", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseBullet, Ordinal: new(0)},
 			{Kind: friction.KindFrustration, SubjectID: "claude:s5", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: escapedPassText, Ordinal: new(0)},
 			{Kind: friction.KindError, SubjectID: "claude:s6", SubjectKind: friction.SubjectSession, Detector: "error", ToolName: "Bash", Text: prefixedPEM, Ordinal: new(0)},
+			{Kind: friction.KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: friction.SubjectDiagnostic, Detector: "diagnostic", Label: "worker", Text: prefixedPEM},
 		},
 	}
 	rawSnap, err := review.EncodeSnapshot(snap)
@@ -723,7 +724,9 @@ func TestFrictionRoutesV11DigestMarkdownMatchesSnapshotTruncation(t *testing.T) 
 		"- `claude:s2` — `" + proseEllipsis + "`\n" +
 		"- `claude:s3` — `wtf AKIA…PLJM parser reported unexpected token: EOF`\n" +
 		"- `claude:s4` — `" + proseBullet + "`\n" +
-		"- `claude:s5` — `" + escapedPassText + "`\n"
+		"- `claude:s5` — `" + escapedPassText + "`\n\n" +
+		"## Diagnostics\n\n" +
+		"- `worker`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
 	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v11", Revision: 1,
 		SnapshotJSON: rawSnap, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),

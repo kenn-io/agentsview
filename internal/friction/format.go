@@ -81,8 +81,10 @@ func RedactMarkdown(md string) string {
 // content when a snapshot is empty or from an older format.
 func RedactMarkdownWithSignals(md string, signals []Signal) string {
 	var groups map[Kind][]Signal
+	var diagGroups []DiagnosticGroup
 	if len(signals) > 0 {
 		groups = groupByKind(signals)
+		diagGroups = GroupDiagnostics(groups[KindDiagnostic])
 	}
 	indices := map[Kind]int{}
 	lines := strings.Split(md, "\n")
@@ -93,7 +95,7 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 			continue
 		}
 		if groups != nil && strings.HasPrefix(line, "- ") {
-			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, indices); ok {
+			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, diagGroups, indices); ok {
 				lines[i] = replaced
 				continue
 			}
@@ -119,8 +121,27 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 func redactMarkdownLineFromSnapshot(
 	line, section string,
 	groups map[Kind][]Signal,
+	diagGroups []DiagnosticGroup,
 	indices map[Kind]int,
 ) (string, bool) {
+	if section == "## Diagnostics" {
+		for j := indices[KindDiagnostic]; j < len(diagGroups); j++ {
+			g := diagGroups[j]
+			prefix := "- " + code(g.Source) + ": "
+			suffix := fmt.Sprintf(" x%d", g.Count)
+			if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) || len(line) <= len(prefix)+len(suffix) {
+				continue
+			}
+			oldSpan := line[len(prefix) : len(line)-len(suffix)]
+			oldInner, ok := unwrapCodeSpan(oldSpan)
+			if !ok || !spanMatchesRaw(oldInner, SanitizeDisplay(g.Message)) {
+				continue
+			}
+			indices[KindDiagnostic] = j + 1
+			return prefix + code(RedactText(KindDiagnostic, g.Message)) + suffix, true
+		}
+		return "", false
+	}
 	var kind Kind
 	var sep string
 	switch section {
@@ -137,31 +158,7 @@ func redactMarkdownLineFromSnapshot(
 	default:
 		return "", false
 	}
-	sigs := groups[kind]
-	idx := indices[kind]
-	if idx >= len(sigs) {
-		return "", false
-	}
-	sig := sigs[idx]
-	subjCode := code(sig.SubjectID)
-	if subjCode == "" {
-		return "", false
-	}
-	subjIdx := strings.Index(line, subjCode)
-	if subjIdx < 0 {
-		return "", false
-	}
-	indices[kind] = idx + 1
-	var raw string
-	switch kind {
-	case KindWorkaround:
-		raw = cmp.Or(sig.Evidence, sig.Text)
-	case KindPattern:
-		raw = sig.Evidence
-	default:
-		raw = sig.Text
-	}
-	if raw == "" || !strings.HasSuffix(line, "`") {
+	if !strings.HasSuffix(line, "`") {
 		return "", false
 	}
 	closeStart := len(line)
@@ -169,16 +166,123 @@ func redactMarkdownLineFromSnapshot(
 		closeStart--
 	}
 	fence := line[closeStart:]
-	searchFrom := subjIdx + len(subjCode)
-	if searchFrom >= closeStart {
+	sigs := groups[kind]
+	for j := indices[kind]; j < len(sigs); j++ {
+		sig := sigs[j]
+		subjCode := code(sig.SubjectID)
+		if subjCode == "" {
+			continue
+		}
+		subjIdx := strings.Index(line[:closeStart], subjCode)
+		if subjIdx < 0 {
+			continue
+		}
+		var raw string
+		switch kind {
+		case KindWorkaround:
+			raw = cmp.Or(sig.Evidence, sig.Text)
+		case KindPattern:
+			raw = sig.Evidence
+		default:
+			raw = sig.Text
+		}
+		if raw == "" {
+			continue
+		}
+		searchFrom := subjIdx + len(subjCode)
+		if searchFrom >= closeStart {
+			continue
+		}
+		rel := strings.Index(line[searchFrom:closeStart], sep+fence)
+		if rel < 0 {
+			continue
+		}
+		spanStart := searchFrom + rel + len(sep)
+		oldInner, ok := unwrapCodeSpan(line[spanStart:])
+		if !ok || !spanMatchesRaw(oldInner, SanitizeDisplay(raw)) {
+			continue
+		}
+		indices[kind] = j + 1
+		return line[:spanStart] + code(RedactText(sig.Kind, raw)), true
+	}
+	return "", false
+}
+
+func unwrapCodeSpan(span string) (string, bool) {
+	if len(span) < 2 || span[0] != '`' || span[len(span)-1] != '`' {
 		return "", false
 	}
-	rel := strings.Index(line[searchFrom:closeStart], sep+fence)
-	if rel < 0 {
+	n := 0
+	for n < len(span) && span[n] == '`' {
+		n++
+	}
+	if len(span) < 2*n {
 		return "", false
 	}
-	spanStart := searchFrom + rel + len(sep)
-	return line[:spanStart] + code(RedactText(sig.Kind, raw)), true
+	for i := range n {
+		if span[len(span)-1-i] != '`' {
+			return "", false
+		}
+	}
+	inner := span[n : len(span)-n]
+	if len(inner) >= 2 && inner[0] == ' ' && inner[len(inner)-1] == ' ' && strings.Trim(inner, " ") != "" {
+		inner = inner[1 : len(inner)-1]
+	}
+	return inner, true
+}
+
+// spanMatchesRaw reports whether oldInner (the stored Markdown code span text)
+// could have been produced from rawSanitized (SanitizeDisplay of the snapshot's
+// unmasked signal text) with zero or more earlier secret redactions.
+func spanMatchesRaw(oldInner, rawSanitized string) bool {
+	if oldInner == rawSanitized {
+		return true
+	}
+	parts := splitRedactionPlaceholders(oldInner)
+	if len(parts) <= 1 {
+		return false
+	}
+	if parts[0] != "" && !strings.HasPrefix(rawSanitized, parts[0]) {
+		return false
+	}
+	pos := len(parts[0])
+	for _, mid := range parts[1 : len(parts)-1] {
+		if mid == "" {
+			continue
+		}
+		rel := strings.Index(rawSanitized[pos:], mid)
+		if rel < 0 {
+			return false
+		}
+		pos += rel + len(mid)
+	}
+	last := parts[len(parts)-1]
+	return last == "" || strings.HasSuffix(rawSanitized[pos:], last)
+}
+
+func splitRedactionPlaceholders(s string) []string {
+	var parts []string
+	start := 0
+	for i := 0; i < len(s); {
+		switch {
+		case strings.HasPrefix(s[i:], "[redacted private key block]"):
+			parts = append(parts, s[start:i])
+			i += len("[redacted private key block]")
+			start = i
+		case strings.HasPrefix(s[i:], "••••"):
+			parts = append(parts, s[start:i])
+			i += len("••••")
+			start = i
+		case strings.HasPrefix(s[i:], "…"):
+			parts = append(parts, s[start:i])
+			i += len("…")
+			start = i
+		default:
+			i++
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the
