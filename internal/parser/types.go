@@ -1920,6 +1920,10 @@ type ParsedSession struct {
 	// legacy row is malformed) and the latest legacy message creation time.
 	OpenCodeHasLegacyRows bool      `json:"-"`
 	OpenCodeMaxLegacyAt   time.Time `json:"-"`
+	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
+	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
+	// notice) that had no counterpart in the pre-migration v1 transcript.
+	OpenCodeMigrationNoticeIDs map[string]struct{} `json:"-"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

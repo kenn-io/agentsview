@@ -78,12 +78,16 @@ func reconcileOpenCodeFormatArchive(
 		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
 		// except pure OpenCode v1 databases (no session_message table) or CLI-only
 		// replacement undos so pre-295 CLI undos do not resurrect history.
-		priorBase, _, _, _, _, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
+		priorBase, _, _, _, _, _, _, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
 		legacyBase, _, _, _, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
 		if hasStoredLegacy {
 			priorBase = legacyBase
 		} else if !hasStoredRescue {
 			priorBase = prior.Session.SourceVersion
+		}
+		returnCandidate := func() (HistoryResult, error) {
+			stampOpenCodeLegacySourceVersion(&result.Candidate)
+			return result, ctx.Err()
 		}
 		switch currentSV {
 		case opencode.SourceVersionV2:
@@ -97,11 +101,11 @@ func reconcileOpenCodeFormatArchive(
 				priorBase == opencode.SourceVersionV2V1:
 				// Explicit legacy provenance -> V2.
 			case priorBase == opencode.SourceVersionV2:
-				return result, ctx.Err()
+				return returnCandidate()
 			default:
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
 				if isChildDigest && !hasLegacyParts {
-					return result, ctx.Err()
+					return returnCandidate()
 				}
 			}
 		case opencode.SourceVersionV2V1:
@@ -115,10 +119,10 @@ func reconcileOpenCodeFormatArchive(
 			case prior.Session.SourceVersion == "":
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
 				if isChildDigest && !hasLegacyParts {
-					return result, ctx.Err()
+					return returnCandidate()
 				}
 			default:
-				return result, ctx.Err()
+				return returnCandidate()
 			}
 		case opencode.SourceVersionV1:
 			switch {
@@ -185,7 +189,14 @@ func reconcileOpenCodeFormatArchive(
 		}
 		return result, ctx.Err()
 	}
-	if requireSubsetForPre295V1 && !openCodeCandidateIsPre295MidMigrationSubset(candidate, prior, options) {
+	if requireSubsetForPre295V1 {
+		// Preserve prior without locking :rescued: while a pre-295 v1 archive
+		// temporarily shrinks (e.g. OpenCode's cleanup-before-prompt CLI undo
+		// sequence synced between deletion and replacement), so the subsequent
+		// replacement prompt updates cleanly without resurrecting undone turns.
+		if openCodeCandidateIsPre295MidMigrationSubset(candidate, prior, options) {
+			return preservePrior()
+		}
 		return result, ctx.Err()
 	}
 	return reconcileOpenCodeCutoverRescue(ctx, candidate, prior, options, result, currentSV, preservePrior)
@@ -267,8 +278,32 @@ func parseOpenCodeMarkedSourceVersion(sv, marker string) (base string, cutoffMs 
 	return prefix, ms, tot, usr, buckets, true
 }
 
-func parseOpenCodeRescuedSourceVersion(sv string) (base string, cutoffMs int64, rescuedTotal, rescuedUsers int, buckets []openCodeRescuedBucket, ok bool) {
-	return parseOpenCodeMarkedSourceVersion(sv, openCodeRescuedMarker)
+func parseOpenCodeRescuedSourceVersion(sv string) (base string, cutoffMs int64, rescuedTotal, rescuedUsers, preTotal, preUsers int, buckets []openCodeRescuedBucket, ok bool) {
+	prefix, rest, found := strings.Cut(sv, openCodeRescuedMarker)
+	if !found {
+		return "", 0, 0, 0, 0, 0, nil, false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 5 && len(parts) != 6 {
+		return "", 0, 0, 0, 0, 0, nil, false
+	}
+	ms, err1 := strconv.ParseInt(parts[0], 10, 64)
+	tot, err2 := strconv.Atoi(parts[1])
+	usr, err3 := strconv.Atoi(parts[2])
+	pTot, err4 := strconv.Atoi(parts[3])
+	pUsr, err5 := strconv.Atoi(parts[4])
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil ||
+		tot < 0 || usr < 0 || pTot < 0 || pUsr < 0 {
+		return "", 0, 0, 0, 0, 0, nil, false
+	}
+	if len(parts) == 6 {
+		var okBuckets bool
+		buckets, okBuckets = parseOpenCodeRescuedBuckets(parts[5])
+		if !okBuckets {
+			return "", 0, 0, 0, 0, 0, nil, false
+		}
+	}
+	return prefix, ms, tot, usr, pTot, pUsr, buckets, true
 }
 
 func parseOpenCodeLegacySourceVersion(sv string) (base string, cutoffMs int64, legacyTotal, legacyUsers int, ok bool) {
@@ -276,7 +311,7 @@ func parseOpenCodeLegacySourceVersion(sv string) (base string, cutoffMs int64, l
 	return base, cutoffMs, legacyTotal, legacyUsers, ok
 }
 
-func formatOpenCodeRescuedSourceVersion(currentSV string, cutoffMs int64, rescuedTotal, rescuedUsers int, buckets []openCodeRescuedBucket) string {
+func formatOpenCodeRescuedSourceVersion(currentSV string, cutoffMs int64, rescuedTotal, rescuedUsers, preTotal, preUsers int, buckets []openCodeRescuedBucket) string {
 	base := opencode.SourceVersionV1Mixed
 	switch currentSV {
 	case opencode.SourceVersionV2:
@@ -284,7 +319,7 @@ func formatOpenCodeRescuedSourceVersion(currentSV string, cutoffMs int64, rescue
 	case opencode.SourceVersionV2V1:
 		base = opencode.SourceVersionV2V1
 	}
-	encoded := fmt.Sprintf("%s%s%d:%d:%d", base, openCodeRescuedMarker, cutoffMs, rescuedTotal, rescuedUsers)
+	encoded := fmt.Sprintf("%s%s%d:%d:%d:%d:%d", base, openCodeRescuedMarker, cutoffMs, rescuedTotal, rescuedUsers, preTotal, preUsers)
 	if len(buckets) > 0 {
 		encoded += ":" + formatOpenCodeRescuedBuckets(buckets)
 	}
@@ -294,7 +329,7 @@ func formatOpenCodeRescuedSourceVersion(currentSV string, cutoffMs int64, rescue
 // stampOpenCodeLegacySourceVersion records the legacy-era timestamp and counts
 // on newly archived OpenCode session_v2 sessions that still read retained v1
 // tables so later post-migration v2 reverts are never confused with dropped
-// legacy rows.
+// legacy rows and recoverable legacy corruption still retains legacy provenance.
 func stampOpenCodeLegacySourceVersion(candidate *Candidate) {
 	agent := candidate.Parsed.Session.Agent
 	if agent == "" {
@@ -311,7 +346,8 @@ func stampOpenCodeLegacySourceVersion(candidate *Candidate) {
 	if currentSV == "" {
 		currentSV = candidate.Session.SourceVersion
 	}
-	if currentSV != opencode.SourceVersionV2V1 {
+	if (currentSV != opencode.SourceVersionV2V1 && currentSV != opencode.SourceVersionV2) ||
+		!candidate.Parsed.Session.OpenCodeHasLegacyRows {
 		return
 	}
 	candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(*candidate, currentSV)
@@ -335,15 +371,17 @@ func formatOpenCodeLosslessSourceVersion(candidate Candidate, currentSV string) 
 			}
 		}
 		legacyTotal, legacyUsers := 0, 0
-		for _, cm := range candidate.Messages {
-			if legacyCutoffMs > 0 && cm.Timestamp != "" {
-				if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms > legacyCutoffMs {
-					continue
+		if legacyCutoffMs > 0 {
+			for _, cm := range candidate.Messages {
+				if cm.Timestamp != "" {
+					if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms > legacyCutoffMs {
+						continue
+					}
 				}
-			}
-			legacyTotal++
-			if openCodeIsUserPrompt(cm) {
-				legacyUsers++
+				legacyTotal++
+				if openCodeIsUserPrompt(cm) {
+					legacyUsers++
+				}
 			}
 		}
 		return fmt.Sprintf("%s%s%d:%d:%d", opencode.SourceVersionV2V1, openCodeLegacyMarker, legacyCutoffMs, legacyTotal, legacyUsers)
@@ -511,8 +549,13 @@ func reconcileOpenCodeCutoverRescue(
 	currentSV string,
 	preservePrior func() (HistoryResult, error),
 ) (HistoryResult, error) {
-	_, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, storedBuckets, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
-	_, storedLegacyCutoffMs, storedLegacyTotal, storedLegacyUsers, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
+	priorBase, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, storedPreTotal, storedPreUsers, storedBuckets, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
+	legacyBase, storedLegacyCutoffMs, storedLegacyTotal, storedLegacyUsers, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
+	if hasStoredLegacy {
+		priorBase = legacyBase
+	} else if !hasStoredRescue {
+		priorBase = prior.Session.SourceVersion
+	}
 
 	cutoffMs := storedCutoffMs
 	hasCutoff := hasStoredRescue
@@ -535,6 +578,24 @@ func reconcileOpenCodeCutoverRescue(
 		}
 	}
 
+	// If retained legacy tables on disk still carry turns newer than the prior
+	// archive cutoff (such as a late legacy /review appended before migration),
+	// extend the saved cutoff to cover those legacy rows so dropping legacy
+	// tables on a subsequent sync does not lose them.
+	savedCutoffMs := effectiveCutoffMs
+	if candidate.Parsed.Session.OpenCodeHasLegacyRows && !candidate.Parsed.Session.OpenCodeMaxLegacyAt.IsZero() {
+		legacyCutoffMs := candidate.Parsed.Session.OpenCodeMaxLegacyAt.UnixMilli()
+		if !candidate.Parsed.Session.OpenCodeRevertAt.IsZero() {
+			revertCap := candidate.Parsed.Session.OpenCodeRevertAt.UnixMilli() - 1
+			if revertCap < legacyCutoffMs {
+				legacyCutoffMs = revertCap
+			}
+		}
+		if !hasCutoff || legacyCutoffMs > savedCutoffMs {
+			savedCutoffMs = legacyCutoffMs
+		}
+	}
+
 	isPreCutoff := func(ts string) bool {
 		if !hasCutoff {
 			return true
@@ -544,6 +605,13 @@ func reconcileOpenCodeCutoverRescue(
 		}
 		ms, ok := openCodeParseTimestampMillis(ts)
 		return ok && ms <= effectiveCutoffMs
+	}
+
+	var priorStartMs int64
+	if prior.Session.StartedAt != nil {
+		if ms, ok := openCodeParseTimestampMillis(*prior.Session.StartedAt); ok {
+			priorStartMs = ms
+		}
 	}
 
 	if options.ArchiveContent.UsageOnly() {
@@ -562,6 +630,47 @@ func reconcileOpenCodeCutoverRescue(
 				candByID[ordID] = append(candByID[ordID], cm)
 			}
 		}
+		// Candidate compaction boundaries with zero tokens are absent from
+		// projCandidate, so track them to recognize when a rescued legacy
+		// summary boundary replaces a v2 boundary already counted in candTotal.
+		type candBoundaryEntry struct {
+			tsMs int64
+			used bool
+		}
+		var candBoundaries []candBoundaryEntry
+		for _, cm := range candidate.Messages {
+			if !cm.IsCompactBoundary || !isPreCutoff(cm.Timestamp) {
+				continue
+			}
+			id := openCodeMessageStorageIdentity(cm)
+			if len(candByID[id]) > 0 {
+				continue
+			}
+			tsMs, _ := openCodeParseTimestampMillis(cm.Timestamp)
+			candBoundaries = append(candBoundaries, candBoundaryEntry{tsMs: tsMs})
+		}
+		matchCandBoundary := func(pm db.Message) bool {
+			if !pm.IsCompactBoundary && !(pm.Role == string(parser.RoleAssistant) && pm.IsSystem) {
+				return false
+			}
+			pmMs, hasPmMs := openCodeParseTimestampMillis(pm.Timestamp)
+			bestIdx := -1
+			for i := range candBoundaries {
+				if candBoundaries[i].used {
+					continue
+				}
+				if hasPmMs && candBoundaries[i].tsMs > 0 && candBoundaries[i].tsMs > pmMs {
+					continue
+				}
+				bestIdx = i
+			}
+			if bestIdx >= 0 {
+				candBoundaries[bestIdx].used = true
+				return true
+			}
+			return false
+		}
+
 		suppressedCandUUID := make(map[string]struct{})
 		suppressedCandOrdRole := make(map[openCodeMessageIdentity]struct{})
 		var rescuedPrior []db.Message
@@ -584,7 +693,7 @@ func reconcileOpenCodeCutoverRescue(
 			}
 			if isPreCutoff(pm.Timestamp) {
 				rescuedPrior = append(rescuedPrior, pm)
-				if len(candByID[id]) > 0 {
+				if len(candByID[id]) > 0 || matchCandBoundary(pm) {
 					replacedCount++
 				} else {
 					netNewPriorIdx = append(netNewPriorIdx, idx)
@@ -614,10 +723,34 @@ func reconcileOpenCodeCutoverRescue(
 		if candTotal == 0 && len(candidate.Messages) > 0 {
 			candTotal, candUsers = countOpenCodeMessagesAtOrBefore(candidate.Messages, nil)
 		}
+		crossingV1ToV2 := (currentSV == opencode.SourceVersionV2 || currentSV == opencode.SourceVersionV2V1) &&
+			priorBase != opencode.SourceVersionV2 && priorBase != opencode.SourceVersionV2V1
+		migrationNotices := candidate.Parsed.Session.OpenCodeMigrationNoticeIDs
 		prefixTotal, prefixUsers := 0, 0
+		rawPrefixTotal := 0
+		savedPrefixTotal, savedPrefixUsers := 0, 0
 		for _, cm := range candidate.Messages {
+			if savedCutoffMs <= 0 || cm.Timestamp == "" {
+				if !revertedIntoCutoff || cm.Timestamp != "" {
+					savedPrefixTotal++
+					if openCodeIsUserPrompt(cm) {
+						savedPrefixUsers++
+					}
+				}
+			} else if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms <= savedCutoffMs {
+				savedPrefixTotal++
+				if openCodeIsUserPrompt(cm) {
+					savedPrefixUsers++
+				}
+			}
 			if !isPreCutoff(cm.Timestamp) {
 				continue
+			}
+			rawPrefixTotal++
+			if crossingV1ToV2 && cm.SourceUUID != "" {
+				if _, isNotice := migrationNotices[cm.SourceUUID]; isNotice {
+					continue
+				}
 			}
 			prefixTotal++
 			if openCodeIsUserPrompt(cm) {
@@ -629,12 +762,7 @@ func reconcileOpenCodeCutoverRescue(
 		var nextBuckets []openCodeRescuedBucket
 		if hasStoredRescue {
 			if revertedIntoCutoff {
-				fullWipe := false
-				if prior.Session.StartedAt != nil {
-					if startMs, ok := openCodeParseTimestampMillis(*prior.Session.StartedAt); ok && effectiveCutoffMs < startMs {
-						fullWipe = true
-					}
-				}
+				fullWipe := priorStartMs > 0 && effectiveCutoffMs < priorStartMs
 				switch {
 				case fullWipe:
 					rescuedTotal = 0
@@ -661,10 +789,37 @@ func reconcileOpenCodeCutoverRescue(
 					droppedUsers := storedRescuedUsers - rescuedUsers
 					rescuedTotal = max(storedRescuedTotal-(rescuedDroppedByRevert+droppedUsers), kept)
 				}
+				netNewRescued := max(len(rescuedPrior)-replacedCount, 0)
+				if rescuedTotal < netNewRescued {
+					rescuedTotal = netNewRescued
+				}
 			} else {
-				rescuedTotal = storedRescuedTotal
-				rescuedUsers = storedRescuedUsers
-				nextBuckets = storedBuckets
+				// Recompute rescued counts from the saved pre-cutoff total so
+				// newly dropped legacy rows (e.g. a late /review after legacy
+				// tables drop) are added and restored parts are not double-counted.
+				rescuedTotal = max(storedPreTotal-prefixTotal, 0)
+				rescuedUsers = max(storedPreUsers-prefixUsers, 0)
+				netNewRescued := max(len(rescuedPrior)-replacedCount, 0)
+				if rescuedTotal < netNewRescued {
+					rescuedTotal = netNewRescued
+				}
+				switch {
+				case rescuedTotal == storedRescuedTotal && rescuedUsers == storedRescuedUsers:
+					nextBuckets = storedBuckets
+				case rescuedTotal > storedRescuedTotal:
+					nextBuckets = append(nextBuckets, storedBuckets...)
+					nextBuckets = append(nextBuckets, openCodeRescuedBucket{
+						tsMs:  effectiveCutoffMs,
+						total: rescuedTotal - storedRescuedTotal,
+						users: max(rescuedUsers-storedRescuedUsers, 0),
+					})
+				case rescuedTotal > 0:
+					nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
+						projPrior, candidate.Messages, netNewPriorIdx, nil, 0,
+						rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
+						crossingV1ToV2, migrationNotices,
+					)
+				}
 			}
 		} else {
 			basePriorTotal := prior.Session.MessageCount
@@ -679,29 +834,41 @@ func reconcileOpenCodeCutoverRescue(
 			if rescuedTotal < netNewRescued {
 				rescuedTotal = netNewRescued
 			}
-			if revertedIntoCutoff && len(rescuedPrior) == 0 {
-				rescuedTotal = 0
-				rescuedUsers = 0
-			} else if revertedIntoCutoff && len(droppedPostCutoffPriorIdx) > 0 && rescuedTotal > 0 {
-				allMissing := make([]int, 0, len(netNewPriorIdx)+len(droppedPostCutoffPriorIdx))
-				allMissing = append(allMissing, netNewPriorIdx...)
-				allMissing = append(allMissing, droppedPostCutoffPriorIdx...)
-				slices.Sort(allMissing)
-				allBuckets := buildOpenCodeRescuedBuckets(projPrior, allMissing, rescuedTotal, rescuedUsers, cutoffMs)
-				rescuedTotal = 0
-				rescuedUsers = 0
-				for _, b := range allBuckets {
-					if b.tsMs <= effectiveCutoffMs {
-						nextBuckets = append(nextBuckets, b)
-						rescuedTotal += b.total
-						rescuedUsers += b.users
+			if revertedIntoCutoff {
+				fullWipe := priorStartMs > 0 && effectiveCutoffMs < priorStartMs
+				if fullWipe {
+					rescuedTotal = 0
+					rescuedUsers = 0
+				} else if rescuedTotal > 0 {
+					allMissing := make([]int, 0, len(netNewPriorIdx)+len(droppedPostCutoffPriorIdx))
+					allMissing = append(allMissing, netNewPriorIdx...)
+					allMissing = append(allMissing, droppedPostCutoffPriorIdx...)
+					slices.Sort(allMissing)
+					allBuckets := buildOpenCodeRescuedBucketsWithAnchors(
+						projPrior, candidate.Messages, allMissing,
+						revertedIDs, candidate.Parsed.Session.OpenCodeRevertedMessages,
+						rescuedTotal, rescuedUsers, priorStartMs, cutoffMs,
+						crossingV1ToV2, migrationNotices,
+					)
+					rescuedTotal = 0
+					rescuedUsers = 0
+					for _, b := range allBuckets {
+						if b.tsMs <= effectiveCutoffMs {
+							nextBuckets = append(nextBuckets, b)
+							rescuedTotal += b.total
+							rescuedUsers += b.users
+						}
+					}
+					if rescuedTotal < netNewRescued {
+						rescuedTotal = netNewRescued
 					}
 				}
-				if rescuedTotal < netNewRescued {
-					rescuedTotal = netNewRescued
-				}
 			} else if rescuedTotal > 0 {
-				nextBuckets = buildOpenCodeRescuedBuckets(projPrior, netNewPriorIdx, rescuedTotal, rescuedUsers, effectiveCutoffMs)
+				nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
+					projPrior, candidate.Messages, netNewPriorIdx, nil, 0,
+					rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
+					crossingV1ToV2, migrationNotices,
+				)
 			}
 		}
 
@@ -710,8 +877,27 @@ func reconcileOpenCodeCutoverRescue(
 			return result, ctx.Err()
 		}
 
-		if !hasStoredRescue && currentSV == opencode.SourceVersionV2 {
-			hasNewOrEnriched := candTotal > prefixTotal ||
+		hasDroppedPostCutoff := revertedIntoCutoff
+		if !hasDroppedPostCutoff && hasStoredLegacy &&
+			prior.Session.MessageCount > storedLegacyTotal &&
+			(candTotal-rawPrefixTotal) < (prior.Session.MessageCount-storedLegacyTotal) {
+			hasDroppedPostCutoff = true
+		}
+		if !hasDroppedPostCutoff {
+			for _, pm := range projPrior {
+				if isPreCutoff(pm.Timestamp) {
+					continue
+				}
+				id := openCodeMessageStorageIdentity(pm)
+				if len(candByID[id]) == 0 {
+					hasDroppedPostCutoff = true
+					break
+				}
+			}
+		}
+
+		if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !hasDroppedPostCutoff {
+			hasNewOrEnriched := candTotal > rawPrefixTotal ||
 				hasUnmatchedOpenCodeUsageMessage(projCandidate, projPrior) ||
 				hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior)
 			if !hasNewOrEnriched {
@@ -744,7 +930,8 @@ func reconcileOpenCodeCutoverRescue(
 			candidate.Session.EndedAt = laterSessionTime(candidate.Session.EndedAt, &rescuedEnd)
 		}
 		candidate.Session.SourceVersion = formatOpenCodeRescuedSourceVersion(
-			currentSV, effectiveCutoffMs, rescuedTotal, rescuedUsers, nextBuckets,
+			currentSV, savedCutoffMs, rescuedTotal, rescuedUsers,
+			savedPrefixTotal+rescuedTotal, savedPrefixUsers+rescuedUsers, nextBuckets,
 		)
 		if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, true); err != nil {
 			return HistoryResult{}, err
@@ -773,12 +960,55 @@ func reconcileOpenCodeCutoverRescue(
 		result.Candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(candidate, currentSV)
 		return result, ctx.Err()
 	}
-	if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !openCodeFullCandidateHasNewOrEnriched(candidate.Messages, prior.Messages) {
+	hasDroppedPostCutoff := revertedIntoCutoff
+	if !hasDroppedPostCutoff && len(preCutoffPrior) < len(prior.Messages) {
+		candUUIDs := make(map[string]struct{}, len(candidate.Messages))
+		candOrdRoles := make(map[openCodeMessageIdentity]struct{}, len(candidate.Messages))
+		for _, cm := range candidate.Messages {
+			if cm.SourceUUID != "" {
+				candUUIDs[cm.SourceUUID] = struct{}{}
+			} else {
+				candOrdRoles[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}] = struct{}{}
+			}
+		}
+		for _, pm := range prior.Messages {
+			if isPreCutoff(pm.Timestamp) {
+				continue
+			}
+			if pm.SourceUUID != "" {
+				if _, ok := candUUIDs[pm.SourceUUID]; !ok {
+					hasDroppedPostCutoff = true
+					break
+				}
+			} else if _, ok := candOrdRoles[openCodeMessageIdentity{ordinal: pm.Ordinal, role: pm.Role}]; !ok {
+				hasDroppedPostCutoff = true
+				break
+			}
+		}
+	}
+	if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !hasDroppedPostCutoff &&
+		!openCodeFullCandidateHasNewOrEnriched(candidate.Messages, prior.Messages) {
 		return preservePrior()
 	}
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i
+	}
+	savedPreTotal, savedPreUsers := 0, 0
+	for _, mm := range merged {
+		if savedCutoffMs <= 0 || mm.Timestamp == "" {
+			if !revertedIntoCutoff || mm.Timestamp != "" {
+				savedPreTotal++
+				if openCodeIsUserPrompt(mm) {
+					savedPreUsers++
+				}
+			}
+		} else if ms, ok := openCodeParseTimestampMillis(mm.Timestamp); ok && ms <= savedCutoffMs {
+			savedPreTotal++
+			if openCodeIsUserPrompt(mm) {
+				savedPreUsers++
+			}
+		}
 	}
 	candidate.Messages = merged
 	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
@@ -792,7 +1022,7 @@ func reconcileOpenCodeCutoverRescue(
 		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
 	}
 	candidate.Session.SourceVersion = formatOpenCodeRescuedSourceVersion(
-		currentSV, effectiveCutoffMs, rescuedTotal, rescuedUsers, nil,
+		currentSV, savedCutoffMs, rescuedTotal, rescuedUsers, savedPreTotal, savedPreUsers, nil,
 	)
 	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
 		return HistoryResult{}, err
@@ -806,23 +1036,27 @@ func reconcileOpenCodeCutoverRescue(
 	return result, ctx.Err()
 }
 
-// buildOpenCodeRescuedBuckets records per-message rescued total and user-prompt
-// counts using the preserved original transcript ordinals in projPrior so later
-// partial reverts drop the exact rescued prompts and multi-step replies.
-func buildOpenCodeRescuedBuckets(
+// buildOpenCodeRescuedBucketsWithAnchors records per-message rescued total and
+// user-prompt counts using preserved original transcript ordinals in projPrior
+// and surviving candidate anchor shifts so later partial reverts drop the exact
+// rescued prompts, unanswered API prompts, and multi-step replies.
+func buildOpenCodeRescuedBucketsWithAnchors(
 	projPrior []db.Message,
+	candidateMsgs []db.Message,
 	netNewPriorIdx []int,
+	revertedIDs map[string]struct{},
+	revertedMsgs int,
 	rescuedTotal, rescuedUsers int,
-	fallbackCutoffMs int64,
+	startMs, fallbackCutoffMs int64,
+	crossingV1ToV2 bool,
+	migrationNotices map[string]struct{},
 ) []openCodeRescuedBucket {
-	if len(netNewPriorIdx) == 0 || len(projPrior) == 0 {
-		if rescuedTotal > 0 || rescuedUsers > 0 {
-			return []openCodeRescuedBucket{{tsMs: fallbackCutoffMs, total: rescuedTotal, users: rescuedUsers}}
-		}
+	if rescuedTotal <= 0 && rescuedUsers <= 0 {
 		return nil
 	}
-	buckets := make([]openCodeRescuedBucket, 0, len(netNewPriorIdx)+1)
+	buckets := make([]openCodeRescuedBucket, 0, len(netNewPriorIdx)+2)
 	gaps := make([]int, 0, len(netNewPriorIdx))
+	bucketedByPriorIdx := make(map[int]int, len(netNewPriorIdx))
 	for _, idx := range netNewPriorIdx {
 		if idx < 0 || idx >= len(projPrior) {
 			continue
@@ -838,6 +1072,7 @@ func buildOpenCodeRescuedBuckets(
 		}
 		gaps = append(gaps, max(pm.Ordinal-prevOrd-1, 0))
 		buckets = append(buckets, openCodeRescuedBucket{tsMs: tsMs, total: 1})
+		bucketedByPriorIdx[idx] = len(buckets) - 1
 	}
 	remTotal := max(rescuedTotal-len(buckets), 0)
 	remUsers := rescuedUsers
@@ -866,6 +1101,85 @@ func buildOpenCodeRescuedBuckets(
 		buckets[i].users += addUsr
 		remUsers -= addUsr
 	}
+	if remTotal > 0 && len(projPrior) > 0 {
+		candOrdByUUID := make(map[string]int, len(candidateMsgs))
+		candOrd := 0
+		for _, cm := range candidateMsgs {
+			if crossingV1ToV2 && cm.SourceUUID != "" {
+				if _, isNotice := migrationNotices[cm.SourceUUID]; isNotice {
+					continue
+				}
+			}
+			if cm.SourceUUID != "" {
+				candOrdByUUID[cm.SourceUUID] = candOrd
+			}
+			candOrd++
+		}
+		prevPriorOrd := -1
+		prevCandOrd := -1
+		prevTsMs := startMs
+		if prevTsMs == 0 {
+			prevTsMs = fallbackCutoffMs
+		}
+		alreadyBucketed := 0
+		lastRevertedPriorOrd := -1
+		for i, pm := range projPrior {
+			if bi, ok := bucketedByPriorIdx[i]; ok {
+				alreadyBucketed += buckets[bi].total
+				continue
+			}
+			if pm.SourceUUID != "" {
+				if _, isRev := revertedIDs[pm.SourceUUID]; isRev {
+					lastRevertedPriorOrd = pm.Ordinal
+					continue
+				}
+				if cOrd, ok := candOrdByUUID[pm.SourceUUID]; ok {
+					shift := (pm.Ordinal - prevPriorOrd) - (cOrd - prevCandOrd) - alreadyBucketed
+					if shift > 0 && remTotal > 0 {
+						addTot := min(shift, remTotal)
+						addUsr := min(addTot, remUsers)
+						tsMs := prevTsMs
+						if prevPriorOrd < 0 {
+							if cmMs, ok := openCodeParseTimestampMillis(pm.Timestamp); ok && cmMs > 0 {
+								if startMs > 0 && startMs < cmMs {
+									tsMs = startMs
+								} else {
+									tsMs = cmMs - 1
+								}
+							}
+						}
+						buckets = append(buckets, openCodeRescuedBucket{
+							tsMs:  tsMs,
+							total: addTot,
+							users: addUsr,
+						})
+						remTotal -= addTot
+						remUsers -= addUsr
+					}
+					prevPriorOrd = pm.Ordinal
+					prevCandOrd = cOrd
+					if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok {
+						prevTsMs = ms
+					}
+					alreadyBucketed = 0
+				}
+			}
+		}
+		if remTotal > 0 && lastRevertedPriorOrd >= 0 && revertedMsgs > 0 {
+			shift := (lastRevertedPriorOrd + 1) - (prevCandOrd + 1) - revertedMsgs - alreadyBucketed
+			if shift > 0 {
+				addTot := min(shift, remTotal)
+				addUsr := min(addTot, remUsers)
+				buckets = append(buckets, openCodeRescuedBucket{
+					tsMs:  prevTsMs,
+					total: addTot,
+					users: addUsr,
+				})
+				remTotal -= addTot
+				remUsers -= addUsr
+			}
+		}
+	}
 	if remTotal > 0 || remUsers > 0 {
 		buckets = append(buckets, openCodeRescuedBucket{tsMs: fallbackCutoffMs, total: remTotal, users: remUsers})
 	}
@@ -885,7 +1199,7 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 			parsedByBase[base] = append(parsedByBase[base], m)
 		}
 		parsedByOrdRole[openCodeMessageIdentity{ordinal: m.Ordinal, role: m.Role}] = m
-		if m.IsSystem && m.Role == string(parser.RoleUser) && !m.IsCompactBoundary && m.Timestamp != "" {
+		if ((m.IsSystem && m.Role == string(parser.RoleUser)) || strings.HasSuffix(m.SourceUUID, ":attached")) && !m.IsCompactBoundary && m.Timestamp != "" {
 			parsedSystemByTS[m.Timestamp] = append(parsedSystemByTS[m.Timestamp], m)
 		}
 		if m.IsCompactBoundary {
@@ -952,6 +1266,19 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 				if !openCodeSQLiteV2MessageIncomplete(parsedMsg, sm, combined) {
 					matched = true
 					break
+				}
+			}
+			if !matched && sm.Role == string(parser.RoleUser) &&
+				sm.IsSystem && !sm.IsCompactBoundary &&
+				len(sm.ToolCalls) == 0 && len(sm.TokenUsage) == 0 &&
+				sm.Timestamp != "" {
+				var sb strings.Builder
+				for _, pm := range parsedSystemByTS[sm.Timestamp] {
+					sb.WriteString(pm.Content)
+					sb.WriteByte('\n')
+				}
+				if allNonEmptyLinesContained(sm.Content, sb.String()) {
+					matched = true
 				}
 			}
 			if !matched {
@@ -1071,7 +1398,7 @@ func openCodeFullCandidateHasNewOrEnriched(parsed, stored []db.Message) bool {
 			base := openCodeMessageBaseID(m.SourceUUID)
 			parsedByBase[base] = append(parsedByBase[base], m)
 		}
-		if m.IsSystem && m.Role == string(parser.RoleUser) && !m.IsCompactBoundary && m.Timestamp != "" {
+		if ((m.IsSystem && m.Role == string(parser.RoleUser)) || strings.HasSuffix(m.SourceUUID, ":attached")) && !m.IsCompactBoundary && m.Timestamp != "" {
 			parsedSystemByTS[m.Timestamp] = append(parsedSystemByTS[m.Timestamp], m)
 		}
 	}

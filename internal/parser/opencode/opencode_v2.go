@@ -369,13 +369,13 @@ func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash
 	return parts, rows.Err()
 }
 
-func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]parser.ParsedMessage, map[string]struct{}, string, error) {
+func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]parser.ParsedMessage, map[string]struct{}, map[string]struct{}, string, error) {
 	hash := sha256.New()
 	var parts map[string][]openCodeV2Content
 	if partRows {
 		var err error
 		if parts, err = loadOpenCodeV2Parts(ctx, db, sessionID, hash); err != nil {
-			return nil, nil, "", err
+			return nil, nil, nil, "", err
 		}
 	}
 	order := "seq"
@@ -384,22 +384,23 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, type, time_created, data FROM session_message WHERE session_id = ? ORDER BY `+order, sessionID)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("loading opencode v2 messages: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("loading opencode v2 messages: %w", err)
 	}
 	defer rows.Close()
 	var parsed []parser.ParsedMessage
 	projectedIDs := make(map[string]struct{})
+	var systemIDs map[string]struct{}
 	for rows.Next() {
 		var id, kind, raw string
 		var created int64
 		if err := rows.Scan(&id, &kind, &created, &raw); err != nil {
-			return nil, nil, "", fmt.Errorf("scanning opencode v2 message: %w", err)
+			return nil, nil, nil, "", fmt.Errorf("scanning opencode v2 message: %w", err)
 		}
 		projectedIDs[id] = struct{}{}
 		fmt.Fprintf(hash, "%s\x00%s\x00%d\x00%s\x00", id, kind, created, raw)
 		var data openCodeV2Message
 		if err := json.Unmarshal([]byte(raw), &data, jsontext.AllowInvalidUTF8(true)); err != nil {
-			return nil, projectedIDs, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
+			return nil, projectedIDs, systemIDs, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
 		}
 		pm := parser.ParsedMessage{Ordinal: len(parsed), Timestamp: parser.MillisToTime(created), SourceUUID: id}
 		var attached []string
@@ -449,7 +450,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 					pm.HasToolUse = true
 					call, err := openCodeV2ToolCall(ctx, item, cwd)
 					if err != nil {
-						return nil, projectedIDs, "", fmt.Errorf("decoding opencode v2 tool %s: %w", item.ID, err)
+						return nil, projectedIDs, systemIDs, "", fmt.Errorf("decoding opencode v2 tool %s: %w", item.ID, err)
 					}
 					pm.ToolCalls = append(pm.ToolCalls, call)
 				}
@@ -478,7 +479,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
-				return nil, projectedIDs, "", err
+				return nil, projectedIDs, systemIDs, "", err
 			}
 			id, name := data.CallID, "bash"
 			output := gjson.ParseBytes(data.Output).Str
@@ -502,13 +503,19 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		if strings.TrimSpace(pm.Content) == "" && !pm.HasToolUse && !pm.IsCompactBoundary && len(pm.TokenUsage) == 0 {
 			continue
 		}
+		if kind == "system" && pm.SourceUUID != "" {
+			if systemIDs == nil {
+				systemIDs = make(map[string]struct{})
+			}
+			systemIDs[pm.SourceUUID] = struct{}{}
+		}
 		pm.ContentLength = len(pm.Content)
 		parsed = append(parsed, pm)
 		if len(attached) > 0 {
 			parsed = append(parsed, parser.AttachedText(pm, strings.Join(attached, "\n")))
 		}
 	}
-	return parsed, projectedIDs, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
+	return parsed, projectedIDs, systemIDs, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
 }
 
 // openCodePartDataValid reports whether a legacy part row's JSON payload is a
@@ -1052,7 +1059,19 @@ func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMes
 func mergeOpenCodeV2WithLegacy(
 	legacy, projected []parser.ParsedMessage,
 	msgs []openCodeMessageRow,
-) []parser.ParsedMessage {
+	v2SystemIDs map[string]struct{},
+) ([]parser.ParsedMessage, map[string]struct{}) {
+	var noticeIDs map[string]struct{}
+	if len(v2SystemIDs) > 0 {
+		noticeIDs = make(map[string]struct{}, len(v2SystemIDs))
+		for id := range v2SystemIDs {
+			noticeIDs[id] = struct{}{}
+		}
+	}
+	rawMsgIDs := make(map[string]struct{}, len(msgs))
+	for _, rm := range msgs {
+		rawMsgIDs[rm.id] = struct{}{}
+	}
 	legacyByBase := make(map[string][]parser.ParsedMessage, len(legacy))
 	for _, pm := range legacy {
 		if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
@@ -1187,6 +1206,14 @@ func mergeOpenCodeV2WithLegacy(
 				if dup {
 					continue
 				}
+				if message.SourceUUID != "" {
+					if _, inLegacy := rawMsgIDs[openCodeV2MessageBaseID(message.SourceUUID)]; !inLegacy {
+						if noticeIDs == nil {
+							noticeIDs = make(map[string]struct{})
+						}
+						noticeIDs[message.SourceUUID] = struct{}{}
+					}
+				}
 			}
 		}
 		for len(retainedLegacy) > 0 && !retainedLegacy[0].Timestamp.After(message.Timestamp) {
@@ -1196,7 +1223,7 @@ func mergeOpenCodeV2WithLegacy(
 		parsed = append(parsed, message)
 	}
 	parsed = append(parsed, retainedLegacy...)
-	return parsed
+	return parsed, noticeIDs
 }
 
 // applyOpenCodeV2RecordedCost keeps the cost an OpenCode v2 assistant row

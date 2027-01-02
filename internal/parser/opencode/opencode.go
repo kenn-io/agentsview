@@ -1386,16 +1386,19 @@ func buildOpenCodeSessionContext(
 	}
 	var projected []parser.ParsedMessage
 	var projectedIDs map[string]struct{}
+	var v2SystemIDs map[string]struct{}
+	var migrationNoticeIDs map[string]struct{}
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
 		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		projected, projectedIDs, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
+		projected, projectedIDs, v2SystemIDs, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
 			return nil, nil, err
 		}
+		migrationNoticeIDs = v2SystemIDs
 	}
 	var msgs []openCodeMessageRow
 	var parts map[string][]openCodePartRow
@@ -1484,7 +1487,7 @@ func buildOpenCodeSessionContext(
 							maxLegacyAt = lm.Timestamp
 						}
 					}
-					parsed = mergeOpenCodeV2WithLegacy(legacy, projected, msgs)
+					parsed, migrationNoticeIDs = mergeOpenCodeV2WithLegacy(legacy, projected, msgs, v2SystemIDs)
 					usedLegacyForV2 = true
 				}
 				malformed = max(malformed, rawMalformed)
@@ -1507,6 +1510,7 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeHasSessionV2Table = hasSessionV2Table
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
+	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	switch table {
