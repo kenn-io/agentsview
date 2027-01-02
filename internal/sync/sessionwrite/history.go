@@ -1778,117 +1778,8 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				}
 			}
 			if resumedAfterReported {
-				latestReportedIdx := -1
-				for i, ev := range kept {
-					if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
-						latestReportedIdx = i
-					}
-				}
-				// Require the latest authoritative charge to have its own
-				// model breakdown before settling; a model-less session-wide
-				// reported charge must remain session-wide (copilot.go:1294).
-				if latestReportedIdx >= 0 && copilotEventHasTokens(kept[latestReportedIdx]) {
-					// Collect shutdown rows at or before latestArchivedReportedAt
-					// in chronological order and group them into cumulative
-					// charge windows using recorded |charge= boundary tags.
-					var shIdxs []int
-					for i, ev := range kept {
-						if ev.Source == "shutdown" && copilotEventHasTokens(ev) &&
-							(ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
-							shIdxs = append(shIdxs, i)
-						}
-					}
-					sort.SliceStable(shIdxs, func(i, j int) bool {
-						ti, tj := kept[shIdxs[i]].OccurredAt, kept[shIdxs[j]].OccurredAt
-						if ti == tj {
-							return false
-						}
-						if ti == "" {
-							return true
-						}
-						if tj == "" {
-							return false
-						}
-						return ingest.SessionTimeAfter(&tj, &ti)
-					})
-					type chargeWindow struct {
-						end   int
-						total money.Money
-					}
-					var windows []chargeWindow
-					for pos, idx := range shIdxs {
-						ev := kept[idx]
-						if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
-							// Include any remaining rows from this same shutdown
-							// timestamp (multi-model shutdown carries cost on row 0).
-							endPos := pos + 1
-							for endPos < len(shIdxs) && kept[shIdxs[endPos]].OccurredAt == ev.OccurredAt {
-								if _, _, hasTag := parseCopilotDedupCharge(kept[shIdxs[endPos]].DedupKey); hasTag {
-									endPos++
-									break
-								}
-								endPos++
-							}
-							if len(windows) == 0 || windows[len(windows)-1].end < endPos {
-								windows = append(windows, chargeWindow{end: endPos, total: *ev.Cost})
-							}
-							continue
-						}
-						if micros, _, hasTag := parseCopilotDedupCharge(ev.DedupKey); hasTag {
-							endPos := pos + 1
-							for endPos < len(shIdxs) && kept[shIdxs[endPos]].OccurredAt == ev.OccurredAt {
-								if _, _, nextTag := parseCopilotDedupCharge(kept[shIdxs[endPos]].DedupKey); nextTag {
-									break
-								}
-								endPos++
-							}
-							if len(windows) == 0 || windows[len(windows)-1].end < endPos {
-								windows = append(windows, chargeWindow{end: endPos, total: money.Money{Microdollars: micros}})
-							}
-						}
-					}
-					if len(windows) > 0 {
-						if windows[len(windows)-1].end < len(shIdxs) {
-							windows[len(windows)-1].end = len(shIdxs)
-						}
-						// Settle backward just like copilot.go:settleCoveredRows
-						// so later downward corrections clamp earlier charges.
-						for wi := range slices.Backward(windows) {
-							var prevTotal money.Money
-							prevEnd := 0
-							if wi > 0 {
-								prevEnd = windows[wi-1].end
-								windows[wi-1].total.Microdollars = min(windows[wi-1].total.Microdollars, windows[wi].total.Microdollars)
-								prevTotal = windows[wi-1].total
-							}
-							windowIdxs := shIdxs[prevEnd:windows[wi].end]
-							if len(windowIdxs) == 0 {
-								continue
-							}
-							rows := make([]parser.ParsedUsageEvent, len(windowIdxs))
-							for k, idx := range windowIdxs {
-								ev := kept[idx]
-								rows[k] = parser.ParsedUsageEvent{
-									Source:                   ev.Source,
-									Model:                    ev.Model,
-									InputTokens:              ev.InputTokens,
-									OutputTokens:             ev.OutputTokens,
-									CacheCreationInputTokens: ev.CacheCreationInputTokens,
-									CacheReadInputTokens:     ev.CacheReadInputTokens,
-									ReasoningTokens:          ev.ReasoningTokens,
-								}
-							}
-							delta := money.MustSub(windows[wi].total, prevTotal)
-							costs := copilot.SettleShutdownCost(rows, delta)
-							for k, idx := range windowIdxs {
-								c := costs[k]
-								kept[idx].Cost = &c
-								kept[idx].CostStatus = "exact"
-								kept[idx].CostSource = "copilot-settled"
-							}
-						}
-						usageChanged = true
-					}
+				if settleCopilotResumedShutdowns(kept, latestArchivedReportedAt) {
+					usageChanged = true
 				}
 			}
 		}
@@ -1972,6 +1863,121 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		}
 	}
 	return usageChanged, pendingCovers, pendingChildCosts, needsChildCleanup, nil
+}
+
+// settleCopilotResumedShutdowns settles cumulative model-backed shutdown
+// windows in place when a receipt-free Copilot session resumes after an
+// authoritative copilot-reported shutdown charge.
+func settleCopilotResumedShutdowns(kept []db.UsageEvent, latestArchivedReportedAt string) bool {
+	latestReportedIdx := -1
+	for i, ev := range kept {
+		if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+			latestReportedIdx = i
+		}
+	}
+	// Require the latest authoritative charge to have its own model breakdown
+	// before settling; a model-less session-wide charge stays session-wide.
+	if latestReportedIdx < 0 || !copilotEventHasTokens(kept[latestReportedIdx]) {
+		return false
+	}
+	shIdxs := make([]int, 0)
+	for i, ev := range kept {
+		if ev.Source == "shutdown" && copilotEventHasTokens(ev) &&
+			(ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
+			shIdxs = append(shIdxs, i)
+		}
+	}
+	if len(shIdxs) == 0 {
+		return false
+	}
+	sort.SliceStable(shIdxs, func(i, j int) bool {
+		ti, tj := kept[shIdxs[i]].OccurredAt, kept[shIdxs[j]].OccurredAt
+		if ti == tj {
+			return false
+		}
+		if ti == "" {
+			return true
+		}
+		if tj == "" {
+			return false
+		}
+		return ingest.SessionTimeAfter(&tj, &ti)
+	})
+	type chargeWindow struct {
+		end   int
+		total money.Money
+	}
+	var windows []chargeWindow
+	for pos, idx := range shIdxs {
+		ev := kept[idx]
+		if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+			endPos := pos + 1
+			for endPos < len(shIdxs) && kept[shIdxs[endPos]].OccurredAt == ev.OccurredAt {
+				if _, _, hasTag := parseCopilotDedupCharge(kept[shIdxs[endPos]].DedupKey); hasTag {
+					endPos++
+					break
+				}
+				endPos++
+			}
+			if len(windows) == 0 || windows[len(windows)-1].end < endPos {
+				windows = append(windows, chargeWindow{end: endPos, total: *ev.Cost})
+			}
+			continue
+		}
+		if micros, _, hasTag := parseCopilotDedupCharge(ev.DedupKey); hasTag {
+			endPos := pos + 1
+			for endPos < len(shIdxs) && kept[shIdxs[endPos]].OccurredAt == ev.OccurredAt {
+				if _, _, nextTag := parseCopilotDedupCharge(kept[shIdxs[endPos]].DedupKey); nextTag {
+					break
+				}
+				endPos++
+			}
+			if len(windows) == 0 || windows[len(windows)-1].end < endPos {
+				windows = append(windows, chargeWindow{end: endPos, total: money.Money{Microdollars: micros}})
+			}
+		}
+	}
+	if len(windows) == 0 {
+		return false
+	}
+	if windows[len(windows)-1].end < len(shIdxs) {
+		windows[len(windows)-1].end = len(shIdxs)
+	}
+	for wi := range slices.Backward(windows) {
+		var prevTotal money.Money
+		prevEnd := 0
+		if wi > 0 {
+			prevEnd = windows[wi-1].end
+			windows[wi-1].total.Microdollars = min(windows[wi-1].total.Microdollars, windows[wi].total.Microdollars)
+			prevTotal = windows[wi-1].total
+		}
+		windowIdxs := shIdxs[prevEnd:windows[wi].end]
+		if len(windowIdxs) == 0 {
+			continue
+		}
+		rows := make([]parser.ParsedUsageEvent, len(windowIdxs))
+		for k, idx := range windowIdxs {
+			ev := kept[idx]
+			rows[k] = parser.ParsedUsageEvent{
+				Source:                   ev.Source,
+				Model:                    ev.Model,
+				InputTokens:              ev.InputTokens,
+				OutputTokens:             ev.OutputTokens,
+				CacheCreationInputTokens: ev.CacheCreationInputTokens,
+				CacheReadInputTokens:     ev.CacheReadInputTokens,
+				ReasoningTokens:          ev.ReasoningTokens,
+			}
+		}
+		delta := money.MustSub(windows[wi].total, prevTotal)
+		costs := copilot.SettleShutdownCost(rows, delta)
+		for k, idx := range windowIdxs {
+			c := costs[k]
+			kept[idx].Cost = &c
+			kept[idx].CostStatus = "exact"
+			kept[idx].CostSource = "copilot-settled"
+		}
+	}
+	return true
 }
 
 func (w *Writer) reconcileProviderHistoryContext(

@@ -1624,8 +1624,8 @@ func alignCopilotMessages(
 		p, c int
 		prev int
 	}
-	var pairs []pair
-	var tails []int // indices into pairs, sorted by strictly increasing c
+	pairs := make([]pair, 0)
+	tails := make([]int, 0) // indices into pairs, sorted by strictly increasing c
 	for p, pm := range prior {
 		var matches []int
 		if pm.SourceUUID != "" {
@@ -1727,6 +1727,9 @@ func reconcileTruncatedCopilotHistory(
 	}
 
 	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate, options.ArchiveContent.OmitsToolContent())
+	if updatedPrior == nil {
+		updatedPrior = []db.Message{}
+	}
 
 	// Build projected comparison slices and compute 1-to-1 monotone anchors.
 	_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, updatedPrior, comparePolicy)
