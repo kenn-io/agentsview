@@ -101,20 +101,22 @@ func reconcileCompactedArchive(
 				if !usageOnly {
 					archivedWithIDs = db.PrepareUsageTurnIdentities(archived, candidate.Session.ID, options.ArchiveSalt)
 				}
-				dropped := archivedWithIDs[len(archivedWithIDs)-rep:]
 				liveDerived := db.PrepareUsageTurnIdentities(live, candidate.Session.ID, options.ArchiveSalt)
-				retainedStart := last + 1 - start
-				di := 0
-				for li := retainedStart; li < len(live) && li < len(liveDerived) && di < len(dropped); li++ {
-					if usageOnly && live[li].Role != "assistant" {
-						continue
+				if len(archivedWithIDs) >= rep && len(liveDerived) > 0 {
+					dropped := archivedWithIDs[len(archivedWithIDs)-rep:]
+					retainedStart := last + 1 - start
+					di := 0
+					for li := retainedStart; li < len(live) && li < len(liveDerived) && di < len(dropped); li++ {
+						if usageOnly && live[li].Role != "assistant" {
+							continue
+						}
+						oldKey := dropped[di].SourceUUID
+						newKey := liveDerived[li].SourceUUID
+						if db.IsUsageTurnIdentity(oldKey) && db.IsUsageTurnIdentity(newKey) && oldKey != newKey {
+							turnAliases = append(turnAliases, db.UsageTurnAlias{From: oldKey, To: newKey})
+						}
+						di++
 					}
-					oldKey := dropped[di].SourceUUID
-					newKey := liveDerived[li].SourceUUID
-					if db.IsUsageTurnIdentity(oldKey) && db.IsUsageTurnIdentity(newKey) && oldKey != newKey {
-						turnAliases = append(turnAliases, db.UsageTurnAlias{From: oldKey, To: newKey})
-					}
-					di++
 				}
 			}
 		}
