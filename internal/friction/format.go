@@ -57,6 +57,41 @@ func redactTextWithTruncated(kind Kind, text string) (string, bool) {
 	return secrets.Redact(text), false
 }
 
+func redactTruncatedText(s string) string {
+	if head, ok := strings.CutSuffix(s, TruncatedMarker); ok {
+		return secrets.RedactTruncated(head) + TruncatedMarker
+	}
+	return secrets.RedactTruncated(s)
+}
+
+func maskDisplayText(kind Kind, raw string) (rawSanitized, maskedInner, redactedSanitized string, truncated bool) {
+	rawSanitized = SanitizeDisplay(raw)
+	redactedRaw, truncated := redactTextWithTruncated(kind, raw)
+	maskedInner = SanitizeDisplay(redactedRaw)
+	if maskedInner != redactedRaw {
+		if truncated || ((kind == KindError || kind == KindWorkaround || kind == KindFrustration) && strings.Contains(redactedRaw, "…")) {
+			maskedInner = redactTruncatedText(maskedInner)
+		} else {
+			maskedInner = secrets.Redact(maskedInner)
+		}
+	}
+	redactedSanitized = redactedRaw
+	if truncated || rawSanitized != raw {
+		redactedSanitized = secrets.Redact(rawSanitized)
+	}
+	return rawSanitized, maskedInner, redactedSanitized, truncated
+}
+
+func maskDisplaySubject(raw string) (rawSanitized, maskedInner string) {
+	rawSanitized = SanitizeDisplay(raw)
+	redacted := secrets.Redact(raw)
+	maskedInner = SanitizeDisplay(redacted)
+	if maskedInner != redacted {
+		maskedInner = secrets.Redact(maskedInner)
+	}
+	return rawSanitized, maskedInner
+}
+
 // RedactTitle redacts a stored friction title, also masking a partial secret
 // cut off at the 80-rune titleContextRunes limit (for example in a legacy
 // pattern row whose source finding is no longer present).
@@ -93,9 +128,22 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 			section = strings.TrimSpace(line)
 			continue
 		}
-		if idx != nil && strings.HasPrefix(line, "- ") {
-			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, idx); ok {
-				lines[i] = replaced
+		if strings.HasPrefix(line, "- ") {
+			if b, ok := parseMarkdownBullet(line, section); ok {
+				var oldRedacted string
+				var hasOldRedacted bool
+				if idx != nil {
+					var replaced string
+					var matched bool
+					replaced, oldRedacted, hasOldRedacted, matched = redactMarkdownLineFromSnapshot(line, b, idx)
+					if matched {
+						lines[i] = replaced
+						continue
+					}
+				}
+				if replaced, changed := redactParsedMarkdownBullet(line, b, oldRedacted, hasOldRedacted); changed {
+					lines[i] = replaced
+				}
 				continue
 			}
 		}
@@ -117,6 +165,48 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 	return secrets.Redact(strings.Join(lines, "\n"))
 }
 
+// redactParsedMarkdownBullet masks a parsed bullet's subject and trailing code
+// span inner text directly without surrounding backticks so flag-style secrets
+// such as `--password <secret>` are not shielded by leading backtick fences
+// when no snapshot signal matched.
+func redactParsedMarkdownBullet(
+	line string,
+	b parsedMarkdownBullet,
+	oldRedacted string,
+	hasOldRedacted bool,
+) (string, bool) {
+	maskedInner := b.oldInner
+	switch {
+	case strings.Contains(b.oldInner, TruncatedMarker):
+		parts := strings.Split(b.oldInner, TruncatedMarker)
+		for j := range len(parts) - 1 {
+			parts[j] = secrets.RedactTruncated(parts[j])
+		}
+		parts[len(parts)-1] = secrets.Redact(parts[len(parts)-1])
+		maskedInner = strings.Join(parts, TruncatedMarker)
+	case (b.kind == KindFrustration && utf8.RuneCountInString(b.oldInner) >= frustrationTextRunes) ||
+		(b.kind == KindWorkaround && utf8.RuneCountInString(b.oldInner) >= workaroundContextRunes) ||
+		(b.kind == KindError && utf8.RuneCountInString(b.oldInner) >= MaxErrorMessageLength):
+		maskedInner = secrets.RedactTruncated(b.oldInner)
+	case hasOldRedacted:
+		maskedInner = oldRedacted
+	default:
+		maskedInner = secrets.Redact(b.oldInner)
+	}
+	maskedSubj := secrets.Redact(b.subjInner)
+	if maskedInner == b.oldInner && maskedSubj == b.subjInner {
+		return "", false
+	}
+	textSpan := line[b.spanStart : len(line)-len(b.suffix)]
+	if maskedInner != b.oldInner {
+		textSpan = wrapCodeSpan(maskedInner)
+	}
+	if maskedSubj != b.subjInner {
+		return line[:b.subjStart] + wrapCodeSpan(maskedSubj) + line[b.subjEnd:b.spanStart] + textSpan + b.suffix, true
+	}
+	return line[:b.spanStart] + textSpan + b.suffix, true
+}
+
 type markdownTextKey struct {
 	kind Kind
 	raw  string
@@ -127,16 +217,23 @@ type markdownRedactedText struct {
 	maskedInner       string
 	redactedSanitized string
 	replacement       string
+	truncated         bool
 }
 
-type markdownSubjectSpans struct {
-	masked string
-	raw    string
+type markdownSubjectInfo struct {
+	rawInner    string
+	maskedInner string
+	maskedSpan  string
 }
 
 type markdownSubjectKey struct {
 	kind    Kind
 	subject string
+}
+
+type markdownSubjectMeta struct {
+	minOrder     int
+	hasTruncated bool
 }
 
 type markdownSignalKey struct {
@@ -147,15 +244,24 @@ type markdownSignalKey struct {
 
 type markdownSignalEntry struct {
 	order         int
+	truncated     bool
 	maskedSubject string
 	maskedInner   string
 	replacement   string
 }
 
+type markdownMaskedEntry struct {
+	entry        markdownSignalEntry
+	rawSanitized string
+	ambiguous    bool
+}
+
 type markdownRedactionIndex struct {
 	exact            map[markdownSignalKey][]markdownSignalEntry
 	redacted         map[markdownSignalKey][]markdownSignalEntry
-	minRedactedOrder map[markdownSubjectKey]int
+	masked           map[markdownSignalKey]markdownMaskedEntry
+	subjectMeta      map[markdownSubjectKey]markdownSubjectMeta
+	hasSecretSubject map[Kind]bool
 }
 
 func signalMarkdownTarget(sig Signal) (kind Kind, subject, raw string, ok bool) {
@@ -176,13 +282,13 @@ func signalMarkdownTarget(sig Signal) (kind Kind, subject, raw string, ok bool) 
 
 // buildMarkdownRedactionIndex precomputes each distinct signal's raw, sanitized,
 // and redacted display forms once and indexes signals by (kind, subject, text)
-// in signal order for linear-time bullet lookups.
+// for linear-time bullet lookups.
 func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 	if len(signals) == 0 {
 		return nil
 	}
 	textCache := make(map[markdownTextKey]markdownRedactedText, len(signals))
-	subjectCache := make(map[string]markdownSubjectSpans)
+	subjectCache := make(map[string]markdownSubjectInfo)
 	var idx *markdownRedactionIndex
 
 	for order, sig := range signals {
@@ -190,42 +296,29 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 		if !ok {
 			continue
 		}
-		subjSpans, hasSubj := subjectCache[rawSubject]
+		subjInfo, hasSubj := subjectCache[rawSubject]
 		if !hasSubj {
-			maskedSubj := code(rawSubject)
-			rawSubj := wrapCodeSpan(SanitizeDisplay(rawSubject))
-			subjSpans = markdownSubjectSpans{masked: maskedSubj, raw: rawSubj}
-			subjectCache[rawSubject] = subjSpans
+			rawInner, maskedInner := maskDisplaySubject(rawSubject)
+			subjInfo = markdownSubjectInfo{
+				rawInner:    rawInner,
+				maskedInner: maskedInner,
+				maskedSpan:  wrapCodeSpan(maskedInner),
+			}
+			subjectCache[rawSubject] = subjInfo
 		}
-		if subjSpans.masked == "" {
+		if subjInfo.maskedSpan == "" {
 			continue
 		}
 		tk := markdownTextKey{kind: kind, raw: raw}
 		info, cached := textCache[tk]
 		if !cached {
-			rawSanitized := SanitizeDisplay(raw)
-			redactedRaw, truncated := redactTextWithTruncated(kind, raw)
-			maskedInner := SanitizeDisplay(redactedRaw)
-			if maskedInner != redactedRaw {
-				if truncated {
-					if head, cut := strings.CutSuffix(maskedInner, TruncatedMarker); cut {
-						maskedInner = secrets.RedactTruncated(head) + TruncatedMarker
-					} else {
-						maskedInner = secrets.RedactTruncated(maskedInner)
-					}
-				} else {
-					maskedInner = secrets.Redact(maskedInner)
-				}
-			}
-			redactedSanitized := redactedRaw
-			if truncated || rawSanitized != raw {
-				redactedSanitized = secrets.Redact(rawSanitized)
-			}
+			rawSanitized, maskedInner, redactedSanitized, truncated := maskDisplayText(kind, raw)
 			info = markdownRedactedText{
 				rawSanitized:      rawSanitized,
 				maskedInner:       maskedInner,
 				redactedSanitized: redactedSanitized,
 				replacement:       wrapCodeSpan(maskedInner),
+				truncated:         truncated,
 			}
 			textCache[tk] = info
 		}
@@ -233,18 +326,22 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 			idx = &markdownRedactionIndex{
 				exact:            make(map[markdownSignalKey][]markdownSignalEntry, len(signals)),
 				redacted:         make(map[markdownSignalKey][]markdownSignalEntry, len(signals)),
-				minRedactedOrder: make(map[markdownSubjectKey]int),
+				masked:           make(map[markdownSignalKey]markdownMaskedEntry),
+				subjectMeta:      make(map[markdownSubjectKey]markdownSubjectMeta),
+				hasSecretSubject: make(map[Kind]bool),
 			}
 		}
 		entry := markdownSignalEntry{
 			order:         order,
-			maskedSubject: subjSpans.masked,
+			truncated:     info.truncated,
+			maskedSubject: subjInfo.maskedSpan,
 			maskedInner:   info.maskedInner,
 			replacement:   info.replacement,
 		}
-		indexMarkdownSignal(idx, kind, subjSpans.masked, info, entry)
-		if subjSpans.raw != subjSpans.masked {
-			indexMarkdownSignal(idx, kind, subjSpans.raw, info, entry)
+		indexMarkdownSignal(idx, kind, subjInfo.maskedInner, info, entry)
+		if subjInfo.rawInner != subjInfo.maskedInner {
+			idx.hasSecretSubject[kind] = true
+			indexMarkdownSignal(idx, kind, subjInfo.rawInner, info, entry)
 		}
 	}
 	return idx
@@ -253,70 +350,255 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 func indexMarkdownSignal(
 	idx *markdownRedactionIndex,
 	kind Kind,
-	subjSpan string,
+	subjInner string,
 	info markdownRedactedText,
 	entry markdownSignalEntry,
 ) {
-	appendMarkdownSignalEntry(idx.exact, markdownSignalKey{kind: kind, subject: subjSpan, text: info.rawSanitized}, entry)
-	appendMarkdownSignalEntry(idx.redacted, markdownSignalKey{kind: kind, subject: subjSpan, text: info.redactedSanitized}, entry)
-	subjKey := markdownSubjectKey{kind: kind, subject: subjSpan}
-	if _, exists := idx.minRedactedOrder[subjKey]; !exists {
-		idx.minRedactedOrder[subjKey] = entry.order
+	appendMarkdownSignalEntry(idx.exact, markdownSignalKey{kind: kind, subject: subjInner, text: info.rawSanitized}, entry)
+	appendMarkdownSignalEntry(idx.redacted, markdownSignalKey{kind: kind, subject: subjInner, text: info.redactedSanitized}, entry)
+	if info.maskedInner != info.rawSanitized && strings.Contains(info.maskedInner, "…") {
+		mk := markdownSignalKey{kind: kind, subject: subjInner, text: info.maskedInner}
+		prev, exists := idx.masked[mk]
+		if !exists {
+			idx.masked[mk] = markdownMaskedEntry{entry: entry, rawSanitized: info.rawSanitized}
+		} else {
+			if prev.rawSanitized != info.rawSanitized {
+				prev.ambiguous = true
+			}
+			if betterMarkdownEntry(entry, prev.entry) {
+				prev.entry = entry
+				prev.rawSanitized = info.rawSanitized
+			}
+			idx.masked[mk] = prev
+		}
 	}
+	subjKey := markdownSubjectKey{kind: kind, subject: subjInner}
+	meta, exists := idx.subjectMeta[subjKey]
+	if !exists {
+		meta = markdownSubjectMeta{minOrder: entry.order, hasTruncated: entry.truncated}
+	} else if entry.truncated {
+		meta.hasTruncated = true
+	}
+	idx.subjectMeta[subjKey] = meta
 }
 
-// appendMarkdownSignalEntry keeps at most two entries with distinct maskedInner
-// values per key in signal order. Because lookupMarkdownSignalEntry only skips
-// an entry when oldInner == entry.maskedInner (and subject is already masked),
-// a third entry can never be reached and insertion stays O(1).
+func betterMarkdownEntry(cand, best markdownSignalEntry) bool {
+	if cand.truncated != best.truncated {
+		return cand.truncated
+	}
+	return cand.order < best.order
+}
+
+// appendMarkdownSignalEntry keeps at most the two highest-priority entries
+// with distinct (maskedSubject, maskedInner) pairs per key. Because
+// lookupMarkdownSignalEntry only skips an entry when both fields match the
+// stored bullet, a third entry can never be reached and insertion stays O(1).
 func appendMarkdownSignalEntry(
 	m map[markdownSignalKey][]markdownSignalEntry,
 	key markdownSignalKey,
 	entry markdownSignalEntry,
 ) {
 	entries := m[key]
-	if len(entries) >= 2 {
-		return
+	switch len(entries) {
+	case 0:
+		m[key] = []markdownSignalEntry{entry}
+	case 1:
+		same := entries[0].maskedInner == entry.maskedInner && entries[0].maskedSubject == entry.maskedSubject
+		if same {
+			if betterMarkdownEntry(entry, entries[0]) {
+				entries[0] = entry
+			}
+			return
+		}
+		if betterMarkdownEntry(entry, entries[0]) {
+			m[key] = []markdownSignalEntry{entry, entries[0]}
+		} else {
+			m[key] = append(entries, entry)
+		}
+	default:
+		if !betterMarkdownEntry(entry, entries[1]) {
+			return
+		}
+		same0 := entries[0].maskedInner == entry.maskedInner && entries[0].maskedSubject == entry.maskedSubject
+		if betterMarkdownEntry(entry, entries[0]) {
+			if same0 {
+				entries[0] = entry
+			} else {
+				entries[1] = entries[0]
+				entries[0] = entry
+			}
+			return
+		}
+		if !same0 {
+			entries[1] = entry
+		}
 	}
-	if len(entries) == 1 && entries[0].maskedInner == entry.maskedInner && entries[0].maskedSubject == entry.maskedSubject {
-		return
-	}
-	m[key] = append(entries, entry)
 }
 
 func redactMarkdownLineFromSnapshot(
-	line, section string,
+	line string,
+	b parsedMarkdownBullet,
 	idx *markdownRedactionIndex,
-) (string, bool) {
-	b, ok := parseMarkdownBullet(line, section)
-	if !ok {
-		return "", false
+) (replaced, oldRedacted string, hasOldRedacted, matched bool) {
+	subjLookup := b.subjInner
+	subjKey := markdownSubjectKey{kind: b.kind, subject: subjLookup}
+	meta, hasSubject := idx.subjectMeta[subjKey]
+	if !hasSubject && idx.hasSecretSubject[b.kind] {
+		subjLookup = secrets.Redact(b.subjInner)
+		subjKey = markdownSubjectKey{kind: b.kind, subject: subjLookup}
+		meta, hasSubject = idx.subjectMeta[subjKey]
+		if !hasSubject {
+			if collapsed, okCollapsed := collapseOverlongEllipsisTokens(subjLookup); okCollapsed {
+				subjLookup = collapsed
+				subjKey = markdownSubjectKey{kind: b.kind, subject: subjLookup}
+				meta, hasSubject = idx.subjectMeta[subjKey]
+			}
+		}
+	}
+	if !hasSubject {
+		return "", "", false, false
 	}
 	best, found := lookupMarkdownSignalEntry(
 		idx.exact,
-		markdownSignalKey{kind: b.kind, subject: b.subjCode, text: b.oldInner},
+		markdownSignalKey{kind: b.kind, subject: subjLookup, text: b.oldInner},
 		b.subjCode,
 		b.oldInner,
 	)
-	subjKey := markdownSubjectKey{kind: b.kind, subject: b.subjCode}
-	if minOrder, hasRedacted := idx.minRedactedOrder[subjKey]; hasRedacted && (!found || minOrder < best.order) {
-		oldRedacted := secrets.Redact(b.oldInner)
+	if !found || (!best.truncated && meta.hasTruncated) || meta.minOrder < best.order {
+		oldRedacted = secrets.Redact(b.oldInner)
+		hasOldRedacted = true
 		if cand, okRedacted := lookupMarkdownSignalEntry(
 			idx.redacted,
-			markdownSignalKey{kind: b.kind, subject: b.subjCode, text: oldRedacted},
+			markdownSignalKey{kind: b.kind, subject: subjLookup, text: oldRedacted},
 			b.subjCode,
 			b.oldInner,
-		); okRedacted && (!found || cand.order < best.order) {
+		); okRedacted && (!found || betterMarkdownEntry(cand, best)) {
 			best, found = cand, true
+		}
+		if !found {
+			if collapsed, okCollapsed := collapseOverlongEllipsisTokens(oldRedacted); okCollapsed {
+				if me, okMasked := idx.masked[markdownSignalKey{kind: b.kind, subject: subjLookup, text: collapsed}]; okMasked &&
+					(b.oldInner != me.entry.maskedInner || b.subjCode != me.entry.maskedSubject) &&
+					(me.ambiguous || partialEllipsisMatchesRaw(oldRedacted, me.rawSanitized)) {
+					best, found = me.entry, true
+				}
+			}
 		}
 	}
 	if !found {
-		return "", false
+		return "", oldRedacted, hasOldRedacted, false
 	}
 	if best.maskedSubject != b.subjCode {
-		return line[:b.subjStart] + best.maskedSubject + line[b.subjEnd:b.spanStart] + best.replacement + b.suffix, true
+		return line[:b.subjStart] + best.maskedSubject + line[b.subjEnd:b.spanStart] + best.replacement + b.suffix, oldRedacted, hasOldRedacted, true
 	}
-	return line[:b.spanStart] + best.replacement + b.suffix, true
+	return line[:b.spanStart] + best.replacement + b.suffix, oldRedacted, hasOldRedacted, true
+}
+
+// collapseOverlongEllipsisTokens normalizes legacy partially-masked compound
+// tokens such as "token=…ZLwt.<unmasked-suffix>" (more than four contiguous
+// token runes following "…") to "…<last4>" so they match the full v12 masked
+// display string in O(1). Bare ellipses ("web-1  | …", "exit status …") and
+// already-masked four-rune tails ("AKIA…3R2Q") are left untouched.
+func collapseOverlongEllipsisTokens(s string) (string, bool) {
+	if !strings.Contains(s, "…") {
+		return "", false
+	}
+	const ellipsis = "…"
+	var b strings.Builder
+	changed := false
+	for i := 0; i < len(s); {
+		rel := strings.Index(s[i:], ellipsis)
+		if rel < 0 {
+			if changed {
+				b.WriteString(s[i:])
+			}
+			break
+		}
+		ellStart := i + rel
+		tailStart := ellStart + len(ellipsis)
+		tailEnd := tailStart
+		runes := 0
+		for tailEnd < len(s) {
+			r, size := utf8.DecodeRuneInString(s[tailEnd:])
+			if !isEllipsisTokenRune(r) {
+				break
+			}
+			tailEnd += size
+			runes++
+		}
+		if runes > 4 {
+			if !changed {
+				b.Grow(len(s))
+				b.WriteString(s[:ellStart])
+				changed = true
+			} else {
+				b.WriteString(s[i:ellStart])
+			}
+			b.WriteString(ellipsis)
+			b.WriteString(lastNRunes(s[tailStart:tailEnd], 4))
+		} else if changed {
+			b.WriteString(s[i:tailEnd])
+		}
+		i = tailEnd
+	}
+	if !changed {
+		return "", false
+	}
+	return b.String(), true
+}
+
+func isEllipsisTokenRune(r rune) bool {
+	if unicode.IsSpace(r) {
+		return false
+	}
+	switch r {
+	case '"', '\'', '`', ',', ';', '(', ')', '[', ']', '{', '}':
+		return false
+	default:
+		return true
+	}
+}
+
+func lastNRunes(s string, n int) string {
+	idx := len(s)
+	for range n {
+		_, size := utf8.DecodeLastRuneInString(s[:idx])
+		if size == 0 {
+			break
+		}
+		idx -= size
+	}
+	return s[idx:]
+}
+
+func partialEllipsisMatchesRaw(oldRedacted, rawSanitized string) bool {
+	parts := strings.Split(oldRedacted, "…")
+	if len(parts) < 2 {
+		return false
+	}
+	if !strings.HasPrefix(rawSanitized, parts[0]) || !strings.HasSuffix(rawSanitized, parts[len(parts)-1]) {
+		return false
+	}
+	pos := len(parts[0])
+	limit := len(rawSanitized) - len(parts[len(parts)-1])
+	if pos >= limit {
+		return false
+	}
+	for _, part := range parts[1 : len(parts)-1] {
+		if part == "" {
+			pos++
+			if pos > limit {
+				return false
+			}
+			continue
+		}
+		rel := strings.Index(rawSanitized[pos+1:limit], part)
+		if rel < 0 {
+			return false
+		}
+		pos = pos + 1 + rel + len(part)
+	}
+	return pos < limit
 }
 
 // lookupMarkdownSignalEntry returns the first entry for key whose masked output
@@ -338,6 +620,7 @@ func lookupMarkdownSignalEntry(
 type parsedMarkdownBullet struct {
 	kind      Kind
 	subjCode  string
+	subjInner string
 	subjStart int
 	subjEnd   int
 	spanStart int
@@ -358,7 +641,7 @@ func parseMarkdownBullet(line, section string) (parsedMarkdownBullet, bool) {
 		if !hasCount {
 			return parsedMarkdownBullet{}, false
 		}
-		sourceSpan, _, rest, hasSource := consumeCodeSpan(body[2:])
+		sourceSpan, sourceInner, rest, hasSource := consumeCodeSpan(body[2:])
 		if !hasSource || !strings.HasPrefix(rest, ": ") {
 			return parsedMarkdownBullet{}, false
 		}
@@ -370,6 +653,7 @@ func parseMarkdownBullet(line, section string) (parsedMarkdownBullet, bool) {
 		return parsedMarkdownBullet{
 			kind:      KindDiagnostic,
 			subjCode:  sourceSpan,
+			subjInner: sourceInner,
 			subjStart: 2,
 			subjEnd:   2 + len(sourceSpan),
 			spanStart: len(body) - len(msgSpan),
@@ -395,7 +679,7 @@ func parseMarkdownBullet(line, section string) (parsedMarkdownBullet, bool) {
 	pos := 2
 	for pos < len(line) && line[pos] == '`' {
 		tokStart := pos
-		tokSpan, _, rest, hasTok := consumeCodeSpan(line[pos:])
+		tokSpan, tokInner, rest, hasTok := consumeCodeSpan(line[pos:])
 		if !hasTok {
 			return parsedMarkdownBullet{}, false
 		}
@@ -408,6 +692,7 @@ func parseMarkdownBullet(line, section string) (parsedMarkdownBullet, bool) {
 			return parsedMarkdownBullet{
 				kind:      kind,
 				subjCode:  tokSpan,
+				subjInner: tokInner,
 				subjStart: tokStart,
 				subjEnd:   pos,
 				spanStart: spanStart,

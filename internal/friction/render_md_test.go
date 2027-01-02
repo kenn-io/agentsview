@@ -211,6 +211,62 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.NotContains(t, v11DiagSrcGot, synthPass)
 	assert.NotContains(t, v11DiagSrcGot, pemBody)
 	assert.Contains(t, v11DiagSrcGot, "- `worker --password …tter`: `web-1  | [redacted private key block]` x1\n")
+
+	// Regression 5: reversed signal order (shorter 189-rune signal before
+	// 200-rune truncated signal) must still prefer the truncated mask.
+	revOrderGot := RedactMarkdownWithSignals(orderMD, []Signal{
+		{Kind: KindFrustration, SubjectID: "s1", Text: msg2},
+		{Kind: KindFrustration, SubjectID: "s1", Text: msg1},
+	})
+	assert.NotContains(t, revOrderGot, "shortval")
+	assert.NotContains(t, revOrderGot, synthPass)
+	assert.Equal(t, 2, strings.Count(revOrderGot, "--password …`"))
+
+	// Regression 6: v11 diagnostic whose source was partially masked by v11
+	// (K masked, --password P left unmasked) still matches and masks both.
+	partialSrcMD := "## Diagnostics\n\n- `--password " + synthPass + " AKIA…3R2Q`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
+	partialSrcGot := RedactMarkdownWithSignals(partialSrcMD, []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "--password " + synthPass + " " + key, Text: prefixedPEM},
+	})
+	assert.NotContains(t, partialSrcGot, synthPass)
+	assert.NotContains(t, partialSrcGot, pemBody)
+	assert.Contains(t, partialSrcGot, "- `--password …tter AKIA…3R2Q`: `web-1  | [redacted private key block]` x1\n")
+
+	// Regression 7: v11 diagnostic with a dotted token whose first segment was
+	// masked by v11 (leaving the second segment unmasked) is fully masked in
+	// both message and source label.
+	dottedRaw := "token=R7kwLpzO1mtz3XqjN80vZLwt." + synthPass
+	dottedMD := "## Diagnostics\n\n- `token=…ZLwt." + synthPass + "`: `token=…ZLwt." + synthPass + "` x1\n"
+	dottedGot := RedactMarkdownWithSignals(dottedMD, []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: dottedRaw, Text: dottedRaw},
+	})
+	assert.NotContains(t, dottedGot, synthPass)
+	assert.Contains(t, dottedGot, "- `token=…tter`: `token=…tter` x1\n")
+
+	// Regression 8: backtick-bounded flag secret is masked even with an empty
+	// snapshot or an unrelated snapshot signal.
+	assert.Equal(t, "## Errors\n\n- `s1` / `Bash`: `--password …tter`\n", RedactMarkdownWithSignals(cleanSigMD, nil))
+	unrelatedGot := RedactMarkdownWithSignals(cleanSigMD, []Signal{
+		{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: "exit status …"},
+	})
+	assert.Equal(t, "## Errors\n\n- `s1` / `Bash`: `--password …tter`\n", unrelatedGot)
+
+	// Regression 9: v12 RenderMarkdown masks newline-split truncated
+	// frustration secrets at build time (including when an earlier masked
+	// secret shortened the stored signal below 200 runes) so read-time v12
+	// skip stays safe.
+	nlTrunc := "wtf --password\n" + synthPass + " " + strings.Repeat("q", 138) + " --password\nshortval"
+	nlShrunk := RedactText(KindFrustration, "wtf "+key+" "+strings.Repeat("q", 155)+" --password\nshortval")
+	nlMD := string(RenderMarkdown(DigestSnapshot{
+		Date: "2026-09-15",
+		Signals: []Signal{
+			{Kind: KindFrustration, SubjectID: "s1", Text: nlTrunc},
+			{Kind: KindFrustration, SubjectID: "s2", Text: nlShrunk},
+		},
+	}))
+	assert.NotContains(t, nlMD, synthPass)
+	assert.NotContains(t, nlMD, "shortval")
+	assert.Equal(t, 2, strings.Count(nlMD, "--password …`"))
 }
 
 func TestCode(t *testing.T) {
