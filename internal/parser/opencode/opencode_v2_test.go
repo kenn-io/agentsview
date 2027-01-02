@@ -1812,4 +1812,43 @@ func TestOpenCodeV2UpgradeFallsBackToV2CopyAndPreservesInterleavedTurns(t *testi
 		assert.Equal(t, 300, msgs[1].OutputTokens)
 		assert.Equal(t, 300, sess.TotalOutputTokens)
 	})
+
+	t.Run("removed_legacy_step_finish_recovers_v2_recorded_cost", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_cost_rec", "project-a", "", "Removed step-finish", 1000, 2000)
+
+		seed.AddMessage("msg_01_user", "ses_cost_rec", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_cost_rec", 1000, 1000, `{"type":"text","text":"Prompt"}`)
+		// Legacy assistant retains its text part and tokens, but its step-finish part was removed.
+		seed.AddMessage("msg_02_asst", "ses_cost_rec", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.0135,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_cost_rec", 2000, 2000, `{"type":"text","text":"Intact answer"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_cost_rec','project-a',NULL,'Removed step-finish','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_cost_rec','user',1,1000,1000,'{"text":"Prompt"}'),
+				('msg_02_asst','ses_cost_rec','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Intact answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_cost_rec", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		cost, ok := msgs[1].RecordedCost()
+		require.True(t, ok, "recorded cost must recover from intact v2 projection")
+		assert.Equal(t, int64(13500), cost.Microdollars)
+	})
 }

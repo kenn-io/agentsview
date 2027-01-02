@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
@@ -1371,6 +1372,8 @@ func buildOpenCodeSessionContext(
 	malformed := 0
 	usedLegacyForV2 := false
 	rawLegacyCount := 0
+	var revertAt time.Time
+	var revertedMsgs, revertedUsers int
 	switch table {
 	case "session":
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
@@ -1414,13 +1417,26 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
-				msgs = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
+				rawMalformed := countOpenCodeMalformedLegacyRows(msgs, parts)
+				var trimmed []openCodeMessageRow
+				msgs, trimmed = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
+				if len(trimmed) > 0 {
+					revertAt = parser.MillisToTime(trimmed[0].timeCreated)
+					trimmedDecoded, _, _ := decodeOpenCodeMessageRowsContext(ctx, cwd, trimmed, parts)
+					revertedMsgs = len(trimmedDecoded)
+					for _, tm := range trimmedDecoded {
+						if tm.Role == parser.RoleUser && !tm.IsSystem && tm.SourceSubtype != parser.SourceSubtypeToolResult {
+							revertedUsers++
+						}
+					}
+				}
 				if len(msgs) > 0 {
 					var legacy []parser.ParsedMessage
 					legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
 					parsed = mergeOpenCodeV2WithLegacy(legacy, projected, msgs)
 					usedLegacyForV2 = true
 				}
+				malformed = max(malformed, rawMalformed)
 			}
 		}
 	}
@@ -1432,6 +1448,9 @@ func buildOpenCodeSessionContext(
 		return sess, parsed, err
 	}
 	sess.MalformedLines = malformed
+	sess.OpenCodeRevertAt = revertAt
+	sess.OpenCodeRevertedMessages = revertedMsgs
+	sess.OpenCodeRevertedUsers = revertedUsers
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	switch table {

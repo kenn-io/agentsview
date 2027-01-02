@@ -1899,6 +1899,13 @@ type ParsedSession struct {
 	// archived transcript content instead of overwriting it with placeholders.
 	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
+	// OpenCodeRevertAt records the earliest timestamp of legacy v1 rows trimmed
+	// by an OpenCode 2 committed revert, along with their message counts so
+	// mixed-migration reconciliation does not resurrect reverted turns.
+	OpenCodeRevertAt         time.Time `json:"-"`
+	OpenCodeRevertedMessages int       `json:"-"`
+	OpenCodeRevertedUsers    int       `json:"-"`
+
 	TotalOutputTokens    int
 	PeakContextTokens    int
 	HasTotalOutputTokens bool

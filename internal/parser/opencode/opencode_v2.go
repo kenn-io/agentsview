@@ -511,24 +511,57 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 	return parsed, projectedIDs, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
 }
 
+// countOpenCodeMalformedLegacyRows counts unreadable message and part JSON
+// rows across all retained v1 rows before revert trimming so corrupted parts
+// on trailing turns cannot be hidden by revert detection.
+func countOpenCodeMalformedLegacyRows(
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+) int {
+	malformed := 0
+	for _, m := range msgs {
+		var md openCodeMessageData
+		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() || json.Unmarshal([]byte(m.data), &md) != nil {
+			malformed++
+			continue
+		}
+		if normalizeOpenCodeRole(md.Role) == "" {
+			continue
+		}
+		for _, p := range parts[m.id] {
+			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+				malformed++
+			}
+		}
+	}
+	return malformed
+}
+
 // trimOpenCodeV1RevertedRows removes retained v1 message rows that OpenCode 2's
 // committed revert projector deleted from session_message (seq >= boundary.seq).
 // Rows that v1-migration itself skips (subtask turns, failed/incomplete
-// compactions, or schema-invalid SessionV1 records) are not treated as reverts.
+// compactions, or schema-invalid SessionV1 records), or rows whose parts are
+// corrupted JSON, are not treated as reverts. When rows are trimmed, it returns
+// the retained prefix and the trimmed suffix.
 func trimOpenCodeV1RevertedRows(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 	projectedIDs map[string]struct{},
-) []openCodeMessageRow {
+) (kept, trimmed []openCodeMessageRow) {
 	if len(msgs) == 0 {
-		return msgs
+		return msgs, nil
 	}
 	hasSubtask := make(map[string]bool, len(msgs))
 	hasCompaction := make(map[string]bool, len(msgs))
 	hasVisibleUserPart := make(map[string]bool, len(msgs))
 	hasTaskTool := make(map[string]bool, len(msgs))
+	hasMalformedPart := make(map[string]bool, len(msgs))
 	for _, m := range msgs {
 		for _, p := range parts[m.id] {
+			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+				hasMalformedPart[m.id] = true
+				continue
+			}
 			switch extractOpenCodePartType(p.data) {
 			case "subtask":
 				hasSubtask[m.id] = true
@@ -579,22 +612,22 @@ func trimOpenCodeV1RevertedRows(
 	}
 	for i := lastInV2 + 1; i < len(msgs); i++ {
 		if openCodeV1RowShouldMigrateToV2(
-			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, completedCompactionTriggers,
+			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, hasMalformedPart, completedCompactionTriggers,
 		) {
-			return msgs[:i]
+			return msgs[:i], msgs[i:]
 		}
 	}
-	return msgs
+	return msgs, nil
 }
 
 func openCodeV1RowShouldMigrateToV2(
 	m openCodeMessageRow,
-	hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, completedCompactionTriggers map[string]bool,
+	hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, hasMalformedPart, completedCompactionTriggers map[string]bool,
 ) bool {
 	role := gjson.Get(m.data, "role").Str
 	switch role {
 	case "user":
-		if !openCodeV1UserValid(m.id, m.data) {
+		if hasMalformedPart[m.id] || !openCodeV1UserValid(m.id, m.data) {
 			return false
 		}
 		if hasCompaction[m.id] {
@@ -605,14 +638,14 @@ func openCodeV1RowShouldMigrateToV2(
 		}
 		return true
 	case "assistant":
-		if !openCodeV1AssistantValid(m.id, m.data) {
+		if hasMalformedPart[m.id] || !openCodeV1AssistantValid(m.id, m.data) {
 			return false
 		}
 		if gjson.Get(m.data, "summary").Bool() {
 			return false
 		}
 		pid := gjson.Get(m.data, "parentID").Str
-		if hasSubtask[pid] && hasTaskTool[m.id] {
+		if hasMalformedPart[pid] || (hasSubtask[pid] && hasTaskTool[m.id]) {
 			return false
 		}
 		return true
@@ -995,8 +1028,7 @@ func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMes
 		p.outputTokens-p.reasoningTokens > l.outputTokens {
 		return true
 	}
-	if l.hasCost && p.costMicros > l.costMicros &&
-		(p.reasoningTokens == 0 || p.outputTokens <= l.outputTokens) {
+	if p.hasCost && p.costMicros > l.costMicros {
 		return true
 	}
 	return false

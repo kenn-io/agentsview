@@ -1038,3 +1038,422 @@ func TestOpenCodeFullRevertOnSessionV2AcceptsReplacementAndAppend(t *testing.T) 
 	require.Len(t, msgs, 4)
 	assert.Equal(t, "Follow-up answer", msgs[3].Content)
 }
+
+func TestOpenCodeMixedArchiveStreamingCompletionSeparatelySyncedPromptAndRevert(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			conn, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+				INSERT INTO session (id, project_id, title, time_created, time_updated)
+					VALUES ('ses_mix_stream', 'project-a', 'Mixed stream', 1779012001000, 1779012004000);
+				INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+					('msg_01_cli_u', 'ses_mix_stream', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012001000}}', 1779012001000, 1779012001000),
+					('msg_02_cli_a', 'ses_mix_stream', '{"role":"assistant","parentID":"msg_01_cli_u","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1779012002000}}', 1779012002000, 1779012002000);
+				INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+					('prt_01a', 'ses_mix_stream', 'msg_01_cli_u', '{"type":"text","text":"CLI prompt"}', 1779012001000, 1779012001000),
+					('prt_02a', 'ses_mix_stream', 'msg_02_cli_a', '{"type":"text","text":"CLI reply"}', 1779012002000, 1779012002000);
+				CREATE TABLE session_message (
+					id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+					type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+					time_updated INTEGER NOT NULL, data TEXT NOT NULL
+				);
+				CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+				CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+				CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+				CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+				INSERT INTO session_message VALUES
+					('msg_03_api_u','ses_mix_stream','user',1,1779012003000,1779012003000,'{"text":"API prompt"}'),
+					('msg_04_api_a','ses_mix_stream','assistant',2,1779012004000,1779012004000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012004000}}');
+			`)
+			require.NoError(t, err)
+
+			archive := dbtest.OpenTestDB(t)
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:        "local",
+				ArchiveContent: policy,
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			// Run loose_psylocke into session_v2, dropping /api/session rows.
+			_, err = conn.ExecContext(t.Context(), `
+				CREATE TABLE session_v2 (
+					id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+					directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+					time_idle INTEGER
+				);
+				INSERT INTO session_v2 VALUES ('ses_mix_stream','project-a',NULL,'Mixed stream','/workspace/project-a',1779012001000,1779012005000,1779012005000);
+				CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+				INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+				DROP TABLE session_message;
+				CREATE TABLE session_message (
+					id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+					type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+					time_updated INTEGER NOT NULL, data TEXT NOT NULL
+				);
+				CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+				CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+				CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+				CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+				INSERT INTO session_message VALUES
+					('msg_01_cli_u','ses_mix_stream','user',1,1779012001000,1779012001000,'{"text":"CLI prompt"}'),
+					('msg_02_cli_a','ses_mix_stream','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.01}');
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			// Step 1: Sync prompt alone first, then streaming draft, then completion under existing ID.
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_05_user','ses_mix_stream','user',3,1779012006000,1779012006000,'{"text":"Streamed prompt"}');
+				UPDATE session_v2 SET time_updated = 1779012006000, time_idle = 1779012006000 WHERE id = 'ses_mix_stream';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_06_asst','ses_mix_stream','assistant',4,1779012007000,1779012007000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Draft..."}]}');
+				UPDATE session_v2 SET time_updated = 1779012007000, time_idle = 1779012007000 WHERE id = 'ses_mix_stream';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			_, err = conn.ExecContext(t.Context(), `
+				UPDATE session_message
+				SET time_updated = 1779012008000,
+				    data = '{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Final streamed reply"}],"tokens":{"input":20,"output":50,"cache":{"read":0,"write":0}},"cost":0.003,"time":{"streamed":1779012008000}}'
+				WHERE id = 'msg_06_asst';
+				UPDATE session_v2 SET time_updated = 1779012008000, time_idle = 1779012008000 WHERE id = 'ses_mix_stream';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			afterComplete, err := archive.GetSessionFull(t.Context(), "opencode:ses_mix_stream")
+			require.NoError(t, err)
+			assert.Equal(t, 500, afterComplete.TotalOutputTokens)
+			assert.Equal(t, 6, afterComplete.MessageCount)
+			assert.Equal(t, 3, afterComplete.UserMessageCount)
+			if policy == config.ArchiveContentFull {
+				msgs, err := archive.GetAllMessages(t.Context(), "opencode:ses_mix_stream")
+				require.NoError(t, err)
+				require.Len(t, msgs, 6)
+				assert.Equal(t, "Final streamed reply", msgs[5].Content)
+			}
+
+			// Step 2: Append a 25-token turn (525 total), then commit a revert dropping the 50-token turn -> 475.
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_07_user','ses_mix_stream','user',5,1779012009000,1779012009000,'{"text":"Extra prompt"}'),
+					('msg_08_asst','ses_mix_stream','assistant',6,1779012010000,1779012010000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Extra reply"}],"tokens":{"input":10,"output":25,"cache":{"read":0,"write":0}},"cost":0.001,"time":{"streamed":1779012010000}}');
+				UPDATE session_v2 SET time_updated = 1779012010000, time_idle = 1779012010000 WHERE id = 'ses_mix_stream';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			_, err = conn.ExecContext(t.Context(), `
+				DELETE FROM session_message WHERE id IN ('msg_05_user','msg_06_asst','msg_07_user','msg_08_asst');
+				INSERT INTO session_message VALUES
+					('msg_09_user','ses_mix_stream','user',3,1779012011000,1779012011000,'{"text":"Replacement prompt"}'),
+					('msg_10_asst','ses_mix_stream','assistant',4,1779012012000,1779012012000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":10,"output":25,"cache":{"read":0,"write":0}},"cost":0.001,"time":{"streamed":1779012012000}}');
+				UPDATE session_v2 SET time_updated = 1779012012000, time_idle = 1779012012000 WHERE id = 'ses_mix_stream';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			afterRevert, err := archive.GetSessionFull(t.Context(), "opencode:ses_mix_stream")
+			require.NoError(t, err)
+			assert.Equal(t, 475, afterRevert.TotalOutputTokens)
+			assert.Equal(t, 6, afterRevert.MessageCount)
+			assert.Equal(t, 3, afterRevert.UserMessageCount)
+		})
+	}
+}
+
+func TestOpenCodeCorruptFinalReviewPartAndRecoverablePartProvenance(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run("corrupt_final_review_task_part/"+string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			conn, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+			require.NoError(t, err)
+			// Final /review turn sits AFTER the last v2 row (msg_05_compact) and carries
+			// valid SessionV1 assistant fields so corrupting its task part would falsely
+			// look like a committed revert unless corruption accounting runs first.
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+				INSERT INTO session (id, project_id, title, time_created, time_updated)
+					VALUES ('ses_up', 'project-a', 'Trailing review corrupt', 1779012001000, 1779012008000);
+				INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+					('msg_01_user', 'ses_up', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012001000}}', 1779012001000, 1779012001000),
+					('msg_02_asst', 'ses_up', '{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.0135,"time":{"created":1779012002000}}', 1779012002000, 1779012002000),
+					('msg_05_compact', 'ses_up', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012003000}}', 1779012003000, 1779012003000),
+					('msg_06_summary', 'ses_up', '{"role":"assistant","parentID":"msg_05_compact","summary":true,"finish":"stop","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"tokens":{"input":500,"output":6000,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.40,"time":{"created":1779012004000,"completed":1779012004000}}', 1779012004000, 1779012004000),
+					('msg_03_subtask', 'ses_up', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012007000}}', 1779012007000, 1779012007000),
+					('msg_04_review', 'ses_up', '{"role":"assistant","parentID":"msg_03_subtask","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"tokens":{"input":200,"output":1000,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.065,"time":{"created":1779012008000}}', 1779012008000, 1779012008000);
+				INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+					('prt_01a', 'ses_up', 'msg_01_user', '{"type":"text","text":"Check repo"}', 1779012001000, 1779012001000),
+					('prt_02a', 'ses_up', 'msg_02_asst', '{"type":"text","text":"Initial answer"}', 1779012002000, 1779012002000),
+					('prt_02b', 'ses_up', 'msg_02_asst', '{"type":"step-finish","cost":0.0135}', 1779012002001, 1779012002001),
+					('prt_05a', 'ses_up', 'msg_05_compact', '{"type":"compaction","auto":true}', 1779012003000, 1779012003000),
+					('prt_06a', 'ses_up', 'msg_06_summary', '{"type":"text","text":"Compacted summary"}', 1779012004000, 1779012004000),
+					('prt_06b', 'ses_up', 'msg_06_summary', '{"type":"step-finish","cost":0.40}', 1779012004001, 1779012004001),
+					('prt_03a', 'ses_up', 'msg_03_subtask', '{"type":"subtask","prompt":"Review the diff","command":"review","agent":"review"}', 1779012007000, 1779012007000),
+					('prt_04a', 'ses_up', 'msg_04_review', '{"type":"tool","callID":"call_rev","tool":"task","state":{"status":"completed","input":{"description":"review"},"output":"Looks good"}}', 1779012008000, 1779012008000),
+					('prt_04b', 'ses_up', 'msg_04_review', '{"type":"step-finish","cost":0.065}', 1779012008001, 1779012008001);
+			`)
+			require.NoError(t, err)
+
+			archive := dbtest.OpenTestDB(t)
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:        "local",
+				ArchiveContent: policy,
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			upgradeOpenCodeDBToV2(t, conn, false)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			// Corrupt the final /review task part after upgrade.
+			_, err = conn.ExecContext(t.Context(), `
+				UPDATE part SET data = '{corrupt' WHERE id = 'prt_04a';
+				UPDATE session_v2 SET time_updated = 1779012015000, time_idle = 1779012015000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			kept, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			assert.Equal(t, 7300, kept.TotalOutputTokens)
+			assert.Equal(t, 6, kept.MessageCount)
+		})
+
+		t.Run("recoverable_corrupt_part_keeps_legacy_provenance/"+string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+
+			archive := dbtest.OpenTestDB(t)
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:        "local",
+				ArchiveContent: policy,
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			upgradeOpenCodeDBToV2(t, srcDB, false)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			// Step 1: Corrupt a part on msg_02_asst whose intact copy exists in v2.
+			_, err := srcDB.ExecContext(t.Context(), `
+				UPDATE part SET data = '{corrupt' WHERE id = 'prt_02a';
+				UPDATE session_v2 SET time_updated = 1779012015000, time_idle = 1779012015000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			// Step 2: Subsequent corruption of review and summary rows must still retain 7,300 tokens.
+			_, err = srcDB.ExecContext(t.Context(), `
+				UPDATE message SET data = '{corrupt' WHERE id IN ('msg_04_review', 'msg_06_summary');
+				UPDATE session_v2 SET time_updated = 1779012016000, time_idle = 1779012016000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			kept, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			assert.Equal(t, 7300, kept.TotalOutputTokens)
+			assert.Equal(t, 6, kept.MessageCount)
+		})
+	}
+}
+
+func TestOpenCodePre295CLIArchiveAcceptsCommittedRevert(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			conn, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+				INSERT INTO session (id, project_id, title, time_created, time_updated)
+					VALUES ('ses_pre295_rev', 'project-a', 'Pre-295 CLI revert', 1779012001000, 1779012002000);
+				INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+					('msg_01_user', 'ses_pre295_rev', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012001000}}', 1779012001000, 1779012001000),
+					('msg_02_asst', 'ses_pre295_rev', '{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1779012002000}}', 1779012002000, 1779012002000);
+				INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+					('prt_01a', 'ses_pre295_rev', 'msg_01_user', '{"type":"text","text":"Original prompt"}', 1779012001000, 1779012001000),
+					('prt_02a', 'ses_pre295_rev', 'msg_02_asst', '{"type":"text","text":"Original answer"}', 1779012002000, 1779012002000);
+			`)
+			require.NoError(t, err)
+
+			archive := dbtest.OpenTestDB(t)
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:        "local",
+				ArchiveContent: policy,
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = 'opencode:ses_pre295_rev'`,
+				)
+				return err
+			}))
+
+			// Upgrade to session_v2 (legacy tables retained) and commit a full revert -> 120 tokens.
+			_, err = conn.ExecContext(t.Context(), `
+				CREATE TABLE session_v2 (
+					id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+					directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+					time_idle INTEGER
+				);
+				INSERT INTO session_v2 VALUES ('ses_pre295_rev','project-a',NULL,'Pre-295 CLI revert','/workspace/project-a',1779012001000,1779012006000,1779012006000);
+				CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+				INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+				CREATE TABLE session_message (
+					id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+					type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+					time_updated INTEGER NOT NULL, data TEXT NOT NULL
+				);
+				CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+				CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+				CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+				CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+				INSERT INTO session_message VALUES
+					('msg_03_user','ses_pre295_rev','user',1,1779012005000,1779012005000,'{"text":"Replacement prompt"}'),
+					('msg_04_asst','ses_pre295_rev','assistant',2,1779012006000,1779012006000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement answer"}],"tokens":{"input":50,"output":120,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012006000}}');
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			after, err := archive.GetSessionFull(t.Context(), "opencode:ses_pre295_rev")
+			require.NoError(t, err)
+			assert.Equal(t, 120, after.TotalOutputTokens)
+			assert.Equal(t, 2, after.MessageCount)
+			assert.Equal(t, 1, after.UserMessageCount)
+		})
+	}
+}
+
+func TestOpenCodeUsageOnlyUnansweredReviewAndSeparatelySyncedPromptAfterDrop(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "opencode.db")
+	conn, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+		INSERT INTO session (id, project_id, title, time_created, time_updated)
+			VALUES ('ses_rev_u', 'project-a', 'Review usage', 1779012001000, 1779012003000);
+		INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+			('msg_01_user', 'ses_rev_u', '{"role":"user"}', 1779012001000, 1779012001000),
+			('msg_02_asst', 'ses_rev_u', '{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}', 1779012002000, 1779012002000),
+			('msg_03_subtask', 'ses_rev_u', '{"role":"user"}', 1779012003000, 1779012003000);
+		INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+			('prt_01a', 'ses_rev_u', 'msg_01_user', '{"type":"text","text":"Check repo"}', 1779012001000, 1779012001000),
+			('prt_02a', 'ses_rev_u', 'msg_02_asst', '{"type":"text","text":"Initial answer"}', 1779012002000, 1779012002000),
+			('prt_02b', 'ses_rev_u', 'msg_02_asst', '{"type":"step-finish","cost":0.0135}', 1779012002001, 1779012002001),
+			('prt_03a', 'ses_rev_u', 'msg_03_subtask', '{"type":"subtask","prompt":"Review diff","command":"review","agent":"review"}', 1779012003000, 1779012003000);
+	`)
+	require.NoError(t, err)
+
+	archive := dbtest.OpenTestDB(t)
+	engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+		Machine:        "local",
+		ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Upgrade to pure v2 (omitting unanswered /review) + append a new prompt+reply in one sync.
+	_, err = conn.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_rev_u','project-a',NULL,'Review usage','/workspace/project-a',1779012001000,1779012007000,1779012007000);
+		CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+		CREATE TABLE session_message (
+			id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+			type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+			time_updated INTEGER NOT NULL, data TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+		CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+		CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+		CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+		INSERT INTO session_message VALUES
+			('msg_01_user','ses_rev_u','user',1,1779012001000,1779012001000,'{"text":"Check repo"}'),
+			('msg_02_asst','ses_rev_u','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}'),
+			('msg_04_user','ses_rev_u','user',3,1779012006000,1779012006000,'{"text":"Follow-up prompt"}'),
+			('msg_05_asst','ses_rev_u','assistant',4,1779012007000,1779012007000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Follow-up answer"}],"tokens":{"input":50,"output":120,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012007000}}');
+		DROP TABLE part; DROP TABLE message; DROP TABLE session;
+	`)
+	require.NoError(t, err)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	afterAppend, err := archive.GetSessionFull(t.Context(), "opencode:ses_rev_u")
+	require.NoError(t, err)
+	assert.Equal(t, 5, afterAppend.MessageCount, "unanswered /review must not be masked by later append")
+	assert.Equal(t, 3, afterAppend.UserMessageCount)
+	assert.Equal(t, 420, afterAppend.TotalOutputTokens)
+
+	// Next: sync a new prompt alone, then its reply in a separate sync -> 7 messages, 4 prompts (not 8 / 5).
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+			('msg_06_user','ses_rev_u','user',5,1779012008000,1779012008000,'{"text":"Separate prompt"}');
+		UPDATE session_v2 SET time_updated = 1779012008000, time_idle = 1779012008000 WHERE id = 'ses_rev_u';
+	`)
+	require.NoError(t, err)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+			('msg_07_asst','ses_rev_u','assistant',6,1779012009000,1779012009000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Separate reply"}],"tokens":{"input":20,"output":80,"cache":{"read":0,"write":0}},"cost":0.005,"time":{"streamed":1779012009000}}');
+		UPDATE session_v2 SET time_updated = 1779012009000, time_idle = 1779012009000 WHERE id = 'ses_rev_u';
+	`)
+	require.NoError(t, err)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	afterSeparate, err := archive.GetSessionFull(t.Context(), "opencode:ses_rev_u")
+	require.NoError(t, err)
+	assert.Equal(t, 7, afterSeparate.MessageCount, "separately synced prompt must not be double-counted")
+	assert.Equal(t, 4, afterSeparate.UserMessageCount)
+	assert.Equal(t, 500, afterSeparate.TotalOutputTokens)
+}
