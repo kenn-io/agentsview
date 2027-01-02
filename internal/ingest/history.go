@@ -91,8 +91,12 @@ func ReconcileProviderHistory(
 	options ContentOptions,
 ) (HistoryResult, error) {
 	result := HistoryResult{Candidate: candidate, Action: HistoryReplace}
-	if err := ctx.Err(); err != nil || prior == nil {
+	if err := ctx.Err(); err != nil {
 		return result, err
+	}
+	if prior == nil {
+		stampOpenCodeLegacySourceVersion(&result.Candidate)
+		return result, nil
 	}
 	// Loading rows must not change the caller's history input.
 	previous := *prior

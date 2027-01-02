@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -573,6 +574,31 @@ func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest boo
 	}
 	parts, _ := strconv.ParseInt(fields[4], 10, 64)
 	return parts > 0, true
+}
+
+// OpenCodeChildDigestHasMoreMessagesThanParts reports whether a stored
+// opencode-child:v1 digest recorded more message+projection rows than legacy
+// part rows (parts > 0 && messages+projections > parts). Because every emitted
+// legacy CLI message carries at least one part row while /api/session rows in
+// session_message carry zero part rows, this identifies a pre-295 mixed
+// CLI+API archive even before session_v2 is created.
+func OpenCodeChildDigestHasMoreMessagesThanParts(hash string) bool {
+	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	if !ok {
+		return false
+	}
+	fields := strings.Split(rest, ":")
+	if len(fields) != 6 {
+		return false
+	}
+	for _, field := range fields[:5] {
+		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
+			return false
+		}
+	}
+	totalMsgs, _ := strconv.ParseInt(fields[3], 10, 64)
+	parts, _ := strconv.ParseInt(fields[4], 10, 64)
+	return parts > 0 && totalMsgs > parts
 }
 
 // parseOpenCodeDBSession parses a single session by ID from the
@@ -1349,6 +1375,11 @@ func buildOpenCodeSessionContext(
 	if err != nil {
 		return nil, nil, err
 	}
+	tables, _, _, err := openCodeSessionTablesCached(ctx, db, dbPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	hasSessionV2Table := slices.Contains(tables, "session_v2")
 	table, err := openCodeSessionTableCached(ctx, db, dbPath, s.id)
 	if err != nil {
 		return nil, nil, err
@@ -1448,6 +1479,11 @@ func buildOpenCodeSessionContext(
 				if len(msgs) > 0 {
 					var legacy []parser.ParsedMessage
 					legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+					for _, lm := range legacy {
+						if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
+							maxLegacyAt = lm.Timestamp
+						}
+					}
 					parsed = mergeOpenCodeV2WithLegacy(legacy, projected, msgs)
 					usedLegacyForV2 = true
 				}
@@ -1468,6 +1504,7 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeRevertedUsers = revertedUsers
 	sess.OpenCodeRevertedIDs = revertedIDs
 	sess.OpenCodeHasV2Projection = v2 != openCodeProjectionAbsent
+	sess.OpenCodeHasSessionV2Table = hasSessionV2Table
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)

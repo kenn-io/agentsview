@@ -1911,6 +1911,10 @@ type ParsedSession struct {
 	// OpenCode 2's session_message projection table, distinguishing plain v1
 	// databases from 1.18.25/2.0 databases during loose_psylocke migration.
 	OpenCodeHasV2Projection bool `json:"-"`
+	// OpenCodeHasSessionV2Table reports that the source SQLite database already
+	// has OpenCode 2's session_v2 table (created by loose_psylocke before
+	// copying individual session rows from session into session_v2).
+	OpenCodeHasSessionV2Table bool `json:"-"`
 	// OpenCodeHasLegacyRows and OpenCodeMaxLegacyAt report when a session_v2
 	// row still has retained legacy v1 message rows on disk (even when some
 	// legacy row is malformed) and the latest legacy message creation time.

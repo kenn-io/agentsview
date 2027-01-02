@@ -570,7 +570,6 @@ func trimOpenCodeV1RevertedRows(
 	hasSubtask := make(map[string]bool, len(msgs))
 	hasCompaction := make(map[string]bool, len(msgs))
 	hasVisibleUserPart := make(map[string]bool, len(msgs))
-	hasTaskTool := make(map[string]bool, len(msgs))
 	hasMalformedPart := make(map[string]bool, len(msgs))
 	for _, m := range msgs {
 		for _, p := range parts[m.id] {
@@ -589,10 +588,6 @@ func trimOpenCodeV1RevertedRows(
 				}
 			case "file", "agent":
 				hasVisibleUserPart[m.id] = true
-			case "tool":
-				if gjson.Get(p.data, "tool").Str == "task" {
-					hasTaskTool[m.id] = true
-				}
 			}
 		}
 	}
@@ -628,7 +623,7 @@ func trimOpenCodeV1RevertedRows(
 	}
 	for i := lastInV2 + 1; i < len(msgs); i++ {
 		if openCodeV1RowShouldMigrateToV2(
-			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, hasMalformedPart, completedCompactionTriggers,
+			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasMalformedPart, completedCompactionTriggers,
 		) {
 			return msgs[:i], msgs[i:]
 		}
@@ -638,7 +633,7 @@ func trimOpenCodeV1RevertedRows(
 
 func openCodeV1RowShouldMigrateToV2(
 	m openCodeMessageRow,
-	hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, hasMalformedPart, completedCompactionTriggers map[string]bool,
+	hasSubtask, hasCompaction, hasVisibleUserPart, hasMalformedPart, completedCompactionTriggers map[string]bool,
 ) bool {
 	role := gjson.Get(m.data, "role").Str
 	switch role {
@@ -649,7 +644,7 @@ func openCodeV1RowShouldMigrateToV2(
 		if hasCompaction[m.id] {
 			return completedCompactionTriggers[m.id]
 		}
-		if hasSubtask[m.id] && !hasVisibleUserPart[m.id] {
+		if !hasVisibleUserPart[m.id] {
 			return false
 		}
 		return true
@@ -661,7 +656,7 @@ func openCodeV1RowShouldMigrateToV2(
 			return false
 		}
 		pid := gjson.Get(m.data, "parentID").Str
-		if hasMalformedPart[pid] || (hasSubtask[pid] && (!hasVisibleUserPart[pid] || hasTaskTool[m.id])) {
+		if hasMalformedPart[pid] || hasSubtask[pid] || !hasVisibleUserPart[pid] {
 			return false
 		}
 		return true
