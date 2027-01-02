@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -604,7 +605,10 @@ func (s *CodexStagingSink) AppendToolResultEvent(ctx context.Context,
 	if s.statusByCallKey == nil {
 		s.statusByCallKey = make(map[string]string)
 	}
-	s.statusByCallKey[stageKey] = ev.Status
+	status := friction.CodexPatchStatus(
+		s.toolNameByCallKey[stageKey], ev.Source, ev.Status, storedContent,
+	)
+	s.statusByCallKey[stageKey] = status
 	eventIndex := int(s.eventByCallKey[stageKey])
 	s.eventByCallKey[stageKey]++
 	s.addEventFindings(stageKey, eventIndex, storedContent)
@@ -617,7 +621,7 @@ func (s *CodexStagingSink) AppendToolResultEvent(ctx context.Context,
 			summary = ""
 		}
 		s.singleSummaryLengths[stageKey] = len(summary)
-		s.recordContentOutcome(stageKey, summary, ev.Status, signals.IsUnknownResultContent(storedContent))
+		s.recordContentOutcome(stageKey, summary, status, signals.IsUnknownResultContent(storedContent))
 		if !s.DisableSignals {
 			if s.contentFailures == nil {
 				s.contentFailures = make(map[string]db.StagedToolVerdict)
@@ -908,7 +912,7 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key, timestamp str
 			event.RawContentDigest, event.ContentLength, event.Timestamp, blanked, event.SummaryParticipates, participates); err != nil {
 			return err
 		}
-		s.statusByCallKey[key] = event.Status
+		s.statusByCallKey[key] = friction.CodexPatchStatus(call.ToolName, event.Source, event.Status, content)
 		s.addEventFindings(key, i, content)
 		event.Content = ""
 	}

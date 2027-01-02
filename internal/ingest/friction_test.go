@@ -58,8 +58,8 @@ func TestComputeSessionFrictionBoundsErrorFindingText(t *testing.T) {
 	titleHash := sha256.Sum256([]byte(wantTitle))
 	assert.Equal(t, "fl1:"+hex.EncodeToString(titleHash[:]), finding.Fingerprint)
 	require.NotNil(t, finding.ErrorGroupKey, "the archive retains the full text")
-	assert.Equal(t, friction.ErrorGroupKey("claude", "Bash", "", longError), *finding.ErrorGroupKey)
-	assert.NotEqual(t, friction.ErrorGroupKey("claude", "Bash", "", longError+"different tail"), *finding.ErrorGroupKey)
+	assert.Equal(t, friction.ErrorGroupKey("Bash", "", longError), *finding.ErrorGroupKey)
+	assert.NotEqual(t, friction.ErrorGroupKey("Bash", "", longError+"different tail"), *finding.ErrorGroupKey)
 }
 
 func TestErrorGroupNeedsReadableFailureBody(t *testing.T) {
@@ -109,8 +109,8 @@ func TestErrorGroupUsesStoredCallIndex(t *testing.T) {
 		groups[*finding.CallIndex] = *finding.ErrorGroupKey
 	}
 	assert.Equal(t, map[int]string{
-		2: friction.ErrorGroupKey("claude", "Bash", "", body),
-		5: friction.ErrorGroupKey("claude", "Read", "", body),
+		2: friction.ErrorGroupKey("Bash", "", body),
+		5: friction.ErrorGroupKey("Read", "", body),
 	}, groups)
 }
 
@@ -180,7 +180,7 @@ func TestComputeSessionFrictionMasksSecretsBeforeTruncation(t *testing.T) {
 			rawSig := friction.Signal{Kind: friction.KindError, ToolName: "Bash", Text: tc.body}
 			assert.Equal(t, rawSig.Fingerprint(), f.Fingerprint, "pattern identity must match unmasked v11 fingerprint")
 			require.NotNil(t, f.ErrorGroupKey)
-			assert.Equal(t, friction.ErrorGroupKey("claude", "Bash", "", tc.body), *f.ErrorGroupKey)
+			assert.Equal(t, friction.ErrorGroupKey("Bash", "", tc.body), *f.ErrorGroupKey)
 		})
 	}
 

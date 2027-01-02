@@ -153,7 +153,7 @@ func TestBuildSessionInputCodexPatchOutcome(t *testing.T) {
 		{"header alone", "codex", "apply_patch", custom, "completed", "Exit code: 1", false},
 		{"different source", "codex", "apply_patch", "function_call_output", "completed", failed, false},
 		{"different tool", "codex", "other_tool", custom, "completed", failed, false},
-		{"different provider", "claude", "apply_patch", custom, "completed", failed, false},
+		{"different provider", "claude", "apply_patch", custom, "completed", failed, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

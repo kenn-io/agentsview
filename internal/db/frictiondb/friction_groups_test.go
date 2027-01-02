@@ -28,7 +28,7 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := testDB(t)
 			coretest.InsertSession(t, archive.DB, "s1", "project")
-			key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "build failed")
+			key := friction.ErrorGroupKey("Bash", "tool_result", "build failed")
 			var findings []db.FrictionFinding
 			for ordinal := range 3 {
 				message := coretest.AsstMsg("s1", ordinal, "build")
@@ -110,7 +110,7 @@ func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
 	message := coretest.AsstMsg("s1", 0, "build")
 	message.ToolCalls = []db.ToolCall{{ToolName: "Bash", Category: "Bash"}}
 	coretest.InsertMessages(t, archive.DB, message)
-	key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "a build failed")
+	key := friction.ErrorGroupKey("Bash", "tool_result", "a build failed")
 	valid := db.FrictionFinding{
 		SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(0), CallIndex: new(0),
 		ToolName: "Bash", Text: "a build failed", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key,

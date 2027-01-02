@@ -22,8 +22,8 @@ var (
 	codexPatchEnvelope = regexp.MustCompile(`^(Exit code: [0-9]+)\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n`)
 )
 
-func isCodexPatchOutput(agent, tool, source string) bool {
-	return agent == "codex" && tool == "apply_patch" && source == "custom_tool_call_output"
+func isCodexPatchOutput(tool, source string) bool {
+	return tool == "apply_patch" && source == "custom_tool_call_output"
 }
 
 // CodexPatchFailed reports a failure in a Codex apply_patch result.
@@ -35,10 +35,21 @@ func CodexPatchFailed(text string) bool {
 	return m != nil && m[1] != "Exit code: 0"
 }
 
+// CodexPatchStatus returns the status of a call's last result event, reading a
+// completed apply_patch result from its text. The Codex parser defaults
+// statusless custom outputs to completed, so that status alone does not show
+// that the patch applied. Any other status is the provider's and is kept.
+func CodexPatchStatus(tool, source, status, text string) string {
+	if status == "completed" && isCodexPatchOutput(tool, source) && CodexPatchFailed(text) {
+		return "errored"
+	}
+	return status
+}
+
 // ErrorGroupKey groups complete archived failure text, separately from fl1
 // pattern identity. The caller only supplies text from the error finding's
 // archived tool call, before trimming that finding for display.
-func ErrorGroupKey(agent, tool, source, text string) string {
+func ErrorGroupKey(tool, source, text string) string {
 	if strings.TrimSpace(tool) == "" || strings.TrimSpace(text) == "" ||
 		!utf8.ValidString(tool) || !utf8.ValidString(text) ||
 		strings.Contains(text, TruncatedMarker) || strings.Contains(text, "[agentsview: persisted tool result truncated at ") {
@@ -52,7 +63,7 @@ func ErrorGroupKey(agent, tool, source, text string) string {
 	}
 	write(ErrorGroupKeyPrefix)
 	write(tool)
-	if isCodexPatchOutput(agent, tool, source) {
+	if isCodexPatchOutput(tool, source) {
 		if m := codexPatchEnvelope.FindStringSubmatchIndex(text); m != nil {
 			body := text[m[1]:]
 			if strings.TrimSpace(body) == "" {
