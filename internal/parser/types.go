@@ -1920,6 +1920,17 @@ type ParsedSession struct {
 	// legacy row is malformed) and the latest legacy message creation time.
 	OpenCodeHasLegacyRows bool      `json:"-"`
 	OpenCodeMaxLegacyAt   time.Time `json:"-"`
+	// OpenCodeLegacySessionUpdatedAt records the legacy session.time_updated
+	// timestamp when reading a session_v2 session whose legacy session table
+	// is still present. OpenCode's v2 migration never modifies the legacy
+	// session row, so an advance past the archived session timestamp indicates
+	// pre-migration edits (such as CLI undos or API reverts) before migration.
+	OpenCodeLegacySessionUpdatedAt time.Time `json:"-"`
+	// OpenCodeLegacyMessageIDs records non-reverted message IDs still present
+	// in the retained legacy message table for a session_v2 session, so
+	// matching-ID part-degradation protection can preserve messages whose
+	// step-finish or content parts were lost without resurrecting deleted rows.
+	OpenCodeLegacyMessageIDs map[string]struct{} `json:"-"`
 	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.

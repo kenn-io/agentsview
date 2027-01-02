@@ -1382,6 +1382,8 @@ func buildOpenCodeSessionContext(
 	usedLegacyForV2 := false
 	rawLegacyCount := 0
 	var maxLegacyAt time.Time
+	var legacySessionUpdatedAt time.Time
+	var legacyMessageIDs map[string]struct{}
 	var revertAt time.Time
 	var revertedMsgs, revertedUsers int
 	var revertedSubtaskMsgs, revertedSubtaskUsers int
@@ -1420,6 +1422,14 @@ func buildOpenCodeSessionContext(
 			return nil, nil, err
 		}
 		if hasLegacy {
+			if slices.Contains(tables, "session") {
+				var legacyUpdated sql.NullInt64
+				if err := db.QueryRowContext(
+					ctx, "SELECT time_updated FROM session WHERE id = ?", s.id,
+				).Scan(&legacyUpdated); err == nil && legacyUpdated.Valid && legacyUpdated.Int64 > 0 {
+					legacySessionUpdatedAt = parser.MillisToTime(legacyUpdated.Int64)
+				}
+			}
 			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
 			if err != nil {
 				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
@@ -1464,6 +1474,12 @@ func buildOpenCodeSessionContext(
 					}
 				}
 				if len(msgs) > 0 {
+					legacyMessageIDs = make(map[string]struct{}, len(msgs))
+					for _, lm := range msgs {
+						if lm.id != "" {
+							legacyMessageIDs[lm.id] = struct{}{}
+						}
+					}
 					var legacy []parser.ParsedMessage
 					legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
 					for _, lm := range legacy {
@@ -1494,6 +1510,8 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeHasSessionV2Table = hasSessionV2Table
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
+	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt
+	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
 	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
 	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
