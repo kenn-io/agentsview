@@ -22,3 +22,15 @@ func TestEvenerRejectsDamagedDelegateTranscriptRef(t *testing.T) {
 	_, _, err := parseEvenerSession(t.Context(), path, "local")
 	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 }
+
+func TestEvenerRejectsDamagedStableTurnID(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sess2.transcript.jsonl")
+	raw := `{"kind":"header","format_version":2,"session_id":"sess2","created_at":"2026-01-01T00:00:00Z","working_dir":"/tmp/proj"}` + "\n" +
+		`{"kind":"entry","seq":0,"turn":{"kind":"USER_INPUT","timestamp":"2026-01-01T00:00:01Z","stable_turn_id":"turn-\ud83d","message":{"content":[{"kind":"text","text":"Hi"}]}}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o644))
+
+	_, _, err := parseEvenerSession(t.Context(), path, "local")
+	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+}

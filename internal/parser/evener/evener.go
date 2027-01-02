@@ -23,7 +23,7 @@ type evenerHeader struct {
 	FormatVersion    int                   `json:"format_version"`
 	SessionID        jsonutil.StrictString `json:"session_id"`
 	ParentSessionID  jsonutil.StrictString `json:"parent_session_id"`
-	ParentToolCallID string                `json:"parent_tool_call_id"`
+	ParentToolCallID jsonutil.StrictString `json:"parent_tool_call_id"`
 	CreatedAt        time.Time             `json:"created_at"`
 	ProfileID        string                `json:"profile_id"`
 	Model            string                `json:"model"`
@@ -49,11 +49,11 @@ type evenerTurn struct {
 	Message   struct {
 		Content []evenerContent `json:"content"`
 	} `json:"message"`
-	SteeringSource   string       `json:"steering_source"`
-	Usage            *evenerUsage `json:"usage"`
-	ResponseModel    string       `json:"response_model"`
-	ResponseProvider string       `json:"response_provider"`
-	StableTurnID     string       `json:"stable_turn_id"`
+	SteeringSource   string                `json:"steering_source"`
+	Usage            *evenerUsage          `json:"usage"`
+	ResponseModel    string                `json:"response_model"`
+	ResponseProvider string                `json:"response_provider"`
+	StableTurnID     jsonutil.StrictString `json:"stable_turn_id"`
 	ModelSwitch      *struct {
 		NewProvider string `json:"new_provider"`
 		NewModel    string `json:"new_model"`
@@ -389,7 +389,7 @@ func readEvenerLine(reader *bufio.Reader) ([]byte, bool, error) {
 
 func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 	turn := entry.turn
-	msg := parser.ParsedMessage{Ordinal: ordinal, Role: parser.RoleSystem, IsSystem: true, Timestamp: turn.Timestamp, SourceType: "entry", SourceSubtype: turn.Kind, SourceUUID: turn.StableTurnID, PromptSource: turn.SteeringSource}
+	msg := parser.ParsedMessage{Ordinal: ordinal, Role: parser.RoleSystem, IsSystem: true, Timestamp: turn.Timestamp, SourceType: "entry", SourceSubtype: turn.Kind, SourceUUID: string(turn.StableTurnID), PromptSource: turn.SteeringSource}
 	switch turn.Kind {
 	case "USER_INPUT":
 		msg.Role = parser.RoleUser

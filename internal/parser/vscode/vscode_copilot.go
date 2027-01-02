@@ -28,7 +28,7 @@ import (
 // VSCode Copilot chat session file (chatSessions/<uuid>.json).
 type VSCodeCopilotSession struct {
 	Version         int                    `json:"version"`
-	SessionID       string                 `json:"sessionId"`
+	SessionID       jsonutil.StrictString  `json:"sessionId"`
 	CreationDate    jsonMillis             `json:"creationDate"`
 	LastMessageDate jsonMillis             `json:"lastMessageDate"`
 	CustomTitle     string                 `json:"customTitle"`
@@ -48,15 +48,15 @@ func (m jsonMillis) Time() time.Time {
 
 // VSCodeCopilotRequest is one turn (user prompt + response).
 type VSCodeCopilotRequest struct {
-	IsSystemInitiated bool                 `json:"isSystemInitiated"`
-	RequestID         string               `json:"requestId"`
-	Message           VSCodeCopilotMessage `json:"message"`
-	Response          []jsontext.Value     `json:"response"`
-	Agent             *vscodeCopilotAgent  `json:"agent,omitempty"`
-	ModelID           string               `json:"modelId"`
-	Timestamp         jsonMillis           `json:"timestamp"`
-	Result            *vscodeCopilotResult `json:"result,omitempty"`
-	FollowUps         []jsontext.Value     `json:"followups,omitempty"`
+	IsSystemInitiated bool                  `json:"isSystemInitiated"`
+	RequestID         jsonutil.StrictString `json:"requestId"`
+	Message           VSCodeCopilotMessage  `json:"message"`
+	Response          []jsontext.Value      `json:"response"`
+	Agent             *vscodeCopilotAgent   `json:"agent,omitempty"`
+	ModelID           string                `json:"modelId"`
+	Timestamp         jsonMillis            `json:"timestamp"`
+	Result            *vscodeCopilotResult  `json:"result,omitempty"`
+	FollowUps         []jsontext.Value      `json:"followups,omitempty"`
 }
 
 // VSCodeCopilotMessage is the user prompt.
@@ -98,17 +98,17 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
-	Name              jsontext.Value `json:"name,omitempty"`
-	Kind              string         `json:"kind,omitempty"`
-	Value             jsontext.Value `json:"value,omitempty"`
-	ToolID            string         `json:"toolId,omitempty"`
-	ToolCallID        string         `json:"toolCallId,omitempty"`
-	Presentation      string         `json:"presentation,omitempty"`
-	InvocationMessage jsontext.Value `json:"invocationMessage,omitempty"`
-	PastTenseMessage  jsontext.Value `json:"pastTenseMessage,omitempty"`
-	ToolName          string         `json:"toolName,omitempty"`
-	InlineReference   jsontext.Value `json:"inlineReference,omitempty"`
-	ToolSpecificData  jsontext.Value `json:"toolSpecificData,omitempty"`
+	Name              jsontext.Value        `json:"name,omitempty"`
+	Kind              string                `json:"kind,omitempty"`
+	Value             jsontext.Value        `json:"value,omitempty"`
+	ToolID            string                `json:"toolId,omitempty"`
+	ToolCallID        jsonutil.StrictString `json:"toolCallId,omitempty"`
+	Presentation      string                `json:"presentation,omitempty"`
+	InvocationMessage jsontext.Value        `json:"invocationMessage,omitempty"`
+	PastTenseMessage  jsontext.Value        `json:"pastTenseMessage,omitempty"`
+	ToolName          string                `json:"toolName,omitempty"`
+	InlineReference   jsontext.Value        `json:"inlineReference,omitempty"`
+	ToolSpecificData  jsontext.Value        `json:"toolSpecificData,omitempty"`
 }
 
 // vscodeCopilotToolData holds terminal-specific tool data.
@@ -205,14 +205,6 @@ func (p *vscodeCopilotProvider) parseSession(
 func ParseVSCodeCopilotData(
 	data []byte, path, project, machine string, agent parser.AgentType,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
-	var strictID struct {
-		SessionID jsonutil.StrictString `json:"sessionId"`
-	}
-	if err := jsonutil.Unmarshal(data, &strictID); err != nil {
-		return nil, nil, fmt.Errorf(
-			"unmarshal %s: invalid sessionId: %w", path, err,
-		)
-	}
 	var session VSCodeCopilotSession
 	if err := jsonutil.Unmarshal(data, &session); err != nil {
 		return nil, nil, fmt.Errorf(
@@ -237,8 +229,8 @@ func ParseVSCodeCopilotData(
 	for _, req := range session.Requests {
 		userUUID, assistantUUID := "", ""
 		if req.RequestID != "" && (agent == parser.AgentVSCodeCopilot || agent == parser.AgentPositron) {
-			userUUID = string(agent) + ":user:" + req.RequestID
-			assistantUUID = string(agent) + ":assistant:" + req.RequestID
+			userUUID = string(agent) + ":user:" + string(req.RequestID)
+			assistantUUID = string(agent) + ":assistant:" + string(req.RequestID)
 		}
 		// User message
 		text := strings.TrimSpace(req.Message.Text)
@@ -273,9 +265,12 @@ func ParseVSCodeCopilotData(
 		}
 
 		// Assistant response: parse response items
-		respText, thinking, toolCalls := parseVSCodeCopilotResponse(
+		respText, thinking, toolCalls, err := parseVSCodeCopilotResponse(
 			req.Response,
 		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse %s response: %w", path, err)
+		}
 
 		hasToolUse := len(toolCalls) > 0
 		displayContent := respText
@@ -327,7 +322,7 @@ func ParseVSCodeCopilotData(
 		return nil, nil, nil
 	}
 
-	sessionID := session.SessionID
+	sessionID := string(session.SessionID)
 	if sessionID == "" {
 		// Fall back to filename (strip .json or .jsonl)
 		base := filepath.Base(path)
@@ -448,7 +443,7 @@ func vscodeCopilotModel(
 // from the response items array.
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
-) (string, string, []parser.ParsedToolCall) {
+) (string, string, []parser.ParsedToolCall, error) {
 	var thinkingParts []string
 	var response strings.Builder
 	var refs []text.Index
@@ -458,6 +453,9 @@ func parseVSCodeCopilotResponse(
 	for _, r := range raw {
 		var item vscodeCopilotResponseItem
 		if err := jsonutil.Unmarshal(r, &item); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return "", "", nil, err
+			}
 			continue
 		}
 		items = append(items, item)
@@ -472,7 +470,7 @@ func parseVSCodeCopilotResponse(
 	for _, item := range items {
 		if item.Kind == "toolInvocationSerialized" &&
 			item.ToolID != "" && item.Presentation != "hidden" {
-			visibleCall[item.ToolCallID] = true
+			visibleCall[string(item.ToolCallID)] = true
 		}
 	}
 	seenCall := map[string]bool{}
@@ -482,7 +480,7 @@ func parseVSCodeCopilotResponse(
 		case "toolInvocationSerialized":
 			if item.ToolID != "" {
 				tc := parser.ParsedToolCall{
-					ToolUseID: item.ToolCallID,
+					ToolUseID: string(item.ToolCallID),
 					ToolName:  item.ToolID,
 					Category: parser.NormalizeToolCategory(
 						NormalizeVSCodeToolName(item.ToolID),
@@ -535,7 +533,7 @@ func parseVSCodeCopilotResponse(
 		}
 	}
 
-	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), strings.Join(thinkingParts, "\n\n"), toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), strings.Join(thinkingParts, "\n\n"), toolCalls, nil
 }
 
 // formatVSCodeReferences puts backticks around linked names, except those

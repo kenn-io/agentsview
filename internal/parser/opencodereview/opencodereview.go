@@ -17,8 +17,8 @@ import (
 
 type openCodeReviewRecord struct {
 	Type          string                     `json:"type"`
-	UUID          string                     `json:"uuid"`
-	ParentUUID    string                     `json:"parentUuid"`
+	UUID          jsonutil.StrictString      `json:"uuid"`
+	ParentUUID    jsonutil.StrictString      `json:"parentUuid"`
 	SessionID     jsonutil.StrictString      `json:"sessionId"`
 	Timestamp     string                     `json:"timestamp"`
 	Cwd           string                     `json:"cwd"`
@@ -48,9 +48,9 @@ type openCodeReviewRecord struct {
 }
 
 type openCodeReviewToolCall struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Arguments jsontext.Value `json:"arguments"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Arguments jsontext.Value        `json:"arguments"`
 }
 
 type openCodeReviewUsage struct {
@@ -254,7 +254,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 	case "llm_response":
 		openCodeReviewResponse(state, record)
 	case "llm_error":
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), record.Error, "llm_error")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), record.Error, "llm_error")
 	case "tool_call":
 		openCodeReviewToolResult(state, record)
 	case "review_item_done", "review_item_reused":
@@ -264,12 +264,12 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 				Comments      []jsontext.Value `json:"comments"`
 			}{string(record.SourceSession), record.Comments}, jsontext.WithIndent("  "))
 			if err == nil {
-				openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
+				openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
 			}
 		}
 	case "review_item_failed":
 		if record.Error != "" {
-			openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), record.Error, record.Type)
+			openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), record.Error, record.Type)
 		}
 	case "resume_lineage":
 		state.lineageParent = string(record.ParentRunID)
@@ -315,8 +315,8 @@ func openCodeReviewRequest(state *openCodeReviewParserState, record openCodeRevi
 			Content:          content,
 			Timestamp:        parser.ParseTimestamp(record.Timestamp),
 			SourceType:       "user",
-			SourceUUID:       record.UUID,
-			SourceParentUUID: record.ParentUUID,
+			SourceUUID:       string(record.UUID),
+			SourceParentUUID: string(record.ParentUUID),
 		})
 	}
 }
@@ -346,8 +346,8 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 		Timestamp:        parser.ParseTimestamp(record.Timestamp),
 		Model:            parser.FirstNonEmptyJSONLString(record.Model, state.model),
 		SourceType:       "assistant",
-		SourceUUID:       record.UUID,
-		SourceParentUUID: record.ParentUUID,
+		SourceUUID:       string(record.UUID),
+		SourceParentUUID: string(record.ParentUUID),
 	}
 	if state.model == "" && record.Model != "" {
 		state.model = record.Model
@@ -359,7 +359,7 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 		}
 		message.HasToolUse = true
 		message.ToolCalls = append(message.ToolCalls, parser.ParsedToolCall{
-			ToolUseID: call.ID,
+			ToolUseID: string(call.ID),
 			ToolName:  name,
 			Category:  parser.NormalizeToolCategory(name),
 			InputJSON: openCodeReviewArguments(call.Arguments),
@@ -397,12 +397,12 @@ func openCodeReviewToolResult(state *openCodeReviewParserState, record openCodeR
 	stream := openCodeReviewStream{FilePath: record.FilePath, TaskType: record.TaskType}
 	byName := state.pending[stream]
 	if byName == nil {
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
 		return
 	}
 	pending := byName[record.ToolName]
 	if len(pending) == 0 {
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
 		return
 	}
 	target := pending[0]

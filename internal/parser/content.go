@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"mime"
@@ -111,7 +112,7 @@ func ParseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, boo
 		ToolUseID: strings.Clone(block.Get("id").Str),
 		ToolName:  strings.Clone(name),
 		Category:  NormalizeToolCategory(name),
-		InputJSON: strings.Clone(input.Raw),
+		InputJSON: strings.Clone(jsonutil.SanitizeRawJSON(jsontext.Value(input.Raw))),
 	}
 	switch name {
 	case "Skill":

@@ -229,12 +229,26 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			}
 			thread.completions = append(thread.completions, completed)
 		case mirror.KindPlanUsageRow:
+			var rowID struct {
+				Row struct {
+					ThreadID jsonutil.StrictString `json:"thread_id"`
+				} `json:"row"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &rowID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid plan usage thread identifier: %w", index, err)
+			}
 			var row mirror.PlanUsageRowData
 			if err := jsonutil.Unmarshal(record.Data, &row); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage row: %w", index, err)
 			}
 			thread.planRow, thread.planRowAt = &row, index
 		case mirror.KindPlanUsageOutcome:
+			var outcomeID struct {
+				Root jsonutil.StrictString `json:"root"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &outcomeID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid plan usage root identifier: %w", index, err)
+			}
 			var outcome mirror.PlanUsageOutcomeData
 			if err := jsonutil.Unmarshal(record.Data, &outcome); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage outcome: %w", index, err)

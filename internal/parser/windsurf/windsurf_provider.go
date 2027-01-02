@@ -891,7 +891,7 @@ func forEachWindsurfRecordFromReader(
 		return nil
 	}
 	if session.SessionID == "" {
-		session.SessionID = fallbackSessionID
+		session.SessionID = jsonutil.StrictString(fallbackSessionID)
 	}
 	payload, err := jsonutil.Marshal(session)
 	if err != nil {
@@ -900,7 +900,7 @@ func forEachWindsurfRecordFromReader(
 	parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 	parser.ObserveStreamingRetainedBytes(ctx, int64(len(payload)))
 	defer parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
-	return yield(windsurfSessionRecord{SessionID: session.SessionID, Data: payload})
+	return yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload})
 }
 
 func decodeWindsurfTabs(
@@ -941,7 +941,7 @@ func decodeWindsurfTabs(
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 		parser.ObserveStreamingRetainedBytes(ctx, int64(len(payload)))
-		if err := yield(windsurfSessionRecord{SessionID: session.SessionID, Data: payload}); err != nil {
+		if err := yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload}); err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			return err
@@ -1061,12 +1061,13 @@ func windsurfRecordsFromValue(
 	fallbackSessionID string,
 ) ([]windsurfSessionRecord, error) {
 	var session vscode.VSCodeCopilotSession
-	if err := jsonutil.Unmarshal(data, &session); err == nil &&
-		len(session.Requests) > 0 {
-		id := session.SessionID
+	if err := jsonutil.Unmarshal(data, &session); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
+	} else if err == nil && len(session.Requests) > 0 {
+		id := string(session.SessionID)
 		if id == "" {
 			id = fallbackSessionID
-			session.SessionID = id
+			session.SessionID = jsonutil.StrictString(id)
 			payload, err := jsonutil.Marshal(session)
 			if err != nil {
 				return nil, err
@@ -1094,7 +1095,7 @@ func windsurfRecordsFromValue(
 			return nil, err
 		}
 		records = append(records, windsurfSessionRecord{
-			SessionID: session.SessionID,
+			SessionID: string(session.SessionID),
 			Data:      payload,
 		})
 	}
@@ -1115,9 +1116,9 @@ type windsurfChatData struct {
 }
 
 type windsurfChatTab struct {
-	TabID     string               `json:"tabId"`
-	ChatTitle string               `json:"chatTitle"`
-	Bubbles   []windsurfChatBubble `json:"bubbles"`
+	TabID     jsonutil.StrictString `json:"tabId"`
+	ChatTitle string                `json:"chatTitle"`
+	Bubbles   []windsurfChatBubble  `json:"bubbles"`
 }
 
 type windsurfChatBubble struct {
@@ -1145,13 +1146,13 @@ func (t *windsurfBubbleType) UnmarshalJSON(data []byte) error {
 }
 
 func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
-	id := strings.TrimSpace(t.TabID)
+	id := strings.TrimSpace(string(t.TabID))
 	if id == "" || len(t.Bubbles) == 0 {
 		return vscode.VSCodeCopilotSession{}, false
 	}
 	session := vscode.VSCodeCopilotSession{
 		Version:     1,
-		SessionID:   id,
+		SessionID:   jsonutil.StrictString(id),
 		CustomTitle: t.ChatTitle,
 	}
 	var current *vscode.VSCodeCopilotRequest
@@ -1170,7 +1171,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		if bubble.isAssistant() {
 			if current == nil {
 				current = &vscode.VSCodeCopilotRequest{
-					RequestID: fmt.Sprintf("%s-%d", id, i),
+					RequestID: jsonutil.StrictString(fmt.Sprintf("%s-%d", id, i)),
 				}
 			}
 			current.Response = append(current.Response, windsurfResponseItem(content))
@@ -1178,7 +1179,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		}
 		flush()
 		current = &vscode.VSCodeCopilotRequest{
-			RequestID: fmt.Sprintf("%s-%d", id, i),
+			RequestID: jsonutil.StrictString(fmt.Sprintf("%s-%d", id, i)),
 			Message: vscode.VSCodeCopilotMessage{
 				Text: content,
 			},

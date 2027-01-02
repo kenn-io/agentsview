@@ -1320,7 +1320,10 @@ func buildOpenCodeSessionContext(
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
 		var legacy []parser.ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		legacy, _, malformed, err = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decoding messages for %s: %w", s.id, err)
+		}
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1358,7 +1361,10 @@ func buildOpenCodeParsedSessionContext(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
-	parsed, hasUserOrAst, malformed := decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+	parsed, hasUserOrAst, malformed, err := decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !hasUserOrAst || len(parsed) == 0 {
 		return nil, nil, nil
 	}
@@ -1430,7 +1436,7 @@ func decodeOpenCodeMessageRowsContext(
 	cwd string,
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
-) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int) {
+) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int, err error) {
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
@@ -1460,9 +1466,12 @@ func decodeOpenCodeMessageRowsContext(
 			}
 		}
 
-		pm, attached := buildOpenCodeMessage(
+		pm, attached, err := buildOpenCodeMessage(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
+		if err != nil {
+			return nil, false, 0, err
+		}
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
 		if role == parser.RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
@@ -1482,7 +1491,7 @@ func decodeOpenCodeMessageRowsContext(
 		}
 		ordinal = len(parsed)
 	}
-	return parsed, hasUserOrAst, malformed
+	return parsed, hasUserOrAst, malformed, nil
 }
 
 func finishOpenCodeSessionContext(
@@ -1777,7 +1786,7 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-) (parser.ParsedMessage, string) {
+) (parser.ParsedMessage, string, error) {
 	var synthetic []string
 	var (
 		texts       []string
@@ -1807,7 +1816,10 @@ func buildOpenCodeMessage(
 			}
 		case "tool":
 			hasToolUse = true
-			tc := extractOpenCodeToolCall(ctx, p.data, cwd)
+			tc, err := extractOpenCodeToolCall(ctx, p.data, cwd)
+			if err != nil {
+				return parser.ParsedMessage{}, "", err
+			}
 			if tc.ToolName != "" {
 				toolCalls = append(toolCalls, tc)
 			}
@@ -1845,7 +1857,7 @@ func buildOpenCodeMessage(
 		HasToolUse:    hasToolUse,
 		ContentLength: len(content),
 		ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
-	}, strings.Join(synthetic, "\n")
+	}, strings.Join(synthetic, "\n"), nil
 }
 
 // openCodePartTypeData extracts just the type from a part's
@@ -1883,9 +1895,9 @@ func decodeOpenCodeText(data string) openCodeTextData {
 
 // openCodeToolData is the JSON structure for a tool part's data.
 type openCodeToolData struct {
-	ToolName string         `json:"tool"`
-	CallID   string         `json:"callID"`
-	State    jsontext.Value `json:"state"`
+	ToolName string                `json:"tool"`
+	CallID   jsonutil.StrictString `json:"callID"`
+	State    jsontext.Value        `json:"state"`
 }
 
 // openCodeToolState holds the nested state of a tool call.
@@ -1903,22 +1915,40 @@ type openCodeToolState struct {
 
 // openCodeToolMetadata holds the optional metadata from a tool state.
 type openCodeToolMetadata struct {
-	SessionID   string `json:"sessionId"`
-	Exit        int    `json:"exit"`
-	Interrupted bool   `json:"interrupted"`
+	SessionID   jsonutil.StrictString `json:"sessionId"`
+	Exit        int                   `json:"exit"`
+	Interrupted bool                  `json:"interrupted"`
 }
 
-func openCodeSubagentID(metadata []byte, key string) string {
-	if id := gjson.GetBytes(metadata, key).Str; id != "" {
-		return "opencode:" + id
+func openCodeSubagentID(metadata []byte, key string) (string, error) {
+	if len(metadata) == 0 {
+		return "", nil
 	}
-	return ""
+	var fields map[string]jsontext.Value
+	if err := jsonutil.Unmarshal(metadata, &fields); err != nil {
+		return "", nil
+	}
+	raw, ok := fields[key]
+	if !ok || raw.Kind() != '"' {
+		return "", nil
+	}
+	var id jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &id); err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", nil
+	}
+	return "opencode:" + string(id), nil
 }
 
-func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.ParsedToolCall {
+func extractOpenCodeToolCall(ctx context.Context, data, cwd string) (parser.ParsedToolCall, error) {
 	var d openCodeToolData
 	if err := jsonutil.Unmarshal([]byte(data), &d); err != nil {
-		return parser.ParsedToolCall{}
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return parser.ParsedToolCall{}, err
+		}
+		return parser.ParsedToolCall{}, nil
 	}
 
 	var (
@@ -1940,7 +1970,11 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 			// no "exit status N" marker, so metadata.exit is the
 			// only reliable failure signal.
 			if len(state.Metadata) > 0 {
-				if err := jsonutil.Unmarshal(state.Metadata, &metadata); err == nil {
+				if err := jsonutil.Unmarshal(state.Metadata, &metadata); err != nil {
+					if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return parser.ParsedToolCall{}, err
+					}
+				} else {
 					metadataValid = true
 					if d.ToolName == "bash" && metadata.Exit > 0 {
 						isFailure = true
@@ -1962,7 +1996,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	}
 
 	tc := parser.ParsedToolCall{
-		ToolUseID: d.CallID,
+		ToolUseID: string(d.CallID),
 		ToolName:  d.ToolName,
 		Category:  parser.NormalizeToolCategory(d.ToolName),
 		InputJSON: inputJSON,
@@ -1970,7 +2004,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	}
 
 	if d.ToolName == "task" && metadata.SessionID != "" {
-		tc.SubagentSessionID = "opencode:" + metadata.SessionID
+		tc.SubagentSessionID = "opencode:" + string(metadata.SessionID)
 	}
 
 	// OpenCode records model calls to unknown or malformed tools as a
@@ -2008,13 +2042,13 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	if terminal && started && ordered && !syntheticInterrupted {
 		tc.ResultEvents = append(tc.ResultEvents,
 			parser.ParsedToolResultEvent{
-				ToolUseID: d.CallID,
+				ToolUseID: string(d.CallID),
 				Source:    "tool_execution",
 				Status:    "started",
 				Timestamp: parser.MillisToTime(state.Time.Start),
 			},
 			parser.ParsedToolResultEvent{
-				ToolUseID: d.CallID,
+				ToolUseID: string(d.CallID),
 				Source:    "tool_execution",
 				Status:    status,
 				Content:   content,
@@ -2023,13 +2057,13 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 		)
 	} else if isFailure || (terminal && content != "") {
 		tc.ResultEvents = append(tc.ResultEvents, parser.ParsedToolResultEvent{
-			ToolUseID: d.CallID,
+			ToolUseID: string(d.CallID),
 			Status:    status,
 			Content:   content,
 		})
 	}
 
-	return tc
+	return tc, nil
 }
 
 func inferOpenCodeSkillName(ctx context.Context, toolName, inputJSON, cwd string) string {

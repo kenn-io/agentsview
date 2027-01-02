@@ -122,7 +122,7 @@ const freebuffDesktopMessageSelect = `
 
 type freebuffDesktopPart struct {
 	Kind     string                           `json:"kind"`
-	ID       string                           `json:"id"`
+	ID       jsonutil.StrictString            `json:"id"`
 	Text     string                           `json:"text"`
 	Notice   string                           `json:"notice"`
 	ToolName string                           `json:"toolName"`
@@ -159,9 +159,9 @@ type freebuffDesktopUsage struct {
 }
 
 type freebuffDesktopHistoryEntry struct {
-	Role       string           `json:"role"`
-	ToolCallID string           `json:"toolCallId"`
-	Content    []jsontext.Value `json:"content"`
+	Role       string                `json:"role"`
+	ToolCallID jsonutil.StrictString `json:"toolCallId"`
+	Content    []jsontext.Value      `json:"content"`
 }
 
 type freebuffDesktopHarnessState struct {
@@ -216,7 +216,10 @@ func parseFreebuffDesktopSession(
 		fileSize = info.Size()
 	}
 
-	harness := decodeFreebuffDesktopHarnessState(thread.harnessState)
+	harness, err := decodeFreebuffDesktopHarnessState(thread.harnessState)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decoding freebuff desktop harness state for %s: %w", threadID, err)
+	}
 	mergeFreebuffDesktopToolResults(messages, harness)
 
 	model := freebuffDesktopModel(thread.model, harness)
@@ -293,7 +296,11 @@ func readFreebuffDesktopMessages(
 		if row.ts > lastTS {
 			lastTS = row.ts
 		}
-		messages = append(messages, buildFreebuffDesktopMessage(threadID, row, len(messages)))
+		msg, err := buildFreebuffDesktopMessage(threadID, row, len(messages))
+		if err != nil {
+			return nil, 0, fmt.Errorf("decoding freebuff desktop message %d for %s: %w", row.seq, threadID, err)
+		}
+		messages = append(messages, msg)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
@@ -308,15 +315,18 @@ func freebuffDesktopProjectHint(ctx context.Context, projectPath, branch, dbPath
 	return filepath.Base(filepath.Dir(dbPath))
 }
 
-func decodeFreebuffDesktopHarnessState(raw string) *freebuffDesktopHarnessState {
+func decodeFreebuffDesktopHarnessState(raw string) (*freebuffDesktopHarnessState, error) {
 	if strings.TrimSpace(raw) == "" {
-		return nil
+		return nil, nil
 	}
 	var state freebuffDesktopHarnessState
-	if jsonutil.Unmarshal([]byte(raw), &state) != nil {
-		return nil
+	if err := jsonutil.Unmarshal([]byte(raw), &state); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, err
+		}
+		return nil, nil
 	}
-	return &state
+	return &state, nil
 }
 
 func mergeFreebuffDesktopToolResults(messages []parser.ParsedMessage, harness *freebuffDesktopHarnessState) {
@@ -326,7 +336,7 @@ func mergeFreebuffDesktopToolResults(messages []parser.ParsedMessage, harness *f
 	results := make(map[string]freebuffDesktopHistoryEntry)
 	for _, entry := range harness.SessionState.MainAgentState.MessageHistory {
 		if entry.Role == "tool" && entry.ToolCallID != "" {
-			results[entry.ToolCallID] = entry
+			results[string(entry.ToolCallID)] = entry
 		}
 	}
 	if len(results) == 0 {
@@ -398,7 +408,7 @@ func freebuffDesktopModel(threadModel string, harness *freebuffDesktopHarnessSta
 // buildFreebuffDesktopMessage scopes SourceUUID to the thread because
 // messages.seq restarts in each project's desktop-v2.db, while usage reports
 // dedupe on agent and source ID across every session.
-func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow, ordinal int) parser.ParsedMessage {
+func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow, ordinal int) (parser.ParsedMessage, error) {
 	msg := parser.ParsedMessage{
 		Ordinal:    ordinal,
 		Timestamp:  time.UnixMilli(row.ts).UTC(),
@@ -416,14 +426,16 @@ func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow,
 
 	var text, thinking strings.Builder
 	var parts []freebuffDesktopPart
-	_ = jsonutil.Unmarshal([]byte(row.partsJSON), &parts)
+	if err := jsonutil.Unmarshal([]byte(row.partsJSON), &parts); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return parser.ParsedMessage{}, err
+	}
 	for _, part := range parts {
 		switch part.Kind {
 		case "tool":
 			// The app always sets id (the model's toolCallId, or a generated
 			// one) and toolName on tool parts.
 			msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{
-				ToolUseID: part.ID,
+				ToolUseID: string(part.ID),
 				ToolName:  part.ToolName,
 				Category:  parser.NormalizeToolCategory(part.ToolName),
 				InputJSON: freebuffDesktopRawJSON(part.Input),
@@ -460,7 +472,7 @@ func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow,
 	if msg.Role == parser.RoleAssistant {
 		applyFreebuffDesktopUsage(&msg, row.metricsJSON)
 	}
-	return msg
+	return msg, nil
 }
 
 func applyFreebuffDesktopUsage(msg *parser.ParsedMessage, metricsJSON string) {

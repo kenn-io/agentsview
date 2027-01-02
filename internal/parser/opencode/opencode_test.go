@@ -1302,7 +1302,8 @@ func TestParseOpenCodeDB_ToolResults(t *testing.T) {
 func TestOpenCodeStructuredToolResult(t *testing.T) {
 	for _, field := range []string{`"output":{}`, `"error":{"message":"failed"}`} {
 		data := `{"tool":"bash","state":{"status":"completed","input":{"command":"build"},"metadata":{"exit":1},"time":{"start":1000,"end":2000},` + field + `}}`
-		call := extractOpenCodeToolCall(t.Context(), data, "")
+		call, err := extractOpenCodeToolCall(t.Context(), data, "")
+		require.NoError(t, err)
 		assert.JSONEq(t, `{"command":"build"}`, call.InputJSON)
 		require.Len(t, call.ResultEvents, 2)
 		assert.Equal(t, time.UnixMilli(1000), call.ResultEvents[0].Timestamp)
@@ -2814,9 +2815,10 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
 	assert.Equal(t, 1, s.Session.UserMessageCount)
 	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)
-	msg, _ := buildOpenCodeMessage(t.Context(), 0, "file", parser.RoleUser, 0, []openCodePartRow{
+	msg, _, err := buildOpenCodeMessage(t.Context(), 0, "file", parser.RoleUser, 0, []openCodePartRow{
 		{data: `{"type":"file","mime":"application/pdf","filename":"report.pdf"}`},
 		{data: `{"type":"file","mime":"text/plain"}`},
 	}, "")
+	require.NoError(t, err)
 	assert.Equal(t, "[Attachment: report.pdf]\n[Attachment: text/plain]", msg.Content)
 }

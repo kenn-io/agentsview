@@ -1669,7 +1669,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 				if s == "{}" || s == "[]" {
 					continue
 				}
-				return s
+				return jsonutil.SanitizeRawJSON(jsontext.Value(s))
 			}
 			return arg.Str
 		default:
@@ -1677,7 +1677,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 			if raw == "" || raw == "{}" || raw == "[]" {
 				continue
 			}
-			return arg.Raw
+			return jsonutil.SanitizeRawJSON(jsontext.Value(raw))
 		}
 	}
 	return ""

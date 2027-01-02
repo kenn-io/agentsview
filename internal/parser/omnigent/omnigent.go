@@ -863,14 +863,14 @@ type omnigentMessageData struct {
 }
 
 type omnigentFuncCallData struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-	CallID    string `json:"call_id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
+	CallID    jsonutil.StrictString `json:"call_id"`
 }
 
 type omnigentFuncOutputData struct {
-	CallID string `json:"call_id"`
-	Output string `json:"output"`
+	CallID jsonutil.StrictString `json:"call_id"`
+	Output string                `json:"output"`
 }
 
 type omnigentReasoningData struct {
@@ -930,8 +930,11 @@ func loadOmnigentMessages(
 			omnigentWriteFingerprintField(h, value)
 		}
 		typeName := omnigentItemTypeName(schema, rawType)
-		decodeOmnigentItem(
-			position, typeName, data, searchText, &messages, callMsgIndex)
+		if err := decodeOmnigentItem(
+			position, typeName, data, searchText, &messages, callMsgIndex,
+		); err != nil {
+			return nil, "", err
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", err
@@ -945,15 +948,15 @@ func loadOmnigentMessages(
 func decodeOmnigentItem(
 	position int, typeName, data, searchText string,
 	messages *[]parser.ParsedMessage, callMsgIndex map[string]int,
-) {
+) error {
 	switch typeName {
 	case omnigentTypeMessage:
 		var md omnigentMessageData
 		if jsonutil.Unmarshal([]byte(data), &md) != nil {
-			return
+			return nil
 		}
 		if md.IsMeta {
-			return
+			return nil
 		}
 		content := omnigentJoinText(md.Content)
 		role := parser.RoleAssistant
@@ -969,42 +972,50 @@ func decodeOmnigentItem(
 
 	case omnigentTypeFuncCall:
 		var fc omnigentFuncCallData
-		if jsonutil.Unmarshal([]byte(data), &fc) != nil {
-			return
+		if err := jsonutil.Unmarshal([]byte(data), &fc); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return fmt.Errorf("decoding omnigent function_call: %w", err)
+			}
+			return nil
 		}
+		callID := string(fc.CallID)
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:    position,
 			Role:       parser.RoleAssistant,
 			HasToolUse: true,
 			ToolCalls: []parser.ParsedToolCall{{
-				ToolUseID: fc.CallID,
+				ToolUseID: callID,
 				ToolName:  fc.Name,
 				Category:  parser.NormalizeToolCategory(fc.Name),
 				InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(fc.Arguments)),
 			}},
 		})
-		if fc.CallID != "" {
-			callMsgIndex[fc.CallID] = len(*messages) - 1
+		if callID != "" {
+			callMsgIndex[callID] = len(*messages) - 1
 		}
 
 	case omnigentTypeFuncOutput:
 		var fo omnigentFuncOutputData
-		if jsonutil.Unmarshal([]byte(data), &fo) != nil {
-			return
+		if err := jsonutil.Unmarshal([]byte(data), &fo); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return fmt.Errorf("decoding omnigent function_call_output: %w", err)
+			}
+			return nil
 		}
 		quoted, err := jsonutil.Marshal(fo.Output)
 		if err != nil {
-			return
+			return nil
 		}
+		callID := string(fo.CallID)
 		result := parser.ParsedToolResult{
-			ToolUseID:     fo.CallID,
+			ToolUseID:     callID,
 			ContentLength: len(fo.Output),
 			ContentRaw:    string(quoted),
 		}
-		if idx, ok := callMsgIndex[fo.CallID]; ok {
+		if idx, ok := callMsgIndex[callID]; ok {
 			msg := &(*messages)[idx]
 			msg.ToolResults = append(msg.ToolResults, result)
-			return
+			return nil
 		}
 		// Orphan output (no matching call in this conversation): keep it
 		// visible as its own tool-role message.
@@ -1019,7 +1030,7 @@ func decodeOmnigentItem(
 	case omnigentTypeReasoning:
 		var rd omnigentReasoningData
 		if jsonutil.Unmarshal([]byte(data), &rd) != nil {
-			return
+			return nil
 		}
 		var b strings.Builder
 		for _, s := range rd.Summary {
@@ -1033,7 +1044,7 @@ func decodeOmnigentItem(
 		}
 		thinking := b.String()
 		if thinking == "" {
-			return
+			return nil
 		}
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:      position,
@@ -1048,7 +1059,7 @@ func decodeOmnigentItem(
 		// system line rather than dropping the event.
 		content := omnigentSystemLine(typeName, data, searchText)
 		if content == "" {
-			return
+			return nil
 		}
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:       position,
@@ -1058,6 +1069,7 @@ func decodeOmnigentItem(
 			ContentLength: len(content),
 		})
 	}
+	return nil
 }
 
 func omnigentJoinText(content []struct {

@@ -72,16 +72,16 @@ func musePersonalReadHeader(r io.Reader, path string) (musePersonalHeader, error
 }
 
 type musePersonalItem struct {
-	Type      string             `json:"type"`
-	Role      string             `json:"role"`
-	Text      string             `json:"text"`
-	Thinking  string             `json:"thinking"`
-	CallID    string             `json:"call_id"`
-	Name      string             `json:"name"`
-	Arguments string             `json:"arguments"`
-	Output    string             `json:"output"`
-	Success   bool               `json:"success"`
-	Parts     []musePersonalPart `json:"parts"`
+	Type      string                `json:"type"`
+	Role      string                `json:"role"`
+	Text      string                `json:"text"`
+	Thinking  string                `json:"thinking"`
+	CallID    jsonutil.StrictString `json:"call_id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
+	Output    string                `json:"output"`
+	Success   bool                  `json:"success"`
+	Parts     []musePersonalPart    `json:"parts"`
 }
 
 type musePersonalPart struct {
@@ -339,7 +339,14 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 			break
 		}
 		var rec musePersonalRecord
-		if jsonutil.Unmarshal(line, &rec) != nil || bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
+		if err := jsonutil.Unmarshal(line, &rec); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return nil, nil, fmt.Errorf("decoding Muse Personal record: %w", err)
+			}
+			sess.MalformedLines++
+			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
 			sess.MalformedLines++
 			continue
 		}
@@ -467,26 +474,28 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 			case "commentary_text":
 				msg.Content, msg.SourceSubtype, msg.DialogueText = item.Text, "commentary", &item.Text
 			case "function_call":
+				callID := string(item.CallID)
 				msg.HasToolUse = true
 				msg.ToolCalls = []parser.ParsedToolCall{{
-					ToolUseID: item.CallID,
+					ToolUseID: callID,
 					ToolName:  item.Name,
 					Category:  parser.NormalizeToolCategory(item.Name),
 					InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(item.Arguments)),
 				}}
-				if item.CallID != "" {
-					pending[item.CallID] = append(pending[item.CallID], len(messages))
+				if callID != "" {
+					pending[callID] = append(pending[callID], len(messages))
 				}
 			case "function_call_output":
-				candidates := pending[item.CallID]
-				if item.CallID != "" && len(candidates) == 1 {
+				callID := string(item.CallID)
+				candidates := pending[callID]
+				if callID != "" && len(candidates) == 1 {
 					status := "error"
 					if item.Success {
 						status = "completed"
 					}
 					call := &messages[candidates[0]].ToolCalls[0]
-					call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{ToolUseID: item.CallID, Source: rec.Source, Status: status, Content: item.Output, Timestamp: ts})
-					delete(pending, item.CallID)
+					call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{ToolUseID: callID, Source: rec.Source, Status: status, Content: item.Output, Timestamp: ts})
+					delete(pending, callID)
 					continue
 				}
 				msg.Role = parser.RoleTool

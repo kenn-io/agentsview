@@ -22,7 +22,8 @@ func TestInferOpenCodeSkillNameValidatesReadToolPaths(t *testing.T) {
 
 func TestOpenCodePatchEditPaths(t *testing.T) {
 	part := openCodePartRow{data: `{"type":"tool","tool":"apply_patch","callID":"id","state":{"status":"completed","time":{"start":1000,"end":2000},"input":` + strings.Replace(parsertest.PatchInput, "input", "patchText", 1) + `}}`}
-	message, _ := buildOpenCodeMessage(t.Context(), 0, "msg", parser.RoleAssistant, 1000, []openCodePartRow{part}, "")
+	message, _, err := buildOpenCodeMessage(t.Context(), 0, "msg", parser.RoleAssistant, 1000, []openCodePartRow{part}, "")
+	require.NoError(t, err)
 	parsertest.CheckPatchCalls(t, message)
 }
 

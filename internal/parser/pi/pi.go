@@ -724,7 +724,7 @@ func parsePiAssistantMessage(
 				// Normalize Pi's agent__intent / _i field to
 				// "description" so the frontend can use a single
 				// params.description check across all agents.
-				argsRaw = normalizePiIntent(argsRaw)
+				argsRaw = jsonutil.SanitizeRawJSON(jsontext.Value(normalizePiIntent(argsRaw)))
 				rendering := formatPiToolUse(name, argsRaw)
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
 					ToolUseID: id,

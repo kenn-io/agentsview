@@ -16,22 +16,22 @@ import (
 
 // VibeMessage represents a single message in a Mistral Vibe session
 type VibeMessage struct {
-	Role             string         `json:"role"`
-	Content          string         `json:"content,omitempty"`
-	ReasoningContent string         `json:"reasoning_content,omitempty"`
-	ToolCalls        []VibeToolCall `json:"tool_calls,omitempty"`
-	Name             string         `json:"name,omitempty"`
-	ToolCallID       string         `json:"tool_call_id,omitempty"`
-	MessageID        string         `json:"message_id,omitempty"`
-	Injected         bool           `json:"injected,omitempty"`
-	Model            string         `json:"model,omitempty"`
+	Role             string                `json:"role"`
+	Content          string                `json:"content,omitempty"`
+	ReasoningContent string                `json:"reasoning_content,omitempty"`
+	ToolCalls        []VibeToolCall        `json:"tool_calls,omitempty"`
+	Name             string                `json:"name,omitempty"`
+	ToolCallID       jsonutil.StrictString `json:"tool_call_id,omitempty"`
+	MessageID        jsonutil.StrictString `json:"message_id,omitempty"`
+	Injected         bool                  `json:"injected,omitempty"`
+	Model            string                `json:"model,omitempty"`
 }
 
 // VibeToolCall represents a tool invocation in Vibe
 type VibeToolCall struct {
-	ID       string               `json:"id"`
-	Index    int                  `json:"index,omitempty"`
-	Function VibeToolCallFunction `json:"function"`
+	ID       jsonutil.StrictString `json:"id"`
+	Index    int                   `json:"index,omitempty"`
+	Function VibeToolCallFunction  `json:"function"`
 }
 
 // VibeToolCallFunction represents the function details of a tool call
@@ -126,6 +126,9 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 
 		var vibeMsg VibeMessage
 		if err := jsonutil.Unmarshal([]byte(line), &vibeMsg); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return result, fmt.Errorf("failed to decode Vibe message: %w", err)
+			}
 			result.Session.MalformedLines++
 			continue
 		}
@@ -155,7 +158,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 				Content:       "",
 				ContentLength: len(vibeMsg.Content),
 				ToolResults: []parser.ParsedToolResult{{
-					ToolUseID:     vibeMsg.ToolCallID,
+					ToolUseID:     string(vibeMsg.ToolCallID),
 					ContentRaw:    string(quoted),
 					ContentLength: len(vibeMsg.Content),
 				}},
@@ -359,7 +362,7 @@ func convertVibeMessage(vibeMsg VibeMessage, ordinal int, defaultModel string) (
 		Content:       vibeMsg.Content,
 		ContentLength: len(vibeMsg.Content),
 		Model:         vibeMsg.Model,
-		SourceUUID:    vibeMsg.MessageID,
+		SourceUUID:    string(vibeMsg.MessageID),
 	}
 
 	// Use default model if message doesn't have one
@@ -385,7 +388,7 @@ func convertVibeMessage(vibeMsg VibeMessage, ordinal int, defaultModel string) (
 	// Convert tool calls
 	for _, tc := range vibeMsg.ToolCalls {
 		toolCall := parser.ParsedToolCall{
-			ToolUseID: tc.ID,
+			ToolUseID: string(tc.ID),
 			ToolName:  tc.Function.Name,
 			Category:  vibeToolCategory(tc.Function.Name),
 			InputJSON: vibeToolArguments(tc.Function.Arguments),

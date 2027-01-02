@@ -37,6 +37,24 @@ func TestCollectCodexCloudRecordsRejectsDamagedTurnIDs(t *testing.T) {
 		})
 		require.Error(t, err)
 	})
+
+	t.Run("plan_usage_row_thread_id", func(t *testing.T) {
+		t.Parallel()
+		_, err := collectCodexCloudRecords([]mirror.Record{
+			{Kind: mirror.KindThread, Data: jsontext.Value(`{"id":"thr-1"}`)},
+			{Kind: mirror.KindPlanUsageRow, Data: jsontext.Value(`{"row":{"thread_id":"thr-\ud83d","data_status":"available","weekly_limit_percent":3.5}}`)},
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("plan_usage_outcome_root", func(t *testing.T) {
+		t.Parallel()
+		_, err := collectCodexCloudRecords([]mirror.Record{
+			{Kind: mirror.KindThread, Data: jsontext.Value(`{"id":"thr-1"}`)},
+			{Kind: mirror.KindPlanUsageOutcome, Data: jsontext.Value(`{"kind":"counted_under","root":"thread-\ud83d"}`)},
+		})
+		require.Error(t, err)
+	})
 }
 
 func TestCodexCloudToolCallSanitizesDamagedInputJSON(t *testing.T) {

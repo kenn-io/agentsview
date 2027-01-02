@@ -42,38 +42,38 @@ type cortexSessionJSON struct {
 
 // cortexMessage represents a single turn in the conversation history.
 type cortexMessage struct {
-	Role         string               `json:"role"`
-	ID           string               `json:"id"`
-	Content      []cortexContentBlock `json:"content"`
-	UserSentTime string               `json:"user_sent_time"`
+	Role         string                `json:"role"`
+	ID           jsonutil.StrictString `json:"id"`
+	Content      []cortexContentBlock  `json:"content"`
+	UserSentTime string                `json:"user_sent_time"`
 }
 
 // cortexContentBlock is a single block inside a message's content array.
 // Cortex uses a nested structure: tool_use and tool_result are wrapped
 // inside an object under the key matching the block type.
 type cortexContentBlock struct {
-	Type         string            `json:"type"`
-	Text         string            `json:"text"`
-	InternalOnly *bool             `json:"internalOnly"`
-	IsUserPrompt *bool             `json:"is_user_prompt"`
-	MessageID    string            `json:"message_id"`
-	ToolUse      *cortexToolUse    `json:"tool_use"`
-	ToolResult   *cortexToolResult `json:"tool_result"`
+	Type         string                `json:"type"`
+	Text         string                `json:"text"`
+	InternalOnly *bool                 `json:"internalOnly"`
+	IsUserPrompt *bool                 `json:"is_user_prompt"`
+	MessageID    jsonutil.StrictString `json:"message_id"`
+	ToolUse      *cortexToolUse        `json:"tool_use"`
+	ToolResult   *cortexToolResult     `json:"tool_result"`
 }
 
 // cortexToolUse is the payload for a tool_use content block.
 type cortexToolUse struct {
-	ToolUseID string         `json:"tool_use_id"`
-	Name      string         `json:"name"`
-	Input     jsontext.Value `json:"input"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	Name      string                `json:"name"`
+	Input     jsontext.Value        `json:"input"`
 }
 
 // cortexToolResult is the payload for a tool_result content block.
 type cortexToolResult struct {
-	Name      string               `json:"name"`
-	ToolUseID string               `json:"tool_use_id"`
-	Content   []cortexContentBlock `json:"content"`
-	Status    string               `json:"status"`
+	Name      string                `json:"name"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	Content   []cortexContentBlock  `json:"content"`
+	Status    string                `json:"status"`
 }
 
 // isCortexInternalBlock reports whether a content block should be
@@ -160,7 +160,7 @@ func parseCortexMessages(
 			}
 		}
 		if ts.IsZero() {
-			ts = timestamps[msg.ID]
+			ts = timestamps[string(msg.ID)]
 		}
 
 		// Build the display content string.
@@ -179,7 +179,7 @@ func parseCortexMessages(
 					inputJSON = jsonutil.SanitizeRawJSON(tu.Input)
 				}
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: tu.ToolUseID,
+					ToolUseID: string(tu.ToolUseID),
 					ToolName:  tu.Name,
 					Category:  cat,
 					InputJSON: inputJSON,
@@ -197,7 +197,7 @@ func parseCortexMessages(
 					return nil, "", fmt.Errorf("encode cortex tool result: %w", err)
 				}
 				toolResults = append(toolResults, parser.ParsedToolResult{
-					ToolUseID:     tr.ToolUseID,
+					ToolUseID:     string(tr.ToolUseID),
 					ContentRaw:    string(raw),
 					ContentLength: len(raw),
 				})
@@ -408,6 +408,9 @@ func readCortexHistoryJSONL(
 		}
 		var msg cortexMessage
 		if err := jsonutil.Unmarshal([]byte(line), &msg); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return nil, err
+			}
 			continue
 		}
 		if msg.Role == "" {

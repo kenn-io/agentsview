@@ -111,10 +111,10 @@ type codebuffWireBlock struct {
 	Filename string `json:"filename"`
 
 	// tool
-	ToolName   string         `json:"toolName"`
-	ToolCallID string         `json:"toolCallId"`
-	Input      jsontext.Value `json:"input"`
-	Output     jsontext.Value `json:"output"`
+	ToolName   string                `json:"toolName"`
+	ToolCallID jsonutil.StrictString `json:"toolCallId"`
+	Input      jsontext.Value        `json:"input"`
+	Output     jsontext.Value        `json:"output"`
 
 	// agent
 	AgentType string `json:"agentType"`
@@ -154,8 +154,8 @@ type codebuffWireConsent struct {
 }
 
 type codebuffWireAgentEntry struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
+	ID          jsonutil.StrictString `json:"id"`
+	DisplayName string                `json:"displayName"`
 }
 
 type codebuffWireQuestion struct {
@@ -944,7 +944,7 @@ func codebuffBlockMessages(
 				if a.DisplayName != "" {
 					names = append(names, a.DisplayName)
 				} else {
-					names = append(names, a.ID)
+					names = append(names, string(a.ID))
 				}
 			}
 			if len(names) > 0 {
@@ -986,7 +986,7 @@ func parseCodebuffWireToolCall(b *codebuffWireBlock) *parser.ParsedToolCall {
 		inputJSON = jsonutil.SanitizeRawJSON(b.Input)
 	}
 	return &parser.ParsedToolCall{
-		ToolUseID: b.ToolCallID,
+		ToolUseID: string(b.ToolCallID),
 		ToolName:  b.ToolName,
 		Category:  parser.NormalizeToolCategory(b.ToolName),
 		InputJSON: inputJSON,

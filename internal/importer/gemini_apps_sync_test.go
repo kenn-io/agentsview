@@ -877,4 +877,24 @@ func TestSyncGeminiAppsRejectsDamagedCandidateIDsBeforeMarshal(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Hi \ufffd", "Reply \ufffd"}, messageContents(msgs))
 	})
+
+	t.Run("outer_lone_surrogate_cannot_pair_with_inner_low_surrogate", func(t *testing.T) {
+		d := testDB(t)
+		inner := `[[[["` + geminiTestChat + `","r_1"],null,[["Question"]],[[["rc_BAD1\uDC00",["Wrong draft"]]],null,null,"rc_BAD2\uDC00"],[1790000000,0]]],null]`
+		chunk, err := json.Marshal([]any{[]any{"wrb.fr", geminiDetailRPC, inner, nil, nil, nil, "generic"}})
+		require.NoError(t, err)
+		chunk = []byte(strings.ReplaceAll(string(chunk), "BAD1", `\ud83d`))
+		chunk = []byte(strings.ReplaceAll(string(chunk), "BAD2", `\ud83e`))
+		detailBody := append([]byte(")]}'\n\n999\n"), append(chunk, '\n')...)
+
+		fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+			if path == geminiRequest(geminiListRequest, "", "") {
+				return BrowserResponse{Status: 200, Body: listBody}, nil
+			}
+			return BrowserResponse{Status: 200, Body: detailBody}, nil
+		}
+		stats, err := syncGeminiApps(t.Context(), d, fetch, geminiTestOptions, nil)
+		require.ErrorIs(t, err, ErrBrowserFormat)
+		assert.Zero(t, stats.Imported)
+	})
 }

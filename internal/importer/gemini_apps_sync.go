@@ -97,8 +97,9 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 // Gemini batchexecute JSON payload. When the outer string is clean UTF-8, it
 // decodes directly. When the outer string contains raw invalid UTF-8 bytes or
 // lone UTF-16 surrogates, each damaged unit is emitted as a JSON lone-surrogate
-// escape (\uD800) inside the inner JSON text so identifier validation still
-// rejects damaged IDs while tolerant content decoding still replaces damaged
+// invalid UTF-8 byte (0xff) inside the inner JSON text so identifier
+// validation still rejects damaged IDs (and cannot pair with an adjacent inner
+// surrogate escape) while tolerant content decoding still replaces damaged
 // text with U+FFFD.
 func decodeGeminiRPCPayloadString(raw jsontext.Value) (string, error) {
 	if raw.Kind() != '"' {
@@ -152,7 +153,7 @@ func decodeGeminiRPCPayloadString(raw jsontext.Value) (string, error) {
 									continue
 								}
 							}
-							out.WriteString(`\uD800`)
+							out.WriteByte(0xff)
 							i += 6
 							continue
 						}
@@ -174,7 +175,7 @@ func decodeGeminiRPCPayloadString(raw jsontext.Value) (string, error) {
 		}
 		r, size := utf8.DecodeRune(body[i:])
 		if r == utf8.RuneError && size == 1 {
-			out.WriteString(`\uD800`)
+			out.WriteByte(0xff)
 			i++
 			continue
 		}

@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,10 +35,10 @@ const poolsideIDPrefix = "poolside:"
 
 // poolsideEvent represents a single event in the NDJSON trajectory.
 type poolsideEvent struct {
-	ID        string `json:"id"`
-	StepID    string `json:"step_id,omitempty"`
-	Timestamp string `json:"timestamp"`
-	Type      string `json:"type"`
+	ID        jsonutil.StrictString `json:"id"`
+	StepID    jsonutil.StrictString `json:"step_id,omitempty"`
+	Timestamp string                `json:"timestamp"`
+	Type      string                `json:"type"`
 
 	SessionStart           *poolsideSessionStart           `json:"session_start,omitempty"`
 	SessionInput           *poolsideSessionInput           `json:"session_input,omitempty"`
@@ -60,10 +61,10 @@ type poolsideSessionStart struct {
 
 // poolsideSessionInput contains user input.
 type poolsideSessionInput struct {
-	ID                        string `json:"id"`
-	Prompt                    string `json:"prompt"`
-	EstimatedPromptTokenUsage int    `json:"estimated_prompt_token_usage"`
-	Mode                      string `json:"mode"`
+	ID                        jsonutil.StrictString `json:"id"`
+	Prompt                    string                `json:"prompt"`
+	EstimatedPromptTokenUsage int                   `json:"estimated_prompt_token_usage"`
+	Mode                      string                `json:"mode"`
 }
 
 // poolsideAssistantMessageEnd contains assistant message content.
@@ -73,14 +74,14 @@ type poolsideAssistantMessageEnd struct {
 
 // poolsideToolCallParsed contains parsed tool call data.
 type poolsideToolCallParsed struct {
-	ID   string         `json:"id"`
-	Name string         `json:"name"`
-	Args jsontext.Value `json:"args"`
+	ID   jsonutil.StrictString `json:"id"`
+	Name string                `json:"name"`
+	Args jsontext.Value        `json:"args"`
 }
 
 // poolsideToolCallResult contains tool call result.
 type poolsideToolCallResult struct {
-	ID                 string                  `json:"id"`
+	ID                 jsonutil.StrictString   `json:"id"`
 	ToolName           string                  `json:"tool_name"`
 	ExecutionLatency   int64                   `json:"execution_latency"`
 	Observation        string                  `json:"observation"`
@@ -91,7 +92,7 @@ type poolsideToolCallResult struct {
 
 // poolsideShellRunResult contains shell execution result data.
 type poolsideShellRunResult struct {
-	ShellID string `json:"shell_id"`
+	ShellID jsonutil.StrictString `json:"shell_id"`
 }
 
 // poolsideThoughtEnd contains thinking/reasoning text.
@@ -212,6 +213,9 @@ func parsePoolsideSession(
 
 		var event poolsideEvent
 		if err := jsonutil.Unmarshal([]byte(line), &event); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return nil, nil, nil, fmt.Errorf("decoding poolside event: %w", err)
+			}
 			malformedLines++
 			lastLineWasMalformed = true
 			continue
@@ -260,7 +264,7 @@ func parsePoolsideSession(
 			// ordering). Reset currentModel so a turn whose
 			// step_id has no recorded inference does not
 			// inherit the previous turn's model.
-			currentMsgStepID = event.StepID
+			currentMsgStepID = string(event.StepID)
 			currentModel = ""
 
 		case "assistant_message.end":
@@ -345,20 +349,22 @@ func parsePoolsideSession(
 						Cmd string `json:"cmd"`
 					}
 					if jsonutil.Unmarshal(tc.Args, &args) == nil && args.Cmd != "" {
-						pendingShellCmds[tc.ID] = args.Cmd
+						pendingShellCmds[string(tc.ID)] = args.Cmd
 					}
 				}
 
 				// Enrich shell management tools with original command.
 				if name == "shell_status" || name == "shell_tail" || name == "shell_kill" {
 					var args struct {
-						ShellID string `json:"shell_id"`
+						ShellID jsonutil.StrictString `json:"shell_id"`
 					}
-					if jsonutil.Unmarshal(tc.Args, &args) == nil && args.ShellID != "" {
-						if cmd, ok := shellIDToCmd[args.ShellID]; ok {
+					if err := jsonutil.Unmarshal(tc.Args, &args); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return nil, nil, nil, fmt.Errorf("decoding poolside shell args: %w", err)
+					} else if err == nil && args.ShellID != "" {
+						if cmd, ok := shellIDToCmd[string(args.ShellID)]; ok {
 							// Create enriched input JSON with the original command.
 							enriched := map[string]any{
-								"shell_id": args.ShellID,
+								"shell_id": string(args.ShellID),
 								"cmd":      cmd,
 							}
 							if data, err := jsonutil.Marshal(
@@ -378,7 +384,7 @@ func parsePoolsideSession(
 				if len(messages) > 0 {
 					lastMsgOrdinal = messages[len(messages)-1].Ordinal
 				}
-				pendingToolCalls[tc.ID] = &pendingToolCallInfo{
+				pendingToolCalls[string(tc.ID)] = &pendingToolCallInfo{
 					ordinal:   lastMsgOrdinal,
 					name:      name,
 					toolUseID: toolUseID,
@@ -418,14 +424,14 @@ func parsePoolsideSession(
 				// Key by call ID to match the parsed-event storage.
 				if tr.ToolName == "shell" && tr.ShellRunResult != nil &&
 					tr.ShellRunResult.ShellID != "" {
-					if cmd, ok := pendingShellCmds[tr.ID]; ok {
-						shellIDToCmd[tr.ShellRunResult.ShellID] = cmd
-						delete(pendingShellCmds, tr.ID)
+					if cmd, ok := pendingShellCmds[string(tr.ID)]; ok {
+						shellIDToCmd[string(tr.ShellRunResult.ShellID)] = cmd
+						delete(pendingShellCmds, string(tr.ID))
 					}
 				}
 
 				// Pair result with pending tool call using the payload call ID.
-				if info, ok := pendingToolCalls[tr.ID]; ok {
+				if info, ok := pendingToolCalls[string(tr.ID)]; ok {
 					if info.ordinal > 0 && info.ordinal <= len(messages) {
 						msg := &messages[info.ordinal-1]
 						for i := range msg.ToolCalls {
@@ -439,7 +445,7 @@ func parsePoolsideSession(
 							}
 						}
 					}
-					delete(pendingToolCalls, tr.ID)
+					delete(pendingToolCalls, string(tr.ID))
 				}
 			}
 
@@ -454,7 +460,7 @@ func parsePoolsideSession(
 				event.StepID != "" {
 				m := event.ToolCallInferenceStart.ChatCompletionRequest.Model
 				if m != "" {
-					pendingInferences[event.StepID] = m
+					pendingInferences[string(event.StepID)] = m
 					currentModel = m
 				}
 			}
@@ -475,9 +481,9 @@ func parsePoolsideSession(
 				// without a matching start (the trajectory was
 				// truncated or the start was malformed) so the
 				// attribution is never silently dropped.
-				evModel, hadStart := pendingInferences[event.StepID]
+				evModel, hadStart := pendingInferences[string(event.StepID)]
 				if hadStart {
-					delete(pendingInferences, event.StepID)
+					delete(pendingInferences, string(event.StepID))
 				}
 				evModel = strings.TrimSpace(evModel)
 				if evModel == "" {
@@ -496,7 +502,7 @@ func parsePoolsideSession(
 						OccurredAt:               ts.Format(time.RFC3339Nano),
 						DedupKey: fmt.Sprintf(
 							"session:%s:inference:%s",
-							sessionID, event.StepID,
+							sessionID, string(event.StepID),
 						),
 					})
 				}
