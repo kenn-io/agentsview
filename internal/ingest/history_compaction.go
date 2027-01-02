@@ -107,9 +107,19 @@ func reconcileCompactedArchive(
 		merged[i].SessionID = candidate.Session.ID
 	}
 	candidate.Messages = merged
-	if usageOnly {
-		// Usage archives omit prompts, so count newly observed turns strictly
-		// after the prior archived watermark without recounting retained rows.
+	archivedUsers := 0
+	for _, m := range archived {
+		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+			archivedUsers++
+		}
+	}
+	priorOmittedPrompts := !usageOnly &&
+		(prior.Session.UserMessageCount > archivedUsers || prior.Session.MessageCount > len(archived))
+	if usageOnly || priorOmittedPrompts {
+		// Usage archives (and full archives restored from a prior usage-only
+		// compaction) omit earlier prompt rows, so count newly observed turns
+		// strictly after the prior archived watermark without losing saved
+		// prompt counts or recounting retained rows.
 		priorEnd := prior.Session.EndedAt
 		for i := range archived {
 			if ts := archived[i].Timestamp; ts != "" {
@@ -122,21 +132,27 @@ func reconcileCompactedArchive(
 				continue
 			}
 			total++
-			if m.Role == "user" && !m.IsSystem {
+			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
 				users++
 			}
 		}
+		mergedUsers := 0
+		for _, m := range merged {
+			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+				mergedUsers++
+			}
+		}
 		candidate.Session.MessageCount = max(total, candidate.Session.MessageCount, len(merged))
-		candidate.Session.UserMessageCount = max(users, candidate.Session.UserMessageCount)
+		candidate.Session.UserMessageCount = max(users, candidate.Session.UserMessageCount, mergedUsers)
 		candidate.Parsed.Session.CountsAuthoritative = true
 	}
 	if prior.Session.FirstMessage != nil {
 		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, usageOnly); err != nil {
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, candidate.Parsed.Session.CountsAuthoritative); err != nil {
 		return HistoryResult{}, err
 	}
-	if usageOnly {
+	if usageOnly || priorOmittedPrompts {
 		candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
 		candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
 	}

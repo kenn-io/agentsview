@@ -4831,7 +4831,14 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 	}
 
 	for _, id := range clearIDs {
-		res, err := tx.ExecContext(ctx, `UPDATE messages SET token_usage = '' WHERE id = ?`, id)
+		res, err := tx.ExecContext(ctx,
+			`UPDATE messages
+			 SET token_usage = '',
+			     usage_output_tokens = 0,
+			     usage_web_search_requests = 0
+			 WHERE id = ?`,
+			id,
+		)
 		if err != nil {
 			return false, fmt.Errorf("clearing covered copilot child token_usage for %s: %w", sessionID, err)
 		}
@@ -4862,7 +4869,7 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 		changed = true
 	}
 	if changed {
-		if err := bumpLocalModifiedTx(tx, sessionID, "copilot shutdown coverage"); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return false, err
 		}
 	}
@@ -4873,4 +4880,171 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 		db.NotifyUsageSessions([]string{sessionID})
 	}
 	return changed, nil
+}
+
+// HasCopilotFallbackUsageUpTo reports whether sessionID still has non-empty
+// fallback token_usage on any assistant reply at or before maxShutdownAt (and
+// lacks per-request receipts). Used to replay interrupted descendant cleanup.
+func (db *DB) HasCopilotFallbackUsageUpTo(
+	ctx context.Context, sessionID, maxShutdownAt string,
+) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	var hasReceipts int
+	if err := db.Reader().QueryRowContext(ctx,
+		`SELECT 1 FROM usage_events
+		 WHERE session_id = ? AND source IN ('usage-record', 'session-store')
+		 LIMIT 1`,
+		sessionID,
+	).Scan(&hasReceipts); err == nil {
+		return false, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("checking copilot child usage events for %s: %w", sessionID, err)
+	}
+
+	var maxTS time.Time
+	hasMaxTS := false
+	if maxShutdownAt != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, maxShutdownAt); err == nil {
+			maxTS = parsed
+			hasMaxTS = true
+		}
+	}
+	rows, err := db.Reader().QueryContext(ctx,
+		`SELECT timestamp
+		 FROM messages
+		 WHERE session_id = ?
+		   AND role = 'assistant'
+		   AND output_tokens > 0
+		   AND token_usage != ''`,
+		sessionID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("checking copilot child fallback usage for %s: %w", sessionID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var ts string
+		if err := rows.Scan(&ts); err != nil {
+			return false, fmt.Errorf("scanning copilot child fallback usage for %s: %w", sessionID, err)
+		}
+		afterShutdown := false
+		if maxShutdownAt != "" && ts != "" {
+			if hasMaxTS {
+				if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+					afterShutdown = parsed.After(maxTS)
+				} else {
+					afterShutdown = ts > maxShutdownAt
+				}
+			} else {
+				afterShutdown = ts > maxShutdownAt
+			}
+		}
+		if !afterShutdown {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// AssignCopilotChildReportedCost installs or updates the exact
+// copilot-reported zero-token shutdown cost row on an archived Copilot
+// subagent when a late inclusive parent shutdown arrives after the child's
+// source segment was pruned, preventing catalog pricing from double-counting
+// the child's receipt cost on top of the parent's cumulative shutdown bill.
+func (db *DB) AssignCopilotChildReportedCost(
+	ctx context.Context, sessionID, model, occurredAt string, costMicros int64,
+) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	tx, err := db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin copilot child reported cost tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL`,
+		sessionID,
+	).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking copilot child session %s: %w", sessionID, err)
+	}
+
+	var existingID int64
+	var existingCost sql.NullInt64
+	var existingOccurredAt string
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, cost_microdollars, occurred_at
+		 FROM usage_events
+		 WHERE session_id = ? AND cost_source = 'copilot-reported'
+		 ORDER BY id DESC LIMIT 1`,
+		sessionID,
+	).Scan(&existingID, &existingCost, &existingOccurredAt)
+	if err == nil && existingCost.Valid && existingCost.Int64 == costMicros &&
+		(occurredAt == "" || existingOccurredAt >= occurredAt) {
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("checking copilot child reported cost for %s: %w", sessionID, err)
+	}
+
+	// Remove superseded zero-token reported-cost rows and clear cost fields on
+	// any token-bearing reported rows before inserting the updated charge.
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM usage_events
+		 WHERE session_id = ?
+		   AND source = 'shutdown'
+		   AND cost_source = 'copilot-reported'
+		   AND input_tokens = 0 AND output_tokens = 0
+		   AND cache_creation_input_tokens = 0 AND cache_read_input_tokens = 0
+		   AND reasoning_tokens = 0`,
+		sessionID,
+	); err != nil {
+		return false, fmt.Errorf("deleting superseded copilot child reported cost for %s: %w", sessionID, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE usage_events
+		 SET cost_microdollars = NULL, cost_status = '', cost_source = ''
+		 WHERE session_id = ? AND cost_source = 'copilot-reported'`,
+		sessionID,
+	); err != nil {
+		return false, fmt.Errorf("clearing superseded copilot child reported cost for %s: %w", sessionID, err)
+	}
+
+	dedupKey := fmt.Sprintf("shutdown:%s:%s:child-reported", sessionID, model)
+	occNull := sql.NullString{String: occurredAt, Valid: occurredAt != ""}
+	occMicros := usageEventMicros(occNull)
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO usage_events (
+			session_id, source, model,
+			input_tokens, output_tokens,
+			cache_creation_input_tokens, cache_read_input_tokens, reasoning_tokens,
+			cost_microdollars, cost_status, cost_source,
+			occurred_at, occurred_at_us, dedup_key
+		) VALUES (?, 'shutdown', ?, 0, 0, 0, 0, 0, ?, 'exact', 'copilot-reported', ?, ?, ?)
+		ON CONFLICT(session_id, source, dedup_key) WHERE dedup_key != '' DO UPDATE SET
+			model = excluded.model,
+			cost_microdollars = excluded.cost_microdollars,
+			cost_status = excluded.cost_status,
+			cost_source = excluded.cost_source,
+			occurred_at = excluded.occurred_at,
+			occurred_at_us = excluded.occurred_at_us`,
+		sessionID, model, costMicros, occNull, occMicros, dedupKey,
+	); err != nil {
+		return false, fmt.Errorf("inserting copilot child reported cost for %s: %w", sessionID, err)
+	}
+	if err := bumpLocalModifiedTx(tx, sessionID, "copilot child reported cost"); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing copilot child reported cost for %s: %w", sessionID, err)
+	}
+	db.NotifyUsageSessions([]string{sessionID})
+	return true, nil
 }

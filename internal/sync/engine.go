@@ -8030,6 +8030,8 @@ func (e *Engine) syncProviderDBBackedAgent(
 				switch {
 				case err == nil:
 					written++
+				case errors.Is(err, sessionwrite.ErrSessionPreservedResolved):
+					// Resolved preservation does not block source completion.
 				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 					complete = false
 				case sessionwrite.IsIntentionalSessionSkip(err), errors.Is(err, sessionwrite.ErrSessionPreserved):
@@ -8561,28 +8563,29 @@ func (e *Engine) collectAndBatchWithOptions(
 						sourceComplete = false
 					}
 				}
-				if sourceComplete && pw.PromoteSourceOnComplete {
+				if sourceComplete {
 					ids := make([]string, 0, pw.SourceWriteCount)
 					for j := i; j < end; j++ {
-						preservedResolved := j < len(outcome.Preserved) && outcome.Preserved[j] &&
-							j < len(outcome.Resolved) && outcome.Resolved[j]
-						if !outcome.Written[j] && !preservedResolved {
+						preservedResolved := e.writer.ArchiveStore == nil && j < len(outcome.PreservedResolved) && outcome.PreservedResolved[j]
+						if !preservedResolved && (!pw.PromoteSourceOnComplete || !outcome.Written[j]) {
 							continue
 						}
 						ids = append(ids, sessionwrite.ApplyIDPrefixToID(
 							e.writer.IDPrefix, pending[j].Sess.ID,
 						))
 					}
-					if err := e.writer.DB.SetSessionDataVersionsContext(
-						completionCtx, ids, db.CurrentDataVersion(),
-					); err != nil {
-						log.Printf(
-							"complete provider source data versions: %v", err,
-						)
-						sourceComplete = false
-						outcome.FailedSessions++
-						for j := i; j < end; j++ {
-							outcome.Written[j] = false
+					if len(ids) > 0 {
+						if err := e.writer.DB.SetSessionDataVersionsContext(
+							completionCtx, ids, db.CurrentDataVersion(),
+						); err != nil {
+							log.Printf(
+								"complete provider source data versions: %v", err,
+							)
+							sourceComplete = false
+							outcome.FailedSessions++
+							for j := i; j < end; j++ {
+								outcome.Written[j] = false
+							}
 						}
 					}
 				}
@@ -11274,11 +11277,15 @@ func (e *Engine) processAndWriteSessionFile(
 		if writeErr == nil {
 			resolved++
 			writtenIDs = append(writtenIDs, resultIDs[i])
+		} else if errors.Is(writeErr, sessionwrite.ErrSessionPreservedResolved) {
+			resolved++
+			writtenIDs = append(writtenIDs, resultIDs[i])
 		} else if sessionwrite.IsIntentionalSessionSkip(writeErr) || memberPolicySkipped {
 			resolved++
 		}
 		if writeErr != nil &&
 			!sessionwrite.IsIntentionalSessionSkip(writeErr) &&
+			!errors.Is(writeErr, sessionwrite.ErrSessionPreservedResolved) &&
 			!memberPolicySkipped &&
 			!errors.Is(writeErr, sessionwrite.ErrSessionPreserved) {
 			if queueErr != nil {
@@ -11313,7 +11320,7 @@ func (e *Engine) processAndWriteSessionFile(
 		)
 	}
 	sessionsChanged = sessionsChanged || linked > 0 || len(writtenIDs) > 0
-	if sourceComplete && atomicDAG {
+	if sourceComplete && len(writtenIDs) > 0 {
 		if err := e.writer.DB.SetSessionDataVersionsContext(ctx,
 			writtenIDs, db.CurrentDataVersion(),
 		); err != nil {

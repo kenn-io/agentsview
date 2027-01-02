@@ -42,8 +42,9 @@ const (
 	copilotEventSkillInvokedRef = "skill.invoked_ref"
 	copilotEventJournalLink     = "session.journal_link"
 
-	maxCopilotJournalChain     = 64
-	copilotUnownedStoreColumns = "'', 0"
+	maxCopilotJournalChain       = 64
+	maxCopilotInMemoryChainBytes = 4 << 20 // 4 MiB before spilling rotated segments to temp spool
+	copilotUnownedStoreColumns   = "'', 0"
 )
 
 var copilotUsageBasedPricingStartedAt = time.Date(
@@ -181,15 +182,16 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string, in
 		if data.Get("success").Bool() {
 			boundary := parser.CompactBoundary(data.Get("summaryContent").Str, ts)
 			boundary.Ordinal = b.ordinal
+			boundary.SourceUUID = strings.Clone(gjson.Get(line, "id").Str)
 			b.messages = append(b.messages, boundary)
 			b.ordinal++
 		}
 	case copilotEventSessionStart:
 		b.handleSessionStart(ctx, data)
 	case copilotEventUserMessage:
-		b.handleUserMessage(data, ts)
+		b.handleUserMessage(gjson.Get(line, "id").Str, data, ts)
 	case copilotEventAssistantMsg:
-		b.handleAssistantMessage(data, ts)
+		b.handleAssistantMessage(gjson.Get(line, "id").Str, data, ts)
 	case copilotEventToolStart:
 		b.handleToolStart(data, ts)
 	case copilotEventToolComplete:
@@ -243,7 +245,7 @@ func (b *copilotSessionBuilder) handleSessionStart(
 }
 
 func (b *copilotSessionBuilder) handleUserMessage(
-	data gjson.Result, ts time.Time,
+	eventID string, data gjson.Result, ts time.Time,
 ) {
 	content := strings.TrimSpace(data.Get("content").Str)
 	if content == "" {
@@ -266,6 +268,7 @@ func (b *copilotSessionBuilder) handleUserMessage(
 		Content:       content,
 		Timestamp:     ts,
 		ContentLength: len(content),
+		SourceUUID:    strings.Clone(eventID),
 	})
 	b.pendingSkills = nil
 	b.ordinal++
@@ -282,7 +285,7 @@ func isCopilotSyntheticSkillMessage(
 }
 
 func (b *copilotSessionBuilder) handleAssistantMessage(
-	data gjson.Result, ts time.Time,
+	eventID string, data gjson.Result, ts time.Time,
 ) {
 	content := strings.TrimSpace(data.Get("content").Str)
 	reasoningText := strings.TrimSpace(data.Get("reasoningText").Str)
@@ -367,6 +370,7 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 		Model:           model,
 		OutputTokens:    outputTokens,
 		HasOutputTokens: hasOutputTokens,
+		SourceUUID:      strings.Clone(eventID),
 	})
 	b.pendingSkills = nil
 	b.ordinal++
@@ -951,10 +955,78 @@ type copilotJournalSegment struct {
 	info             os.FileInfo
 	header           copilotJournalSegmentHeader
 	lines            []string
+	spoolPath        string
+	lineBytes        int64
 	skippedLines     int
 	malformedLines   int
 	validEvents      int
 	meaningfulEvents int
+}
+
+func (s *copilotJournalSegment) cleanup() {
+	s.lines = nil
+	if s.spoolPath != "" {
+		_ = os.Remove(s.spoolPath)
+		s.spoolPath = ""
+	}
+}
+
+func (s *copilotJournalSegment) spillToTempFile() error {
+	if s.spoolPath != "" || len(s.lines) == 0 {
+		return nil
+	}
+	f, err := os.CreateTemp("", "av-copilot-seg-*")
+	if err != nil {
+		return err
+	}
+	spoolPath := f.Name()
+	for _, line := range s.lines {
+		if _, err := io.WriteString(f, line); err != nil {
+			_ = f.Close()
+			_ = os.Remove(spoolPath)
+			return err
+		}
+		if _, err := io.WriteString(f, "\n"); err != nil {
+			_ = f.Close()
+			_ = os.Remove(spoolPath)
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(spoolPath)
+		return err
+	}
+	s.spoolPath = spoolPath
+	s.lines = nil
+	s.lineBytes = 0
+	return nil
+}
+
+func (s *copilotJournalSegment) forEachLine(ctx context.Context, fn func(string)) error {
+	if s.spoolPath == "" {
+		for _, line := range s.lines {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fn(line)
+		}
+		return nil
+	}
+	f, err := os.Open(s.spoolPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		fn(line)
+	}
+	return lr.Err()
 }
 
 func copilotEventIsMeaningful(kind string, parsed gjson.Result) bool {
@@ -990,6 +1062,48 @@ func readCopilotJournalSegmentFromReader(
 	lr := parser.NewLineReaderContext(ctx, r, parser.MaxLineSize)
 	defer parser.ReleaseLineReader(lr)
 	seg := copilotJournalSegment{path: path, info: info}
+	var spool *os.File
+	cleanupSpool := func() {
+		if spool != nil {
+			name := spool.Name()
+			_ = spool.Close()
+			_ = os.Remove(name)
+			spool = nil
+			seg.spoolPath = ""
+		}
+	}
+	writeLine := func(line string) error {
+		if spool == nil && seg.lineBytes+int64(len(line)) > maxCopilotInMemoryChainBytes {
+			f, err := os.CreateTemp("", "av-copilot-seg-*")
+			if err != nil {
+				return err
+			}
+			spool = f
+			seg.spoolPath = f.Name()
+			for _, prev := range seg.lines {
+				if _, err := io.WriteString(spool, prev); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(spool, "\n"); err != nil {
+					return err
+				}
+			}
+			seg.lines = nil
+			seg.lineBytes = 0
+		}
+		if spool != nil {
+			if _, err := io.WriteString(spool, line); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(spool, "\n"); err != nil {
+				return err
+			}
+			return nil
+		}
+		seg.lines = append(seg.lines, line)
+		seg.lineBytes += int64(len(line))
+		return nil
+	}
 	for {
 		line, ok := lr.Next()
 		if !ok {
@@ -1030,10 +1144,21 @@ func readCopilotJournalSegmentFromReader(
 		if copilotEventIsMeaningful(kind, parsed) {
 			seg.meaningfulEvents++
 		}
-		seg.lines = append(seg.lines, line)
+		if err := writeLine(line); err != nil {
+			cleanupSpool()
+			return copilotJournalSegment{}, fmt.Errorf("spooling copilot %s: %w", path, err)
+		}
 	}
 	if err := lr.Err(); err != nil {
+		cleanupSpool()
 		return copilotJournalSegment{}, fmt.Errorf("reading copilot %s: %w", path, err)
+	}
+	if spool != nil {
+		if err := spool.Close(); err != nil {
+			_ = os.Remove(seg.spoolPath)
+			seg.spoolPath = ""
+			return copilotJournalSegment{}, fmt.Errorf("closing copilot spool %s: %w", path, err)
+		}
 	}
 	seg.skippedLines = lr.SkippedLines()
 	return seg, nil
@@ -1113,10 +1238,17 @@ func readCopilotJournalChainWithReader(
 	}
 	expectedSessionID := parser.FirstNonEmptyJSONLString(headSeg.header.sessionID, headSeg.header.linkSessionID)
 	chain := []copilotJournalSegment{headSeg}
+	totalMemBytes := headSeg.lineBytes
+	cleanupChain := func() {
+		for i := range chain {
+			chain[i].cleanup()
+		}
+	}
 	visited := map[string]bool{filepath.Clean(path): true}
 	curHdr := headSeg.header
 	for {
 		if err := ctx.Err(); err != nil {
+			cleanupChain()
 			return nil, false, err
 		}
 		if curHdr.prevFile == "" {
@@ -1144,17 +1276,20 @@ func readCopilotJournalChainWithReader(
 		prevSeg, err := readSeg(ctx, prevPath)
 		if err != nil {
 			if ctx.Err() != nil {
+				cleanupChain()
 				return nil, false, err
 			}
 			incomplete = true
 			break
 		}
 		if prevSeg.info == nil || !prevSeg.info.Mode().IsRegular() || !os.SameFile(lstatInfo, prevSeg.info) {
+			prevSeg.cleanup()
 			incomplete = true
 			break
 		}
 		if !copilotJournalSessionIDMatches(expectedSessionID, prevSeg.header.sessionID) ||
 			!copilotJournalSessionIDMatches(expectedSessionID, prevSeg.header.linkSessionID) {
+			prevSeg.cleanup()
 			incomplete = true
 			break
 		}
@@ -1164,6 +1299,14 @@ func readCopilotJournalChainWithReader(
 		if prevSeg.meaningfulEvents == 0 || prevSeg.malformedLines > 0 || prevSeg.skippedLines > 0 || prevSeg.header.invalidLink {
 			incomplete = true
 		}
+		if totalMemBytes+prevSeg.lineBytes > maxCopilotInMemoryChainBytes {
+			if err := prevSeg.spillToTempFile(); err != nil {
+				prevSeg.cleanup()
+				cleanupChain()
+				return nil, false, err
+			}
+		}
+		totalMemBytes += prevSeg.lineBytes
 		visited[cleanPrev] = true
 		chain = append(chain, prevSeg)
 		curHdr = prevSeg.header
@@ -1177,6 +1320,11 @@ func resolveCopilotJournalChain(ctx context.Context, path string) ([]string, boo
 	if err != nil {
 		return nil, false, err
 	}
+	defer func() {
+		for i := range segments {
+			segments[i].cleanup()
+		}
+	}()
 	paths := make([]string, len(segments))
 	for i, seg := range segments {
 		paths[i] = seg.path
@@ -1207,14 +1355,78 @@ func copilotCompositeFileStatSegments(eventsPath string, segments []copilotJourn
 func (p *copilotProvider) parseSessions(ctx context.Context,
 	path, machine, storePath string,
 ) ([]parser.ParseResult, error) {
-	chain, incomplete, err := readCopilotJournalChain(ctx, path)
+	// Fast streaming path: read ordinary unrotated logs line-by-line with zero
+	// raw-line buffering. Only fall back to chain resolution if an events.jsonl
+	// file actually contains a session.journal_link event.
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return p.parseJournalSegments(ctx, path, machine, storePath, chain, incomplete)
+	info, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("stat %s: %w", path, statErr)
+	}
+	isEventsDir := filepath.Base(path) == "events.jsonl"
+	b := newCopilotSessionBuilder()
+	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	hasJournalLink := false
+	malformedLines := 0
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !gjson.Valid(line) {
+			malformedLines++
+			continue
+		}
+		parsed := gjson.Parse(line)
+		typeRes := parsed.Get("type")
+		if !parsed.IsObject() || typeRes.Type != gjson.String || typeRes.Str == "" {
+			malformedLines++
+			continue
+		}
+		if isEventsDir && typeRes.Str == copilotEventJournalLink {
+			hasJournalLink = true
+			break
+		}
+		b.processLine(ctx, line, false)
+	}
+	lrErr := lr.Err()
+	skippedLines := lr.SkippedLines()
+	parser.ReleaseLineReader(lr)
+	_ = f.Close()
+	if lrErr != nil {
+		return nil, fmt.Errorf("reading copilot %s: %w", path, lrErr)
+	}
+	if hasJournalLink {
+		chain, incomplete, err := readCopilotJournalChain(ctx, path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		return p.parseJournalSegments(ctx, path, machine, storePath, chain, incomplete)
+	}
+	incomplete := malformedLines > 0 || skippedLines > 0
+	compSize, compMtime := info.Size(), info.ModTime().UnixNano()
+	if workspace := copilotWorkspacePath(path); workspace != "" {
+		if ws, err := os.Stat(workspace); err == nil && !ws.IsDir() {
+			compSize += ws.Size()
+			compMtime = max(compMtime, ws.ModTime().UnixNano())
+		}
+	}
+	return p.finalizeCopilotBuilder(ctx, b, path, machine, storePath,
+		parser.FileInfo{Path: path, Size: compSize, Mtime: compMtime},
+		skippedLines, incomplete, false)
 }
 
 func (p *copilotProvider) parseJournalSegments(
@@ -1223,6 +1435,11 @@ func (p *copilotProvider) parseJournalSegments(
 	chain []copilotJournalSegment,
 	incomplete bool,
 ) ([]parser.ParseResult, error) {
+	defer func() {
+		for i := range chain {
+			chain[i].cleanup()
+		}
+	}()
 	b := newCopilotSessionBuilder()
 	skippedLines := 0
 	var seenIDs, seenKeys map[string]bool
@@ -1232,25 +1449,45 @@ func (p *copilotProvider) parseJournalSegments(
 	}
 	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
 	allowOrphanSubagents := incomplete || hasRotatedJournal
+	if incomplete && len(chain) > 1 {
+		if err := replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents); err != nil {
+			return nil, err
+		}
+	}
 	for i := range chain {
 		skippedLines += chain[i].skippedLines
-		replayJournalSegment(ctx, chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0, i < len(chain)-1)
-		chain[i].lines = nil
+		if err := replayJournalSegment(ctx, &chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0, i < len(chain)-1); err != nil {
+			return nil, err
+		}
+		chain[i].cleanup()
 	}
 
+	compSize, compMtime := copilotCompositeFileStatSegments(path, chain)
+	file := parser.FileInfo{Path: path, Size: compSize, Mtime: compMtime}
+	return p.finalizeCopilotBuilder(ctx, b, path, machine, storePath, file, skippedLines, incomplete, hasRotatedJournal)
+}
+
+func (p *copilotProvider) finalizeCopilotBuilder(
+	ctx context.Context,
+	b *copilotSessionBuilder,
+	path, machine, storePath string,
+	file parser.FileInfo,
+	skippedLines int,
+	incomplete, hasRotatedJournal bool,
+) ([]parser.ParseResult, error) {
+	allowOrphanSubagents := incomplete || hasRotatedJournal
 	rawSessionID := b.sessionID
 	if rawSessionID == "" {
 		rawSessionID = sessionIDFromPath(path)
 	}
 	sessionID := "copilot:" + rawSessionID
-	compSize, compMtime := copilotCompositeFileStatSegments(path, chain)
-	file := parser.FileInfo{Path: path, Size: compSize, Mtime: compMtime}
 	b.name = readCopilotWorkspaceName(path)
 
-	// Filter: complete journals require at least one user or assistant message.
-	// Incomplete journal chains still flow through child/usage/shutdown
-	// processing so archive preservation keeps existing history and applies
-	// child-only continuations, late tool completions, or late shutdown costs.
+	// Filter: complete unrotated journals require at least one user or
+	// assistant message. Incomplete or rotated chains still flow through
+	// child/usage/shutdown/metadata processing so archive preservation keeps
+	// existing history and applies child-only continuations, late tool
+	// completions, workspace renames, or late shutdown costs.
 	hasContent := false
 	for _, m := range b.messages {
 		if m.Content != "" {
@@ -1258,7 +1495,9 @@ func (p *copilotProvider) parseJournalSegments(
 			break
 		}
 	}
-	if !hasContent && !incomplete {
+	hasRotatedUpdate := hasRotatedJournal && (len(b.messages) > 0 || len(b.children) > 0 ||
+		len(b.usageRecords) > 0 || len(b.usageEvents) > 0 || b.name != "")
+	if !hasContent && !incomplete && !hasRotatedUpdate {
 		return nil, nil
 	}
 	if !allowOrphanSubagents {
@@ -1283,7 +1522,7 @@ func (p *copilotProvider) parseJournalSegments(
 		if b.receiptAfterReportedCost && (requests[0].Source == "usage-record" || len(b.children) > 0) {
 			b.clearReportedCost()
 		}
-		b.applyRequests(requests, sessionID, allowOrphanSubagents)
+		b.applyRequests(requests, sessionID, allowOrphanSubagents, filepath.Base(path) == "events.jsonl")
 	} else if len(b.charges) > 0 {
 		latest := b.charges[len(b.charges)-1]
 		if latest.hasModels && (len(b.usageEvents) > latest.end || b.hasUncoveredReply()) {
@@ -1358,13 +1597,82 @@ func (p *copilotProvider) parseJournalSegments(
 	return results, nil
 }
 
+// replayPreChainCheckpoints hoists uncovered checkpoint copies from later
+// segments whose timestamps strictly precede chain[0]'s earliest live event.
+// When an older rotated segment (e.g. events.1.jsonl) is still missing while an
+// intermediate segment (events.2.jsonl) is present, later segments carry
+// checkpoint copies from the missing predecessor that belong chronologically
+// before chain[0].
+func replayPreChainCheckpoints(
+	ctx context.Context,
+	chain []copilotJournalSegment,
+	b *copilotSessionBuilder,
+	seenIDs, seenKeys map[string]bool,
+	incomplete bool,
+) error {
+	seg0IDs := make(map[string]bool)
+	seg0Keys := make(map[string]bool)
+	var seg0MinTS time.Time
+	err := chain[0].forEachLine(ctx, func(line string) {
+		if id := gjson.Get(line, "id").Str; id != "" {
+			seg0IDs[id] = true
+		}
+		if key := copilotCheckpointKey(line); key != "" {
+			seg0Keys[key] = true
+		}
+		if gjson.Get(line, "checkpoint").Bool() || gjson.Get(line, "type").Str == "session.journal_link" {
+			return
+		}
+		ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
+		if !ts.IsZero() && (seg0MinTS.IsZero() || ts.Before(seg0MinTS)) {
+			seg0MinTS = ts
+		}
+	})
+	if err != nil || seg0MinTS.IsZero() {
+		return err
+	}
+	for i := 1; i < len(chain); i++ {
+		err := chain[i].forEachLine(ctx, func(line string) {
+			if !gjson.Get(line, "checkpoint").Bool() {
+				return
+			}
+			ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
+			if ts.IsZero() || !ts.Before(seg0MinTS) {
+				return
+			}
+			eventID := gjson.Get(line, "id").Str
+			eventKey := copilotCheckpointKey(line)
+			if eventID != "" {
+				if seg0IDs[eventID] || seenIDs[eventID] {
+					return
+				}
+			} else if eventKey != "" {
+				if seg0Keys[eventKey] || seenKeys[eventKey] {
+					return
+				}
+			}
+			b.processLine(ctx, line, incomplete)
+			if eventID != "" {
+				seenIDs[eventID] = true
+			}
+			if eventKey != "" {
+				seenKeys[eventKey] = true
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func replayJournalSegment(
-	ctx context.Context, seg copilotJournalSegment, b *copilotSessionBuilder,
+	ctx context.Context, seg *copilotJournalSegment, b *copilotSessionBuilder,
 	seenIDs, seenKeys map[string]bool, incomplete, checkPrev, recordForNext bool,
-) {
+) error {
 	var segIDs []string
 	var segKeys []string
-	for _, line := range seg.lines {
+	err := seg.forEachLine(ctx, func(line string) {
 		var eventID, eventKey string
 		// Suppress checkpoint replay copies only when an earlier segment
 		// already covered that event; keep uncovered checkpoints if the
@@ -1375,12 +1683,12 @@ func replayJournalSegment(
 			eventID = gjson.Get(line, "id").Str
 			if eventID != "" {
 				if seenIDs[eventID] {
-					continue
+					return
 				}
 			} else {
 				eventKey = copilotCheckpointKey(line)
 				if eventKey != "" && seenKeys[eventKey] {
-					continue
+					return
 				}
 			}
 		}
@@ -1399,6 +1707,9 @@ func replayJournalSegment(
 				segKeys = append(segKeys, eventKey)
 			}
 		}
+	})
+	if err != nil {
+		return err
 	}
 	if seenIDs != nil {
 		for _, id := range segIDs {
@@ -1410,9 +1721,10 @@ func replayJournalSegment(
 			seenKeys[k] = true
 		}
 	}
+	return nil
 }
 
-func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, allowOrphanSubagents bool) {
+func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, allowOrphanSubagents, isEventsDir bool) {
 	shutdowns := b.usageEvents
 	b.usageEvents = nil
 	shared := len(b.uncoveredShutdownUsage) > 0
@@ -1438,7 +1750,15 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 				owner = b
 			}
 		}
-		owner.usageEvents = append(owner.usageEvents, request.ParsedUsageEvent)
+		ev := request.ParsedUsageEvent
+		if isEventsDir && owner != b && request.Source == "usage-record" && request.nanoAIU > 0 && ev.DedupKey == "" {
+			// Record child request nanoAIU on directory-session usage-record
+			// keys so a late parent shutdown arriving after the child segment
+			// is pruned can still deduct the child's exact reported charge.
+			ev.DedupKey = fmt.Sprintf("usage-record:%s:subagent:%s:%s:%d|nano=%d",
+				rootSessionID, request.agentID, ev.Model, len(owner.usageEvents), request.nanoAIU)
+		}
+		owner.usageEvents = append(owner.usageEvents, ev)
 		owner.nanoAIU += request.nanoAIU
 		if owner != b && request.agentID != "" {
 			reqCost := parser.CopilotChildRequestCost{
@@ -1622,15 +1942,34 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.Fi
 	// DedupKey encodes the event's position in the slice so that
 	// multi-segment sessions (where the same model appears in
 	// several shutdown events) each get a distinct key.
+	// For directory-layout sessions (events.jsonl, the only layout that can
+	// rotate), preserve cumulative shutdown charge boundaries on boundary rows
+	// so truncated resumption settles each shutdown window identically to a
+	// complete-chain parse.
+	chargeBoundaryTag := make(map[int]string)
+	if filepath.Base(file.Path) == "events.jsonl" && len(b.charges) > 0 {
+		for _, c := range b.charges {
+			if c.end > 0 && c.end <= len(b.usageEvents) {
+				tag := fmt.Sprintf("|charge=%d", c.total.Microdollars)
+				if !c.hasModels {
+					tag += "|nomodels"
+				}
+				chargeBoundaryTag[c.end-1] = tag
+			}
+		}
+	}
 	for i := range b.usageEvents {
 		b.usageEvents[i].SessionID = sessionID
 		if b.usageEvents[i].DedupKey == "" {
 			b.usageEvents[i].DedupKey = fmt.Sprintf(
-				"shutdown:%s:%s:%d",
+				"shutdown:%s:%s:%d%s",
 				sessionID,
 				b.usageEvents[i].Model,
 				i,
+				chargeBoundaryTag[i],
 			)
+		} else if tag := chargeBoundaryTag[i]; tag != "" && !strings.Contains(b.usageEvents[i].DedupKey, "|charge=") {
+			b.usageEvents[i].DedupKey += tag
 		}
 	}
 

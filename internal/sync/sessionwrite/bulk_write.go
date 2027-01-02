@@ -155,9 +155,10 @@ func (w *Writer) writeBatchWithResolver(
 	ctx context.Context, batch []PendingWrite, forceReplace bool, resolveWorktreeProject WorktreeProjectResolver,
 ) BatchOutcome {
 	outcome := BatchOutcome{
-		Written:   make([]bool, len(batch)),
-		Resolved:  make([]bool, len(batch)),
-		Preserved: make([]bool, len(batch)),
+		Written:           make([]bool, len(batch)),
+		Resolved:          make([]bool, len(batch)),
+		Preserved:         make([]bool, len(batch)),
+		PreservedResolved: make([]bool, len(batch)),
 	}
 	if err := w.ResolveTruncatedCopilotBatch(ctx, batch); err != nil {
 		outcome.Err = errors.Join(outcome.Err, err)
@@ -171,12 +172,17 @@ func (w *Writer) writeBatchWithResolver(
 	sources := make([]batchSourceFile, 0, len(batch))
 	postLinks := make([][]pendingToolCallSubagentLink, 0, len(batch))
 	postCovers := make([][]pendingCopilotShutdownCover, 0, len(batch))
+	postChildCosts := make([][]pendingCopilotChildReportedCost, 0, len(batch))
 	pendingByID := make(map[string]PendingWrite, len(batch))
 	var touchObserver batchTouchObserver
 	batchBytesLimit := w.RetentionBudget().writeBatchBytesLimit()
 	var assembledBytes int64
 
-	applyCopilotPostWrite := func(links []pendingToolCallSubagentLink, covers []pendingCopilotShutdownCover) error {
+	applyCopilotPostWrite := func(
+		links []pendingToolCallSubagentLink,
+		covers []pendingCopilotShutdownCover,
+		childCosts []pendingCopilotChildReportedCost,
+	) error {
 		for _, link := range links {
 			if err := w.recordToolCallSubagentLink(ctx, link.sessionID, link.toolUseID, link.subagentSessionID); err != nil {
 				return err
@@ -184,6 +190,11 @@ func (w *Writer) writeBatchWithResolver(
 		}
 		for _, cover := range covers {
 			if err := w.coverArchivedCopilotChildrenAtShutdown(ctx, cover.parentID, cover.maxShutdownAt); err != nil {
+				return err
+			}
+		}
+		for _, cc := range childCosts {
+			if err := w.assignCopilotChildReportedCost(ctx, cc); err != nil {
 				return err
 			}
 		}
@@ -221,6 +232,8 @@ func (w *Writer) writeBatchWithResolver(
 			postLinks = postLinks[:0]
 			clear(postCovers)
 			postCovers = postCovers[:0]
+			clear(postChildCosts)
+			postChildCosts = postChildCosts[:0]
 			clear(pendingByID)
 			assembledBytes = 0
 			return false
@@ -228,7 +241,7 @@ func (w *Writer) writeBatchWithResolver(
 		for _, writtenIndex := range result.WrittenIndexes {
 			if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
 				pendingIndex := pendingIndexes[writtenIndex]
-				if err := applyCopilotPostWrite(postLinks[writtenIndex], postCovers[writtenIndex]); err != nil {
+				if err := applyCopilotPostWrite(postLinks[writtenIndex], postCovers[writtenIndex], postChildCosts[writtenIndex]); err != nil {
 					outcome.Err = errors.Join(outcome.Err, err)
 					if canceledWrite(err) {
 						return false
@@ -274,6 +287,8 @@ func (w *Writer) writeBatchWithResolver(
 		postLinks = postLinks[:0]
 		clear(postCovers)
 		postCovers = postCovers[:0]
+		clear(postChildCosts)
+		postChildCosts = postChildCosts[:0]
 		clear(pendingByID)
 		assembledBytes = 0
 		return true
@@ -547,7 +562,24 @@ func (w *Writer) writeBatchWithResolver(
 				case sessionWritePreservedFromArchive:
 					outcome.Preserved[pendingIndex] = true
 				case sessionWritePreservedResolved:
+					if w.ArchiveStore == nil && !pw.PromoteSourceOnComplete {
+						id := ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID)
+						if w.DB.GetSessionDataVersion(ctx, id) < db.CurrentDataVersion() {
+							if err := w.DB.SetSessionDataVersion(ctx, id, db.CurrentDataVersion()); err != nil {
+								outcome.Err = errors.Join(outcome.Err, err)
+								if canceledWrite(err) {
+									return outcome
+								}
+								outcome.FailedSessions++
+								if !flushWrites() {
+									return outcome
+								}
+								continue
+							}
+						}
+					}
 					outcome.Preserved[pendingIndex] = true
+					outcome.PreservedResolved[pendingIndex] = true
 					outcome.Resolved[pendingIndex] = true
 				case OK, sessionWritePreserved:
 				case SessionWriteCwdFiltered:
@@ -594,7 +626,7 @@ func (w *Writer) writeBatchWithResolver(
 					outcome.FailedSessions++
 					continue
 				}
-				if err := applyCopilotPostWrite(item.prepared.copilotSubagentLinks, item.prepared.copilotShutdownCovers); err != nil {
+				if err := applyCopilotPostWrite(item.prepared.copilotSubagentLinks, item.prepared.copilotShutdownCovers, item.prepared.copilotChildReportedCosts); err != nil {
 					outcome.Err = errors.Join(outcome.Err, err)
 					if canceledWrite(err) {
 						return outcome
@@ -620,6 +652,7 @@ func (w *Writer) writeBatchWithResolver(
 			pendingIndexes = append(pendingIndexes, pendingIndex)
 			postLinks = append(postLinks, item.prepared.copilotSubagentLinks)
 			postCovers = append(postCovers, item.prepared.copilotShutdownCovers)
+			postChildCosts = append(postChildCosts, item.prepared.copilotChildReportedCosts)
 			pendingByID[item.write.Session.ID] = pw
 			sources = append(sources, batchSourceFile{
 				path:        pw.Sess.File.Path,

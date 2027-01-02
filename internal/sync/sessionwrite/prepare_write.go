@@ -151,9 +151,16 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	if history.Action == ingest.HistoryPreserve &&
+		candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		if w.ArchiveStore != nil {
+			w.recordCopilotRebuildPromotion(candidate.Session.ID)
+		}
+		return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+	}
 	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
-		(ingest.IsEmptiedTranscript(candidate) ||
-			(candidate.Parsed.Session.Agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated)) {
+		ingest.IsEmptiedTranscript(candidate) {
 		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
@@ -161,11 +168,11 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
-		candidate.Parsed.Session.IsTruncated &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) &&
 		len(history.Candidate.Messages) == 0 &&
 		len(history.Candidate.Parsed.UsageEvents) == 0 &&
 		history.Action != ingest.HistoryPreserve {
-		return preparedSessionWrite{}, sessionWritePreserved, nil
+		return preparedSessionWrite{}, sessionWritePreservedResolved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(w.ArchiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
@@ -275,7 +282,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		history.TruncatedCopilotMerged &&
 		history.Action == ingest.HistoryMerge {
-		usageChanged, covers, err := w.keepTruncatedCopilotUsage(
+		usageChanged, covers, childCosts, needsChildCleanup, err := w.keepTruncatedCopilotUsage(
 			ctx, &prepared.PreparedSession,
 			candidate.Parsed.Session,
 			history,
@@ -286,11 +293,30 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		if len(covers) > 0 {
 			prepared.copilotShutdownCovers = append(prepared.copilotShutdownCovers, covers...)
 		}
-		if !history.TruncatedCopilotContentChanged && !usageChanged && len(prepared.copilotSubagentLinks) == 0 {
+		if len(childCosts) > 0 {
+			prepared.copilotChildReportedCosts = append(prepared.copilotChildReportedCosts, childCosts...)
+		}
+		if !history.TruncatedCopilotContentChanged && !usageChanged &&
+			len(prepared.copilotSubagentLinks) == 0 && !needsChildCleanup && len(childCosts) == 0 {
 			if w.ArchiveStore != nil {
-				return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
+				w.recordCopilotRebuildPromotion(prepared.Session.ID)
 			}
 			return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+		}
+	} else if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		!strings.Contains(prepared.Session.ID, ":subagent:") &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		covers, childCosts, err := w.collectCopilotRootReplacePostWork(
+			ctx, &prepared.PreparedSession, candidate.Parsed.Session,
+		)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if len(covers) > 0 {
+			prepared.copilotShutdownCovers = append(prepared.copilotShutdownCovers, covers...)
+		}
+		if len(childCosts) > 0 {
+			prepared.copilotChildReportedCosts = append(prepared.copilotChildReportedCosts, childCosts...)
 		}
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {

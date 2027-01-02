@@ -38,6 +38,7 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 				var source, archive []db.Message
 				policy := tc.policy
 				seen := map[string]bool{}
+				seenKiroSummaryTimestamps := map[string]bool{}
 				spent, summaries := 0, 0
 				for step := range 24 {
 					switch n := random.IntN(10); {
@@ -107,9 +108,23 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 							if m.ThinkingText != "" {
 								seen[m.ThinkingText] = true
 							}
+							if tc.agent == parser.AgentKiro && m.IsCompactBoundary && m.Timestamp != "" {
+								seenKiroSummaryTimestamps[m.Timestamp] = true
+							}
 						}
 						for _, m := range archive {
 							require.False(t, m.IsCompactBoundary && m.Content == "", "seed %d step %d: blank summary", seed, step)
+						}
+						if tc.agent == parser.AgentKiro {
+							tsCounts := map[string]int{}
+							for _, m := range archive {
+								if m.IsCompactBoundary && m.Timestamp != "" {
+									tsCounts[m.Timestamp]++
+								}
+							}
+							for ts := range seenKiroSummaryTimestamps {
+								require.Equal(t, 1, tsCounts[ts], "seed %d step %d: Kiro summary timestamp %q must survive exactly once", seed, step, ts)
+							}
 						}
 						for text := range seen {
 							// CodeWhale can cut the end off a prompt that it keeps.
@@ -280,6 +295,51 @@ func TestKiroCompactionDoesNotConflateIdenticalTurnsAtDifferentTimestamps(t *tes
 	require.True(t, result.Candidate.Messages[2].IsCompactBoundary)
 	require.Equal(t, "2026-06-01T10:06:01Z", result.Candidate.Messages[3].Timestamp)
 	require.Equal(t, "2026-06-01T10:06:02Z", result.Candidate.Messages[4].Timestamp)
+}
+
+func TestKiroUsageOnlyToFullPolicySwitchPreservesPromptCounts(t *testing.T) {
+	t.Parallel()
+	reply1 := compactionRow("assistant", "", 0)
+	reply1.Timestamp = "2026-06-01T10:00:02Z"
+	reply2 := compactionRow("assistant", "", 0)
+	reply2.Timestamp = "2026-06-01T10:01:02Z"
+	priorStart := "2026-06-01T10:00:01Z"
+	priorEnd := "2026-06-01T10:01:02Z"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:               "kiro:usage-to-full",
+			Agent:            string(parser.AgentKiro),
+			MessageCount:     4,
+			UserMessageCount: 2,
+			StartedAt:        &priorStart,
+			EndedAt:          &priorEnd,
+		},
+		Messages: []db.Message{reply1, reply2},
+	}
+
+	summary := compactionSummary("Compacted summary", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	u3 := compactionRow("user", "Follow up", 0)
+	u3.Timestamp = "2026-06-01T10:06:01Z"
+	a3 := compactionRow("assistant", "Done.", 0)
+	a3.Timestamp = "2026-06-01T10:06:02Z"
+
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-to-full", Agent: string(parser.AgentKiro), MessageCount: 3, UserMessageCount: 1},
+		Messages: []db.Message{summary, u3, a3},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, prior, opts)
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, result.Action)
+	require.True(t, result.Candidate.Parsed.Session.CountsAuthoritative)
+	require.Equal(t, 3, result.Candidate.Session.UserMessageCount)
+	require.Equal(t, 7, result.Candidate.Session.MessageCount)
+
+	prepared, err := ingest.FinalizeRows(t.Context(), result.Candidate, opts)
+	require.NoError(t, err)
+	require.Equal(t, 3, prepared.Session.UserMessageCount)
+	require.Equal(t, 7, prepared.Session.MessageCount)
 }
 
 func compactionRow(role, text string, output int) db.Message {

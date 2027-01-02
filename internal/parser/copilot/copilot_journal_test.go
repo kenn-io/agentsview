@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,7 +168,12 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		writeCopilotFile(t, eventsPath, ""+
 			`{"type":"session.journal_link","timestamp":"2026-09-01T10:00:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-sym","version":1}}`+"\n"+
 			`{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Safe prompt"}}`+"\n")
-		require.NoError(t, os.Symlink(otherFile, filepath.Join(sessDir, "events.1.jsonl")))
+		if err := os.Symlink(otherFile, filepath.Join(sessDir, "events.1.jsonl")); err != nil {
+			if runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) {
+				t.Skipf("symlink creation unavailable on Windows without developer/admin privilege: %v", err)
+			}
+			require.NoError(t, err)
+		}
 		chain, incomplete, err := resolveCopilotJournalChain(t.Context(), eventsPath)
 		require.NoError(t, err)
 		assert.Equal(t, []string{eventsPath}, chain)

@@ -3,6 +3,7 @@ package ingest
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,8 +88,7 @@ type HistoryResult struct {
 	TruncatedCopilotPriorStart      *string
 	TruncatedCopilotPriorEnd        *string
 	TruncatedCopilotPriorMessages   []db.Message
-	TruncatedCopilotPrefixCount     int
-	TruncatedCopilotTailStart       int
+	TruncatedCopilotFromPrior       []bool
 	TruncatedCopilotUserPromptTimes []string
 	TruncatedCopilotContentChanged  bool
 }
@@ -219,7 +219,14 @@ func ReconcileProviderHistory(
 	case parser.AgentForge, parser.AgentDeepSeekTUI, parser.AgentKiro:
 		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
 	case parser.AgentCopilot:
-		hasPrior := prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0 || prior.Session.TotalOutputTokens > 0
+		hasPrior := prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0 ||
+			prior.Session.TotalOutputTokens > 0 || prior.Session.PeakContextTokens > 0
+		if !hasPrior && (candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+			if err := prior.loadUsageEvents(ctx); err != nil {
+				return HistoryResult{}, err
+			}
+			hasPrior = len(prior.UsageEvents) > 0
+		}
 		if hasPrior && candidate.Parsed.Session.IsTruncated {
 			return reconcileTruncatedCopilotHistory(ctx, candidate, prior, options)
 		}
@@ -1042,8 +1049,23 @@ func copilotToolCallIDsMatch(a, b []db.ToolCall) bool {
 
 func copilotTruncatedMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if cur.Role != prev.Role ||
-		cur.Timestamp != prev.Timestamp ||
-		cur.IsCompactBoundary != prev.IsCompactBoundary ||
+		cur.IsCompactBoundary != prev.IsCompactBoundary {
+		return false
+	}
+	if cur.SourceUUID != "" && prev.SourceUUID != "" {
+		if cur.SourceUUID != prev.SourceUUID {
+			return false
+		}
+		if usageOnly {
+			return db.SanitizeUTF8(cur.Model) == db.SanitizeUTF8(prev.Model) &&
+				cur.OutputTokens == prev.OutputTokens &&
+				cur.ContextTokens == prev.ContextTokens
+		}
+		return db.SanitizeUTF8(cur.Model) == db.SanitizeUTF8(prev.Model) &&
+			db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
+			copilotToolCallIDsMatch(cur.ToolCalls, prev.ToolCalls)
+	}
+	if cur.Timestamp != prev.Timestamp ||
 		db.SanitizeUTF8(cur.Model) != db.SanitizeUTF8(prev.Model) {
 		return false
 	}
@@ -1053,6 +1075,21 @@ func copilotTruncatedMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		copilotToolCallIDsMatch(cur.ToolCalls, prev.ToolCalls)
+}
+
+func copilotPriorWasUsageOnly(priorMsgs []db.Message) bool {
+	if len(priorMsgs) == 0 {
+		return false
+	}
+	for _, m := range priorMsgs {
+		if m.Role != "assistant" && !m.IsCompactBoundary {
+			return false
+		}
+		if m.Content != "" || len(m.ToolCalls) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func copilotToolCallsRetainPrior(cand, prior []db.ToolCall, omitContent bool) bool {
@@ -1127,8 +1164,18 @@ func copilotCandidateRetainsPrior(
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
 	omitContent := options.ArchiveContent.OmitsToolContent()
-	_, projPrior := db.ProjectSessionForStoragePolicy(priorSess, priorMsgs, options.ArchiveContent)
-	_, projCand := db.ProjectSessionForStoragePolicy(candSess, candMsgs, options.ArchiveContent)
+	priorUsageOnly := !usageOnly && copilotPriorWasUsageOnly(priorMsgs)
+	comparePolicy := options.ArchiveContent
+	compareUsageOnly := usageOnly
+	if priorUsageOnly {
+		// When switching an intact rotated archive from usage-only to full
+		// transcripts, compare the archived usage-only rows against an equally
+		// stripped projection of the candidate so full text and prompts restore.
+		comparePolicy = config.ArchiveContentUsage
+		compareUsageOnly = true
+	}
+	_, projPrior := db.ProjectSessionForStoragePolicy(priorSess, priorMsgs, comparePolicy)
+	_, projCand := db.ProjectSessionForStoragePolicy(candSess, candMsgs, comparePolicy)
 	if len(projPrior) == 0 {
 		return true
 	}
@@ -1140,18 +1187,27 @@ func copilotCandidateRetainsPrior(
 	}
 	j := 0
 	for i := range projPrior {
-		for j < len(projCand) && !copilotTruncatedMessageMatches(projCand[j], projPrior[i], usageOnly) {
+		for j < len(projCand) && !copilotTruncatedMessageMatches(projCand[j], projPrior[i], compareUsageOnly) {
 			j++
 		}
 		if j == len(projCand) {
 			return false
 		}
-		if !usageOnly && !copilotToolCallsRetainPrior(projCand[j].ToolCalls, projPrior[i].ToolCalls, omitContent) {
+		if !compareUsageOnly && !copilotToolCallsRetainPrior(projCand[j].ToolCalls, projPrior[i].ToolCalls, omitContent) {
 			return false
 		}
 		j++
 	}
 	return true
+}
+
+type copilotUsageRecordKey struct {
+	source, model, occurredAt             string
+	in, out, cacheCreate, cacheRead, reas int
+}
+
+func copilotUsageEventHasTokens(in, out, cacheCreate, cacheRead, reas int) bool {
+	return in != 0 || out != 0 || cacheCreate != 0 || cacheRead != 0 || reas != 0
 }
 
 func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser.ParsedUsageEvent) bool {
@@ -1160,16 +1216,9 @@ func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser
 	}
 	var priorCostMicros int64
 	var latestPriorReportedAt string
-	var priorEventOut, priorEventIn int
-	priorReceipts := 0
 	for _, ev := range priorUsage {
 		if ev.Source == "transcript-output-remainder" {
 			continue
-		}
-		priorEventOut += ev.OutputTokens
-		priorEventIn += ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
-		if ev.Source == "usage-record" || ev.Source == "session-store" {
-			priorReceipts++
 		}
 		if (ev.CostSource == parser.CopilotReportedCostSource || ev.CostSource == "copilot-settled") && ev.Cost != nil {
 			priorCostMicros += ev.Cost.Microdollars
@@ -1180,22 +1229,51 @@ func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser
 	}
 
 	var candCostMicros int64
-	var candEventOut, candEventIn int
-	candReceipts := 0
 	candHasStore := false
 	candHasPostReportedReceipt := false
+	candStoreKeys := make(map[string]bool)
+	candRecordCounts := make(map[copilotUsageRecordKey]int)
+	var minCandStoreAt, maxCandStoreAt, earliestCandReceiptAt string
 	for _, ev := range candUsage {
 		if ev.Source == "transcript-output-remainder" {
 			continue
 		}
-		candEventOut += ev.OutputTokens
-		candEventIn += ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
 		switch ev.Source {
 		case "session-store":
 			candHasStore = true
-			candReceipts++
+			if ev.DedupKey != "" {
+				candStoreKeys[ev.DedupKey] = true
+			}
+			if ev.OccurredAt != "" {
+				if minCandStoreAt == "" || SessionTimeAfter(&minCandStoreAt, &ev.OccurredAt) {
+					minCandStoreAt = ev.OccurredAt
+				}
+				if maxCandStoreAt == "" || SessionTimeAfter(&ev.OccurredAt, &maxCandStoreAt) {
+					maxCandStoreAt = ev.OccurredAt
+				}
+			}
+			candRecordCounts[copilotUsageRecordKey{
+				source: ev.Source, model: ev.Model, occurredAt: ev.OccurredAt,
+				in: ev.InputTokens, out: ev.OutputTokens,
+				cacheCreate: ev.CacheCreationInputTokens, cacheRead: ev.CacheReadInputTokens, reas: ev.ReasoningTokens,
+			}]++
 		case "usage-record":
-			candReceipts++
+			if ev.OccurredAt != "" && (earliestCandReceiptAt == "" || SessionTimeAfter(&earliestCandReceiptAt, &ev.OccurredAt)) {
+				earliestCandReceiptAt = ev.OccurredAt
+			}
+			candRecordCounts[copilotUsageRecordKey{
+				source: ev.Source, model: ev.Model, occurredAt: ev.OccurredAt,
+				in: ev.InputTokens, out: ev.OutputTokens,
+				cacheCreate: ev.CacheCreationInputTokens, cacheRead: ev.CacheReadInputTokens, reas: ev.ReasoningTokens,
+			}]++
+		case "shutdown":
+			if copilotUsageEventHasTokens(ev.InputTokens, ev.OutputTokens, ev.CacheCreationInputTokens, ev.CacheReadInputTokens, ev.ReasoningTokens) {
+				candRecordCounts[copilotUsageRecordKey{
+					source: ev.Source, model: ev.Model, occurredAt: ev.OccurredAt,
+					in: ev.InputTokens, out: ev.OutputTokens,
+					cacheCreate: ev.CacheCreationInputTokens, cacheRead: ev.CacheReadInputTokens, reas: ev.ReasoningTokens,
+				}]++
+			}
 		}
 		if (ev.Source == "usage-record" || ev.Source == "session-store") &&
 			latestPriorReportedAt != "" && ev.OccurredAt != "" &&
@@ -1209,12 +1287,67 @@ func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser
 	if priorCostMicros > 0 && candCostMicros < priorCostMicros && !candHasPostReportedReceipt {
 		return false
 	}
-	if !candHasStore {
-		if priorReceipts > candReceipts {
-			return false
+
+	// Verify each independent usage record from priorUsage is retained the
+	// required number of times (accounting for store recovery and receipts
+	// superseding later shutdown snapshots).
+	remaining := maps.Clone(candRecordCounts)
+	for _, ev := range priorUsage {
+		if ev.Source == "transcript-output-remainder" {
+			continue
 		}
-		if priorEventOut > candEventOut || priorEventIn > candEventIn {
-			return false
+		key := copilotUsageRecordKey{
+			source: ev.Source, model: ev.Model, occurredAt: ev.OccurredAt,
+			in: ev.InputTokens, out: ev.OutputTokens,
+			cacheCreate: ev.CacheCreationInputTokens, cacheRead: ev.CacheReadInputTokens, reas: ev.ReasoningTokens,
+		}
+		switch ev.Source {
+		case "session-store":
+			if !candHasStore {
+				return false
+			}
+			if ev.DedupKey != "" {
+				if !candStoreKeys[ev.DedupKey] {
+					return false
+				}
+				continue
+			}
+			if remaining[key] <= 0 {
+				return false
+			}
+			remaining[key]--
+		case "usage-record":
+			if candHasStore {
+				// Store rows supersede overlapping usage-records within the
+				// recovered store window, but records outside that window must
+				// still be preserved via merge.
+				outsideWindow := minCandStoreAt == "" ||
+					(ev.OccurredAt != "" && (SessionTimeAfter(&minCandStoreAt, &ev.OccurredAt) ||
+						(maxCandStoreAt != "" && SessionTimeAfter(&ev.OccurredAt, &maxCandStoreAt))))
+				if !outsideWindow {
+					continue
+				}
+			}
+			if remaining[key] <= 0 {
+				return false
+			}
+			remaining[key]--
+		case "shutdown":
+			if !copilotUsageEventHasTokens(ev.InputTokens, ev.OutputTokens, ev.CacheCreationInputTokens, ev.CacheReadInputTokens, ev.ReasoningTokens) {
+				continue
+			}
+			if candHasStore {
+				continue
+			}
+			// A usage-record at or before this shutdown supersedes its token
+			// snapshot; a shutdown strictly before the first receipt must stay.
+			if earliestCandReceiptAt != "" && (ev.OccurredAt == "" || !SessionTimeAfter(&earliestCandReceiptAt, &ev.OccurredAt)) {
+				continue
+			}
+			if remaining[key] <= 0 {
+				return false
+			}
+			remaining[key]--
 		}
 	}
 	return true
@@ -1361,12 +1494,190 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 	return out, true
 }
 
+type copilotAnchor struct {
+	priorIdx int
+	candIdx  int
+}
+
+// alignCopilotMessages computes a strictly monotone 1-to-1 anchor alignment
+// between archived prior messages and matchable candidate messages. Among
+// maximum-length alignments it prefers matching later prior indices first
+// (keeping prefix/suffix identity stable when earlier turns were pruned) and
+// earlier candidate indices second (so identical repeated tail replies attach
+// after the archived copy rather than shifting ordinal 0).
+func alignCopilotMessages(
+	prior []db.Message,
+	cand []db.Message,
+	candIndices []int,
+	usageOnly bool,
+) []copilotAnchor {
+	P, C := len(prior), len(cand)
+	if P == 0 || C == 0 {
+		return nil
+	}
+	if P*C <= 250_000 {
+		type cell struct {
+			length int
+			pSum   int
+			cSum   int
+		}
+		better := func(a, b cell) bool {
+			if a.length != b.length {
+				return a.length > b.length
+			}
+			if a.pSum != b.pSum {
+				return a.pSum > b.pSum
+			}
+			return a.cSum < b.cSum
+		}
+		cols := C + 1
+		dp := make([]cell, (P+1)*cols)
+		for p := P - 1; p >= 0; p-- {
+			row := p * cols
+			nextRow := (p + 1) * cols
+			for c := C - 1; c >= 0; c-- {
+				best := dp[nextRow+c]
+				if right := dp[row+c+1]; better(right, best) {
+					best = right
+				}
+				if copilotTruncatedMessageMatches(cand[c], prior[p], usageOnly) {
+					diag := dp[nextRow+c+1]
+					matchCell := cell{
+						length: diag.length + 1,
+						pSum:   diag.pSum + p,
+						cSum:   diag.cSum + c,
+					}
+					if better(matchCell, best) {
+						best = matchCell
+					}
+				}
+				dp[row+c] = best
+			}
+		}
+		var anchors []copilotAnchor
+		p, c := 0, 0
+		for p < P && c < C {
+			cur := dp[p*cols+c]
+			if cur.length == 0 {
+				break
+			}
+			if copilotTruncatedMessageMatches(cand[c], prior[p], usageOnly) {
+				diag := dp[(p+1)*cols+c+1]
+				if diag.length+1 == cur.length && diag.pSum+p == cur.pSum && diag.cSum+c == cur.cSum {
+					anchors = append(anchors, copilotAnchor{priorIdx: p, candIdx: candIndices[c]})
+					p++
+					c++
+					continue
+				}
+			}
+			if dp[(p+1)*cols+c] == cur {
+				p++
+			} else {
+				c++
+			}
+		}
+		return anchors
+	}
+
+	// Sparse Hunt-Szymanski LIS fallback for very large sessions (P*C > 250k).
+	type structKey struct {
+		role, ts, model   string
+		isCompact         bool
+		outTok, ctxTok    int
+		content, toolCall string
+	}
+	makeKey := func(m db.Message) structKey {
+		k := structKey{
+			role:      m.Role,
+			ts:        m.Timestamp,
+			model:     db.SanitizeUTF8(m.Model),
+			isCompact: m.IsCompactBoundary,
+		}
+		if usageOnly {
+			k.outTok = m.OutputTokens
+			k.ctxTok = m.ContextTokens
+		} else {
+			k.content = db.SanitizeUTF8(m.Content)
+			if len(m.ToolCalls) > 0 {
+				var sb strings.Builder
+				for _, tc := range m.ToolCalls {
+					sb.WriteString(tc.ToolUseID)
+					sb.WriteByte(0)
+					sb.WriteString(tc.ToolName)
+					sb.WriteByte(0)
+				}
+				k.toolCall = sb.String()
+			}
+		}
+		return k
+	}
+	candByUUID := make(map[string][]int)
+	candByKey := make(map[structKey][]int)
+	for c, m := range cand {
+		if m.SourceUUID != "" {
+			candByUUID[m.SourceUUID] = append(candByUUID[m.SourceUUID], c)
+		}
+		k := makeKey(m)
+		candByKey[k] = append(candByKey[k], c)
+	}
+	type pair struct {
+		p, c int
+		prev int
+	}
+	var pairs []pair
+	var tails []int // indices into pairs, sorted by strictly increasing c
+	for p, pm := range prior {
+		var matches []int
+		if pm.SourceUUID != "" {
+			matches = candByUUID[pm.SourceUUID]
+		}
+		if len(matches) == 0 {
+			matches = candByKey[makeKey(pm)]
+		}
+		for _, c := range slices.Backward(matches) {
+			if !copilotTruncatedMessageMatches(cand[c], pm, usageOnly) {
+				continue
+			}
+			lo, hi := 0, len(tails)
+			for lo < hi {
+				mid := lo + (hi-lo)/2
+				if pairs[tails[mid]].c < c {
+					lo = mid + 1
+				} else {
+					hi = mid
+				}
+			}
+			prevIdx := -1
+			if lo > 0 {
+				prevIdx = tails[lo-1]
+			}
+			idx := len(pairs)
+			pairs = append(pairs, pair{p: p, c: c, prev: prevIdx})
+			if lo == len(tails) {
+				tails = append(tails, idx)
+			} else {
+				tails[lo] = idx
+			}
+		}
+	}
+	if len(tails) == 0 {
+		return nil
+	}
+	var anchors []copilotAnchor
+	for idx := tails[len(tails)-1]; idx >= 0; idx = pairs[idx].prev {
+		anchors = append(anchors, copilotAnchor{priorIdx: pairs[idx].p, candIdx: candIndices[pairs[idx].c]})
+	}
+	slices.Reverse(anchors)
+	return anchors
+}
+
 // reconcileTruncatedCopilotHistory preserves already-archived Copilot history
 // when a rotated journal chain is incomplete (deleted, torn, shortened, or
-// unreadable predecessor, or >64 rotated files) while still prepending restored
-// earlier segments, appending genuinely new tail turns (including equal-timestamp
-// continuations), propagating late tool starts/completions, applying workspace
-// renames, and allowing late usage/shutdown updates.
+// unreadable predecessor, or >64 rotated files) while still inserting restored
+// earlier or intermediate segments, appending genuinely new tail turns
+// (including equal-timestamp continuations), propagating late tool
+// starts/completions, applying workspace renames, and allowing late
+// usage/shutdown updates.
 func reconcileTruncatedCopilotHistory(
 	ctx context.Context,
 	candidate Candidate,
@@ -1401,6 +1712,12 @@ func reconcileTruncatedCopilotHistory(
 	priorStart := copilotPriorStartTime(prior)
 	priorEnd := copilotPriorEndTime(prior)
 	usageOnly := options.ArchiveContent.UsageOnly()
+	priorUsageOnly := !usageOnly && copilotPriorWasUsageOnly(prior.Messages)
+	matchUsageOnly := usageOnly || priorUsageOnly
+	comparePolicy := options.ArchiveContent
+	if priorUsageOnly {
+		comparePolicy = config.ArchiveContentUsage
+	}
 
 	var userPromptTimes []string
 	for _, m := range candidate.Messages {
@@ -1409,171 +1726,238 @@ func reconcileTruncatedCopilotHistory(
 		}
 	}
 
-	// Detect restored intermediate segments whose messages precede the earliest
-	// archived turn (e.g. events.2.jsonl restored while events.1.jsonl remains missing).
-	var prefix []db.Message
-	prefixLimit := len(candidate.Messages)
-	prefixMatched := false
-	if len(prior.Messages) > 0 && len(candidate.Messages) > 0 {
-		firstPrior := prior.Messages[0]
-		if !usageOnly {
-			_, matchCand := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
-			_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, prior.Messages, options.ArchiveContent)
-			if len(matchCand) == len(candidate.Messages) && len(matchPrior) > 0 {
-				target := matchPrior[0]
-				for j, m := range matchCand {
-					if copilotTruncatedMessageMatches(m, target, false) {
-						prefixLimit = j
-						prefixMatched = true
-						break
-					}
-				}
-			}
-		} else {
-			for j := range candidate.Messages {
-				_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[j:j+1], options.ArchiveContent)
-				if len(projected) == 1 && copilotTruncatedMessageMatches(projected[0], firstPrior, true) {
-					prefixLimit = j
-					prefixMatched = true
-					break
-				}
-			}
-		}
-	}
-	if prefixMatched {
-		for _, m := range candidate.Messages[:prefixLimit] {
-			if priorStart == nil || m.Timestamp == "" || !SessionTimeAfter(&m.Timestamp, priorStart) {
-				prefix = append(prefix, m)
-			}
-		}
-	} else if priorStart != nil {
-		for _, m := range candidate.Messages[:prefixLimit] {
-			if m.Timestamp != "" && SessionTimeAfter(priorStart, &m.Timestamp) {
-				prefix = append(prefix, m)
-			}
-		}
-	}
-
-	cut := len(candidate.Messages)
-	matched := false
-	if len(prior.Messages) > 0 && len(candidate.Messages) > 0 {
-		lastPrior := prior.Messages[len(prior.Messages)-1]
-		if !usageOnly {
-			_, matchCand := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
-			_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, prior.Messages, options.ArchiveContent)
-			if len(matchCand) == len(candidate.Messages) && len(matchPrior) > 0 {
-				target := matchPrior[len(matchPrior)-1]
-				for j, m := range slices.Backward(matchCand) {
-					if copilotTruncatedMessageMatches(m, target, false) {
-						cut = j + 1
-						matched = true
-						break
-					}
-				}
-			}
-		} else {
-			for j := range slices.Backward(candidate.Messages) {
-				_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[j:j+1], options.ArchiveContent)
-				if len(projected) == 1 && copilotTruncatedMessageMatches(projected[0], lastPrior, true) {
-					cut = j + 1
-					matched = true
-					break
-				}
-			}
-		}
-	}
-	// Track already-archived messages at priorEnd so newly arriving events with
-	// timestamp == priorEnd are appended without duplicating archived ones.
-	var priorAtEnd []db.Message
-	if !matched {
-		for j, m := range candidate.Messages {
-			if m.Timestamp != "" && (priorEnd == nil || !SessionTimeAfter(priorEnd, &m.Timestamp)) {
-				cut = j
-				break
-			}
-		}
-		if priorEnd != nil {
-			for _, m := range prior.Messages {
-				if m.Timestamp == *priorEnd {
-					priorAtEnd = append(priorAtEnd, m)
-				}
-			}
-		}
-	}
-
-	var tail []db.Message
-	for j, m := range candidate.Messages[cut:] {
-		if priorEnd != nil && m.Timestamp != "" && SessionTimeAfter(priorEnd, &m.Timestamp) {
-			continue
-		}
-		if usageOnly && m.Role != "assistant" {
-			// Usage-only archives do not retain prompt rows, so prior.Messages
-			// ends at the last assistant reply even when a pending prompt was
-			// already counted and advanced priorEnd. Only count prompts whose
-			// timestamp is strictly after priorEnd.
-			if m.Timestamp == "" || (priorEnd != nil && !SessionTimeAfter(&m.Timestamp, priorEnd)) {
-				continue
-			}
-		}
-		if !matched && priorEnd != nil && m.Timestamp == *priorEnd && len(priorAtEnd) > 0 {
-			candMsg := candidate.Messages[cut+j]
-			_, proj := db.ProjectSessionForStoragePolicy(candidate.Session, []db.Message{candMsg}, options.ArchiveContent)
-			if len(proj) == 1 {
-				candMsg = proj[0]
-			}
-			if idx := slices.IndexFunc(priorAtEnd, func(prev db.Message) bool {
-				return copilotTruncatedMessageMatches(candMsg, prev, usageOnly)
-			}); idx >= 0 {
-				priorAtEnd = slices.Delete(priorAtEnd, idx, idx+1)
-				continue
-			}
-		}
-		tail = append(tail, m)
-	}
-
 	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate, options.ArchiveContent.OmitsToolContent())
-	contentChanged := len(prefix) > 0 || len(tail) > 0 || toolsUpdated || metadataChanged
+
+	// Build projected comparison slices and compute 1-to-1 monotone anchors.
+	_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, updatedPrior, comparePolicy)
+	matchCand := make([]db.Message, 0, len(candidate.Messages))
+	matchCandIndices := make([]int, 0, len(candidate.Messages))
+	if !matchUsageOnly {
+		_, projCand := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, comparePolicy)
+		if len(projCand) == len(candidate.Messages) {
+			matchCand = projCand
+			for i := range candidate.Messages {
+				matchCandIndices = append(matchCandIndices, i)
+			}
+		}
+	} else {
+		for i := range candidate.Messages {
+			_, proj := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[i:i+1], comparePolicy)
+			if len(proj) == 1 {
+				matchCand = append(matchCand, proj[0])
+				matchCandIndices = append(matchCandIndices, i)
+			}
+		}
+	}
+
+	var anchors []copilotAnchor
+	if len(matchPrior) == len(updatedPrior) {
+		anchors = alignCopilotMessages(matchPrior, matchCand, matchCandIndices, matchUsageOnly)
+	}
+
+	// Track which candidate indices are matched by an anchor and which
+	// matchable candidate messages are genuinely inserted.
+	matchedCand := make([]bool, len(candidate.Messages))
+	for _, a := range anchors {
+		matchedCand[a.candIdx] = true
+	}
+
+	type mergedItem struct {
+		msg       db.Message
+		fromPrior bool
+	}
+	var items []mergedItem
+	insertedCount := 0
+	upgradedPrior := false
+
+	appendMergedGap := func(pSlice []db.Message, cIndices []int) {
+		pi, ci := 0, 0
+		for pi < len(pSlice) && ci < len(cIndices) {
+			pMsg := pSlice[pi]
+			cMsg := candidate.Messages[cIndices[ci]]
+			// Place candidate message before prior message only when its
+			// timestamp is strictly earlier than the prior message's timestamp.
+			if cMsg.Timestamp != "" && pMsg.Timestamp != "" && SessionTimeAfter(&pMsg.Timestamp, &cMsg.Timestamp) {
+				items = append(items, mergedItem{msg: cMsg, fromPrior: false})
+				insertedCount++
+				ci++
+			} else {
+				items = append(items, mergedItem{msg: pMsg, fromPrior: true})
+				pi++
+			}
+		}
+		for ; pi < len(pSlice); pi++ {
+			items = append(items, mergedItem{msg: pSlice[pi], fromPrior: true})
+		}
+		for ; ci < len(cIndices); ci++ {
+			items = append(items, mergedItem{msg: candidate.Messages[cIndices[ci]], fromPrior: false})
+			insertedCount++
+		}
+	}
+
+	// Determine which candidate indices should be inserted into merged.
+	// In usage-only mode, non-matchable user prompts are not stored as rows,
+	// so only matchable candidate messages (assistant / compact boundary) enter
+	// merged, while newly observed prompts are counted separately below.
+	isMatchableCand := make([]bool, len(candidate.Messages))
+	for _, ci := range matchCandIndices {
+		isMatchableCand[ci] = true
+	}
+
+	shouldInsertCand := func(ci int) bool {
+		if matchedCand[ci] {
+			return false
+		}
+		if usageOnly {
+			return isMatchableCand[ci]
+		}
+		return true
+	}
+
+	if len(anchors) == 0 {
+		var candIns []int
+		for ci := range candidate.Messages {
+			if shouldInsertCand(ci) {
+				candIns = append(candIns, ci)
+			}
+		}
+		appendMergedGap(updatedPrior, candIns)
+	} else {
+		prevP, prevC := 0, 0
+		for _, a := range anchors {
+			var candGap []int
+			for ci := prevC; ci < a.candIdx; ci++ {
+				if shouldInsertCand(ci) {
+					candGap = append(candGap, ci)
+				}
+			}
+			appendMergedGap(updatedPrior[prevP:a.priorIdx], candGap)
+			pMsg := updatedPrior[a.priorIdx]
+			if priorUsageOnly {
+				// Upgrade empty usage-only archived row to full candidate text
+				// while preserving any archived tool updates.
+				cMsg := candidate.Messages[a.candIdx]
+				if cMsg.Content != pMsg.Content || len(cMsg.ToolCalls) != len(pMsg.ToolCalls) ||
+					(cMsg.SourceUUID != "" && pMsg.SourceUUID == "") {
+					upgradedPrior = true
+				}
+				pMsg = cMsg
+			} else if pMsg.SourceUUID == "" && candidate.Messages[a.candIdx].SourceUUID != "" {
+				pMsg.SourceUUID = candidate.Messages[a.candIdx].SourceUUID
+			}
+			items = append(items, mergedItem{msg: pMsg, fromPrior: true})
+			prevP = a.priorIdx + 1
+			prevC = a.candIdx + 1
+		}
+		var candTail []int
+		for ci := prevC; ci < len(candidate.Messages); ci++ {
+			if shouldInsertCand(ci) {
+				candTail = append(candTail, ci)
+			}
+		}
+		appendMergedGap(updatedPrior[prevP:], candTail)
+	}
+
+	// Count genuinely new/recovered non-assistant prompts in usage-only mode
+	// without recounting prompts that belong to already-archived replies or
+	// pending prompts already counted at or before priorEnd.
+	addedNonStoredMsgs := 0
+	addedUsers := 0
+	if usageOnly {
+		lastAnchorCand := -1
+		if len(anchors) > 0 {
+			lastAnchorCand = anchors[len(anchors)-1].candIdx
+		}
+		priorCountedStart := earlierSessionTime(prior.Session.StartedAt, priorStart)
+		for ci, m := range candidate.Messages {
+			if isMatchableCand[ci] {
+				continue
+			}
+			// Find the next matchable message (assistant / compact boundary) in
+			// this turn before any subsequent non-system user prompt.
+			nextMatchable := -1
+			for k := ci + 1; k < len(candidate.Messages); k++ {
+				if isMatchableCand[k] {
+					nextMatchable = k
+					break
+				}
+				if candidate.Messages[k].Role == "user" && !candidate.Messages[k].IsSystem {
+					break
+				}
+			}
+			countIt := false
+			switch {
+			case nextMatchable >= 0 && matchedCand[nextMatchable]:
+				// This prompt belongs to an assistant reply that was already
+				// archived and counted in prior.Session.
+				countIt = false
+			case nextMatchable >= 0 && !matchedCand[nextMatchable]:
+				// This prompt belongs to a newly inserted assistant reply.
+				// In the tail (after the last anchor), skip if the prompt was
+				// already counted as a pending prompt at/before priorEnd.
+				inTail := ci > lastAnchorCand && (len(anchors) > 0 || (priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(priorEnd, &m.Timestamp)))
+				if inTail && priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(&m.Timestamp, priorEnd) {
+					countIt = false
+				} else {
+					countIt = true
+				}
+			default:
+				// Prompt-only turn with no following reply in candidate: count
+				// if strictly after priorEnd (new pending prompt) or strictly
+				// before priorCountedStart (recovered historical prompt-only turn).
+				if m.Timestamp != "" {
+					if priorEnd == nil || SessionTimeAfter(&m.Timestamp, priorEnd) {
+						countIt = true
+					} else if priorCountedStart != nil && SessionTimeAfter(priorCountedStart, &m.Timestamp) {
+						countIt = true
+					}
+				}
+			}
+			if countIt {
+				addedNonStoredMsgs++
+				if m.Role == "user" && !m.IsSystem {
+					addedUsers++
+				}
+			}
+		}
+	}
+
+	contentChanged := insertedCount > 0 || addedNonStoredMsgs > 0 || toolsUpdated || upgradedPrior || metadataChanged
 	if !contentChanged && len(candidate.Parsed.UsageEvents) == 0 {
 		return preserve, ctx.Err()
 	}
 
-	addedUsers := 0
-	for _, m := range prefix {
-		if m.Role == "user" && !m.IsSystem {
-			addedUsers++
-		}
+	merged := make([]db.Message, len(items))
+	fromPriorRaw := make([]bool, len(items))
+	for i, it := range items {
+		merged[i] = it.msg
+		fromPriorRaw[i] = it.fromPrior
 	}
-	for _, m := range tail {
-		if m.Role == "user" && !m.IsSystem {
-			addedUsers++
-		}
-	}
-
-	merged := make([]db.Message, 0, len(prefix)+len(updatedPrior)+len(tail))
-	merged = append(merged, prefix...)
-	merged = append(merged, updatedPrior...)
-	merged = append(merged, tail...)
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i
 		merged[i].SessionID = candidate.Session.ID
 	}
 
-	projPrefixCount := len(prefix)
-	projPriorCount := len(updatedPrior)
-	if usageOnly {
-		_, pp := db.ProjectSessionForStoragePolicy(candidate.Session, prefix, options.ArchiveContent)
-		_, pu := db.ProjectSessionForStoragePolicy(candidate.Session, updatedPrior, options.ArchiveContent)
-		projPrefixCount = len(pp)
-		projPriorCount = len(pu)
+	var fromPriorProjected []bool
+	if !usageOnly {
+		fromPriorProjected = fromPriorRaw
+	} else {
+		fromPriorProjected = make([]bool, 0, len(merged))
+		for i := range merged {
+			_, proj := db.ProjectSessionForStoragePolicy(candidate.Session, merged[i:i+1], options.ArchiveContent)
+			if len(proj) == 1 {
+				fromPriorProjected = append(fromPriorProjected, fromPriorRaw[i])
+			}
+		}
 	}
 
 	candidate.Messages = merged
 	session := &candidate.Session
 	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
 	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
-	if len(prefix) > 0 {
-		if firstPrompt := firstNonEmptyUserMessage(prefix); firstPrompt != "" {
+	if len(items) > 0 && !items[0].fromPrior {
+		if firstPrompt := firstNonEmptyUserMessage(merged); firstPrompt != "" {
 			session.FirstMessage = &firstPrompt
 		} else if prior.Session.FirstMessage != nil {
 			session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
@@ -1604,13 +1988,29 @@ func reconcileTruncatedCopilotHistory(
 	session.NextOrdinal = max(prior.Session.NextOrdinal, len(merged))
 
 	if usageOnly {
-		session.MessageCount = prior.Session.MessageCount + len(prefix) + len(tail)
+		session.MessageCount = prior.Session.MessageCount + insertedCount + addedNonStoredMsgs
 		session.UserMessageCount = prior.Session.UserMessageCount + addedUsers
 		candidate.Parsed.Session.CountsAuthoritative = true
+	} else if priorUsageOnly {
+		// Preserve omitted prompt counts from earlier usage-only turns that are
+		// no longer present in the truncated journal.
+		mergedUsers := 0
+		for _, m := range merged {
+			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+				mergedUsers++
+			}
+		}
+		if prior.Session.UserMessageCount > mergedUsers || prior.Session.MessageCount > len(merged) {
+			session.MessageCount = max(prior.Session.MessageCount, len(merged))
+			session.UserMessageCount = max(prior.Session.UserMessageCount, mergedUsers)
+			candidate.Parsed.Session.CountsAuthoritative = true
+		} else {
+			candidate.Parsed.Session.CountsAuthoritative = false
+		}
 	} else {
 		candidate.Parsed.Session.CountsAuthoritative = false
 	}
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, candidate.Parsed.Session.CountsAuthoritative); err != nil {
 		return HistoryResult{}, err
 	}
 	return HistoryResult{
@@ -1621,8 +2021,7 @@ func reconcileTruncatedCopilotHistory(
 		TruncatedCopilotPriorStart:      priorStart,
 		TruncatedCopilotPriorEnd:        priorEnd,
 		TruncatedCopilotPriorMessages:   prior.Messages,
-		TruncatedCopilotPrefixCount:     projPrefixCount,
-		TruncatedCopilotTailStart:       projPrefixCount + projPriorCount,
+		TruncatedCopilotFromPrior:       fromPriorProjected,
 		TruncatedCopilotUserPromptTimes: userPromptTimes,
 		TruncatedCopilotContentChanged:  contentChanged,
 	}, ctx.Err()

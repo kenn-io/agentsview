@@ -27,6 +27,13 @@ const (
 
 var ErrSessionPreserved = errors.New("session preserved")
 
+// ErrSessionPreservedResolved reports that an archived session was preserved
+// without needing a rewrite (for example, an unchanged truncated/rotated
+// Copilot parent whose archive already holds its full history) and still
+// counts as resolved for source completion, data-version promotion, and
+// fingerprint recording.
+var ErrSessionPreservedResolved = errors.New("session preserved (resolved)")
+
 var errSessionSkipped = errors.New("session skipped by archive policy")
 
 func IsIntentionalSessionSkip(err error) bool {
@@ -64,13 +71,14 @@ func (w *Writer) LinkSubagentSessions(ctx context.Context) (int, error) {
 
 // BatchOutcome counts what a batch did and names the sessions it wrote.
 type BatchOutcome struct {
-	Err             error
-	WrittenSessions int
-	WrittenMessages int
-	FailedSessions  int
-	CwdFiltered     int
-	Written         []bool
-	Preserved       []bool
+	Err               error
+	WrittenSessions   int
+	WrittenMessages   int
+	FailedSessions    int
+	CwdFiltered       int
+	Written           []bool
+	Preserved         []bool
+	PreservedResolved []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	Resolved []bool
@@ -172,9 +180,10 @@ func (w *Writer) WriteBatchContext(
 ) (outcome BatchOutcome) {
 	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	outcome = BatchOutcome{
-		Written:   make([]bool, len(batch)),
-		Resolved:  make([]bool, len(batch)),
-		Preserved: make([]bool, len(batch)),
+		Written:           make([]bool, len(batch)),
+		Resolved:          make([]bool, len(batch)),
+		Preserved:         make([]bool, len(batch)),
+		PreservedResolved: make([]bool, len(batch)),
 	}
 	if ctx.Err() != nil {
 		return outcome
@@ -263,6 +272,9 @@ func (w *Writer) WriteBatchContext(
 		outcome.Resolved[i] = written.Resolved[0]
 		if len(written.Preserved) > 0 {
 			outcome.Preserved[i] = written.Preserved[0]
+		}
+		if len(written.PreservedResolved) > 0 {
+			outcome.PreservedResolved[i] = written.PreservedResolved[0]
 		}
 		if written.Err != nil {
 			outcome.Err = errors.Join(outcome.Err, written.Err)
@@ -400,8 +412,13 @@ func (w *Writer) WriteSessionFullWithResolver(
 		return fmt.Errorf("write session %s", pw.Sess.ID)
 	}
 	if !outcome.Written[0] {
-		if outcome.Resolved[0] && !outcome.Preserved[0] {
-			return errSessionSkipped
+		if outcome.Resolved[0] {
+			if outcome.PreservedResolved[0] {
+				return ErrSessionPreservedResolved
+			}
+			if !outcome.Preserved[0] {
+				return errSessionSkipped
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
