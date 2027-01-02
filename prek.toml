@@ -49,3 +49,11 @@ entry = "uvx --from mdformat==0.7.22 --with mdformat-frontmatter --with mdformat
 types = ["markdown"]
 # Plugin skill and agent Markdown is checked against its generator by Go tests.
 exclude = "^docs/(activity|changelog|chat-import|commands|configuration|index|insights|pg-sync|quickstart|recent-edits|remote-access|session-api|session-intelligence|stats|token-usage|usage)\\.md$|^plugins/agentsview-memory/(agents|skills)/"
+
+[[repos.hooks]]
+id = "docs-frontmatter"
+name = "Check Markdown metadata"
+language = "system"
+entry = "make docs-frontmatter"
+types = ["markdown"]
+pass_filenames = false
