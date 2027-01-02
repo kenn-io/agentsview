@@ -251,7 +251,10 @@ func parseZedThreadFromDBWithSchema(
 	if err != nil {
 		return nil, wrapZedLoadingError(rawID, err)
 	}
-	result, ok := buildZedParseResult(ctx, row, dbPath, dbInfo, machine)
+	result, ok, err := buildZedParseResult(ctx, row, dbPath, dbInfo, machine)
+	if err != nil {
+		return nil, wrapZedLoadingError(rawID, err)
+	}
 	if !ok {
 		return nil, nil
 	}
@@ -289,22 +292,25 @@ func buildZedParseResult(
 	dbPath string,
 	info os.FileInfo,
 	machine string,
-) (parser.ParseResult, bool) {
+) (parser.ParseResult, bool, error) {
 	if !parser.IsValidSessionID(row.id) {
-		return parser.ParseResult{}, false
+		return parser.ParseResult{}, false, nil
 	}
 	payload, err := decodeZedThreadData(row.dataType, row.data)
 	if err != nil {
-		return parser.ParseResult{}, false
+		return parser.ParseResult{}, false, nil
 	}
 
 	if err := validateZedToolIDs(payload); err != nil {
-		return parser.ParseResult{}, false
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return parser.ParseResult{}, false, err
+		}
+		return parser.ParseResult{}, false, nil
 	}
 
 	var doc map[string]any
 	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
-		return parser.ParseResult{}, false
+		return parser.ParseResult{}, false, nil
 	}
 
 	meta := extractZedDocMeta(doc)
@@ -378,7 +384,7 @@ func buildZedParseResult(
 			DedupKey:     "session:" + sessionID,
 		}}
 	}
-	return parser.ParseResult{Session: sess, Messages: messages, UsageEvents: usageEvents}, true
+	return parser.ParseResult{Session: sess, Messages: messages, UsageEvents: usageEvents}, true, nil
 }
 
 func decodeZedThreadData(dataType string, data []byte) ([]byte, error) {

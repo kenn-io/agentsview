@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -379,9 +380,11 @@ func newKiroSourceSet(roots []string) kiroSourceSet {
 }
 
 func (s kiroSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	winners, databases, err := s.sourcePlan(ctx)
-	if err != nil {
-		return nil, err
+	winners, databases, planErr := s.sourcePlan(ctx)
+	if planErr != nil {
+		if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](planErr); !incomplete {
+			return nil, planErr
+		}
 	}
 	sources := make([]parser.SourceRef, 0, len(winners)+len(databases))
 	seen := make(map[string]struct{})
@@ -395,7 +398,7 @@ func (s kiroSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error)
 		parser.AddJSONLSource(source, &sources, seen)
 	}
 	parser.SortJSONLSources(sources)
-	return sources, nil
+	return sources, planErr
 }
 
 // sourcePlan is the single Kiro authority used before normal workers are
@@ -406,21 +409,23 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 	// Check every root before failing so a permission denial, which sync
 	// degrades to a warning, cannot hide a corrupt database in a later root.
 	// A failed plan is discarded whole, so arbitration never sees a partial
-	// candidate set.
-	planRoot := func(root string) error {
+	// candidate set; isolated damaged legacy sidecars surface as
+	// DiscoveryIncompleteError so clean sibling sessions still sync while
+	// preventing tombstones.
+	planRoot := func(root string) (error, error) {
 		dbPath, dbPathErr := kiroSQLiteDBPathChecked(root)
 		if dbPathErr != nil {
-			return dbPathErr
+			return dbPathErr, nil
 		}
 		if dbPath != "" {
 			dbSource := s.newSourceRef(root, dbPath, dbPath, "", kiroSourceSQLiteDB)
 			metas, err := ListKiroSQLiteSessionMeta(ctx, dbPath)
 			if err != nil {
-				return fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err)
+				return fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err), nil
 			}
 			dbSourceSrc, ok := s.sourceFromRef(dbSource)
 			if !ok {
-				return fmt.Errorf("kiro SQLite source unavailable: %s", dbPath)
+				return fmt.Errorf("kiro SQLite source unavailable: %s", dbPath), nil
 			}
 			dbSourceSrc.SessionIDsTotal = len(metas)
 			dbSource.Opaque = dbSourceSrc
@@ -433,7 +438,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 		}
 		currentFiles, err := s.discoverCurrentJSONL(root)
 		if err != nil {
-			return err
+			return err, nil
 		}
 		for _, file := range currentFiles {
 			if source, ok := s.sourceRef(root, file.Path, false); ok {
@@ -444,7 +449,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 			}
 			subagents, err := s.discoverSubagentJSONL(root, file.Path)
 			if err != nil {
-				return err
+				return err, nil
 			}
 			for _, source := range subagents {
 				s.setSourceMTime(&source)
@@ -452,8 +457,13 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 			}
 		}
 		legacyFiles, err := s.discoverLegacyJSONL(root)
+		var rootPartialErr error
 		if err != nil {
-			return err
+			if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err); incomplete {
+				rootPartialErr = err
+			} else {
+				return err, nil
+			}
 		}
 		for _, file := range legacyFiles {
 			id := KiroSessionIDFromPath(file.Path)
@@ -465,14 +475,16 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 				candidates[id] = append(candidates[id], source)
 			}
 		}
-		return nil
+		return nil, rootPartialErr
 	}
-	var planErr error
+	var planErr, partialErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		planErr = errors.Join(planErr, planRoot(root))
+		rErr, rPartial := planRoot(root)
+		planErr = errors.Join(planErr, rErr)
+		partialErr = errors.Join(partialErr, rPartial)
 	}
 	if planErr != nil {
 		return nil, nil, planErr
@@ -507,7 +519,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]parser.Source
 		}
 		databases[i].Opaque = src
 	}
-	return winners, databases, nil
+	return winners, databases, partialErr
 }
 
 func (s kiroSourceSet) setSourceMTime(source *parser.SourceRef) {
@@ -560,7 +572,9 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(parser.Sourc
 		}
 		if err := s.discoverLegacyJSONLEach(ctx, root, yield); err != nil {
 			discoveryErr = errors.Join(discoveryErr, err)
-			continue
+			if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err); !incomplete {
+				continue
+			}
 		}
 		if err := s.discoverCurrentJSONLEach(ctx, root, yield); err != nil {
 			discoveryErr = errors.Join(discoveryErr, err)
@@ -598,9 +612,11 @@ func (s kiroSourceSet) SourcesForChangedPath(
 		if !ok {
 			continue
 		}
-		winners, databases, err := s.sourcePlanForChangedPath(ctx, req, source)
-		if err != nil {
-			return nil, err
+		winners, databases, planErr := s.sourcePlanForChangedPath(ctx, req, source)
+		if planErr != nil {
+			if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](planErr); !incomplete {
+				return nil, planErr
+			}
 		}
 		current, _ := s.sourceFromRef(source)
 		sources := make([]parser.SourceRef, 0, 2)
@@ -629,12 +645,14 @@ func (s kiroSourceSet) SourcesForChangedPath(
 				sources = append(sources, subagents...)
 			}
 		}
-		tombstones, err := s.changedPathTombstones(ctx, root, source, req.StoredSourcePaths, winners)
-		if err != nil {
-			return nil, err
+		if planErr == nil {
+			tombstones, err := s.changedPathTombstones(ctx, root, source, req.StoredSourcePaths, winners)
+			if err != nil {
+				return nil, err
+			}
+			sources = append(sources, tombstones...)
 		}
-		sources = append(sources, tombstones...)
-		return sources, nil
+		return sources, planErr
 	}
 	return nil, nil
 }
@@ -674,6 +692,9 @@ func (s kiroSourceSet) sourcePlanForChangedPath(
 
 	winners, databases, err := s.sourcePlan(ctx)
 	if err != nil {
+		if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err); incomplete {
+			return winners, databases, err
+		}
 		return nil, nil, err
 	}
 	s.planCache.mu.Lock()
@@ -1716,6 +1737,7 @@ func kiroSessionTranscript(src kiroSource) string {
 }
 
 func (s kiroSourceSet) discoverLegacyJSONLEach(ctx context.Context, root string, yield func(parser.SourceRef) error) error {
+	var strictErr error
 	for _, dir := range []string{root, filepath.Join(root, "cli")} {
 		if err := parser.StreamDirectoryEntries(ctx, dir, func(entry os.DirEntry) error {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
@@ -1730,6 +1752,14 @@ func (s kiroSourceSet) discoverLegacyJSONLEach(ctx context.Context, root string,
 				return nil
 			}
 			if _, err := loadKiroMetaStrict(path); err != nil {
+				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+					strictErr = errors.Join(strictErr, parser.IncompleteDiscoveryError(
+						parser.AgentKiro,
+						fmt.Sprintf("damaged Kiro legacy metadata for %s", path),
+						err,
+					))
+					return nil
+				}
 				return err
 			}
 			if source, ok := s.sourceRef(root, path, false); ok {
@@ -1737,10 +1767,10 @@ func (s kiroSourceSet) discoverLegacyJSONLEach(ctx context.Context, root string,
 			}
 			return nil
 		}); err != nil {
-			return err
+			return errors.Join(strictErr, err)
 		}
 	}
-	return nil
+	return strictErr
 }
 
 func isKiroCurrentSessionDir(name string) bool {
@@ -1905,6 +1935,7 @@ func kiroProviderCapabilities() parser.Capabilities {
 		Sync: parser.ProviderSyncSemantics{
 			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
+			PartialDiscovery:                    true,
 		},
 	}
 }

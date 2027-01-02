@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func copyCorpusWithSurrogate(
@@ -784,5 +787,393 @@ func TestRawToolArgumentsSanitizedToStrictJSON(t *testing.T) {
 		require.Len(t, msgs, 2)
 		require.Len(t, msgs[1].ToolCalls, 1)
 		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+}
+
+func TestDamagedContainerAndSiblingIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("visualstudio_2026_damaged_conversation_ids", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"watch", "full", "changed_path"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				convID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f21"
+				sessionPath := filepath.Join(
+					root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions", convID,
+				)
+				require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755))
+				clean := vsCopilotTraceLine(
+					convID, "span-1", "chat gpt-5.5", "1781293600000000000", "1781293605000000000",
+					map[string]string{
+						"gen_ai.operation.name":  "chat",
+						"gen_ai.input.messages":  `[{"role":"user","parts":[{"type":"text","content":"Turn one"}]}]`,
+						"gen_ai.output.messages": `[{"role":"assistant","parts":[{"type":"text","content":"Reply one"}]}]`,
+					},
+				) + "\n" + vsCopilotTraceLine(
+					convID, "span-2", "chat gpt-5.5", "1781293610000000000", "1781293615000000000",
+					map[string]string{
+						"gen_ai.operation.name":  "chat",
+						"gen_ai.input.messages":  `[{"role":"user","parts":[{"type":"text","content":"Turn two"}]}]`,
+						"gen_ai.output.messages": `[{"role":"assistant","parts":[{"type":"text","content":"Reply two"}]}]`,
+					},
+				) + "\n"
+				require.NoError(t, os.WriteFile(sessionPath, []byte(clean), 0o600))
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				stats := eng.SyncAll(ctx, nil)
+				require.Equal(t, 0, stats.Failed)
+				require.Equal(t, 1, stats.Synced)
+
+				sessionID := "visualstudio-copilot:" + convID
+				damaged := strings.ReplaceAll(clean, convID, `conv-\ud83d`)
+				require.NoError(t, os.WriteFile(sessionPath, []byte(damaged), 0o600))
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(sessionPath, future, future))
+
+				switch mode {
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{root}, false)
+					require.Error(t, err)
+				case "full":
+					stats = eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "changed_path":
+					eng.SyncPaths([]string{sessionPath})
+				}
+
+				sess, err := archive.GetSessionFull(ctx, sessionID)
+				require.NoError(t, err)
+				require.NotNil(t, sess)
+				assert.Nil(t, sess.SourceMissingAt, "damaged VS 2026 conversation IDs must not tombstone")
+				msgs, err := archive.GetAllMessages(ctx, sessionID)
+				require.NoError(t, err)
+				assert.Len(t, msgs, 4)
+			})
+		}
+	})
+
+	t.Run("windsurf_damaged_tab_preserves_damaged_and_updates_sibling", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"full", "watch", "changed_path"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				root := filepath.Join(t.TempDir(), "Windsurf", "User")
+				wsDir := filepath.Join(root, "workspaceStorage", "ws-1")
+				require.NoError(t, os.MkdirAll(wsDir, 0o755))
+				require.NoError(t, os.WriteFile(
+					filepath.Join(wsDir, "workspace.json"),
+					[]byte(`{"folder":"file:///workspace/project-a"}`),
+					0o644,
+				))
+				dbPath := filepath.Join(wsDir, "state.vscdb")
+				writeState := func(payload string, create bool) {
+					conn, err := sql.Open("sqlite3", dbPath)
+					require.NoError(t, err)
+					defer conn.Close()
+					if create {
+						_, err = conn.ExecContext(ctx, `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(ctx,
+							`INSERT INTO ItemTable (key, value) VALUES (?, ?)`,
+							"workbench.panel.aichat.view.aichat.chatdata", payload,
+						)
+						require.NoError(t, err)
+					} else {
+						_, err = conn.ExecContext(ctx,
+							`UPDATE ItemTable SET value = ? WHERE key = ?`,
+							payload, "workbench.panel.aichat.view.aichat.chatdata",
+						)
+						require.NoError(t, err)
+					}
+				}
+				initial := `{"tabs":[` +
+					`{"tabId":"tab-1","chatTitle":"One","bubbles":[{"type":"user","text":"Prompt one"},{"type":"ai","text":"Reply one"}]},` +
+					`{"tabId":"tab-2","chatTitle":"Two","bubbles":[{"type":"user","text":"Prompt two"},{"type":"ai","text":"Reply two"}]}` +
+					`]}`
+				writeState(initial, true)
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				stats := eng.SyncAll(ctx, nil)
+				require.Equal(t, 0, stats.Failed)
+				require.Equal(t, 2, stats.Synced)
+
+				damaged := `{"tabs":[` +
+					`{"tabId":"tab-\ud83d","chatTitle":"One","bubbles":[{"type":"user","text":"Prompt one"},{"type":"ai","text":"Reply one"}]},` +
+					`{"tabId":"tab-2","chatTitle":"Two","bubbles":[{"type":"user","text":"Prompt two"},{"type":"ai","text":"Updated tab-2 reply"}]}` +
+					`]}`
+				writeState(damaged, false)
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(dbPath, future, future))
+
+				switch mode {
+				case "full":
+					stats = eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{filepath.Join(root, "workspaceStorage")}, false)
+					require.Error(t, err)
+				case "changed_path":
+					eng.SyncPaths([]string{dbPath})
+				}
+
+				tab1, err := archive.GetSessionFull(ctx, "windsurf:tab-1")
+				require.NoError(t, err)
+				require.NotNil(t, tab1)
+				assert.Nil(t, tab1.SourceMissingAt, "damaged tab-1 must be preserved")
+				tab1Msgs, err := archive.GetAllMessages(ctx, "windsurf:tab-1")
+				require.NoError(t, err)
+				require.Len(t, tab1Msgs, 2)
+				assert.Equal(t, "Reply one", tab1Msgs[1].Content)
+
+				tab2Msgs, err := archive.GetAllMessages(ctx, "windsurf:tab-2")
+				require.NoError(t, err)
+				require.Len(t, tab2Msgs, 2)
+				assert.Equal(t, "Updated tab-2 reply", tab2Msgs[1].Content)
+			})
+		}
+	})
+
+	t.Run("kiro_damaged_legacy_sidecar_preserves_legacy_and_updates_current", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"full", "watch", "changed_path"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				legacyJSONL := filepath.Join(root, "legacy-1.jsonl")
+				legacyMeta := filepath.Join(root, "legacy-1.json")
+				require.NoError(t, os.WriteFile(legacyMeta, []byte(
+					`{"session_id":"legacy-1","cwd":"/workspace/project-a","title":"Legacy","created_at":"2026-10-01T10:00:00Z","updated_at":"2026-10-01T10:01:00Z"}`,
+				), 0o644))
+				require.NoError(t, os.WriteFile(legacyJSONL, []byte(
+					`{"kind":"Prompt","data":{"content":[{"kind":"text","data":"Legacy question"}]}}`+"\n"+
+						`{"kind":"AssistantMessage","data":{"content":[{"kind":"text","data":"Legacy answer"}]}}`+"\n",
+				), 0o644))
+
+				currentDir := filepath.Join(root, "ws-a", "sess_clean1")
+				require.NoError(t, os.MkdirAll(currentDir, 0o755))
+				currentMeta := filepath.Join(currentDir, "session.json")
+				currentJSONL := filepath.Join(currentDir, "messages.jsonl")
+				require.NoError(t, os.WriteFile(currentMeta, []byte(
+					`{"title":"Current","workspacePaths":["/workspace/project-a"]}`,
+				), 0o644))
+				writeKiroLines(t, currentJSONL,
+					testjsonl.KiroUserJSON("2026-10-01T10:00:00Z", "Current question"),
+					testjsonl.KiroAssistantJSON("2026-10-01T10:00:01Z", "Current answer"),
+				)
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				stats := eng.SyncAll(ctx, nil)
+				require.Equal(t, 0, stats.Failed)
+				require.Equal(t, 2, stats.Synced)
+
+				require.NoError(t, os.WriteFile(legacyMeta, []byte(
+					`{"session_id":"legacy-\ud83d","cwd":"/workspace/project-a","title":"Legacy","created_at":"2026-10-01T10:00:00Z","updated_at":"2026-10-01T10:02:00Z"}`,
+				), 0o644))
+				writeKiroLines(t, currentJSONL,
+					testjsonl.KiroUserJSON("2026-10-01T10:00:00Z", "Current question"),
+					testjsonl.KiroAssistantJSON("2026-10-01T10:02:00Z", "Updated Kiro reply"),
+				)
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(legacyMeta, future, future))
+				require.NoError(t, os.Chtimes(currentJSONL, future, future))
+
+				switch mode {
+				case "full":
+					stats = eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{root}, false)
+					require.Error(t, err)
+				case "changed_path":
+					eng.SyncPaths([]string{legacyMeta, currentJSONL})
+				}
+
+				legacySess, err := archive.GetSessionFull(ctx, "kiro:legacy-1")
+				require.NoError(t, err)
+				require.NotNil(t, legacySess)
+				assert.Nil(t, legacySess.SourceMissingAt, "damaged legacy Kiro session must be preserved")
+				legacyMsgs, err := archive.GetAllMessages(ctx, "kiro:legacy-1")
+				require.NoError(t, err)
+				require.Len(t, legacyMsgs, 2)
+				assert.Equal(t, "Legacy answer", legacyMsgs[1].Content)
+
+				currentMsgs, err := archive.GetAllMessages(ctx, "kiro:sess_clean1")
+				require.NoError(t, err)
+				require.Len(t, currentMsgs, 2)
+				assert.Equal(t, "Updated Kiro reply", currentMsgs[1].Content)
+			})
+		}
+	})
+
+	t.Run("zed_damaged_tool_call_id_preserves_damaged_and_updates_sibling", func(t *testing.T) {
+		t.Parallel()
+		zedDir := t.TempDir()
+		dbPath := filepath.Join(zedDir, "threads", "threads.db")
+		createZedThreadsDB(t, dbPath, []zedThreadFixture{
+			{
+				id:        "thread-1",
+				summary:   "Thread one",
+				updatedAt: "2026-10-01T10:00:00Z",
+				dataType:  "json",
+				data: []byte(`{"messages":[` +
+					`{"User":{"content":[{"Text":"Read file"}]}},` +
+					`{"Agent":{"content":[{"Text":"Reading"},{"ToolUse":{"id":"tc-1","name":"read","input":{}}}],"tool_results":{"tc-1":{"content":"ok"}}}}` +
+					`]}`),
+			},
+			{
+				id:        "thread-2",
+				summary:   "Thread two",
+				updatedAt: "2026-10-01T10:00:00Z",
+				dataType:  "json",
+				data: []byte(`{"messages":[` +
+					`{"User":{"content":[{"Text":"Second prompt"}]}},` +
+					`{"Agent":{"content":[{"Text":"Initial Zed reply"}]}}` +
+					`]}`),
+			},
+		})
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {zedDir}},
+			Machine:   "local",
+		})
+		t.Cleanup(eng.Close)
+
+		stats := eng.SyncAll(ctx, nil)
+		require.Equal(t, 0, stats.Failed)
+		require.Equal(t, 2, stats.Synced)
+
+		conn, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			`UPDATE threads SET updated_at = ?, data = ? WHERE id = ?`,
+			"2026-10-01T10:05:00Z",
+			[]byte(`{"messages":[`+
+				`{"User":{"content":[{"Text":"Read file"}]}},`+
+				`{"Agent":{"content":[{"Text":"Reading"},{"ToolUse":{"id":"tc-\ud83d","name":"read","input":{}}}],"tool_results":{"tc-1":{"content":"ok"}}}}`+
+				`]}`),
+			"thread-1",
+		)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			`UPDATE threads SET updated_at = ?, data = ? WHERE id = ?`,
+			"2026-10-01T10:05:00Z",
+			[]byte(`{"messages":[`+
+				`{"User":{"content":[{"Text":"Second prompt"}]}},`+
+				`{"Agent":{"content":[{"Text":"Updated Zed reply"}]}}`+
+				`]}`),
+			"thread-2",
+		)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(dbPath, future, future))
+
+		stats = eng.SyncAll(ctx, nil)
+		assert.GreaterOrEqual(t, stats.Failed, 1)
+
+		t1, err := archive.GetSessionFull(ctx, "zed:thread-1")
+		require.NoError(t, err)
+		require.NotNil(t, t1)
+		assert.Nil(t, t1.SourceMissingAt)
+		t1Msgs, err := archive.GetAllMessages(ctx, "zed:thread-1")
+		require.NoError(t, err)
+		require.Len(t, t1Msgs, 2)
+		assert.Contains(t, t1Msgs[1].Content, "Reading")
+
+		t2Msgs, err := archive.GetAllMessages(ctx, "zed:thread-2")
+		require.NoError(t, err)
+		require.Len(t, t2Msgs, 2)
+		assert.Equal(t, "Updated Zed reply", t2Msgs[1].Content)
+	})
+
+	t.Run("shelley_damaged_tool_call_id_preserves_damaged_and_updates_sibling", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		dbPath := syncenv.CreateShelleyDB(t, dir)
+		syncenv.SeedShelleyConvo(t, dbPath, "conv-1", "one", "/workspace/project-a",
+			"claude-sonnet-4-6", "", true,
+			"2026-10-01T10:00:00Z", "2026-10-01T10:00:05Z", []syncenv.ShelleyMsg{
+				{Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"Run check"}]}`, Created: "2026-10-01T10:00:00Z"},
+				{Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"Original Shelley reply"},{"ID":"tool-1","Type":5,"ToolName":"bash","ToolInput":{"cmd":"ls"}}]}`, Created: "2026-10-01T10:00:05Z"},
+			})
+		syncenv.SeedShelleyConvo(t, dbPath, "conv-2", "two", "/workspace/project-a",
+			"claude-sonnet-4-6", "", true,
+			"2026-10-01T10:00:00Z", "2026-10-01T10:00:05Z", []syncenv.ShelleyMsg{
+				{Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"Second prompt"}]}`, Created: "2026-10-01T10:00:00Z"},
+				{Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"Initial Shelley reply"}]}`, Created: "2026-10-01T10:00:05Z"},
+			})
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentShelley: {dir}},
+			Machine:   "local",
+		})
+		t.Cleanup(eng.Close)
+
+		stats := eng.SyncAll(ctx, nil)
+		require.Equal(t, 0, stats.Failed)
+		require.Equal(t, 2, stats.Synced)
+
+		conn, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			`UPDATE messages SET llm_data = ? WHERE conversation_id = ? AND sequence_id = 2`,
+			`{"Role":1,"Content":[{"Type":2,"Text":"Original Shelley reply"},{"ID":"tool-\ud83d","Type":5,"ToolName":"bash","ToolInput":{"cmd":"ls"}}]}`,
+			"conv-1",
+		)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			`UPDATE messages SET llm_data = ? WHERE conversation_id = ? AND sequence_id = 2`,
+			`{"Role":1,"Content":[{"Type":2,"Text":"Updated Shelley reply"}]}`,
+			"conv-2",
+		)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			`UPDATE conversations SET updated_at = ? WHERE conversation_id IN ('conv-1', 'conv-2')`,
+			"2026-10-01T10:05:00Z",
+		)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(dbPath, future, future))
+
+		stats = eng.SyncAll(ctx, nil)
+		assert.GreaterOrEqual(t, stats.Failed, 1)
+
+		c1, err := archive.GetSessionFull(ctx, "shelley:conv-1")
+		require.NoError(t, err)
+		require.NotNil(t, c1)
+		assert.Nil(t, c1.SourceMissingAt)
+		c1Msgs, err := archive.GetAllMessages(ctx, "shelley:conv-1")
+		require.NoError(t, err)
+		require.Len(t, c1Msgs, 2)
+		assert.Contains(t, c1Msgs[1].Content, "Original Shelley reply")
+
+		c2Msgs, err := archive.GetAllMessages(ctx, "shelley:conv-2")
+		require.NoError(t, err)
+		require.Len(t, c2Msgs, 2)
+		assert.Equal(t, "Updated Shelley reply", c2Msgs[1].Content)
 	})
 }

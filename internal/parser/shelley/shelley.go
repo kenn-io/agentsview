@@ -516,7 +516,10 @@ func loadShelleyMessages(ctx context.Context,
 		// ListShelleyConversationMetas does, so the stored fingerprint
 		// matches the meta skip query; a mismatch would re-parse forever.
 		shelleyDigestMessage(h, r)
-		msg, ok, rowMalformed := decodeShelleyMessage(r, conv.model)
+		msg, ok, rowMalformed, err := decodeShelleyMessage(r, conv.model)
+		if err != nil {
+			return nil, "", 0, fmt.Errorf("decoding shelley message %d for %s: %w", r.sequenceID, conv.conversationID, err)
+		}
 		if rowMalformed {
 			malformed++
 		}
@@ -532,10 +535,12 @@ func loadShelleyMessages(ctx context.Context,
 
 // decodeShelleyMessage reports malformed when the row's llm_data or
 // usage_data, or the user_data it falls back to, does not decode. The row may
-// still yield a message from its other fields.
+// still yield a message from its other fields, except when strict identifier
+// decoding fails (jsonutil.ErrInvalidStrictString), which is returned as an
+// error so container sync can preserve the archived conversation.
 func decodeShelleyMessage(
 	r shelleyMessageRow, convModel string,
-) (msg parser.ParsedMessage, ok bool, malformed bool) {
+) (msg parser.ParsedMessage, ok bool, malformed bool, err error) {
 	var role parser.RoleType
 	isSystem := false
 	switch r.msgType {
@@ -559,6 +564,9 @@ func decodeShelleyMessage(
 	if r.llmData != "" {
 		var llm shelleyLLMMessage
 		if err := jsonutil.Unmarshal([]byte(r.llmData), &llm); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return parser.ParsedMessage{}, false, true, err
+			}
 			malformed = true
 		} else {
 			for _, c := range llm.Content {
@@ -628,7 +636,10 @@ func decodeShelleyMessage(
 	// as type="error"), and applyShelleyUsage no-ops on the all-zero
 	// usage blobs Shelley writes for user/tool messages.
 	if r.usageData != "" {
-		if applyShelleyUsage(&msg, r.usageData, convModel) != nil {
+		if err := applyShelleyUsage(&msg, r.usageData, convModel); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return parser.ParsedMessage{}, false, true, err
+			}
 			malformed = true
 		}
 	}
@@ -636,11 +647,11 @@ func decodeShelleyMessage(
 		len(toolCalls) == 0 && len(toolResults) == 0 {
 		if _, charged := msg.RecordedCost(); !msg.HasContextTokens &&
 			!msg.HasOutputTokens && !charged {
-			return parser.ParsedMessage{}, false, malformed
+			return parser.ParsedMessage{}, false, malformed, nil
 		}
 		msg.IsSystem = true
 	}
-	return msg, true, malformed
+	return msg, true, malformed, nil
 }
 
 // shelleyToolInput returns the raw tool input JSON, normalizing the

@@ -2,6 +2,7 @@ package kiro
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ type kiroMeta struct {
 // <sessionsDir>/<uuid>.jsonl  (with companion <uuid>.json)
 func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.DiscoveredFile, error) {
 	var files []parser.DiscoveredFile
+	var strictErr error
 	for _, dir := range []string{sessionsDir, filepath.Join(sessionsDir, "cli")} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -49,6 +51,14 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.Discove
 			}
 			path := filepath.Join(dir, e.Name())
 			if _, err := loadKiroMetaStrict(path); err != nil {
+				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+					strictErr = errors.Join(strictErr, parser.IncompleteDiscoveryError(
+						parser.AgentKiro,
+						fmt.Sprintf("damaged Kiro legacy metadata for %s", path),
+						err,
+					))
+					continue
+				}
 				return nil, err
 			}
 			regular, err := kiroRegularFileUnderRootChecked(sessionsDir, path)
@@ -64,7 +74,7 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.Discove
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files, nil
+	return files, strictErr
 }
 
 // legacySourceFile locates a legacy Kiro JSONL session file by its raw

@@ -809,6 +809,9 @@ func readVisualStudioCopilotConversationTraceSpans(
 	err := forEachVisualStudioCopilotTraceSpan(
 		ctx, path, func(span vsCopilotSpan) error {
 			prepareVisualStudioCopilotSpan(&span)
+			if err := span.conversationIDError(); err != nil {
+				return err
+			}
 			if sameVisualStudioCopilotConversationID(
 				span.attrMap["gen_ai.conversation.id"], conversationID,
 			) {

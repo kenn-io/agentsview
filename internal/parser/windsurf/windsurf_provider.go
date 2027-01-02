@@ -191,6 +191,7 @@ func newWindsurfSourceSet(roots []string) windsurfSourceSet {
 func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
 	var sources []parser.SourceRef
 	seen := make(map[string]struct{})
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -199,7 +200,18 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, er
 		for _, db := range dbs {
 			records, err := listWindsurfSessionRecords(ctx, db.DBPath)
 			if err != nil {
-				return nil, err
+				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+					discoveryErr = errors.Join(
+						discoveryErr,
+						parser.IncompleteDiscoveryError(
+							parser.AgentWindsurf,
+							fmt.Sprintf("damaged windsurf chat record in %s", db.DBPath),
+							err,
+						),
+					)
+				} else {
+					return nil, err
+				}
 			}
 			for _, record := range records {
 				ref := s.newSourceRef(root, db.DBPath, record.SessionID, db.Project)
@@ -209,10 +221,11 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, er
 		}
 	}
 	parser.SortJSONLSources(sources)
-	return sources, nil
+	return sources, discoveryErr
 }
 
 func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -258,7 +271,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 			if err != nil {
 				return err
 			}
-			err = forEachWindsurfSessionRecord(ctx, dbPath, func(record windsurfSessionRecord) error {
+			recordErr := forEachWindsurfSessionRecord(ctx, dbPath, func(record windsurfSessionRecord) error {
 				inserted, err := ids.PutIfAbsent(ctx, record.SessionID, record.SessionID)
 				if err != nil {
 					return err
@@ -292,20 +305,38 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				}
 				return nil
 			})
-			if err == nil {
-				err = ids.ForEach(ctx, func(id, _ string) error {
+			var yieldErr error
+			if recordErr == nil || errors.Is(recordErr, jsonutil.ErrInvalidStrictString) {
+				yieldErr = ids.ForEach(ctx, func(id, _ string) error {
 					ref := s.newSourceRef(root, dbPath, id, project)
 					ref.DiscoveryMTimeNS = info.ModTime().UnixNano()
 					return yield(ref)
 				})
 			}
-			err = errors.Join(err, ids.Close())
-			return err
+			closeErr := ids.Close()
+			if yieldErr != nil || closeErr != nil {
+				return errors.Join(yieldErr, closeErr)
+			}
+			if recordErr != nil {
+				if errors.Is(recordErr, jsonutil.ErrInvalidStrictString) {
+					discoveryErr = errors.Join(
+						discoveryErr,
+						parser.IncompleteDiscoveryError(
+							parser.AgentWindsurf,
+							fmt.Sprintf("damaged windsurf chat record in %s", dbPath),
+							recordErr,
+						),
+					)
+					return nil
+				}
+				return recordErr
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	return discoveryErr
 }
 
 func (s windsurfSourceSet) WatchPlan(context.Context) (parser.WatchPlan, error) {
@@ -352,8 +383,21 @@ func (s windsurfSourceSet) SourcesForChangedPath(
 			return nil, fmt.Errorf("stat %s: %w", dbPath, err)
 		}
 		sources, err := s.sourcesForDB(ctx, root, dbPath)
+		var discoveryErr error
 		if err != nil {
-			return nil, err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				discoveryErr = parser.IncompleteDiscoveryError(
+					parser.AgentWindsurf,
+					fmt.Sprintf("damaged windsurf chat record in %s", dbPath),
+					err,
+				)
+			} else {
+				return nil, err
+			}
+		}
+		seen := make(map[string]struct{}, len(sources))
+		for _, ref := range sources {
+			seen[ref.DisplayPath] = struct{}{}
 		}
 		for _, path := range req.StoredSourcePaths {
 			ref, ok := s.sourceRef(root, path)
@@ -362,11 +406,11 @@ func (s windsurfSourceSet) SourcesForChangedPath(
 			}
 			src := ref.Opaque.(windsurfSource)
 			if parser.SamePath(src.DBPath, dbPath) {
-				sources = append(sources, ref)
+				parser.AddJSONLSource(ref, &sources, seen)
 			}
 		}
 		parser.SortJSONLSources(sources)
-		return sources, nil
+		return sources, discoveryErr
 	}
 	return nil, nil
 }
@@ -601,7 +645,7 @@ func (s windsurfSourceSet) newSourceRef(
 
 func (s windsurfSourceSet) sourcesForDB(ctx context.Context, root, dbPath string) ([]parser.SourceRef, error) {
 	records, err := listWindsurfSessionRecords(ctx, dbPath)
-	if err != nil {
+	if err != nil && !errors.Is(err, jsonutil.ErrInvalidStrictString) {
 		return nil, err
 	}
 	project := windsurfWorkspaceProject(dbPath)
@@ -614,7 +658,7 @@ func (s windsurfSourceSet) sourcesForDB(ctx context.Context, root, dbPath string
 			seen,
 		)
 	}
-	return sources, nil
+	return sources, err
 }
 
 func (s windsurfSourceSet) dbPathForEvent(
@@ -714,13 +758,20 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 	}
 	seen := make(map[string]struct{})
 	var records []windsurfSessionRecord
+	var firstStrictErr error
 	for _, value := range values {
 		next, err := windsurfRecordsFromValue(
 			[]byte(value.Value),
 			windsurfFallbackSessionID(dbPath),
 		)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = err
+				}
+			} else {
+				return nil, err
+			}
 		}
 		for _, record := range next {
 			if _, ok := seen[record.SessionID]; ok {
@@ -733,7 +784,7 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 	sort.Slice(records, func(i, j int) bool {
 		return records[i].SessionID < records[j].SessionID
 	})
-	return records, nil
+	return records, firstStrictErr
 }
 
 func readWindsurfChatValues(ctx context.Context, dbPath string) ([]windsurfChatValue, error) {
@@ -779,6 +830,7 @@ func forEachWindsurfSessionRecord(
 		return err
 	}
 	defer db.Close()
+	var firstStrictErr error
 	for _, key := range windsurfChatDataKeys {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -797,10 +849,16 @@ func forEachWindsurfSessionRecord(
 		if err := forEachWindsurfRecordFromReader(
 			ctx, reader, windsurfFallbackSessionID(dbPath), yield,
 		); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = err
+				}
+				continue
+			}
 			return err
 		}
 	}
-	return nil
+	return firstStrictErr
 }
 
 const windsurfSQLiteReadChunk = 64 * 1024
@@ -854,6 +912,7 @@ func forEachWindsurfRecordFromReader(
 	var session vscode.VSCodeCopilotSession
 	hasRequests := false
 	seen := make(map[string]struct{})
+	var firstStrictErr error
 	for dec.PeekKind() != jsontext.KindEndObject {
 		rawKey, err := dec.ReadValue()
 		if err != nil {
@@ -893,6 +952,12 @@ func forEachWindsurfRecordFromReader(
 			}
 		}
 		if err != nil {
+			if name == "tabs" && errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chatdata %s: %w", name, err)
+				}
+				continue
+			}
 			return fmt.Errorf("parse windsurf chatdata %s: %w", name, err)
 		}
 	}
@@ -900,7 +965,7 @@ func forEachWindsurfRecordFromReader(
 		return err
 	}
 	if !hasRequests || len(session.Requests) == 0 {
-		return nil
+		return firstStrictErr
 	}
 	if err := vscode.ValidateVSCodeCopilotResponseIDs(session.Requests); err != nil {
 		return fmt.Errorf("parse windsurf chatdata response: %w", err)
@@ -915,7 +980,10 @@ func forEachWindsurfRecordFromReader(
 	parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 	parser.ObserveStreamingRetainedBytes(ctx, int64(len(payload)))
 	defer parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
-	return yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload})
+	if err := yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload}); err != nil {
+		return err
+	}
+	return firstStrictErr
 }
 
 func decodeWindsurfTabs(
@@ -1118,9 +1186,16 @@ func windsurfRecordsFromValue(
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	}
 	records := make([]windsurfSessionRecord, 0, len(rawChatData.Tabs))
+	var firstStrictErr error
 	for _, rawTab := range rawChatData.Tabs {
 		var tab windsurfChatTab
 		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chat tab: %w", err)
+				}
+				continue
+			}
 			return nil, fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		session, ok := tab.toVSCodeSession()
@@ -1136,7 +1211,7 @@ func windsurfRecordsFromValue(
 			Data:      payload,
 		})
 	}
-	return records, nil
+	return records, firstStrictErr
 }
 
 func windsurfFallbackSessionID(dbPath string) string {
@@ -1373,6 +1448,7 @@ func WindsurfProviderCapabilities() parser.Capabilities {
 		Sync: parser.ProviderSyncSemantics{
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
+			PartialDiscovery:                    true,
 		},
 	}
 }
