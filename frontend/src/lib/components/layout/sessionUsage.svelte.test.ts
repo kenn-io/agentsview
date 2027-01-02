@@ -218,8 +218,6 @@ describe("SessionUsage", () => {
     });
     try {
       await flushAsync(0);
-      active = { ...makeSession("sess-1"), message_count: 3 };
-      await flushAsync(0);
       active = makeSession("sess-2");
       await flushAsync(0);
       expect(usageSignal(0).aborted).toBe(true);
