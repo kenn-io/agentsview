@@ -1931,6 +1931,13 @@ type ParsedSession struct {
 	// matching-ID part-degradation protection can preserve messages whose
 	// step-finish or content parts were lost without resurrecting deleted rows.
 	OpenCodeLegacyMessageIDs map[string]struct{} `json:"-"`
+	// OpenCodeLegacyPartTimesMs records the creation timestamp (in unix ms,
+	// floored by the owning message's creation time) of every retained legacy
+	// part row on disk (before in-memory v2 revert trimming). Pre-295 archives
+	// compare the surviving pre-archive part count against opencode-child:v1's
+	// recorded part count to distinguish pre-migration CLI deletions from
+	// mixed-session CLI appends before loose_psylocke.
+	OpenCodeLegacyPartTimesMs []int64 `json:"-"`
 	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.

@@ -523,6 +523,42 @@ func (a openCodeChildAggregate) digest(composite bool) string {
 
 const openCodeChildDigestPrefix = "opencode-child:v1:"
 
+// OpenCodeChildDigestStats holds the numeric fields recorded in an
+// opencode-child:v1 fingerprint hash.
+type OpenCodeChildDigestStats struct {
+	WatermarkMs   int64
+	SessionTimeMs int64
+	TotalMsgs     int
+	Parts         int
+}
+
+// ParseOpenCodeChildDigest decodes the numeric fields from an
+// opencode-child:v1 fingerprint hash. Returns false for any other hash shape.
+func ParseOpenCodeChildDigest(hash string) (OpenCodeChildDigestStats, bool) {
+	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	if !ok {
+		return OpenCodeChildDigestStats{}, false
+	}
+	fields := strings.Split(rest, ":")
+	if len(fields) != 6 {
+		return OpenCodeChildDigestStats{}, false
+	}
+	var vals [5]int64
+	for i, field := range fields[:5] {
+		v, err := strconv.ParseInt(field, 10, 64)
+		if err != nil {
+			return OpenCodeChildDigestStats{}, false
+		}
+		vals[i] = v
+	}
+	return OpenCodeChildDigestStats{
+		WatermarkMs:   vals[0],
+		SessionTimeMs: vals[1],
+		TotalMsgs:     int(vals[3]),
+		Parts:         int(vals[4]),
+	}, true
+}
+
 // OpenCodeChildDigestMetadataWatermarkNS reads the session time in nanoseconds.
 // Older digests also include the project time; new ones store zero there. The
 // watermark filter compares the live session-row watermark like-for-like
@@ -534,24 +570,11 @@ const openCodeChildDigestPrefix = "opencode-child:v1:"
 // callers treat as "compare against the composite instead", the
 // conservative pre-digest behavior.
 func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
-	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	stats, ok := ParseOpenCodeChildDigest(hash)
 	if !ok {
 		return 0, false
 	}
-	fields := strings.Split(rest, ":")
-	if len(fields) != 6 {
-		return 0, false
-	}
-	// Validate every numeric field, not just the session time: a digest with
-	// any malformed component is not a digest this version wrote, and the
-	// caller's composite fallback is the safe answer for it.
-	for _, field := range fields[:5] {
-		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
-			return 0, false
-		}
-	}
-	sessionTime, _ := strconv.ParseInt(fields[1], 10, 64)
-	return sessionTime * 1_000_000, true
+	return stats.SessionTimeMs * 1_000_000, true
 }
 
 // OpenCodeChildDigestHasLegacyParts reports whether a stored opencode-child:v1
@@ -559,21 +582,11 @@ func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
 // SourceVersion empty: native v2 rows always recorded parts == 0, whereas
 // non-empty v1 SQLite sessions recorded parts > 0.
 func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest bool) {
-	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	stats, ok := ParseOpenCodeChildDigest(hash)
 	if !ok {
 		return false, false
 	}
-	fields := strings.Split(rest, ":")
-	if len(fields) != 6 {
-		return false, false
-	}
-	for _, field := range fields[:5] {
-		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
-			return false, false
-		}
-	}
-	parts, _ := strconv.ParseInt(fields[4], 10, 64)
-	return parts > 0, true
+	return stats.Parts > 0, true
 }
 
 // parseOpenCodeDBSession parses a single session by ID from the
@@ -1384,6 +1397,24 @@ func buildOpenCodeSessionContext(
 	var maxLegacyAt time.Time
 	var legacySessionUpdatedAt time.Time
 	var legacyMessageIDs map[string]struct{}
+	var legacyPartTimesMs []int64
+	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) []int64 {
+		if len(rawParts) == 0 {
+			return nil
+		}
+		msgCreated := make(map[string]int64, len(rawMsgs))
+		for _, m := range rawMsgs {
+			msgCreated[m.id] = m.timeCreated
+		}
+		var times []int64
+		for msgID, list := range rawParts {
+			mc := msgCreated[msgID]
+			for _, p := range list {
+				times = append(times, max(p.timeCreated, mc))
+			}
+		}
+		return times
+	}
 	var revertAt time.Time
 	var revertedMsgs, revertedUsers int
 	var revertedSubtaskMsgs, revertedSubtaskUsers int
@@ -1391,16 +1422,41 @@ func buildOpenCodeSessionContext(
 	var subtaskPromptIDs map[string]struct{}
 	switch table {
 	case "session":
+		if s.timeUpdated > 0 {
+			legacySessionUpdatedAt = parser.MillisToTime(s.timeUpdated)
+		}
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
+		}
+		rawLegacyCount = len(msgs)
+		if len(msgs) > 0 {
+			legacyMessageIDs = make(map[string]struct{}, len(msgs))
+			var maxLegacyCreated int64
+			for _, m := range msgs {
+				if m.id != "" {
+					legacyMessageIDs[m.id] = struct{}{}
+				}
+				if m.timeCreated > maxLegacyCreated {
+					maxLegacyCreated = m.timeCreated
+				}
+			}
+			if maxLegacyCreated > 0 {
+				maxLegacyAt = parser.MillisToTime(maxLegacyCreated)
+			}
 		}
 		parts, err = loadOpenCodeParts(ctx, db, s.id)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
+		legacyPartTimesMs = collectLegacyPartTimes(msgs, parts)
 		var legacy []parser.ParsedMessage
 		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+		for _, lm := range legacy {
+			if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
+				maxLegacyAt = lm.Timestamp
+			}
+		}
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1449,6 +1505,7 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
+				legacyPartTimesMs = collectLegacyPartTimes(msgs, parts)
 				rawMalformed := countOpenCodeMalformedLegacyRows(msgs, parts)
 				var trimmed []openCodeMessageRow
 				msgs, trimmed = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
@@ -1512,6 +1569,7 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt
 	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
+	sess.OpenCodeLegacyPartTimesMs = legacyPartTimesMs
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
 	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
 	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs

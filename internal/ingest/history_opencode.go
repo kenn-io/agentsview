@@ -532,13 +532,15 @@ func hasUnmatchedOpenCodeUsageMessage(projCandidate, projPrior []db.Message) boo
 func openCodeHadPreMigrationSessionMutation(
 	candidate Candidate,
 	prior *PriorSession,
+	options ContentOptions,
 	storedHash string,
 	priorCutoffMs int64,
 	pre295Prior bool,
 ) bool {
+	stats, hasChildDigest := opencode.ParseOpenCodeChildDigest(storedHash)
 	priorSessionTimeMs := priorCutoffMs
-	if ns, ok := opencode.OpenCodeChildDigestMetadataWatermarkNS(storedHash); ok && ns > 0 {
-		priorSessionTimeMs = ns / 1_000_000
+	if hasChildDigest && stats.SessionTimeMs > 0 {
+		priorSessionTimeMs = stats.SessionTimeMs
 	}
 	var legacyUpdatedMs int64
 	if !candidate.Parsed.Session.OpenCodeLegacySessionUpdatedAt.IsZero() {
@@ -549,21 +551,53 @@ func openCodeHadPreMigrationSessionMutation(
 		maxLegacyAtMs = candidate.Parsed.Session.OpenCodeMaxLegacyAt.UnixMilli()
 	}
 	sessionAdvanced := legacyUpdatedMs > 0 && priorSessionTimeMs > 0 && legacyUpdatedMs > priorSessionTimeMs
-	if pre295Prior {
-		// Pre-295 archives cannot distinguish pure-CLI from mixed sessions by
-		// SourceVersion alone. OpenCode's v2 migration never writes to the
-		// legacy session or message tables, so a legacy session timestamp
-		// advance or new legacy message rows appended after the archived cutoff
-		// indicates pre-migration CLI edits (such as undo + replace) or an API
-		// revert before migration rather than loose_psylocke alone.
-		return sessionAdvanced || (priorCutoffMs > 0 && maxLegacyAtMs > priorCutoffMs)
+
+	// On pre-295 archives, compare surviving pre-archive legacy part rows
+	// against the part count recorded in opencode-child:v1. Legacy CLI messages
+	// carry part rows while /api/session projections never do, so a drop in
+	// pre-archive legacy parts combined with a legacy session update or append
+	// proves pre-migration CLI deletion (such as undo + replace) rather than a
+	// mixed-session CLI append before loose_psylocke.
+	if pre295Prior && hasChildDigest && stats.Parts > 0 &&
+		(sessionAdvanced || (priorCutoffMs > 0 && maxLegacyAtMs > priorCutoffMs)) {
+		watermarkMs := stats.WatermarkMs
+		if watermarkMs <= 0 {
+			watermarkMs = priorCutoffMs
+		}
+		survivingPreCutoffParts := 0
+		for _, partTsMs := range candidate.Parsed.Session.OpenCodeLegacyPartTimesMs {
+			if partTsMs <= watermarkMs {
+				survivingPreCutoffParts++
+			}
+		}
+		if survivingPreCutoffParts < stats.Parts {
+			return true
+		}
 	}
-	// On explicit mixed (v1+api) archives, OpenCode's v2 migration never
-	// modifies the legacy session row. If session.time_updated advanced past
-	// the archived session timestamp while no new legacy message rows were
-	// appended, the user mutated/reverted the session before migration rather
-	// than losing /api/session rows to loose_psylocke.
-	return sessionAdvanced && (priorCutoffMs == 0 || maxLegacyAtMs <= priorCutoffMs)
+
+	// OpenCode's v2 migration never modifies the legacy session row. In full
+	// archives (where SessionName is persisted), if session.time_updated
+	// advanced without changing session metadata (title/cwd) and without
+	// appending new legacy message rows, the user reverted the session before
+	// migration rather than losing /api/session rows to loose_psylocke. In
+	// usage-only archives, SessionName is stripped for privacy, so a
+	// pre-migration rename + loose_psylocke is indistinguishable from a
+	// pre-migration API revert + loose_psylocke; preserve archived usage rather
+	// than risking data loss on a rename.
+	if options.ArchiveContent.UsageOnly() {
+		return false
+	}
+	candName := ""
+	if candidate.Session.SessionName != nil {
+		candName = *candidate.Session.SessionName
+	}
+	priorName := ""
+	if prior.Session.SessionName != nil {
+		priorName = *prior.Session.SessionName
+	}
+	metadataChanged := candName != priorName ||
+		(candidate.Session.Cwd != "" && prior.Session.Cwd != "" && candidate.Session.Cwd != prior.Session.Cwd)
+	return sessionAdvanced && !metadataChanged && (priorCutoffMs == 0 || maxLegacyAtMs <= priorCutoffMs)
 }
 
 // reconcileOpenCodeCutoverRescue rescues pre-cutover rows lost during OpenCode
@@ -604,17 +638,19 @@ func reconcileOpenCodeCutoverRescue(
 	}
 
 	rescueMatchingIDsOnly := false
-	if currentSV == opencode.SourceVersionV2V1 && !hasStoredRescue && !hasStoredLegacy {
+	inMigrationWithLegacy := currentSV == opencode.SourceVersionV2V1 ||
+		(currentSV == opencode.SourceVersionV1 && candidate.Parsed.Session.OpenCodeHasSessionV2Table)
+	if inMigrationWithLegacy && !hasStoredRescue && !hasStoredLegacy {
 		switch {
 		case priorBase == opencode.SourceVersionV1:
 			rescueMatchingIDsOnly = true
 		case priorBase == opencode.SourceVersionV1Mixed:
 			rescueMatchingIDsOnly = openCodeHadPreMigrationSessionMutation(
-				candidate, prior, storedHash, cutoffMs, false,
+				candidate, prior, options, storedHash, cutoffMs, false,
 			)
 		case prior.Session.SourceVersion == "":
 			rescueMatchingIDsOnly = openCodeHadPreMigrationSessionMutation(
-				candidate, prior, storedHash, cutoffMs, true,
+				candidate, prior, options, storedHash, cutoffMs, true,
 			)
 		}
 	}
@@ -1385,18 +1421,17 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 			}
 			// On pre-295 archives (where zero-token /api/session prompt
 			// timestamps were not stored in source_version), session.time_updated
-			// can trail the final message creation time by sub-second write
-			// latency (for example +1 ms). Treat a trailing or reverted CLI
-			// prompt landing within sub-second metadata skew of
-			// session.time_updated as the trailing boundary so an earlier
-			// unanswered /api/session prompt survives reverting that CLI prompt.
-			subSecondSessionSkew := pre295Prior &&
+			// can trail the final message creation time by a few milliseconds of
+			// local SQLite write latency (for example +1 ms). Keep this tolerance
+			// tight (<= 10 ms) so closely spaced user prompts (e.g. 500 ms apart)
+			// are not misordered.
+			writeLatencySessionSkew := pre295Prior &&
 				trailTsMs > 0 &&
 				legacySessionUpdatedMs > 0 &&
 				fallbackCutoffMs == legacySessionUpdatedMs &&
 				fallbackCutoffMs > trailTsMs &&
-				fallbackCutoffMs-trailTsMs < time.Second.Milliseconds()
-			if trailTsMs >= fallbackCutoffMs || subSecondSessionSkew {
+				fallbackCutoffMs-trailTsMs <= 10
+			if trailTsMs >= fallbackCutoffMs || writeLatencySessionSkew {
 				tsMs = max(trailTsMs-1, prevTsMs)
 			}
 		}
