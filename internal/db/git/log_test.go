@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -444,7 +445,7 @@ esac
 		reports.Wait()
 	}()
 	for i := range 8 {
-		repo := filepath.Join(large, fmt.Sprint(i))
+		repo := filepath.Join(large, strconv.Itoa(i))
 		require.NoError(t, os.Mkdir(repo, 0o755))
 		reports.Go(func() { _, _ = load(ctx, repo) })
 	}
