@@ -3953,15 +3953,14 @@ func TestApplyServeMemoryDefaults(t *testing.T) {
 		wantLimit        int64
 		wantGCPercentage int
 	}{
-		{"small computer keeps the floor", 4 << 30, "", "", 512 << 20, 50},
-		{"16 GB laptop", 16 << 30, "", "", 1 << 30, 50},
-		{"24 GB laptop", 24 << 30, "", "", 1536 << 20, 50},
+		{"8 GB laptop keeps the floor", 8 << 30, "", "", 2 << 30, 50},
+		{"16 GB laptop keeps the floor", 16 << 30, "", "", 2 << 30, 50},
 		{"32 GB laptop", 32 << 30, "", "", 2 << 30, 50},
 		{"48 GB laptop collects at the usual growth", 48 << 30, "", "", 3 << 30, untouched},
 		{"large computer stops at the ceiling", 128 << 30, "", "", 4 << 30, untouched},
 		{"unknown memory keeps the ceiling", 0, "", "", 4 << 30, untouched},
 		{"operator limit", 16 << 30, "3GiB", "", untouched, 50},
-		{"operator GC percent", 16 << 30, "", "100", 1 << 30, untouched},
+		{"operator GC percent", 16 << 30, "", "100", 2 << 30, untouched},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GOMEMLIMIT", tc.memLimit)

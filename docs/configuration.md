@@ -3308,8 +3308,9 @@ sudo sysctl fs.inotify.max_user_watches=524288
 The serve daemon fits its heap to the computer, so it leaves room for other apps:
 
 - Its Go soft memory limit is one sixteenth of the computer's memory, between
-  512 MiB and 4 GiB. That is 1 GiB on a 16 GB laptop. SQLite memory is outside
-  the limit. Set `GOMEMLIMIT` to choose your own.
+  2 GiB and 4 GiB. That is 2 GiB with 32 GiB of memory or less. SQLite memory is
+  outside the limit. Set `GOMEMLIMIT` to choose your own. A limit below what
+  large pages need makes them slower and saves little.
 - With 32 GiB of memory or less, it collects garbage twice as often, which takes
   more CPU time for a smaller heap. Set `GOGC=100` for the usual pace.
 

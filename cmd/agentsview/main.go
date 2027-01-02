@@ -171,14 +171,17 @@ type serveOptions struct {
 // room for other apps on a laptop. Its soft memory limit is a share of that
 // memory. The ceiling sits well above the live heap of concurrent large
 // analytics requests, about 350 MB each on a 30k-session archive, so normal GC
-// pacing runs during them. The floor keeps small computers from collecting back
-// to back. SQLite memory allocated through cgo sits outside the limit.
+// pacing runs during them. The floor sits just above
+// three different Activity reports at once, about 1.8 GB live on that archive. A
+// limit below the live heap cannot be met, so it only makes the daemon collect
+// back to back. SQLite memory allocated through cgo sits outside
+// the limit.
 //
 // Most of the heap during those requests is garbage waiting for a collection, so
 // small computers also collect at half the usual growth.
 const (
 	serveMemoryShare     = 16
-	minServeMemoryLimit  = 512 << 20
+	minServeMemoryLimit  = 2 << 30
 	maxServeMemoryLimit  = 4 << 30
 	smallComputerMemory  = 32 << 30
 	smallComputerPercent = 50
