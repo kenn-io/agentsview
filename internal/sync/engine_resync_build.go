@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/pi"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -1326,18 +1325,10 @@ func reconcileRebuiltPrimeOrphans(
 		if parent == nil || parent.Agent != string(parser.AgentPrimeAgent) {
 			continue
 		}
-		var attr parser.PrimeParentAttribution
-		var ok bool
-		if parent.FilePath != nil && *parent.FilePath != "" {
-			attr, ok = pi.ReadPrimeParentAttribution(ctx, *parent.FilePath)
-		}
-		if archivedAttr, hasArchived := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion); hasArchived && archivedAttr.TotalDelta.NonZero() {
-			if !ok || parser.PrimeParentAttributionRicher(archivedAttr, attr) {
-				attr = archivedAttr
-				ok = true
-			}
-		}
-		if !ok {
+		// Apply only attributions owned by the committed archived parent row;
+		// never read rejected on-disk parent attributions during rebuild.
+		attr, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion)
+		if !ok || !attr.TotalDelta.NonZero() || len(attr.Entries) == 0 {
 			continue
 		}
 		if err := sessionwrite.ReconcilePrimeAttributedChildren(ctx, targetDB, nil, parentID, attr); err != nil {

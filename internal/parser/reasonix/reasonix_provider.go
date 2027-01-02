@@ -18,27 +18,52 @@ import (
 // The checkpoint, event log, and metadata describe one session.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	watchSubdirs := append([]string(nil), def.WatchSubdirs...)
-	return sourceset.NewSingleFileProviderFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		reasonixProviderCapabilities(),
-		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
-			return sourceset.NewSingleFileSourceSet(
-				parser.AgentReasonix,
-				cfg.Roots,
-				sourceset.WithStreamingFileDiscovery(reasonixDiscoverEach),
-				sourceset.WithFileWatchRoots(
-					func(roots []string) []parser.WatchRoot {
-						return reasonixWatchRoots(roots, watchSubdirs)
-					},
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return reasonixSourceSet{
+				SingleFileSourceSet: sourceset.NewSingleFileSourceSet(
+					parser.AgentReasonix,
+					cfg.Roots,
+					sourceset.WithStreamingFileDiscovery(reasonixDiscoverEach),
+					sourceset.WithFileWatchRoots(
+						func(roots []string) []parser.WatchRoot {
+							return reasonixWatchRoots(roots, watchSubdirs)
+						},
+					),
+					sourceset.WithFileChangedPathClassifier(reasonixClassifyPath),
+					sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
+						return reasonixFindFile(root, rawID)
+					}),
+					sourceset.WithFileFingerprint(reasonixFingerprintSource),
+					sourceset.WithFileParse(reasonixParseFile),
 				),
-				sourceset.WithFileChangedPathClassifier(reasonixClassifyPath),
-				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
-					return reasonixFindFile(root, rawID)
-				}),
-				sourceset.WithFileFingerprint(reasonixFingerprintSource),
-				sourceset.WithFileParse(reasonixParseFile),
-			)
+			}
 		},
+	)
+}
+
+type reasonixSourceSet struct {
+	sourceset.SingleFileSourceSet
+}
+
+func (s reasonixSourceSet) ComputeMultiFileStatHash(path string) uint64 {
+	for _, sidecar := range []string{
+		path + ".meta",
+		reasonixSubagentMetaPath(path),
+		reasonixEventPath(path),
+	} {
+		if info, err := os.Lstat(sidecar); err == nil && !info.Mode().IsRegular() {
+			return 0
+		}
+	}
+	return parser.FileStatTupleDigest(
+		0x52,
+		path,
+		path+".meta",
+		reasonixSubagentMetaPath(path),
+		reasonixEventPath(path),
 	)
 }
 
@@ -273,10 +298,14 @@ func reasonixProviderCapabilities() parser.Capabilities {
 			ClassifyChangedPath:  parser.CapabilitySupported,
 			FindSource:           parser.CapabilitySupported,
 			CompositeFingerprint: parser.CapabilitySupported,
+			MultiFileStatHash:    parser.CapabilitySupported,
 			MultiSessionSource:   parser.CapabilityNotApplicable,
 			PerSessionErrors:     parser.CapabilityNotApplicable,
 			ExcludedSessions:     parser.CapabilityNotApplicable,
 			ForceReplaceOnParse:  parser.CapabilityNotApplicable,
+		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashRequiredForFreshness: true,
 		},
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,

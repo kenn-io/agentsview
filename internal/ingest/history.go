@@ -136,20 +136,7 @@ func ReconcileProviderHistory(
 		}
 	}
 	if agent == parser.AgentPrimeAgent {
-		if candidate.Session.MessageCount < prior.Session.MessageCount ||
-			(candidate.Session.MessageCount == prior.Session.MessageCount &&
-				primeParentAttributionTruncated(candidate, prior)) {
-			return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
-		}
-		// Preserve established Prime Agent per-ordinal parent attribution when
-		// the parent transcript is pruned or truncated on disk while the
-		// archived parent still owns the rolled-up usage. Only previously
-		// attributed ordinals are suppressed so partial attribution and new
-		// child turns appended after pruning keep their own tokens.
-		if candidate.Session.RelationshipType == string(parser.RelSubagent) &&
-			candidate.Session.SourceVersion == "prime-parent-missing" {
-			return reconcilePrimeMissingParent(ctx, candidate, prior)
-		}
+		return reconcilePrimeArchiveHistory(ctx, candidate, prior, options)
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
@@ -984,6 +971,257 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }
 
+func primeMessagesMatch(priorMsg, candMsg db.Message, usageOnly, isSubagent bool) bool {
+	if priorMsg.Role != candMsg.Role {
+		return false
+	}
+	if priorMsg.SourceUUID != "" && candMsg.SourceUUID != "" {
+		if priorMsg.SourceUUID != candMsg.SourceUUID {
+			return false
+		}
+		if priorMsg.Timestamp != "" && candMsg.Timestamp != "" && priorMsg.Timestamp != candMsg.Timestamp {
+			return false
+		}
+	} else {
+		if priorMsg.Timestamp != candMsg.Timestamp {
+			return false
+		}
+		if !usageOnly && priorMsg.Content != candMsg.Content {
+			return false
+		}
+	}
+	if isSubagent && priorMsg.Role == "assistant" {
+		pu := parser.ParsePrimeTokenUsageJSON(priorMsg.TokenUsage)
+		cu := parser.ParsePrimeTokenUsageJSON(candMsg.TokenUsage)
+		if pu.NonZero() && cu.NonZero() && pu != cu {
+			return false
+		}
+	}
+	return true
+}
+
+func reconcilePrimeArchiveHistory(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	usageOnly := options.ArchiveContent == config.ArchiveContentUsage
+	isSubagent := candidate.Session.RelationshipType == string(parser.RelSubagent)
+
+	priorMatched := make([]bool, len(prior.Messages))
+	candMatched := make([]bool, len(candidate.Messages))
+	priorForCand := make([]int, len(candidate.Messages))
+	for i := range priorForCand {
+		priorForCand[i] = -1
+	}
+	for pi, pm := range prior.Messages {
+		for ci, cm := range candidate.Messages {
+			if candMatched[ci] {
+				continue
+			}
+			if primeMessagesMatch(pm, cm, usageOnly, isSubagent) {
+				priorMatched[pi] = true
+				candMatched[ci] = true
+				priorForCand[ci] = pi
+				break
+			}
+		}
+	}
+
+	missingPrior := 0
+	for _, matched := range priorMatched {
+		if !matched {
+			missingPrior++
+		}
+	}
+
+	var newCandIndexes []int
+	for ci, cm := range candidate.Messages {
+		if candMatched[ci] {
+			continue
+		}
+		if usageOnly && cm.Role != "assistant" {
+			continue
+		}
+		newCandIndexes = append(newCandIndexes, ci)
+	}
+
+	// Pure truncation (archived messages missing, no genuinely new replies):
+	// preserve the archived transcript (and for children, apply any newly
+	// matched archived parent attribution without overwriting archived rows).
+	if (missingPrior > 0 || candidate.Session.MessageCount < prior.Session.MessageCount) &&
+		len(newCandIndexes) == 0 {
+		return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+	}
+
+	// Divergent rewrite (archived messages missing AND genuinely new replies
+	// appended, such as truncation followed by a different reply restoring the
+	// original message count): keep all archived messages and append only the
+	// new unmatched replies with fresh sequential ordinals.
+	if missingPrior > 0 && len(newCandIndexes) > 0 {
+		merged := candidate
+		merged.Session = prior.Session
+		merged.Session.FileSize = candidate.Session.FileSize
+		merged.Session.FileMtime = candidate.Session.FileMtime
+		merged.Session.FileHash = candidate.Session.FileHash
+		if candidate.Session.EndedAt != nil &&
+			(merged.Session.EndedAt == nil || *candidate.Session.EndedAt > *merged.Session.EndedAt) {
+			ended := *candidate.Session.EndedAt
+			merged.Session.EndedAt = &ended
+		}
+		merged.Messages = slices.Clone(prior.Messages)
+		nextOrd := prior.Session.NextOrdinal
+		for _, m := range merged.Messages {
+			if m.Ordinal >= nextOrd {
+				nextOrd = m.Ordinal + 1
+			}
+		}
+
+		priorOrds, priorUsage, _, priorHasChildAttr := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+		candOrds, _, candAll, candHasChildAttr := parser.ParsePrimeChildAttributionSourceVersion(candidate.Session.SourceVersion)
+		origByOrd := make(map[int]parser.PrimeChildOriginalMessageUsage, len(candidate.Parsed.Session.PrimeChildOriginalUsage))
+		for _, orig := range candidate.Parsed.Session.PrimeChildOriginalUsage {
+			origByOrd[orig.Ordinal] = orig
+		}
+		var allOrds []int
+		for ord := range priorOrds {
+			allOrds = append(allOrds, ord)
+		}
+		totalSuppressed := priorUsage
+		newSuppressed := false
+
+		for _, ci := range newCandIndexes {
+			cm := candidate.Messages[ci]
+			origOrd := cm.Ordinal
+			cm.Ordinal = nextOrd
+			nextOrd++
+			if isSubagent && candHasChildAttr && (candAll || candOrds[origOrd]) {
+				allOrds = append(allOrds, cm.Ordinal)
+				if orig, ok := origByOrd[origOrd]; ok {
+					totalSuppressed = totalSuppressed.Add(parser.ParsePrimeTokenUsageJSON(orig.TokenUsage))
+				}
+				newSuppressed = true
+			}
+			merged.Messages = append(merged.Messages, cm)
+		}
+		merged.Session.NextOrdinal = nextOrd
+		if isSubagent {
+			switch {
+			case newSuppressed:
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(allOrds, totalSuppressed)
+			case priorHasChildAttr:
+				merged.Session.SourceVersion = prior.Session.SourceVersion
+			}
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+		}
+		if usageOnly {
+			addedTotal := len(newCandIndexes)
+			addedUsers := 0
+			lastMatchedCandOrd := -1
+			for ci, matched := range candMatched {
+				if matched && candidate.Messages[ci].Ordinal > lastMatchedCandOrd {
+					lastMatchedCandOrd = candidate.Messages[ci].Ordinal
+				}
+			}
+			for ci, cm := range candidate.Messages {
+				if !candMatched[ci] && cm.Role == "user" && cm.Ordinal > lastMatchedCandOrd {
+					addedTotal++
+					if !cm.IsSystem {
+						addedUsers++
+					}
+				}
+			}
+			merged.Session.MessageCount = max(prior.Session.MessageCount+addedTotal, len(merged.Messages))
+			merged.Session.UserMessageCount = prior.Session.UserMessageCount + addedUsers
+			merged.Parsed.Session.CountsAuthoritative = true
+		} else {
+			total, users := 0, 0
+			for _, m := range merged.Messages {
+				total++
+				if m.Role == "user" && !m.IsSystem {
+					users++
+				}
+			}
+			merged.Session.MessageCount = total
+			merged.Session.UserMessageCount = users
+		}
+		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+			return HistoryResult{}, err
+		}
+		syncPrimeParsedTotals(&merged)
+		return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+	}
+
+	// All archived messages are still present in candidate (normal append or
+	// rewrite of parent attribution). If a Prime parent lost archived
+	// child_usage_attributed entries (even while appending new turns), carry
+	// forward the archived attributed usage on matched assistant messages and
+	// preserve the archived parent attribution metadata.
+	if !isSubagent {
+		storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+		var diskAttr parser.PrimeParentAttribution
+		if candidate.Parsed.Session.PrimeAttribution != nil {
+			diskAttr = *candidate.Parsed.Session.PrimeAttribution
+		}
+		if hasStored && parser.PrimeParentAttributionRicher(storedAttr, diskAttr) {
+			if candidate.Session.MessageCount == prior.Session.MessageCount && len(newCandIndexes) == 0 {
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+			}
+			merged := candidate
+			merged.Messages = slices.Clone(candidate.Messages)
+			merged.Parsed.Messages = slices.Clone(candidate.Parsed.Messages)
+			for ci, pi := range priorForCand {
+				if pi < 0 {
+					continue
+				}
+				pm := prior.Messages[pi]
+				if pm.Role != "assistant" {
+					continue
+				}
+				pmUsage := parser.ParsePrimeTokenUsageJSON(pm.TokenUsage)
+				cmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[ci].TokenUsage)
+				if pmUsage.NonZero() && !cmUsage.Covers(pmUsage) {
+					merged.Messages[ci].TokenUsage = slices.Clone(pm.TokenUsage)
+					merged.Messages[ci].OutputTokens = pm.OutputTokens
+					merged.Messages[ci].HasOutputTokens = pm.HasOutputTokens
+					merged.Messages[ci].ContextTokens = pm.ContextTokens
+					merged.Messages[ci].HasContextTokens = pm.HasContextTokens
+					if ci < len(merged.Parsed.Messages) {
+						merged.Parsed.Messages[ci].TokenUsage = slices.Clone(pm.TokenUsage)
+						merged.Parsed.Messages[ci].OutputTokens = pm.OutputTokens
+						merged.Parsed.Messages[ci].HasOutputTokens = pm.HasOutputTokens
+						merged.Parsed.Messages[ci].ContextTokens = pm.ContextTokens
+						merged.Parsed.Messages[ci].HasContextTokens = pm.HasContextTokens
+					}
+				}
+			}
+			mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+			merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+				return HistoryResult{}, err
+			}
+			syncPrimeParsedTotals(&merged)
+			return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+		}
+	}
+
+	// Preserve established Prime Agent per-ordinal parent attribution when
+	// the parent transcript is pruned or truncated on disk while the
+	// archived parent still owns the rolled-up usage. Only previously
+	// attributed ordinals are suppressed so partial attribution and new
+	// child turns appended after pruning keep their own tokens.
+	if isSubagent && candidate.Session.SourceVersion == "prime-parent-missing" {
+		return reconcilePrimeMissingParent(ctx, candidate, prior)
+	}
+	return HistoryResult{Candidate: candidate, Action: HistoryReplace}, ctx.Err()
+}
+
 func reconcileTruncatedPrimeArchive(
 	ctx context.Context,
 	candidate Candidate,
@@ -1074,18 +1312,6 @@ func reconcileTruncatedPrimeArchive(
 		}
 	}
 	return HistoryResult{Candidate: merged, Action: HistoryPreserve, PriorContributed: true}, ctx.Err()
-}
-
-func primeParentAttributionTruncated(candidate Candidate, prior *PriorSession) bool {
-	storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
-	if !hasStored {
-		return false
-	}
-	var diskAttr parser.PrimeParentAttribution
-	if candidate.Parsed.Session.PrimeAttribution != nil {
-		diskAttr = *candidate.Parsed.Session.PrimeAttribution
-	}
-	return parser.PrimeParentAttributionRicher(storedAttr, diskAttr)
 }
 
 func reconcilePrimeMissingParent(

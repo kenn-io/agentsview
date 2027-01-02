@@ -10616,6 +10616,11 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return sourcefile.VibeEffectiveInfo(path, info).ModTime().UnixNano()
 	}
 	if def.Type == parser.AgentReasonix {
+		if hasher := e.writer.Sources().ProviderStatHashers[def.Type]; hasher != nil {
+			if token := hasher.ComputeMultiFileStatHash(path); token != 0 {
+				return int64(token)
+			}
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			return 0

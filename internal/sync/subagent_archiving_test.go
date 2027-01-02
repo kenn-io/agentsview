@@ -2826,3 +2826,360 @@ func TestSyncSubagentArchiving_Round6PrimeAttributionEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncSubagentArchiving_Round7PrimeAndReasonixEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pruning multi-turn attributed sibling A does not restore sibling B tokens", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-r7-sib.jsonl")
+				childAPath := filepath.Join(artifactsDir, "prime-r7-sib", "ca", "child.jsonl")
+				childBPath := filepath.Join(artifactsDir, "prime-r7-sib", "cb", "child.jsonl")
+
+				// Parent own 1 + B(3) + A(6) + A(9) = 19 output tokens.
+				writeSubagentFixtureFile(t, parentPath,
+					`{"type":"session","version":3,"id":"prime-r7-sib","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}`+"\n"+
+						`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}`+"\n"+
+						`{"type":"child_usage_attributed","id":"att-b","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","childUsage":{"input":10,"output":3},"aggregateUsage":{"input":20,"output":4}}`+"\n"+
+						`{"type":"child_usage_attributed","id":"att-a1","parentId":"att-b","timestamp":"2026-08-06T12:00:07Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":40,"output":10}}`+"\n"+
+						`{"type":"child_usage_attributed","id":"att-a2","parentId":"att-a1","timestamp":"2026-08-06T12:00:09Z","targetId":"a1","childUsage":{"input":30,"output":9},"aggregateUsage":{"input":70,"output":19}}`+"\n",
+				)
+				writeSubagentFixtureFile(t, childAPath,
+					`{"type":"session","version":3,"id":"prime-r7-sib-a","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cau1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child A"}}`+"\n"+
+						`{"type":"message","id":"caa1","parentId":"cau1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"A1"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`+"\n"+
+						`{"type":"message","id":"caa2","parentId":"caa1","timestamp":"2026-08-06T12:00:08Z","message":{"role":"assistant","content":[{"type":"text","text":"A2"}],"model":"intellect-3","usage":{"input":30,"output":9}}}`+"\n",
+				)
+				writeSubagentFixtureFile(t, childBPath,
+					`{"type":"session","version":3,"id":"prime-r7-sib-b","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cbu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child B"}}`+"\n"+
+						`{"type":"message","id":"cba1","parentId":"cbu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"B1"}],"model":"intellect-3","usage":{"input":10,"output":3}}}`+"\n",
+				)
+
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+				engine.SyncAll(t.Context(), nil)
+
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 19, u1.Totals.OutputTokens)
+
+				require.NoError(t, os.Remove(childAPath))
+				engine.SyncAll(t.Context(), nil)
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 19, u2.Totals.OutputTokens, "pruning A must not restore B's attributed tokens")
+
+				resyncStats := engine.ResyncAll(t.Context(), nil)
+				require.False(t, resyncStats.Aborted)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 19, u3.Totals.OutputTokens, "rebuild must keep total at 19")
+			})
+		}
+	})
+
+	t.Run("refreshing child against unarchived parent attribution before parent pruning preserves 7 tokens", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-r7-unarch.jsonl")
+				childPath := filepath.Join(artifactsDir, "prime-r7-unarch", "c1", "child.jsonl")
+
+				parentBase := `{"type":"session","version":3,"id":"prime-r7-unarch","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+					`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}` + "\n" +
+					`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}` + "\n"
+				writeSubagentFixtureFile(t, parentPath, parentBase)
+				writeSubagentFixtureFile(t, childPath,
+					`{"type":"session","version":3,"id":"prime-r7-unarch-1","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child"}}`+"\n"+
+						`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`+"\n",
+				)
+
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+				engine.SyncAll(t.Context(), nil)
+
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, u1.Totals.OutputTokens)
+
+				// Append parent attribution on disk, refresh ONLY child, then prune parent before parent syncs.
+				writeSubagentFixtureFile(t, parentPath, parentBase+
+					`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:09Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":7}}`+"\n",
+				)
+				require.NoError(t, engine.SyncSingleSessionContext(t.Context(), "prime-agent:prime-r7-unarch-1"))
+				require.NoError(t, os.Remove(parentPath))
+				engine.SyncAll(t.Context(), nil)
+
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, u2.Totals.OutputTokens, "unarchived parent attribution must not suppress child before parent commits")
+
+				resyncStats := engine.ResyncAll(t.Context(), nil)
+				require.False(t, resyncStats.Aborted)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, u3.Totals.OutputTokens, "rebuild must preserve 7 tokens")
+			})
+		}
+	})
+
+	t.Run("removing parent attribution and appending new parent turn after child pruning retains 11 tokens", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-r7-remapp.jsonl")
+				childPath := filepath.Join(artifactsDir, "prime-r7-remapp", "c1", "child.jsonl")
+
+				parentBase := `{"type":"session","version":3,"id":"prime-r7-remapp","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+					`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}` + "\n" +
+					`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}` + "\n"
+				writeSubagentFixtureFile(t, parentPath, parentBase+
+					`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":7}}`+"\n",
+				)
+				writeSubagentFixtureFile(t, childPath,
+					`{"type":"session","version":3,"id":"prime-r7-remapp-1","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child"}}`+"\n"+
+						`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`+"\n",
+				)
+
+				// Keep an unrelated clean session on disk so ResyncAll swaps
+				// the rebuilt DB and exercises orphan copy + reconciliation.
+				writeSubagentFixtureFile(t, filepath.Join(sessionsDir, "prime-r7-remapp-anchor.jsonl"),
+					`{"type":"session","version":3,"id":"prime-r7-remapp-anchor","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"au1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Anchor"}}`+"\n",
+				)
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+				engine.SyncAll(t.Context(), nil)
+
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 7, u1.Totals.OutputTokens)
+
+				// Prune child, remove parent attribution, and append a new 4-token parent turn.
+				require.NoError(t, os.Remove(childPath))
+				writeSubagentFixtureFile(t, parentPath, parentBase+
+					`{"type":"message","id":"u2","parentId":"a1","timestamp":"2026-08-06T12:00:10Z","message":{"role":"user","content":"Next"}}`+"\n"+
+					`{"type":"message","id":"a2","parentId":"u2","timestamp":"2026-08-06T12:00:11Z","message":{"role":"assistant","content":[{"type":"text","text":"Followup"}],"model":"intellect-3","usage":{"input":15,"output":4}}}`+"\n",
+				)
+				engine.SyncAll(t.Context(), nil)
+
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 11, u2.Totals.OutputTokens, "must preserve archived 6-token attribution alongside new 4-token parent turn")
+
+				resyncStats := engine.ResyncAll(t.Context(), nil)
+				require.False(t, resyncStats.Aborted)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 11, u3.Totals.OutputTokens, "rebuild must retain 11 tokens")
+			})
+		}
+	})
+
+	t.Run("rebuild does not apply rejected parent attribution after child pruning", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-r7-reject.jsonl")
+				childPath := filepath.Join(artifactsDir, "prime-r7-reject", "c1", "child.jsonl")
+
+				parentFirstTurn := `{"type":"session","version":3,"id":"prime-r7-reject","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+					`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}` + "\n" +
+					`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"First"}],"model":"intellect-3","usage":{"input":10,"output":2}}}` + "\n"
+				writeSubagentFixtureFile(t, parentPath, parentFirstTurn+
+					`{"type":"message","id":"u2","parentId":"a1","timestamp":"2026-08-06T12:00:06Z","message":{"role":"user","content":"Second"}}`+"\n"+
+					`{"type":"message","id":"a2","parentId":"u2","timestamp":"2026-08-06T12:00:07Z","message":{"role":"assistant","content":[{"type":"text","text":"Second reply"}],"model":"intellect-3","usage":{"input":15,"output":3}}}`+"\n",
+				)
+				writeSubagentFixtureFile(t, childPath,
+					`{"type":"session","version":3,"id":"prime-r7-reject-1","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child"}}`+"\n"+
+						`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":20,"output":6}}}`+"\n",
+				)
+
+				writeSubagentFixtureFile(t, filepath.Join(sessionsDir, "prime-r7-reject-anchor.jsonl"),
+					`{"type":"session","version":3,"id":"prime-r7-reject-anchor","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"au1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Anchor"}}`+"\n",
+				)
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+				engine.SyncAll(t.Context(), nil)
+
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 11, u1.Totals.OutputTokens)
+
+				// Prune child and replace parent's final turn with an attribution on a1.
+				require.NoError(t, os.Remove(childPath))
+				writeSubagentFixtureFile(t, parentPath, parentFirstTurn+
+					`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:08Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":8}}`+"\n",
+				)
+				engine.SyncAll(t.Context(), nil)
+
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 11, u2.Totals.OutputTokens, "ordinary sync must preserve 11 tokens")
+
+				resyncStats := engine.ResyncAll(t.Context(), nil)
+				require.False(t, resyncStats.Aborted)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 11, u3.Totals.OutputTokens, "rebuild must not apply rejected on-disk parent attribution")
+			})
+		}
+	})
+
+	t.Run("child truncation followed by different reply restoring message count retains both replies", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+			t.Run(string(mode), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				sessionsDir := filepath.Join(root, "sessions")
+				artifactsDir := filepath.Join(root, "session-artifacts")
+				parentPath := filepath.Join(sessionsDir, "prime-r7-diverge.jsonl")
+				childPath := filepath.Join(artifactsDir, "prime-r7-diverge", "c1", "child.jsonl")
+
+				writeSubagentFixtureFile(t, parentPath,
+					`{"type":"session","version":3,"id":"prime-r7-diverge","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}`+"\n"+
+						`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}`+"\n",
+				)
+				childPrefix := `{"type":"session","version":3,"id":"prime-r7-diverge-1","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}` + "\n" +
+					`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child"}}` + "\n"
+				writeSubagentFixtureFile(t, childPath, childPrefix+
+					`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Archived reply"}],"model":"intellect-3","usage":{"input":30,"output":9}}}`+"\n",
+				)
+
+				writeSubagentFixtureFile(t, filepath.Join(sessionsDir, "prime-r7-diverge-anchor.jsonl"),
+					`{"type":"session","version":3,"id":"prime-r7-diverge-anchor","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+						`{"type":"message","id":"au1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Anchor"}}`+"\n",
+				)
+				testDB := dbtest.OpenTestDB(t)
+				testDB.SetArchiveContent(mode)
+				engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+				engine.SyncAll(t.Context(), nil)
+
+				u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 10, u1.Totals.OutputTokens)
+
+				// Prune parent, truncate child, then append a different 10-token reply restoring message count 2.
+				require.NoError(t, os.Remove(parentPath))
+				writeSubagentFixtureFile(t, childPath, childPrefix)
+				engine.SyncAll(t.Context(), nil)
+				writeSubagentFixtureFile(t, childPath, childPrefix+
+					`{"type":"message","id":"ca2","parentId":"cu1","timestamp":"2026-08-06T12:00:08Z","message":{"role":"assistant","content":[{"type":"text","text":"Different reply"}],"model":"intellect-3","usage":{"input":35,"output":10}}}`+"\n",
+				)
+				engine.SyncAll(t.Context(), nil)
+
+				u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 20, u2.Totals.OutputTokens, "must preserve archived 9-token reply alongside new 10-token reply")
+
+				resyncStats := engine.ResyncAll(t.Context(), nil)
+				require.False(t, resyncStats.Aborted)
+				u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+				require.NoError(t, err)
+				assert.Equal(t, 20, u3.Totals.OutputTokens, "rebuild must retain 20 tokens without erasing or duplicating replies")
+			})
+		}
+	})
+
+	t.Run("reasonix equal-size metadata rewrite refreshes parent link after missed watcher event", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		subPath := filepath.Join(root, "sessions", "subagents", "sub-1.jsonl")
+		metaPath := filepath.Join(root, "sessions", "subagents", "sub-1.meta.json")
+		writeSubagentFixtureFile(t, subPath,
+			`{"createdAt":1722945601000,"role":"user","content":"Check build"}`+"\n"+
+				`{"createdAt":1722945602000,"role":"assistant","content":"Done"}`+"\n",
+		)
+		metaA := `{"ref":"sub-1","parentSession":"parent-aaa","parentToolCallId":"call-1","workspaceRoot":"/workspace/demo"}`
+		metaB := `{"ref":"sub-1","parentSession":"parent-bbb","parentToolCallId":"call-1","workspaceRoot":"/workspace/demo"}`
+		require.Len(t, metaB, len(metaA), "fixture must be equal-size")
+		writeSubagentFixtureFile(t, metaPath, metaA)
+
+		// Pin subPath slightly newer than metaPath so rewriting metaPath with
+		// the original mtime leaves max(mtime) and sum(size) identical.
+		baseTime := time.Date(2026, 8, 6, 12, 0, 10, 0, time.UTC)
+		olderTime := baseTime.Add(-5 * time.Second)
+		require.NoError(t, os.Chtimes(subPath, baseTime, baseTime))
+		require.NoError(t, os.Chtimes(metaPath, olderTime, olderTime))
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentReasonix: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+
+		sess1, err := testDB.GetSessionFull(t.Context(), "reasonix:sub-1")
+		require.NoError(t, err)
+		require.NotNil(t, sess1)
+		require.NotNil(t, sess1.ParentSessionID)
+		assert.Equal(t, "reasonix:parent-aaa", *sess1.ParentSessionID)
+
+		mtimeBefore := engine.SourceMtime(t.Context(), "reasonix:sub-1")
+
+		// Equal-size rewrite with preserved older mtime (simulating missed watcher event).
+		require.NoError(t, os.WriteFile(metaPath, []byte(metaB), 0o644))
+		require.NoError(t, os.Chtimes(metaPath, olderTime, olderTime))
+
+		mtimeAfter := engine.SourceMtime(t.Context(), "reasonix:sub-1")
+		assert.NotEqual(t, mtimeBefore, mtimeAfter, "SourceMtime must detect equal-size sidecar metadata rewrite")
+
+		engine.SyncAll(t.Context(), nil)
+		sess2, err := testDB.GetSessionFull(t.Context(), "reasonix:sub-1")
+		require.NoError(t, err)
+		require.NotNil(t, sess2)
+		require.NotNil(t, sess2.ParentSessionID)
+		assert.Equal(t, "reasonix:parent-bbb", *sess2.ParentSessionID, "SyncAll must refresh parent link after equal-size metadata rewrite")
+	})
+}

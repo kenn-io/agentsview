@@ -223,6 +223,12 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		parser.AgentVibe: {
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// Reasonix folds .jsonl.meta, <ref>.meta.json, and .events.jsonl into
+		// its composite fingerprint hash, so same-size metadata rewrites
+		// require hash freshness.
+		parser.AgentReasonix: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

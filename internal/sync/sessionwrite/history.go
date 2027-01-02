@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -390,20 +391,11 @@ func (w *Writer) reconcileProviderHistoryContext(
 			isSubagent := candidate.Session.RelationshipType == string(parser.RelSubagent)
 			if !isSubagent {
 				if stored != nil {
-					storedParentAttr, storedHasParentAttr := parser.ParsePrimeParentAttributionSourceVersion(stored.SourceVersion)
-					var diskParentAttr parser.PrimeParentAttribution
-					if candidate.Parsed.Session.PrimeAttribution != nil {
-						diskParentAttr = *candidate.Parsed.Session.PrimeAttribution
-					}
-					if candidate.Session.MessageCount < stored.MessageCount ||
-						(candidate.Session.MessageCount == stored.MessageCount &&
-							storedHasParentAttr && parser.PrimeParentAttributionRicher(storedParentAttr, diskParentAttr)) {
-						prior = &ingest.PriorSession{
-							Session: *stored,
-							LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-								return store.GetAllMessages(ctx, candidate.Session.ID)
-							},
-						}
+					prior = &ingest.PriorSession{
+						Session: *stored,
+						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+							return store.GetAllMessages(ctx, candidate.Session.ID)
+						},
 					}
 				}
 				break
@@ -414,26 +406,41 @@ func (w *Writer) reconcileProviderHistoryContext(
 			if hasDiskParentAttr {
 				diskAttr = *candidate.Parsed.Session.PrimeChildParentAttr
 			}
-			archivedParentAttr, hasArchivedParentAttr, err := w.primeArchivedParentAttribution(ctx, candidate.Session.ParentSessionID)
+			archivedParent, archivedParentAttr, hasArchivedParentAttr, err := w.primeArchivedParent(ctx, candidate.Session.ParentSessionID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
-			effectiveAttr := diskAttr
-			hasEffectiveAttr := hasDiskParentAttr
-			usedArchivedParentAttr := false
-			if hasArchivedParentAttr && parser.PrimeParentAttributionRicher(archivedParentAttr, effectiveAttr) {
+			var effectiveAttr parser.PrimeParentAttribution
+			hasEffectiveAttr := false
+			switch {
+			case hasArchivedParentAttr:
 				effectiveAttr = archivedParentAttr
 				hasEffectiveAttr = true
-				usedArchivedParentAttr = true
+			case hasDiskParentAttr && archivedParent != nil &&
+				archivedParent.DataVersion < db.AgentDataVersion(parser.AgentPrimeAgent) &&
+				primeParentDiskFileUnchanged(archivedParent):
+				// Pre-295 archived parents lack prime-attributed markers; trust
+				// the on-disk attribution only when the parent file is
+				// unchanged since that pre-295 archive.
+				effectiveAttr = diskAttr
+				hasEffectiveAttr = true
 			}
 			if hasEffectiveAttr {
 				attrCopy := effectiveAttr
 				candidate.Parsed.Session.PrimeChildParentAttr = &attrCopy
-				if err := w.reconcilePrimeChildWithParentAttribution(ctx, &candidate, effectiveAttr, usedArchivedParentAttr); err != nil {
+				forceReconcile := !hasDiskParentAttr || !parser.PrimeParentAttributionEqual(diskAttr, effectiveAttr)
+				if err := w.reconcilePrimeChildWithParentAttribution(ctx, &candidate, stored, effectiveAttr, forceReconcile); err != nil {
 					return ingest.HistoryResult{}, err
 				}
+			} else {
+				candidate.Parsed.Session.PrimeChildParentAttr = nil
+				if len(candidate.Parsed.Session.PrimeChildOriginalUsage) > 0 {
+					if err := restorePrimeChildOriginalUsage(ctx, &candidate); err != nil {
+						return ingest.HistoryResult{}, err
+					}
+				}
 			}
-			if stored != nil && candidate.Session.MessageCount < stored.MessageCount {
+			if stored != nil {
 				prior = &ingest.PriorSession{
 					Session: *stored,
 					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
@@ -442,28 +449,10 @@ func (w *Writer) reconcileProviderHistoryContext(
 				}
 				break
 			}
-			if hasEffectiveAttr {
-				break
+			if !hasEffectiveAttr && candidate.Session.SourceVersion == "prime-parent-missing" {
+				candidate.Session.SourceVersion = ""
+				candidate.Parsed.Session.SourceVersion = ""
 			}
-			missingParent := candidate.Session.SourceVersion == "prime-parent-missing"
-			if !missingParent {
-				break
-			}
-			// Pruned pre-295 parents carry no prime-attributed marker; preserve
-			// only previously attributed ordinals on an already-attributed child.
-			if stored != nil {
-				if _, _, _, storedHasAttr := parser.ParsePrimeChildAttributionSourceVersion(stored.SourceVersion); storedHasAttr {
-					prior = &ingest.PriorSession{
-						Session: *stored,
-						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-							return store.GetAllMessages(ctx, candidate.Session.ID)
-						},
-					}
-					break
-				}
-			}
-			candidate.Session.SourceVersion = ""
-			candidate.Parsed.Session.SourceVersion = ""
 		case parser.AgentVSCopilot:
 			store := w.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
@@ -529,46 +518,97 @@ func (w *Writer) reconcileProviderHistoryContext(
 	return result, nil
 }
 
-// primeArchivedParentAttribution returns the explicit v295 prime-attributed
-// attribution record on an archived Prime Agent parent, checking the target DB
+// primeArchivedParent returns the archived Prime Agent parent session and its
+// explicit v295 prime-attributed attribution record, checking the target DB
 // before the fallback history store (origDB during rebuild).
-func (w *Writer) primeArchivedParentAttribution(
+func (w *Writer) primeArchivedParent(
 	ctx context.Context,
 	parentID *string,
-) (parser.PrimeParentAttribution, bool, error) {
+) (*db.Session, parser.PrimeParentAttribution, bool, error) {
 	if parentID == nil || *parentID == "" {
-		return parser.PrimeParentAttribution{}, false, nil
+		return nil, parser.PrimeParentAttribution{}, false, nil
 	}
 	parent, err := w.DB.GetSessionFull(ctx, *parentID)
 	if err != nil {
-		return parser.PrimeParentAttribution{}, false, err
+		return nil, parser.PrimeParentAttribution{}, false, err
 	}
 	if parent == nil {
 		if store := w.historyStore(); store != w.DB {
 			parent, err = store.GetSessionFull(ctx, *parentID)
 			if err != nil {
-				return parser.PrimeParentAttribution{}, false, err
+				return nil, parser.PrimeParentAttribution{}, false, err
 			}
 		}
 	}
 	if parent == nil {
-		return parser.PrimeParentAttribution{}, false, nil
+		return nil, parser.PrimeParentAttribution{}, false, nil
 	}
 	attr, ok := parser.ParsePrimeParentAttributionSourceVersion(parent.SourceVersion)
-	return attr, ok && attr.TotalDelta.NonZero() && len(attr.Entries) > 0, nil
+	return parent, attr, ok && attr.TotalDelta.NonZero() && len(attr.Entries) > 0, nil
+}
+
+func primeParentDiskFileUnchanged(parent *db.Session) bool {
+	if parent == nil || parent.FilePath == nil || *parent.FilePath == "" ||
+		parent.FileSize == nil || parent.FileMtime == nil {
+		return false
+	}
+	info, err := os.Stat(*parent.FilePath)
+	if err != nil {
+		return false
+	}
+	return info.Size() == *parent.FileSize && info.ModTime().UnixNano() == *parent.FileMtime
+}
+
+func restorePrimeChildOriginalUsage(
+	ctx context.Context,
+	candidate *ingest.Candidate,
+) error {
+	origByOrd := make(map[int]parser.PrimeChildOriginalMessageUsage, len(candidate.Parsed.Session.PrimeChildOriginalUsage))
+	for _, orig := range candidate.Parsed.Session.PrimeChildOriginalUsage {
+		origByOrd[orig.Ordinal] = orig
+	}
+	for i := range candidate.Messages {
+		if orig, ok := origByOrd[candidate.Messages[i].Ordinal]; ok {
+			candidate.Messages[i].TokenUsage = slices.Clone(orig.TokenUsage)
+			candidate.Messages[i].OutputTokens = orig.OutputTokens
+			candidate.Messages[i].HasOutputTokens = orig.HasOutputTokens
+			candidate.Messages[i].ContextTokens = orig.ContextTokens
+			candidate.Messages[i].HasContextTokens = orig.HasContextTokens
+		}
+	}
+	for i := range candidate.Parsed.Messages {
+		if orig, ok := origByOrd[candidate.Parsed.Messages[i].Ordinal]; ok {
+			candidate.Parsed.Messages[i].TokenUsage = slices.Clone(orig.TokenUsage)
+			candidate.Parsed.Messages[i].OutputTokens = orig.OutputTokens
+			candidate.Parsed.Messages[i].HasOutputTokens = orig.HasOutputTokens
+			candidate.Parsed.Messages[i].ContextTokens = orig.ContextTokens
+			candidate.Parsed.Messages[i].HasContextTokens = orig.HasContextTokens
+		}
+	}
+	candidate.Session.SourceVersion = ""
+	candidate.Parsed.Session.SourceVersion = ""
+	if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, candidate.Messages); err != nil {
+		return err
+	}
+	candidate.Parsed.Session.TotalOutputTokens = candidate.Session.TotalOutputTokens
+	candidate.Parsed.Session.HasTotalOutputTokens = candidate.Session.HasTotalOutputTokens
+	candidate.Parsed.Session.PeakContextTokens = candidate.Session.PeakContextTokens
+	candidate.Parsed.Session.HasPeakContextTokens = candidate.Session.HasPeakContextTokens
+	return nil
 }
 
 // reconcilePrimeChildWithParentAttribution reconciles a Prime Agent subagent
-// child against effectiveAttr (the richer of on-disk and archived parent
-// attributions) and all archived/on-disk siblings. It preserves already-claimed
-// attribution budgets on archived siblings (including pruned, truncated, or
-// earlier-imported siblings) and applies missing archived parent attributions
-// when the parent on disk was pruned or partially truncated.
+// child against effectiveAttr (the archived parent's committed attribution)
+// and all archived/on-disk siblings. It preserves already-claimed attribution
+// budgets on archived siblings (including pruned, truncated, or
+// earlier-imported siblings) and applies archived parent attributions when the
+// parent on disk was pruned, truncated, or gained unarchived disk attributions.
 func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	ctx context.Context,
 	candidate *ingest.Candidate,
+	stored *db.Session,
 	effectiveAttr parser.PrimeParentAttribution,
-	usedArchivedParentAttr bool,
+	forceReconcile bool,
 ) error {
 	if candidate.Session.ParentSessionID == nil || *candidate.Session.ParentSessionID == "" {
 		return nil
@@ -680,6 +720,62 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 		extraSummaries = append(extraSummaries, summary)
 	}
 
+	// If this child already has attributed messages in the archive that are
+	// no longer present on disk (truncated), reserve their consumed parent
+	// budget so a different newly appended reply with identical tokens cannot
+	// steal it.
+	if stored != nil {
+		priorOrds, priorUsage, priorAll, hasAttr := parser.ParsePrimeChildAttributionSourceVersion(stored.SourceVersion)
+		if hasAttr && (priorAll || len(priorOrds) > 0 || priorUsage.NonZero()) {
+			priorMsgs, err := w.historyStore().GetAllMessages(ctx, stored.ID)
+			if err != nil {
+				return err
+			}
+			var missingZeroed []parser.PrimeChildMessageUsage
+			for _, pm := range priorMsgs {
+				if pm.Role != "assistant" {
+					continue
+				}
+				if !priorAll && !priorOrds[pm.Ordinal] {
+					continue
+				}
+				present := false
+				for _, cm := range candidate.Messages {
+					if cm.Role != "assistant" {
+						continue
+					}
+					if pm.SourceUUID != "" && cm.SourceUUID != "" {
+						if pm.SourceUUID == cm.SourceUUID &&
+							(pm.Timestamp == "" || cm.Timestamp == "" || pm.Timestamp == cm.Timestamp) {
+							present = true
+							break
+						}
+					} else if pm.Timestamp != "" && pm.Timestamp == cm.Timestamp {
+						present = true
+						break
+					}
+				}
+				if !present {
+					missingZeroed = append(missingZeroed, parser.PrimeChildMessageUsage{
+						Ordinal:   pm.Ordinal,
+						Timestamp: parser.ParseTimestamp(pm.Timestamp),
+					})
+				}
+			}
+			if len(missingZeroed) > 0 {
+				resSummary := parser.PrimeChildUsageSummary{
+					ID:                stored.ID + "#archived-truncated",
+					AlreadyAttributed: true,
+					Messages:          missingZeroed,
+				}
+				if len(missingZeroed) == len(priorOrds) || priorAll {
+					resSummary.AlreadyAttributedUsage = priorUsage
+				}
+				extraSummaries = append(extraSummaries, resSummary)
+			}
+		}
+	}
+
 	mergedSiblings := make([]parser.PrimeChildUsageSummary, 0, len(candidate.Parsed.Session.PrimeChildSiblings)+len(extraSummaries))
 	for _, sib := range candidate.Parsed.Session.PrimeChildSiblings {
 		if superseded[sib.ID] {
@@ -690,7 +786,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	mergedSiblings = append(mergedSiblings, extraSummaries...)
 	candidate.Parsed.Session.PrimeChildSiblings = mergedSiblings
 
-	if !usedArchivedParentAttr && len(extraSummaries) == 0 {
+	if !forceReconcile && len(extraSummaries) == 0 {
 		// Parser already matched against the exact same attribution and siblings.
 		return nil
 	}

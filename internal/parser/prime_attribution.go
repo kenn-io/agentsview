@@ -271,6 +271,64 @@ func ParsePrimeParentAttributionSourceVersion(s string) (PrimeParentAttribution,
 	return attr, true
 }
 
+// PrimeParentAttributionEqual reports whether a and b carry identical total
+// deltas and attribution entries.
+func PrimeParentAttributionEqual(a, b PrimeParentAttribution) bool {
+	if a.TotalDelta != b.TotalDelta || len(a.Entries) != len(b.Entries) {
+		return false
+	}
+	for i := range a.Entries {
+		if a.Entries[i].Usage != b.Entries[i].Usage ||
+			!a.Entries[i].Timestamp.Equal(b.Entries[i].Timestamp) ||
+			a.Entries[i].ExplicitChildUsage != b.Entries[i].ExplicitChildUsage {
+			return false
+		}
+	}
+	return true
+}
+
+// MergePrimeParentAttribution preserves all attribution entries from stored and
+// appends any additional entries present in disk that are not already accounted
+// for in stored, keeping TotalDelta at least as large as both inputs.
+func MergePrimeParentAttribution(stored, disk PrimeParentAttribution) PrimeParentAttribution {
+	if !stored.TotalDelta.NonZero() {
+		return disk
+	}
+	if !disk.TotalDelta.NonZero() {
+		return stored
+	}
+	merged := PrimeParentAttribution{
+		Entries:      slices.Clone(stored.Entries),
+		TotalDelta:   stored.TotalDelta,
+		DiskSiblings: disk.DiskSiblings,
+	}
+	usedStored := make([]bool, len(stored.Entries))
+	for _, de := range disk.Entries {
+		matched := false
+		for si, se := range stored.Entries {
+			if usedStored[si] {
+				continue
+			}
+			if se.Usage == de.Usage &&
+				se.Timestamp.Equal(de.Timestamp) &&
+				se.ExplicitChildUsage == de.ExplicitChildUsage {
+				usedStored[si] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			merged.Entries = append(merged.Entries, de)
+			merged.TotalDelta = merged.TotalDelta.Add(de.Usage)
+		}
+	}
+	merged.TotalDelta.Input = max(merged.TotalDelta.Input, disk.TotalDelta.Input)
+	merged.TotalDelta.Output = max(merged.TotalDelta.Output, disk.TotalDelta.Output)
+	merged.TotalDelta.CacheRead = max(merged.TotalDelta.CacheRead, disk.TotalDelta.CacheRead)
+	merged.TotalDelta.CacheWrite = max(merged.TotalDelta.CacheWrite, disk.TotalDelta.CacheWrite)
+	return merged
+}
+
 // PrimeParentAttributionRicher reports whether a carries attribution budget or
 // entries that are missing from b (for example, when an archived parent retains
 // attributions truncated off a disk transcript).
@@ -393,12 +451,13 @@ func MatchPrimeChildAttributions(
 	// children) have zeroed message tokens in SQLite for their already-counted
 	// turns. Reserve matching parent entries for those turns so their consumed
 	// parent budget is not re-allocated to an unattributed sibling with
-	// identical tokens.
+	// identical tokens, and so an archived multi-turn child reserves its own
+	// entries rather than stealing a different sibling's entry.
 	for _, child := range sorted {
 		if !child.AlreadyAttributed && len(child.AlreadyAttributedOrdinals) == 0 && !child.AlreadyAttributedUsage.NonZero() {
 			continue
 		}
-		reservedUsage := PrimeTokenUsage{}
+		var zeroedMsgs []PrimeChildMessageUsage
 		for _, m := range child.Messages {
 			if m.Usage.NonZero() {
 				continue
@@ -406,6 +465,29 @@ func MatchPrimeChildAttributions(
 			if !child.AlreadyAttributed && !child.AlreadyAttributedOrdinals[m.Ordinal] {
 				continue
 			}
+			zeroedMsgs = append(zeroedMsgs, m)
+		}
+		if child.AlreadyAttributedUsage.NonZero() {
+			chosen := findPrimeEntrySubset(
+				attr.Entries, entryUsed, remaining,
+				child.AlreadyAttributedUsage, zeroedMsgs, true,
+			)
+			if len(chosen) == 0 {
+				chosen = findPrimeEntrySubset(
+					attr.Entries, entryUsed, remaining,
+					child.AlreadyAttributedUsage, zeroedMsgs, false,
+				)
+			}
+			if len(chosen) > 0 {
+				for _, ei := range chosen {
+					entryUsed[ei] = true
+					remaining = remaining.SubClamped(attr.Entries[ei].Usage)
+				}
+				continue
+			}
+		}
+		reservedUsage := PrimeTokenUsage{}
+		for _, m := range zeroedMsgs {
 			bestEI := -1
 			for ei, entry := range attr.Entries {
 				if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
@@ -575,4 +657,128 @@ func MatchPrimeChildAttributions(
 		}
 	}
 	return out
+}
+
+// findPrimeEntrySubset finds an exact subset of unused eligible entries summing
+// to target within remaining. When matchCount is true and zeroedMsgs is
+// non-empty, it requires one entry per zeroed message matching each message's
+// timestamp; otherwise it accepts any subset whose entries are at or after the
+// earliest zeroed message timestamp.
+func findPrimeEntrySubset(
+	entries []PrimeAttributionEntry,
+	entryUsed []bool,
+	remaining PrimeTokenUsage,
+	target PrimeTokenUsage,
+	zeroedMsgs []PrimeChildMessageUsage,
+	matchCount bool,
+) []int {
+	if !target.NonZero() || !remaining.Covers(target) {
+		return nil
+	}
+	if matchCount && len(zeroedMsgs) == 0 {
+		return nil
+	}
+	var earliestTS time.Time
+	for _, m := range zeroedMsgs {
+		if m.Timestamp.IsZero() {
+			continue
+		}
+		if earliestTS.IsZero() || m.Timestamp.Before(earliestTS) {
+			earliestTS = m.Timestamp
+		}
+	}
+	eligible := make([]int, 0, len(entries))
+	for ei, entry := range entries {
+		if entryUsed[ei] || !entry.Usage.NonZero() || !target.Covers(entry.Usage) {
+			continue
+		}
+		if !matchCount && !primeTimeAtOrBefore(earliestTS, entry.Timestamp) {
+			continue
+		}
+		eligible = append(eligible, ei)
+	}
+	if len(eligible) == 0 {
+		return nil
+	}
+	const maxSteps = 4096
+	steps := 0
+	if matchCount {
+		picked := make([]bool, len(eligible))
+		chosen := make([]int, 0, len(zeroedMsgs))
+		var dfs func(mi int, sum PrimeTokenUsage) bool
+		dfs = func(mi int, sum PrimeTokenUsage) bool {
+			if steps >= maxSteps {
+				return false
+			}
+			steps++
+			if mi == len(zeroedMsgs) {
+				return sum == target
+			}
+			msgTS := zeroedMsgs[mi].Timestamp
+			for idx, ei := range eligible {
+				if picked[idx] {
+					continue
+				}
+				entry := entries[ei]
+				if !primeTimeAtOrBefore(msgTS, entry.Timestamp) {
+					continue
+				}
+				next := sum.Add(entry.Usage)
+				if !target.Covers(next) {
+					continue
+				}
+				picked[idx] = true
+				chosen = append(chosen, ei)
+				if dfs(mi+1, next) {
+					return true
+				}
+				chosen = chosen[:len(chosen)-1]
+				picked[idx] = false
+			}
+			return false
+		}
+		if dfs(0, PrimeTokenUsage{}) {
+			return chosen
+		}
+		return nil
+	}
+
+	suffix := make([]PrimeTokenUsage, len(eligible)+1)
+	for i := len(eligible) - 1; i >= 0; i-- {
+		suffix[i] = suffix[i+1].Add(entries[eligible[i]].Usage)
+	}
+	if !suffix[0].Covers(target) {
+		return nil
+	}
+	chosen := make([]int, 0, len(eligible))
+	var dfs func(idx int, sum PrimeTokenUsage) bool
+	dfs = func(idx int, sum PrimeTokenUsage) bool {
+		if steps >= maxSteps {
+			return false
+		}
+		steps++
+		if sum == target {
+			return true
+		}
+		if idx == len(eligible) {
+			return false
+		}
+		if !sum.Add(suffix[idx]).Covers(target) {
+			return false
+		}
+		ei := eligible[idx]
+		next := sum.Add(entries[ei].Usage)
+		if target.Covers(next) {
+			chosen = append(chosen, ei)
+			if dfs(idx+1, next) {
+				return true
+			}
+			chosen = chosen[:len(chosen)-1]
+		}
+		return dfs(idx+1, sum)
+	}
+	if dfs(0, PrimeTokenUsage{}) {
+		return chosen
+	}
+	return nil
 }

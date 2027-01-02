@@ -211,27 +211,27 @@ func (w *Writer) writeBatchWithResolver(
 				pendingIndex := pendingIndexes[writtenIndex]
 				outcome.Written[pendingIndex] = true
 				outcome.Resolved[pendingIndex] = true
-				if pw := batch[pendingIndex]; pw.Sess.Agent == parser.AgentPrimeAgent && pw.Sess.PrimeAttribution != nil {
-					attr := *pw.Sess.PrimeAttribution
-					if archivedAttr, ok := parser.ParsePrimeParentAttributionSourceVersion(writes[writtenIndex].Session.SourceVersion); ok &&
-						parser.PrimeParentAttributionRicher(archivedAttr, attr) {
-						archivedAttr.DiskSiblings = attr.DiskSiblings
-						attr = archivedAttr
-					}
-					if w.IDPrefix != "" && len(attr.DiskSiblings) > 0 {
-						prefixed := make([]parser.PrimeChildUsageSummary, len(attr.DiskSiblings))
-						for i, sib := range attr.DiskSiblings {
-							if sib.ID != "" {
-								sib.ID = ApplyIDPrefixToID(w.IDPrefix, sib.ID)
-							}
-							prefixed[i] = sib
+				if pw := batch[pendingIndex]; pw.Sess.Agent == parser.AgentPrimeAgent {
+					if attr, ok := parser.ParsePrimeParentAttributionSourceVersion(writes[writtenIndex].Session.SourceVersion); ok &&
+						attr.TotalDelta.NonZero() && len(attr.Entries) > 0 {
+						if pw.Sess.PrimeAttribution != nil && len(pw.Sess.PrimeAttribution.DiskSiblings) > 0 {
+							attr.DiskSiblings = pw.Sess.PrimeAttribution.DiskSiblings
 						}
-						attr.DiskSiblings = prefixed
+						if w.IDPrefix != "" && len(attr.DiskSiblings) > 0 {
+							prefixed := make([]parser.PrimeChildUsageSummary, len(attr.DiskSiblings))
+							for i, sib := range attr.DiskSiblings {
+								if sib.ID != "" {
+									sib.ID = ApplyIDPrefixToID(w.IDPrefix, sib.ID)
+								}
+								prefixed[i] = sib
+							}
+							attr.DiskSiblings = prefixed
+						}
+						primeParents = append(primeParents, primeParentReconcile{
+							parentID: writes[writtenIndex].Session.ID,
+							attr:     attr,
+						})
 					}
-					primeParents = append(primeParents, primeParentReconcile{
-						parentID: writes[writtenIndex].Session.ID,
-						attr:     attr,
-					})
 				}
 			}
 		}
@@ -408,7 +408,7 @@ func (w *Writer) writeBatchWithResolver(
 		}
 		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
 			agent == parser.AgentQwenPaw && pw.Sess.SourceVersion == "qwenpaw-2" ||
-			agent == parser.AgentPrimeAgent && pw.Sess.RelationshipType == parser.RelSubagent {
+			agent == parser.AgentPrimeAgent {
 			return true
 		}
 		if len(pw.Msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
