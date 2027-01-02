@@ -245,7 +245,7 @@ func parseZedThreadFromDBWithSchema(
 		&row.summary, &row.updatedAt, &row.dataType, &row.data,
 		&row.parentID, &row.folderPaths, &row.createdAt,
 	)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -296,20 +296,17 @@ func buildZedParseResult(
 	if !parser.IsValidSessionID(row.id) {
 		return parser.ParseResult{}, false, nil
 	}
-	payload, err := decodeZedThreadData(row.dataType, row.data)
-	if err != nil {
+	payload, ok := decodeZedThreadPayload(row.dataType, row.data)
+	if !ok {
 		return parser.ParseResult{}, false, nil
 	}
 
-	if err := validateZedToolIDs(payload); err != nil {
-		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
-			return parser.ParseResult{}, false, err
-		}
-		return parser.ParseResult{}, false, nil
+	if err := validateZedToolIDs(payload); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return parser.ParseResult{}, false, err
 	}
 
-	var doc map[string]any
-	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
+	doc, ok := unmarshalZedThreadDoc(payload)
+	if !ok {
 		return parser.ParseResult{}, false, nil
 	}
 
@@ -385,6 +382,22 @@ func buildZedParseResult(
 		}}
 	}
 	return parser.ParseResult{Session: sess, Messages: messages, UsageEvents: usageEvents}, true, nil
+}
+
+func decodeZedThreadPayload(dataType string, data []byte) ([]byte, bool) {
+	payload, err := decodeZedThreadData(dataType, data)
+	if err != nil {
+		return nil, false
+	}
+	return payload, true
+}
+
+func unmarshalZedThreadDoc(payload []byte) (map[string]any, bool) {
+	var doc map[string]any
+	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
+		return nil, false
+	}
+	return doc, true
 }
 
 func decodeZedThreadData(dataType string, data []byte) ([]byte, error) {

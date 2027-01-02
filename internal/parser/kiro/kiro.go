@@ -54,7 +54,7 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.Discove
 				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 					strictErr = errors.Join(strictErr, parser.IncompleteDiscoveryError(
 						parser.AgentKiro,
-						fmt.Sprintf("damaged Kiro legacy metadata for %s", path),
+						"damaged Kiro legacy metadata for "+path,
 						err,
 					))
 					continue

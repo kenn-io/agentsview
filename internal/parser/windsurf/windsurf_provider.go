@@ -205,7 +205,7 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, er
 						discoveryErr,
 						parser.IncompleteDiscoveryError(
 							parser.AgentWindsurf,
-							fmt.Sprintf("damaged windsurf chat record in %s", db.DBPath),
+							"damaged windsurf chat record in "+db.DBPath,
 							err,
 						),
 					)
@@ -323,7 +323,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 						discoveryErr,
 						parser.IncompleteDiscoveryError(
 							parser.AgentWindsurf,
-							fmt.Sprintf("damaged windsurf chat record in %s", dbPath),
+							"damaged windsurf chat record in "+dbPath,
 							recordErr,
 						),
 					)
@@ -388,7 +388,7 @@ func (s windsurfSourceSet) SourcesForChangedPath(
 			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 				discoveryErr = parser.IncompleteDiscoveryError(
 					parser.AgentWindsurf,
-					fmt.Sprintf("damaged windsurf chat record in %s", dbPath),
+					"damaged windsurf chat record in "+dbPath,
 					err,
 				)
 			} else {
