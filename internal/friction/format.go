@@ -175,7 +175,7 @@ func redactParsedMarkdownBullet(
 	oldRedacted string,
 	hasOldRedacted bool,
 ) (string, bool) {
-	maskedInner := b.oldInner
+	var maskedInner string
 	switch {
 	case strings.Contains(b.oldInner, TruncatedMarker):
 		parts := strings.Split(b.oldInner, TruncatedMarker)
