@@ -6,6 +6,7 @@ package webchat
 import (
 	"cmp"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -214,12 +215,19 @@ func parseChatGPTFile(
 		return fmt.Errorf("reading file: %w", err)
 	}
 
-	var convs []chatGPTConversation
-	if err := jsonutil.Unmarshal(data, &convs); err != nil {
+	var rawConvs []jsontext.Value
+	if err := jsonutil.Unmarshal(data, &rawConvs); err != nil {
 		return fmt.Errorf("decoding JSON: %w", err)
 	}
 
-	for _, conv := range convs {
+	for _, rawConv := range rawConvs {
+		var conv chatGPTConversation
+		if err := jsonutil.Unmarshal(rawConv, &conv); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
+			return fmt.Errorf("decoding JSON: %w", err)
+		}
 		if len(conv.Mapping) == 0 {
 			continue
 		}

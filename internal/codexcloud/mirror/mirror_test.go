@@ -259,3 +259,15 @@ func TestUnreadableFrameBeforeGoodFrameIsAnError(t *testing.T) {
 		})
 	}
 }
+
+func TestAppendDeduplicatesCollidingDamagedPayloadKeys(t *testing.T) {
+	path := mirrorPath(t)
+	record := rec(KindItem, `{"id":"i1","meta":{"\ud83d":1,"\ud83e":2}}`)
+	appendOK(t, path, 0, record)
+
+	got := readOK(t, path)
+	require.Len(t, got, 1)
+	assert.Equal(t, KindItem, got[0].Kind)
+	assert.True(t, got[0].Data.IsValid())
+	assert.Contains(t, string(got[0].Data), `"id":"i1"`)
+}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -329,6 +330,9 @@ func cursorIDEParseContainerEach(
 			ctx, conn, src.Container, id, req.Machine, dbInfo,
 		)
 		if err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
 			return err
 		}
 		if result == nil {

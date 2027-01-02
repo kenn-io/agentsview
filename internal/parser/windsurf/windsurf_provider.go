@@ -720,6 +720,9 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 			windsurfFallbackSessionID(dbPath),
 		)
 		if err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
 			return nil, err
 		}
 		for _, record := range next {
@@ -797,6 +800,9 @@ func forEachWindsurfSessionRecord(
 		if err := forEachWindsurfRecordFromReader(
 			ctx, reader, windsurfFallbackSessionID(dbPath), yield,
 		); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
 			return err
 		}
 	}
@@ -921,14 +927,21 @@ func decodeWindsurfTabs(
 			return err
 		}
 		start := dec.InputOffset()
-		var tab windsurfChatTab
-		if err := jsonutil.UnmarshalDecode(dec, &tab); err != nil {
+		rawTab, err := dec.ReadValue()
+		if err != nil {
 			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		encodedBytes := dec.InputOffset() - start
 		if encodedBytes > decoderRetained {
 			parser.ObserveStreamingRetainedBytes(ctx, encodedBytes-decoderRetained)
 			decoderRetained = encodedBytes
+		}
+		var tab windsurfChatTab
+		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
+			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		decodedRetained := parser.ConservativeDecodedRetainedBytes(encodedBytes)
 		parser.ObserveStreamingRetainedBytes(ctx, decodedRetained)
@@ -1086,12 +1099,21 @@ func windsurfRecordsFromValue(
 		}}, nil
 	}
 
-	var chatData windsurfChatData
-	if err := jsonutil.Unmarshal(data, &chatData); err != nil {
+	var rawChatData struct {
+		Tabs []jsontext.Value `json:"tabs"`
+	}
+	if err := jsonutil.Unmarshal(data, &rawChatData); err != nil {
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	}
-	records := make([]windsurfSessionRecord, 0, len(chatData.Tabs))
-	for _, tab := range chatData.Tabs {
+	records := make([]windsurfSessionRecord, 0, len(rawChatData.Tabs))
+	for _, rawTab := range rawChatData.Tabs {
+		var tab windsurfChatTab
+		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
+			return nil, fmt.Errorf("parse windsurf chat tab: %w", err)
+		}
 		session, ok := tab.toVSCodeSession()
 		if !ok {
 			continue

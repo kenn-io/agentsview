@@ -939,6 +939,14 @@ func TestProcessS3ClaudeDamagedSecondBlockKeepsFirstSidecarWithoutMisattribution
 			name:      "damaged_second_label_raw_utf8",
 			secondRaw: "<persisted-output>\\nOutput too large. Full output saved t\xff: /tmp/projects/test-proj/parent-multi/tool-results/second.txt\\n</persisted-output>",
 		},
+		{
+			name:      "damaged_second_label_raw_utf8_with_quoted_first_preview",
+			secondRaw: "<persisted-output>\\nOutput too large. Full output saved t\xff: /tmp/projects/test-proj/parent-multi/tool-results/second.txt\\n\\nPreview:\\nFull output saved to: /tmp/projects/test-proj/parent-multi/tool-results/first.txt\\n</persisted-output>",
+		},
+		{
+			name:      "damaged_second_label_surrogate_with_quoted_first_preview",
+			secondRaw: `<persisted-output>\nOutput too large. Full output saved to\ud83d: /tmp/projects/test-proj/parent-multi/tool-results/second.txt\n\nPreview:\nFull output saved to: /tmp/projects/test-proj/parent-multi/tool-results/first.txt\n</persisted-output>`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -948,7 +956,7 @@ func TestProcessS3ClaudeDamagedSecondBlockKeepsFirstSidecarWithoutMisattribution
 			content := strings.Join([]string{
 				`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","sessionId":"parent-multi","message":{"content":"run both"},"cwd":"/tmp/project"}`,
 				`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"parent-multi","message":{"content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"one"}},{"type":"tool_use","id":"call-2","name":"Bash","input":{"command":"two"}}]}}`,
-				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"parent-multi","toolUseResult":{"persistedOutputPath":"` + firstLocalPath + `"},"message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"<persisted-output>\nOutput too large. Full output saved to: ` + firstLocalPath + `\n</persisted-output>","is_error":false},{"type":"tool_result","tool_use_id":"call-2","content":"` + tc.secondRaw + `","is_error":false}]}}`,
+				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"parent-multi","extra":{"\ud83d":1,"\ud83e":2},"toolUseResult":{"persistedOutputPath":"` + firstLocalPath + `"},"message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"<persisted-output>\nOutput too large. Full output saved to: ` + firstLocalPath + `\n</persisted-output>","is_error":false},{"type":"tool_result","tool_use_id":"call-2","content":"` + tc.secondRaw + `","is_error":false}]}}`,
 			}, "\n")
 
 			oldFetch := FetchS3Object

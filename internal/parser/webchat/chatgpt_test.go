@@ -959,3 +959,84 @@ func TestChatGPTFenceAcrossImage(t *testing.T) {
 	got, _ := assembleTextParts(parts, nil, true, false, nil)
 	assert.Contains(t, got, parser.ImageUnavailable+"\n"+`{"hint":"Press “Send”"}`)
 }
+
+func TestParseChatGPTExportSkipsDamagedConversationWithoutAbortingShard(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeChatGPTFixture(t, dir, "conversations-001.json", `[
+  {
+    "conversation_id": "conv-first",
+    "title": "First",
+    "create_time": 1700000000.0,
+    "update_time": 1700000010.0,
+    "current_node": "n1",
+    "mapping": {
+      "n1": {
+        "id": "n1",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m1",
+          "create_time": 1700000005.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["First prompt"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  },
+  {
+    "conversation_id": "conv-middle-bad",
+    "title": "Damaged",
+    "create_time": 1700000020.0,
+    "update_time": 1700000030.0,
+    "current_node": "n-\ud83d",
+    "mapping": {
+      "n-\ud83d": {
+        "id": "n-\ud83d",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m-bad",
+          "create_time": 1700000025.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["Damaged"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  },
+  {
+    "conversation_id": "conv-third",
+    "title": "Third",
+    "create_time": 1700000040.0,
+    "update_time": 1700000050.0,
+    "current_node": "n3",
+    "mapping": {
+      "n3": {
+        "id": "n3",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m3",
+          "create_time": 1700000045.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["Third prompt"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  }
+]`)
+
+	var ids []string
+	err := parseChatGPTExport(dir, nil, func(r parser.ParseResult) error {
+		ids = append(ids, r.Session.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"chatgpt:conv-first", "chatgpt:conv-third"}, ids)
+}

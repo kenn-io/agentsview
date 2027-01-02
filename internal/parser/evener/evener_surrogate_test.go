@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -33,4 +34,19 @@ func TestEvenerRejectsDamagedStableTurnID(t *testing.T) {
 
 	_, _, err := parseEvenerSession(t.Context(), path, "local")
 	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+}
+
+func TestEvenerParsesTurnWithCollidingDamagedSiblingKeys(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sess3.transcript.jsonl")
+	raw := `{"kind":"header","format_version":2,"session_id":"sess3","created_at":"2026-01-01T00:00:00Z","working_dir":"/tmp/proj"}` + "\n" +
+		`{"kind":"entry","seq":0,"turn":{"kind":"USER_INPUT","timestamp":"2026-01-01T00:00:01Z","extra":{"\ud83d":1,"\ud83e":2},"message":{"content":[{"kind":"text","text":"Hi"}]}}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o644))
+
+	sess, msgs, err := parseEvenerSession(t.Context(), path, "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "Hi", msgs[0].Content)
 }

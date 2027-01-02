@@ -1,7 +1,9 @@
 package jsonutil
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -91,4 +93,24 @@ func TestStrictStringAndSanitizeRawJSON(t *testing.T) {
 		assert.True(t, jsontext.Value(sanitized).IsValid(), "expected valid JSON for %s, got %s", tc.raw, sanitized)
 		assert.Contains(t, sanitized, tc.contains)
 	}
+
+	// Marshal, MarshalWrite, and Canonicalize must also handle colliding
+	// damaged object keys inside embedded jsontext.Value payloads.
+	colliding := jsontext.Value(`{"meta":{"\ud83d":1,"\ud83e":2},"ok":"yes"}`)
+	marshaled, err := Marshal(map[string]jsontext.Value{"payload": colliding}, json.Deterministic(true))
+	require.NoError(t, err)
+	assert.True(t, jsontext.Value(marshaled).IsValid())
+	assert.Contains(t, string(marshaled), `"ok":"yes"`)
+
+	var writeBuf bytes.Buffer
+	require.NoError(t, MarshalWrite(&writeBuf, struct {
+		Payload jsontext.Value `json:"payload"`
+	}{Payload: colliding}))
+	assert.True(t, jsontext.Value(writeBuf.Bytes()).IsValid())
+	assert.Contains(t, writeBuf.String(), `"ok":"yes"`)
+
+	canonical := jsontext.Value(`{"b":1,"a":{"\ud83d":1,"\ud83e":2}}`)
+	require.NoError(t, Canonicalize(&canonical))
+	assert.True(t, canonical.IsValid())
+	assert.Equal(t, "{\"a\":{\"\ufffd\":2},\"b\":1}", string(canonical))
 }

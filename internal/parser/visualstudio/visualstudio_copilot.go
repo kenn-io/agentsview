@@ -2,6 +2,7 @@ package visualstudio
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -558,6 +559,45 @@ func writeVisualStudioCopilotConversationFile(
 	return written, nil
 }
 
+// unmarshalVisualStudioObjectUniqueKeys decodes one OTLP container object and
+// rejects duplicate member names at that object's own level (such as repeated
+// "spans" or "resourceSpans" members that would otherwise hide another
+// conversation when an unmodified slice is returned verbatim) while still
+// tolerating damaged UTF-8 or colliding damaged keys inside nested span bodies.
+func unmarshalVisualStudioObjectUniqueKeys(raw []byte) (map[string]jsontext.Value, error) {
+	dec := jsonutil.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	if tok.Kind() != '{' {
+		return nil, fmt.Errorf("expected object, got %v", tok.Kind())
+	}
+	out := make(map[string]jsontext.Value)
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		key := keyTok.String()
+		if _, dup := out[key]; dup {
+			return nil, fmt.Errorf("duplicate object member %q", key)
+		}
+		val, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		out[key] = slices.Clone(val)
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing JSON data")
+	}
+	return out, nil
+}
+
 // visualStudioCopilotConversationLine returns the bytes to export for one trace
 // line, keeping only spans for conversationID. It returns (line, true) verbatim
 // when every span already belongs to the conversation, a re-encoded line when
@@ -568,8 +608,8 @@ func visualStudioCopilotConversationLine(
 	line []byte, conversationID string,
 ) ([]byte, bool) {
 	conversationID = parser.CanonicalVisualStudioCopilotConversationID(conversationID)
-	var top map[string]jsontext.Value
-	if err := jsonutil.Unmarshal(line, &top); err != nil {
+	top, err := unmarshalVisualStudioObjectUniqueKeys(line)
+	if err != nil {
 		return nil, false
 	}
 	rsRaw, ok := top["resourceSpans"]
@@ -623,8 +663,8 @@ func visualStudioCopilotFilterArray(
 func visualStudioCopilotFilterResourceSpan(
 	rs jsontext.Value, conversationID string,
 ) (jsontext.Value, bool, bool) {
-	var m map[string]jsontext.Value
-	if err := jsonutil.Unmarshal(rs, &m); err != nil {
+	m, err := unmarshalVisualStudioObjectUniqueKeys(rs)
+	if err != nil {
 		return nil, false, true
 	}
 	ssRaw, ok := m["scopeSpans"]
@@ -655,8 +695,8 @@ func visualStudioCopilotFilterResourceSpan(
 func visualStudioCopilotFilterScopeSpan(
 	ss jsontext.Value, conversationID string,
 ) (jsontext.Value, bool, bool) {
-	var m map[string]jsontext.Value
-	if err := jsonutil.Unmarshal(ss, &m); err != nil {
+	m, err := unmarshalVisualStudioObjectUniqueKeys(ss)
+	if err != nil {
 		return nil, false, true
 	}
 	spansRaw, ok := m["spans"]

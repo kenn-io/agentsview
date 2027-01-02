@@ -2826,7 +2826,11 @@ func StrictPersistedOutputPathFromBlock(rawContent jsontext.Value) (content, pat
 	if !valid {
 		return content, "", true, true
 	}
-	preservedPath := PersistedOutputPathFromContent(preserved)
+	matchIdx := persistedToolResultPathRe.FindStringSubmatchIndex(preserved)
+	if len(matchIdx) != 4 || !utf8.ValidString(preserved[:matchIdx[1]]) {
+		return content, "", true, true
+	}
+	preservedPath := strings.TrimSpace(preserved[matchIdx[2]:matchIdx[3]])
 	if preservedPath == "" || preservedPath != tolerantPath || !utf8.ValidString(preservedPath) {
 		return content, "", true, true
 	}

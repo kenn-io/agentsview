@@ -1,9 +1,14 @@
 package windsurf
 
 import (
+	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -21,13 +26,16 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
-	t.Run("tab_id_stream", func(t *testing.T) {
+	t.Run("tab_id_stream_skips_damaged_and_keeps_clean_sibling", func(t *testing.T) {
 		t.Parallel()
-		raw := `{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Hi"}]}]}`
-		err := forEachWindsurfRecordFromReader(t.Context(), strings.NewReader(raw), "fallback", func(windsurfSessionRecord) error {
+		raw := `{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Hi"},{"type":"assistant","text":"Hello"}]}]}`
+		var ids []string
+		err := forEachWindsurfRecordFromReader(t.Context(), strings.NewReader(raw), "fallback", func(rec windsurfSessionRecord) error {
+			ids = append(ids, rec.SessionID)
 			return nil
 		})
-		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"tab-clean"}, ids)
 	})
 
 	t.Run("session_id_value", func(t *testing.T) {
@@ -37,11 +45,13 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
-	t.Run("tab_id_value", func(t *testing.T) {
+	t.Run("tab_id_value_skips_damaged_and_keeps_clean_sibling", func(t *testing.T) {
 		t.Parallel()
-		raw := []byte(`{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Hi"}]}]}`)
-		_, err := windsurfRecordsFromValue(raw, "fallback")
-		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+		raw := []byte(`{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Hi"},{"type":"assistant","text":"Hello"}]}]}`)
+		recs, err := windsurfRecordsFromValue(raw, "fallback")
+		require.NoError(t, err)
+		require.Len(t, recs, 1)
+		assert.Equal(t, "tab-clean", recs[0].SessionID)
 	})
 
 	t.Run("tool_call_id_stream", func(t *testing.T) {
@@ -62,5 +72,32 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 			`{"kind":"toolInvocationSerialized","toolId":"write","toolCallId":"c-\ud83e"}]}]}`)
 		_, err := windsurfRecordsFromValue(raw, "fallback")
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
+
+	t.Run("db_discover_and_export_clean_tab_beside_damaged_tab", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		wsDir := filepath.Join(root, "workspaceStorage", "ws1")
+		require.NoError(t, os.MkdirAll(wsDir, 0o755))
+		dbPath := filepath.Join(wsDir, WindsurfStateDBName)
+		db, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		_, err = db.Exec(`CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+		require.NoError(t, err)
+		chatVal := `{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Clean ask"},{"type":"assistant","text":"Clean reply"}]}]}`
+		_, err = db.Exec(`INSERT INTO ItemTable (key, value) VALUES (?, ?)`, windsurfChatDataKeys[0], chatVal)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+
+		ss := newWindsurfSourceSet([]string{root})
+		discovered, err := ss.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, discovered, 1)
+		assert.Contains(t, discovered[0].Key, "#tab-clean")
+
+		var exported bytes.Buffer
+		require.NoError(t, WriteWindsurfSessionJSON(t.Context(), &exported, dbPath, "tab-clean"))
+		assert.Contains(t, exported.String(), "Clean reply")
 	})
 }

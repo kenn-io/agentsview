@@ -2,10 +2,12 @@ package shelley
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -212,6 +214,9 @@ func shelleyParseContainer(ctx context.Context,
 			conn, src.Container, meta.RawID, req.Machine, dbInfo,
 		)
 		if err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
 			return nil, err
 		}
 		if result == nil {

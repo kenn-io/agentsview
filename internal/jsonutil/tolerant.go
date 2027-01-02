@@ -60,14 +60,6 @@ func SanitizeRawJSON(raw jsontext.Value) string {
 	if sanitized, err := Marshal(raw); err == nil {
 		return strings.TrimSpace(string(sanitized))
 	}
-	// Distinct damaged object keys (e.g. {"\ud83d":1,"\ud83e":2}) collide on
-	// U+FFFD during direct jsontext re-encoding. Re-encode at the jsontext
-	// token level with duplicate names allowed so exact JSON number tokens
-	// (such as 9007199254740993 or 1e999) are preserved verbatim without
-	// float64 rounding or overflow.
-	if sanitized, ok := sanitizeRawJSONTokens(raw); ok {
-		return sanitized
-	}
 	return strings.TrimSpace(string(raw))
 }
 
@@ -262,26 +254,46 @@ func parseHex4(b []byte) (rune, bool) {
 
 // Marshal encodes in as JSON while replacing invalid UTF-8 and lone UTF-16
 // surrogates inside strings or embedded jsontext.Value fields with U+FFFD.
+// Distinct damaged object keys inside embedded jsontext.Value fields that fold
+// to U+FFFD are deduplicated into valid UTF-8 JSON.
 func Marshal(in any, opts ...json.Options) ([]byte, error) {
-	if len(opts) == 0 {
-		return json.Marshal(in, jsontext.AllowInvalidUTF8(true))
-	}
 	all := make([]json.Options, 0, len(opts)+1)
 	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
-	return json.Marshal(in, json.JoinOptions(all...))
+	out, err := json.Marshal(in, json.JoinOptions(all...))
+	if err == nil {
+		return out, nil
+	}
+	dupOpts := make([]json.Options, 0, len(opts)+2)
+	dupOpts = append(dupOpts, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	dupOpts = append(dupOpts, opts...)
+	raw, dupErr := json.Marshal(in, json.JoinOptions(dupOpts...))
+	if dupErr != nil {
+		return nil, err
+	}
+	sanitized, ok := sanitizeRawJSONTokens(raw)
+	if !ok {
+		return nil, err
+	}
+	if len(opts) == 0 {
+		return []byte(sanitized), nil
+	}
+	reencoded, reErr := json.Marshal(jsontext.Value(sanitized), json.JoinOptions(opts...))
+	if reErr != nil {
+		return nil, err
+	}
+	return reencoded, nil
 }
 
 // MarshalWrite encodes in to w as JSON while replacing invalid UTF-8 and lone
-// UTF-16 surrogates with U+FFFD.
+// UTF-16 surrogates with U+FFFD and deduplicating colliding damaged keys.
 func MarshalWrite(w io.Writer, in any, opts ...json.Options) error {
-	if len(opts) == 0 {
-		return json.MarshalWrite(w, in, jsontext.AllowInvalidUTF8(true))
+	out, err := Marshal(in, opts...)
+	if err != nil {
+		return err
 	}
-	all := make([]json.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
-	all = append(all, opts...)
-	return json.MarshalWrite(w, in, json.JoinOptions(all...))
+	_, err = w.Write(out)
+	return err
 }
 
 // Unmarshal decodes JSON bytes into out while replacing invalid UTF-8 and lone
@@ -346,16 +358,30 @@ func IsValid(in []byte, opts ...jsontext.Options) bool {
 	return jsontext.Value(in).IsValid(json.JoinOptions(all...))
 }
 
-// Canonicalize canonicalizes *v in place while tolerating invalid UTF-8 and
-// lone UTF-16 surrogates.
+// Canonicalize canonicalizes *v in place while tolerating invalid UTF-8, lone
+// UTF-16 surrogates, and distinct damaged object keys that fold to U+FFFD.
 func Canonicalize(v *jsontext.Value, opts ...jsontext.Options) error {
-	if len(opts) == 0 {
-		return v.Canonicalize(jsontext.AllowInvalidUTF8(true))
-	}
 	all := make([]jsontext.Options, 0, len(opts)+1)
 	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
-	return v.Canonicalize(json.JoinOptions(all...))
+	err := v.Canonicalize(json.JoinOptions(all...))
+	if err == nil {
+		return nil
+	}
+	sanitized, ok := sanitizeRawJSONTokens(*v)
+	if !ok {
+		return err
+	}
+	candidate := jsontext.Value(sanitized)
+	if len(opts) == 0 {
+		if err2 := candidate.Canonicalize(); err2 != nil {
+			return err
+		}
+	} else if err2 := candidate.Canonicalize(json.JoinOptions(opts...)); err2 != nil {
+		return err
+	}
+	*v = candidate
+	return nil
 }
 
 // MarshalRawArray encodes pre-encoded JSON elements into a JSON array without

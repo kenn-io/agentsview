@@ -1365,3 +1365,53 @@ func TestCursorIDERejectsDamagedToolCallID(t *testing.T) {
 	_, err = parseCursorIDEComposer(t.Context(), conn, dbPath, id, "devbox", info)
 	require.Error(t, err)
 }
+
+func TestCursorIDEContainerParseSkipsDamagedComposerWithoutBlockingSiblings(t *testing.T) {
+	t.Parallel()
+	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{
+		{
+			id:        "11111111-1111-4111-8111-111111111111",
+			name:      "First clean",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "first ask", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", bubbleType: cursorIDEBubbleTypeAssistant, text: "first reply", createdAt: "2026-06-21T07:27:30.000Z"},
+			},
+		},
+		{
+			id:        "22222222-2222-4222-8222-222222222222",
+			name:      "Middle damaged",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "run", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", raw: []byte(`{"type":2,"text":"","createdAt":"2026-06-21T07:27:30.000Z","toolFormerData":{"toolCallId":"c-\ud83d","name":"read_file","rawArgs":"{}","result":"OUT"}}`)},
+			},
+		},
+		{
+			id:        "33333333-3333-4333-8333-333333333333",
+			name:      "Third clean",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "third ask", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", bubbleType: cursorIDEBubbleTypeAssistant, text: "third reply", createdAt: "2026-06-21T07:27:30.000Z"},
+			},
+		},
+	})
+
+	var gotIDs []string
+	err := cursorIDEParseContainerEach(t.Context(), sourceset.MultiSessionSource{
+		Container: dbPath,
+		Path:      dbPath,
+	}, parser.ParseRequest{Machine: "devbox"}, func(res parser.ParseResult) error {
+		gotIDs = append(gotIDs, res.Session.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"cursor-ide:11111111-1111-4111-8111-111111111111",
+		"cursor-ide:33333333-3333-4333-8333-333333333333",
+	}, gotIDs)
+}
