@@ -328,10 +328,13 @@ func removeStrippedToolErrorsTx(tx transactionQueries, sessionID string) error {
 	case ContextTransaction:
 		ctx, rawTx = t.Ctx, t.Tx
 	case *sql.Tx:
-		ctx, rawTx = context.Background(), t
+		rawTx = t
 	}
 	if rawTx == nil {
 		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	surviving, err := loadSessionFrictionFindingsTx(ctx, rawTx, sessionID)
 	if err != nil {
