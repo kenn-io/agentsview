@@ -2380,7 +2380,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 				return err
 			}
 			if !useDiff && !pinRemapFallback {
-				if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+				if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 					return err
 				}
 			} else if plan.mutatesStoredMessages() {
@@ -2783,7 +2783,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	} else if transcriptChanged {
 		if !useDiff && !pinRemapFallback {
-			if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
 		} else if plan.mutatesStoredMessages() {

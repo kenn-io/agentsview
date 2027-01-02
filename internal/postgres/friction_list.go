@@ -46,37 +46,35 @@ func (s *Store) ListFrictionFindings(
 	if f.Fingerprint != "" {
 		preds = append(preds, "ff.fingerprint = "+pb.add(f.Fingerprint))
 	}
-	if !s.FrictionAvailable() {
-		staleIDs, _, staleErr := staleUnverifiedPGFindings(ctx, s.pg, f.SessionID)
-		if staleErr != nil {
-			if !isUndefinedTable(staleErr) {
-				return nil, "", staleErr
-			}
-		} else if len(staleIDs) > 0 {
-			preds = append(preds, "NOT (ff.id = ANY("+pb.add(staleIDs)+"))")
+	staleIDs, _, staleErr := staleUnverifiedPGFindings(ctx, s.pg, f.SessionID)
+	if staleErr != nil {
+		if !isUndefinedTable(staleErr) {
+			return nil, "", staleErr
 		}
-		if f.Date != "" {
-			staleAllowed, staleAllowedErr := stalePGDigestSignalSignatures(ctx, s.pg, nil)
-			if staleAllowedErr != nil {
-				if !isUndefinedTable(staleAllowedErr) {
-					return nil, "", staleAllowedErr
+	} else if len(staleIDs) > 0 {
+		preds = append(preds, "NOT (ff.id = ANY("+pb.add(staleIDs)+"))")
+	}
+	if f.Date != "" {
+		staleAllowed, staleAllowedErr := stalePGDigestSignalSignatures(ctx, s.pg, nil)
+		if staleAllowedErr != nil {
+			if !isUndefinedTable(staleAllowedErr) {
+				return nil, "", staleAllowedErr
+			}
+		} else if len(staleAllowed) > 0 {
+			var rawSnap string
+			err := s.pg.QueryRowContext(ctx,
+				`SELECT snapshot_json FROM friction_digests WHERE date = $1`, f.Date,
+			).Scan(&rawSnap)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isUndefinedTable(err) {
+				return nil, "", fmt.Errorf("reading friction digest %s for finding date filter: %w", f.Date, err)
+			}
+			if trimmed := strings.TrimSpace(rawSnap); trimmed != "" && trimmed != "{}" {
+				snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
+				if err != nil {
+					return nil, "", fmt.Errorf("decoding friction digest %s for finding date filter: %w", f.Date, err)
 				}
-			} else if len(staleAllowed) > 0 {
-				var rawSnap string
-				err := s.pg.QueryRowContext(ctx,
-					`SELECT snapshot_json FROM friction_digests WHERE date = $1`, f.Date,
-				).Scan(&rawSnap)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) && !isUndefinedTable(err) {
-					return nil, "", fmt.Errorf("reading friction digest %s for finding date filter: %w", f.Date, err)
-				}
-				if trimmed := strings.TrimSpace(rawSnap); trimmed != "" && trimmed != "{}" {
-					snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
-					if err != nil {
-						return nil, "", fmt.Errorf("decoding friction digest %s for finding date filter: %w", f.Date, err)
-					}
-					if dropped := friction.DroppedStaleMemberIDs(snap, staleAllowed); len(dropped) > 0 {
-						preds = append(preds, "NOT (ff.session_id = ANY("+pb.add(dropped)+"))")
-					}
+				if dropped := friction.DroppedStaleMemberIDs(snap, staleAllowed); len(dropped) > 0 {
+					preds = append(preds, "NOT (ff.session_id = ANY("+pb.add(dropped)+"))")
 				}
 			}
 		}
@@ -173,7 +171,7 @@ func (s *Store) ListFrictionDigests(
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
-	if !s.FrictionAvailable() && len(out) > 0 {
+	if len(out) > 0 {
 		staleAllowed, staleErr := stalePGDigestSignalSignatures(ctx, s.pg, nil)
 		if staleErr != nil {
 			if IsReadOnlyError(staleErr) {
@@ -287,17 +285,15 @@ func (s *Store) ListFrictionPatterns(
 	if err != nil {
 		return nil, "", err
 	}
-	if !s.FrictionAvailable() {
-		dirty, failClosed, err := s.hasDirtyFrictionPatternsReadOnly(ctx)
-		if err != nil {
-			return nil, "", err
-		}
-		if failClosed {
-			return []frictiondb.FrictionPattern{}, "", nil
-		}
-		if dirty {
-			return s.listFrictionPatternsReadOnly(ctx, f, offset, limit)
-		}
+	dirty, failClosed, err := s.hasDirtyFrictionPatternsReadOnly(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if failClosed {
+		return []frictiondb.FrictionPattern{}, "", nil
+	}
+	if dirty {
+		return s.listFrictionPatternsReadOnly(ctx, f, offset, limit)
 	}
 	pb := &paramBuilder{}
 	var preds []string

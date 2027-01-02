@@ -371,13 +371,14 @@ func clearSessionFrictionTx(tx transactionQueries, sessionID string) error {
 }
 
 // clearSessionFrictionAndReconcileTx clears a session's stored friction
-// findings and immediately scrubs any saved digests, patterns, and cached
-// summaries whose signals belonged to the replaced transcript.
-func clearSessionFrictionAndReconcileTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+// findings and reconciles any saved digests, patterns, and cached summaries
+// against the session's current transcript so removed findings are scrubbed
+// immediately while unchanged historical findings survive.
+func (db *DB) clearSessionFrictionAndReconcileTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	if err := clearSessionFrictionTx(ContextTransaction{Ctx: ctx, Tx: tx}, sessionID); err != nil {
 		return err
 	}
-	return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, nil)
+	return reconcileUnbackfilledDigestSignalsForSessionTx(ctx, tx, sessionID, db.ArchiveContent())
 }
 
 // pruneSessionFrictionAndReconcileTx re-verifies stored friction findings
@@ -395,7 +396,7 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 	forceReconcile bool,
 ) error {
 	if replaceFrom != nil && *replaceFrom <= 0 {
-		return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
+		return db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
 	}
 	if len(mutatedOrdinals) == 0 && replaceFrom == nil {
 		if !forceReconcile {
@@ -475,7 +476,7 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 		return err
 	}
 	if !ok {
-		return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
+		return db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
 	}
 
 	var (
@@ -490,7 +491,7 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 		WHERE id = ?`, sessionID,
 	).Scan(&sess.ID, &sess.Agent, &sess.Machine, &parent, &sess.RelationshipType, &pressure, &sess.MessageCount); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
+			return db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID)
 		}
 		return fmt.Errorf("loading session metadata for friction prune %s: %w", sessionID, err)
 	}

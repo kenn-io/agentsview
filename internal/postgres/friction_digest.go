@@ -524,23 +524,23 @@ func (s *Store) GetFrictionDigest(ctx context.Context, date string) (*frictiondb
 	}
 	d.BuiltAt = d.BuiltAt.UTC()
 	d.SnapshotJSON, d.SummaryJSON, d.Markdown = []byte(snapshot), []byte(summary), []byte(md)
-	if !s.FrictionAvailable() {
-		ok, err := s.sanitizeDigestForReadOnly(ctx, &d)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, nil
-		}
+	ok, err := s.sanitizeDigestForRead(ctx, &d)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
 	}
 	return &d, nil
 }
 
-// sanitizeDigestForReadOnly strips pre-upgrade trashed, permanently deleted,
-// or stale-signal sessions from a stored digest in memory when this role
-// cannot run the writable startup scrub. It returns ok=false (fail closed)
-// when friction_findings exists but this role lacks SELECT on it.
-func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.FrictionDigest) (bool, error) {
+// sanitizeDigestForRead strips trashed, permanently deleted, or stale-signal
+// sessions from a stored digest in memory. This protects both read-only
+// mirrors (which cannot run startup scrub) and writable hubs after a
+// restricted push role updates sessions or findings without privileges on
+// friction review tables. It returns ok=false (fail closed) when
+// friction_findings exists but this role lacks SELECT on it.
+func (s *Store) sanitizeDigestForRead(ctx context.Context, d *frictiondb.FrictionDigest) (bool, error) {
 	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, s.pg)
 	if err != nil {
 		if isInsufficientPrivilege(err) {
@@ -672,16 +672,13 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 	return true, nil
 }
 
-// isFrictionReviewInsightStaleReadOnly reports whether a cached friction_review
-// insight belongs to a date whose stored digest still contains pre-upgrade
-// trashed or deleted sessions (only checked when this role is read-only and
-// could not run startup reconciliation). Insufficient-privilege errors fail
-// closed (treating the insight as stale) so restricted readers cannot leak
-// deleted session summaries.
-func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insight annotationdb.Insight) (bool, error) {
-	if s.FrictionAvailable() {
-		return false, nil
-	}
+// isFrictionReviewInsightStale reports whether a cached friction_review
+// insight belongs to a date whose stored digest still contains trashed,
+// deleted, or replaced sessions (for example on a read-only mirror or after a
+// restricted push role updates sessions without privileges on review tables).
+// Insufficient-privilege errors fail closed (treating the insight as stale) so
+// restricted readers cannot leak deleted session summaries.
+func (s *Store) isFrictionReviewInsightStale(ctx context.Context, insight annotationdb.Insight) (bool, error) {
 	if insight.Type != "llm_canned" || insight.Kind != "friction_review" ||
 		insight.DateFrom == "" || insight.DateFrom != insight.DateTo {
 		return false, nil

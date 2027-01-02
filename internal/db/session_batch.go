@@ -940,7 +940,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 		} else if sessionExists && replaceMessages && transcriptChanged {
 			if !useDiff && !pinRemapFallback {
-				if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+				if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
 					return 0, err
 				}
 			} else if diffPlan.mutatesStoredMessages() {
@@ -956,7 +956,7 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 	} else if sessionExists && replaceMessages && transcriptChanged {
 		if !useDiff && !pinRemapFallback {
-			if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
 				return 0, err
 			}
 		} else if diffPlan.mutatesStoredMessages() {

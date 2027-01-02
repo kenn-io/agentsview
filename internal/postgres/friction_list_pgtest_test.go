@@ -2929,3 +2929,193 @@ func TestPGPushUnbackfilledResyncPreservesHistoricalPatternAndScrubsActualRemova
 	require.NoError(t, err)
 	assert.Empty(t, patsAfter, "actual pre-backfill replacement must still scrub PG historical pattern")
 }
+
+func TestPGWritableHubSanitizesAfterRestrictedPushReplacement(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_pg_restricted_push_hub_test"
+	pgURL := testPGSchemaURL(t, schema)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	local := dbtest.OpenTestDB(t)
+	const sid = "claude:pg-rp-1"
+	const date = "2026-09-01"
+	const errText = "bash: PG-RESTRICTED-PUSH-ERR: command not found"
+	t0 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: sid, Project: "proj", Machine: "machine-a", Agent: "claude",
+		FirstMessage: new("run tests"), StartedAt: new(t0.Format(time.RFC3339)),
+		EndedAt: new(t0.Add(time.Minute).Format(time.RFC3339)), MessageCount: 3,
+		UserMessageCount: 1,
+	}))
+	origMsgs := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "run tests", Timestamp: t0.Format(time.RFC3339)},
+		{
+			SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running",
+			Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+			ToolCalls: []db.ToolCall{{
+				SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"go test ./..."}`, ResultContent: errText,
+				ResultContentLength: len(errText),
+			}},
+		},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+	}
+	require.NoError(t, local.InsertMessages(ctx, origMsgs))
+
+	sessRow, err := local.GetSession(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, sessRow)
+	storedMsgs, err := local.GetAllMessages(ctx, sid)
+	require.NoError(t, err)
+	sigs := db.DeriveDigestSignalsFromMessages(*sessRow, storedMsgs, config.ArchiveContentFull, friction.Dims{Agent: "claude", Machine: "machine-a"})
+	require.Len(t, sigs, 1)
+	sig := sigs[0]
+	fp := sig.Fingerprint()
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, local.DB, sid, []db.FrictionFinding{{
+		SessionID: sid, Kind: string(sig.Kind), Detector: sig.Detector,
+		MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex, ToolName: sig.ToolName,
+		Label: sig.Label, Text: sig.Text, Evidence: sig.Evidence,
+		Title: sig.Title(), Fingerprint: fp, OccurredAt: new(t0.Add(time.Second)),
+		Seq: 0, RulesVersion: friction.RulesVersion,
+	}}, friction.RulesVersion, "h-rp-v1"))
+
+	adminSyncer, err := New(ctx, pgURL, schema, local, "machine-a", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, adminSyncer.Close()) })
+	pushed, err := adminSyncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	// Open a writable hub Store BEFORE the restricted push happens.
+	hubStore, err := NewStore(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, hubStore.Close()) })
+	hubStore.DetectFrictionAvailability(ctx)
+	require.True(t, hubStore.FrictionAvailable())
+
+	snap := friction.StoredSnapshot{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: sid}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, hubStore.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-rp-1", RunID: "run-rp-1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: sid, Date: date, SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: fp, Kind: "error", Title: sig.Title(), Date: date,
+		SubjectID: sid, Ordinal: sig.Ordinal, Occurrences: 1,
+	}}))
+	var insightID int64
+	require.NoError(t, adminSyncer.pg.QueryRowContext(ctx, `
+		INSERT INTO insights (type, date_from, date_to, project, agent, model, prompt, content,
+			kind, schema_version, template_id, template_version, aggregate_hash, cache_key,
+			cache_status, provenance_json, structured_json)
+		VALUES ('llm_canned', $1, $1, '', '', 'test', 'p', 'Cached review mentioning PG-RESTRICTED-PUSH-ERR',
+			'friction_review', '1', 't', '1', 'h', 'rp-cache-key', 'hit',
+			'{"source_versions":{"friction_digest_revision":"1"}}', '{}')
+		RETURNING id`, date).Scan(&insightID))
+
+	// Create an ingest-only push role that lacks SELECT/write on friction review tables.
+	const (
+		roleName = "av_restricted_pusher_5506"
+		rolePass = "av-restricted-pusher-5506"
+	)
+	_, _ = adminSyncer.pg.ExecContext(ctx, "DROP OWNED BY "+roleName)
+	_, _ = adminSyncer.pg.ExecContext(ctx, "DROP ROLE IF EXISTS "+roleName)
+	_, err = adminSyncer.pg.ExecContext(ctx, "CREATE ROLE "+roleName+" LOGIN PASSWORD '"+rolePass+"'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = adminSyncer.pg.ExecContext(context.Background(), "DROP OWNED BY "+roleName)
+		_, _ = adminSyncer.pg.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleName)
+	})
+	_, err = adminSyncer.pg.ExecContext(ctx, `
+		GRANT USAGE ON SCHEMA `+schema+` TO `+roleName+`;
+		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA `+schema+` TO `+roleName+`;
+		GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA `+schema+` TO `+roleName+`;
+		REVOKE ALL ON `+schema+`.friction_digests, `+schema+`.friction_digest_sessions,
+			`+schema+`.friction_digest_skipped_sessions, `+schema+`.friction_patterns,
+			`+schema+`.friction_issue_links, `+schema+`.friction_filing_state,
+			`+schema+`.insights FROM `+roleName+`;`)
+	require.NoError(t, err)
+
+	roleURL, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	roleURL.User = url.UserPassword(roleName, rolePass)
+	rolePG, err := Open(ctx, roleURL.String(), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rolePG.Close()) })
+	restrictedSyncer := &Sync{pg: rolePG, local: local, machine: "machine-a", schema: schema, schemaDone: true}
+
+	// Transition the session to unbackfilled (empty friction_findings and
+	// friction_rules_version = '') with the error still present, matching a
+	// pre-backfill resync before the restricted push role replaces it with OK.
+	_, err = local.Writer().ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = ?`, sid)
+	require.NoError(t, err)
+	_, err = local.Writer().ExecContext(ctx, `
+		UPDATE sessions
+		SET friction_count = 0, friction_rules_version = '', friction_hash = '',
+		    transcript_revision = CAST(transcript_revision AS INTEGER) + 1,
+		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?`, sid)
+	require.NoError(t, err)
+	pushed, err = adminSyncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	// Replace the failing tool result with OK before backfill and push with the restricted role.
+	cleanMsgs := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "run tests", Timestamp: t0.Format(time.RFC3339)},
+		{
+			SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running",
+			Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+			ToolCalls: []db.ToolCall{{
+				SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"go test ./..."}`, ResultContent: "OK",
+				ResultContentLength: 2,
+			}},
+		},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+	}
+	require.NoError(t, local.ReplaceSessionMessages(ctx, sid, cleanMsgs))
+	pushed, err = restrictedSyncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+	assert.Equal(t, 1, pushed.SessionsPushed)
+
+	// The already-open writable hub Store must sanitize digests, digest lists,
+	// patterns, cached review insights, and Kata filing even without restart.
+	gotDigest, err := hubStore.GetFrictionDigest(ctx, date)
+	require.NoError(t, err)
+	require.NotNil(t, gotDigest)
+	assert.Zero(t, gotDigest.SessionsScanned)
+	assert.NotContains(t, string(gotDigest.SnapshotJSON), "PG-RESTRICTED-PUSH-ERR")
+	assert.NotContains(t, string(gotDigest.Markdown), "PG-RESTRICTED-PUSH-ERR")
+
+	gotDigests, err := hubStore.ListFrictionDigests(ctx, date, date)
+	require.NoError(t, err)
+	require.Len(t, gotDigests, 1)
+	assert.Zero(t, gotDigests[0].SessionsScanned)
+
+	gotPats, _, err := hubStore.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	assert.Empty(t, gotPats)
+
+	gotIns, err := hubStore.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	assert.Nil(t, gotIns, "writable hub must hide stale cached friction_review insight after restricted push")
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{Kata: conn, Store: hubStore, Now: func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) }}
+	_, err = filer.File(ctx, fp)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}

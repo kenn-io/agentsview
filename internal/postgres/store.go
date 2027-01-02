@@ -442,10 +442,10 @@ func (s *Store) ListInsights(
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	if !s.FrictionAvailable() && len(insights) > 0 {
+	if len(insights) > 0 {
 		filtered := insights[:0]
 		for _, row := range insights {
-			stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, row)
+			stale, err := s.isFrictionReviewInsightStale(ctx, row)
 			if err != nil {
 				return nil, err
 			}
@@ -480,7 +480,7 @@ func (s *Store) GetInsight(
 	if err != nil {
 		return nil, fmt.Errorf("getting insight %d: %w", id, err)
 	}
-	stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, insight)
+	stale, err := s.isFrictionReviewInsightStale(ctx, insight)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +517,7 @@ func (s *Store) GetCachedInsight(
 	if err != nil {
 		return nil, fmt.Errorf("getting cached insight: %w", err)
 	}
-	stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, insight)
+	stale, err := s.isFrictionReviewInsightStale(ctx, insight)
 	if err != nil {
 		return nil, err
 	}

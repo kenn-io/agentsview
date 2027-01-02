@@ -583,7 +583,7 @@ func (db *DB) replaceSessionContentStaged(
 				return err
 			}
 		} else {
-			if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
 		}
@@ -597,7 +597,7 @@ func (db *DB) replaceSessionContentStaged(
 		if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 			return err
 		}
-		if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+		if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 		if err := InvalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {

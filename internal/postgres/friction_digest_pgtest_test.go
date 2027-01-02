@@ -239,6 +239,12 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, missing)
 
+			if name == "sqlite" {
+				_, err = local.Writer().ExecContext(ctx, `UPDATE friction_findings SET message_ordinal = 11 WHERE session_id = 'a'`)
+			} else {
+				_, err = pgStore.pg.ExecContext(ctx, `UPDATE friction_findings SET message_ordinal = 11 WHERE session_id = 'a'`)
+			}
+			require.NoError(t, err)
 			sigA.Ordinal = new(11)
 			snap3, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
 				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",

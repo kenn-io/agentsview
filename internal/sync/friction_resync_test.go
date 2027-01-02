@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/friction"
@@ -1476,5 +1477,143 @@ func TestUnbackfilledRestoredSessionScrubsCorrectedAndExpiredToolErrors(t *testi
 		_, err = filer.File(ctx, fp)
 		require.ErrorIs(t, err, filing.ErrPatternNotFound)
 		assert.Empty(t, srv.RequestsMatching(http.MethodPost, "/issues"))
+	})
+}
+
+func TestClearSessionFrictionRewritePreservesSurvivingHistoricalFindings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("editing_opening_prompt_keeps_unchanged_bash_error", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const keepErr = "bash: PROMPT-EDIT-KEEP-ERR: command not found"
+		build := func(prompt, toolResult string) string {
+			return testjsonl.NewSessionBuilder().
+				AddClaudeUser("2026-09-01T10:00:00Z", prompt).
+				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+					"type": "tool_use", "id": "toolu_keep", "name": "Bash",
+					"input": map[string]string{"command": "keep-cmd"},
+				}}, "2026-09-01T10:00:01Z")).
+				AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_keep", toolResult, "2026-09-01T10:00:02Z")).
+				AddClaudeAssistant("2026-09-01T10:00:03Z", "Done.").
+				String()
+		}
+		path := filepath.Join(fx.claudeDir, "proj", "prompt-edit-1.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(build("original prompt", keepErr)), 0o644))
+
+		syncAndReview(t, fx)
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Rewrite only the opening user prompt (full-replace path without diff);
+		// the unchanged Bash error must remain in the historical digest & pattern.
+		require.NoError(t, os.WriteFile(path, []byte(build("edited opening prompt", keepErr)), 0o644))
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(path, future, future))
+		fx.engine.SyncAll(ctx, nil)
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-01")
+		require.NoError(t, err)
+		require.NotNil(t, d)
+		assert.Equal(t, 1, d.SessionsScanned)
+		assert.Contains(t, string(d.SnapshotJSON), "PROMPT-EDIT-KEEP-ERR")
+
+		pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		require.Len(t, pats, 1)
+		assert.Equal(t, 1, pats[0].SessionCount)
+
+		// Now remove the error in another opening-prompt rewrite: it must be scrubbed immediately.
+		require.NoError(t, os.WriteFile(path, []byte(build("edited opening prompt again", "OK")), 0o644))
+		future2 := future.Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(path, future2, future2))
+		fx.engine.SyncAll(ctx, nil)
+
+		dAfter, err := fx.db.GetFrictionDigest(ctx, "2026-09-01")
+		require.NoError(t, err)
+		require.NotNil(t, dAfter)
+		assert.Zero(t, dAfter.SessionsScanned)
+		assert.NotContains(t, string(dAfter.SnapshotJSON), "PROMPT-EDIT-KEEP-ERR")
+
+		patsAfter, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		assert.Empty(t, patsAfter)
+	})
+
+	t.Run("staged_import_fixing_one_of_two_errors_preserves_surviving_error", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const keepErr = "bash: STAGED-KEEP-ERR: command not found"
+		const dropErr = "bash: STAGED-DROP-ERR: command not found"
+		const sid = "codex:staged-rewrite-1"
+		t0 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+
+		require.NoError(t, fx.db.UpsertSession(ctx, db.Session{
+			ID: sid, Project: "proj", Machine: "machine-a", Agent: "codex",
+			FirstMessage: new("run commands"), StartedAt: new(t0.Format(time.RFC3339)),
+			EndedAt: new(t0.Add(time.Minute).Format(time.RFC3339)), MessageCount: 3,
+			UserMessageCount: 1,
+		}))
+		makeMsgs := func(secondResult string) []db.Message {
+			return []db.Message{
+				{SessionID: sid, Ordinal: 0, Role: "user", Content: "run commands", Timestamp: t0.Format(time.RFC3339)},
+				{
+					SessionID: sid, Ordinal: 1, Role: "assistant", Content: "step 1", HasToolUse: true,
+					Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+					ToolCalls: []db.ToolCall{{
+						SessionID: sid, ToolUseID: "call_keep", ToolName: "exec_command", Category: "Bash",
+						InputJSON: `{"cmd":"keep-cmd"}`, ResultContent: keepErr, ResultContentLength: len(keepErr),
+					}},
+				},
+				{
+					SessionID: sid, Ordinal: 2, Role: "assistant", Content: "step 2", HasToolUse: true,
+					Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339),
+					ToolCalls: []db.ToolCall{{
+						SessionID: sid, ToolUseID: "call_drop", ToolName: "exec_command", Category: "Bash",
+						InputJSON: `{"cmd":"drop-cmd"}`, ResultContent: secondResult, ResultContentLength: len(secondResult),
+					}},
+				},
+			}
+		}
+		require.NoError(t, fx.db.InsertMessages(ctx, makeMsgs(dropErr)))
+		_, err := fx.engine.BackfillFriction(ctx)
+		require.NoError(t, err)
+
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err = runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Rewrite via ReplaceSessionContentStaged (nil signalsFn, matching large staged import):
+		// call_drop becomes OK while call_keep remains failing.
+		staged := coretest.NewScratchStagedResults(t)
+		staged.AddEvent(t, "call_keep", keepErr)
+		staged.AddEvent(t, "call_drop", "OK")
+		_, err = staged.DB.ExecContext(ctx, `UPDATE stage_events SET status = 'errored' WHERE tool_use_id = 'call_keep'`)
+		require.NoError(t, err)
+		require.NoError(t, fx.db.ReplaceSessionContentStaged(
+			ctx, sid, makeMsgs("OK"), staged, nil, nil,
+		))
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-01")
+		require.NoError(t, err)
+		require.NotNil(t, d)
+		assert.Equal(t, 1, d.SessionsScanned)
+		assert.Contains(t, string(d.SnapshotJSON), "STAGED-KEEP-ERR")
+		assert.NotContains(t, string(d.SnapshotJSON), "STAGED-DROP-ERR")
+
+		pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		require.Len(t, pats, 1, "surviving error pattern must remain while fixed error pattern is removed")
+		assert.Contains(t, pats[0].Title, "STAGED-KEEP-ERR")
+		assert.Equal(t, 1, pats[0].SessionCount)
 	})
 }
