@@ -1956,6 +1956,11 @@ type ParsedSession struct {
 	// legacy assistant turns carried content or step-start parts independently
 	// of v2 projection rows or post-cutoff replacements.
 	OpenCodeLegacyAsstSummaries []OpenCodeLegacyAsstSummary `json:"-"`
+	// OpenCodeLegacyZeroPartUserTimesMs records the creation timestamp (in unix
+	// ms) of surviving legacy user message rows that currently have zero rows in
+	// the legacy part table, so pre-295 missing-part checks do not mistake a
+	// stripped surviving user text part for an undone turn.
+	OpenCodeLegacyZeroPartUserTimesMs []int64 `json:"-"`
 	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.
@@ -2017,11 +2022,12 @@ type ParsedSession struct {
 // OpenCodeLegacyAsstSummary records the legacy part shape of one surviving
 // OpenCode v1 assistant message row.
 type OpenCodeLegacyAsstSummary struct {
-	MessageID     string
-	TimeCreatedMs int64
-	HasStepStart  bool
-	HasContent    bool
-	HasCost       bool
+	MessageID        string
+	TimeCreatedMs    int64
+	HasStepStart     bool
+	HasContent       bool
+	ContentPartCount int
+	HasCost          bool
 }
 
 // ParsedToolCall holds a single tool invocation extracted from

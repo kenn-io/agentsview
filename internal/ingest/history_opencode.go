@@ -757,33 +757,60 @@ func openCodeSurvivingLostLegacyParts(
 	sess parser.ParsedSession,
 	msgs []db.Message,
 	isPreCutoff func(string) bool,
+	usageOnly bool,
+	watermarkMs int64,
 ) int {
-	if len(sess.OpenCodeLegacyAsstSummaries) == 0 {
-		return 0
-	}
-	byID := make(map[string]parser.OpenCodeLegacyAsstSummary, len(sess.OpenCodeLegacyAsstSummaries))
-	for _, s := range sess.OpenCodeLegacyAsstSummaries {
-		if s.MessageID != "" {
-			byID[s.MessageID] = s
-		}
-	}
 	lost := 0
-	for _, m := range msgs {
-		if m.Role != string(parser.RoleAssistant) || m.SourceUUID == "" || !isPreCutoff(m.Timestamp) {
-			continue
-		}
-		summary, ok := byID[m.SourceUUID]
-		if !ok {
-			summary, ok = byID[openCodeMessageBaseID(m.SourceUUID)]
-		}
-		if !ok {
-			continue
-		}
-		if len(m.TokenUsage) > 0 {
-			u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
-			if u.RecordedCostMicrodollars != nil && !summary.HasCost {
-				lost++
+	if len(sess.OpenCodeLegacyAsstSummaries) > 0 {
+		byID := make(map[string]parser.OpenCodeLegacyAsstSummary, len(sess.OpenCodeLegacyAsstSummaries))
+		anyAsstHasContent := false
+		for _, s := range sess.OpenCodeLegacyAsstSummaries {
+			if s.MessageID != "" {
+				byID[s.MessageID] = s
 			}
+			if s.HasContent {
+				anyAsstHasContent = true
+			}
+		}
+		for _, m := range msgs {
+			if m.Role != string(parser.RoleAssistant) || m.SourceUUID == "" || !isPreCutoff(m.Timestamp) {
+				continue
+			}
+			summary, ok := byID[m.SourceUUID]
+			if !ok {
+				summary, ok = byID[openCodeMessageBaseID(m.SourceUUID)]
+			}
+			if !ok {
+				continue
+			}
+			if len(m.TokenUsage) > 0 {
+				u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+				if u.RecordedCostMicrodollars != nil && !summary.HasCost {
+					lost++
+				}
+			}
+			expectedContent := len(m.ToolCalls)
+			if usageOnly {
+				if expectedContent == 0 && m.OutputTokens > 0 && anyAsstHasContent {
+					expectedContent = 1
+				}
+			} else {
+				if m.HasThinking {
+					expectedContent++
+				}
+				if (!m.HasThinking && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "") ||
+					(m.DialogueText != nil && strings.TrimSpace(*m.DialogueText) != "") {
+					expectedContent++
+				}
+			}
+			if expectedContent > summary.ContentPartCount {
+				lost += expectedContent - summary.ContentPartCount
+			}
+		}
+	}
+	for _, tsMs := range sess.OpenCodeLegacyZeroPartUserTimesMs {
+		if watermarkMs <= 0 || tsMs <= watermarkMs {
+			lost++
 		}
 	}
 	return lost
@@ -969,8 +996,11 @@ func openCodeUndonePre295FullIndices(
 		}
 		if survivingCLIUserHasModel && openCodeIsUserPrompt(preCutoffPrior[start]) && preCutoffPrior[start].Model == "" {
 			// Genuine v294 /api/session user rows never populate Model, whereas
-			// OpenCode v1 CLI user rows carry the active model.
-			break
+			// OpenCode v1 CLI user rows carry the active model. Skip the API
+			// exchange without stopping, so earlier undone CLI exchanges still
+			// get trimmed when API turns are interleaved between CLI turns.
+			i = start - 1
+			continue
 		}
 		exParts := 0
 		hasAttached := false
@@ -1008,10 +1038,11 @@ func openCodeUndonePre295FullIndices(
 		if usedHiddenUser {
 			hiddenUserRows--
 		}
-		if hasAttached {
-			// A :attached row merges an unbounded number of synthetic text and
-			// file parts, so remaining parts cannot safely consume an earlier
-			// exchange (which may be a wiped /api/session turn).
+		if hasAttached && !survivingCLIUserHasModel {
+			// Without Model provenance on user prompts, a :attached row merges
+			// an unbounded number of synthetic text and file parts, so
+			// remaining parts cannot safely consume an earlier exchange (which
+			// may be a wiped /api/session turn).
 			break
 		}
 		i = start - 1
@@ -1037,50 +1068,41 @@ func openCodeUndonePre295UsageIndices(
 	if missingParts <= 0 || len(projPrior) == 0 {
 		return nil, 0, 0
 	}
-	skipStrictAfterSessionTime := false
-	skipPrevAfterSessionTime := false
+	// When /api/session replies lie strictly after legacy session.time_updated
+	// (priorSessionTimeMs), an exchange i whose reply is > priorSessionTimeMs
+	// cannot have started at or before priorSessionTimeMs if its predecessor
+	// assistant reply already reached or passed priorSessionTimeMs. Guard with
+	// at least one missing pre-cutoff row remaining eligible so an artificially
+	// old session.time_updated never blocks dropping a genuine CLI undo.
+	rawIsAfterSessionTime := func(idx int) bool {
+		if priorSessionTimeMs <= 0 || priorWatermarkMs <= priorSessionTimeMs {
+			return false
+		}
+		ms, ok := openCodeParseTimestampMillis(projPrior[idx].Timestamp)
+		if !ok || ms <= priorSessionTimeMs {
+			return false
+		}
+		if idx > 0 {
+			if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs >= priorSessionTimeMs {
+				return true
+			}
+		}
+		return false
+	}
+	hasEligibleMissing := false
 	if priorSessionTimeMs > 0 && priorWatermarkMs > priorSessionTimeMs {
 		for idx, pm := range projPrior {
 			if !isPreCutoff(pm.Timestamp) || surviving[idx] {
 				continue
 			}
-			if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok && ms <= priorSessionTimeMs {
-				skipStrictAfterSessionTime = true
+			if !rawIsAfterSessionTime(idx) {
+				hasEligibleMissing = true
 				break
-			}
-		}
-		if !skipStrictAfterSessionTime {
-			// Even when a CLI assistant reply completed after session.time_updated,
-			// its prompt must lie between the prior assistant timestamp and its own
-			// timestamp; any later exchange whose predecessor is already strictly
-			// after priorSessionTimeMs cannot have started at or before it.
-			for idx, pm := range projPrior {
-				if !isPreCutoff(pm.Timestamp) || surviving[idx] {
-					continue
-				}
-				if idx == 0 {
-					skipPrevAfterSessionTime = true
-					break
-				}
-				if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs <= priorSessionTimeMs {
-					skipPrevAfterSessionTime = true
-					break
-				}
 			}
 		}
 	}
 	isAfterSessionTime := func(idx int) bool {
-		if skipStrictAfterSessionTime {
-			if ms, ok := openCodeParseTimestampMillis(projPrior[idx].Timestamp); ok && ms > priorSessionTimeMs {
-				return true
-			}
-		}
-		if skipPrevAfterSessionTime && idx > 0 {
-			if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs > priorSessionTimeMs {
-				return true
-			}
-		}
-		return false
+		return hasEligibleMissing && rawIsAfterSessionTime(idx)
 	}
 	hiddenUserRows := 0
 	missingAttachedExcess := 0
@@ -1098,6 +1120,11 @@ func openCodeUndonePre295UsageIndices(
 	// Check trailing zero-token messages after the last projPrior row.
 	lastIdx := len(projPrior) - 1
 	lastIsAfterSessionTime := isAfterSessionTime(lastIdx)
+	if !lastIsAfterSessionTime && priorSessionTimeMs > 0 && priorWatermarkMs > priorSessionTimeMs {
+		if lastMs, ok := openCodeParseTimestampMillis(projPrior[lastIdx].Timestamp); ok && lastMs >= priorSessionTimeMs {
+			lastIsAfterSessionTime = true
+		}
+	}
 	lastPriorOrd := projPrior[lastIdx].Ordinal
 	trailingTotal := max(priorTotal-(lastPriorOrd+1), 0)
 	if trailingTotal > 0 && !lastIsAfterSessionTime {
@@ -1261,6 +1288,7 @@ func reconcileOpenCodeCutoverRescue(
 	rescueAPIAndMatchingIDs := false
 	pre295MissingLegacyParts := 0
 	inMigrationWithLegacy := currentSV == opencode.SourceVersionV2V1 ||
+		(currentSV == opencode.SourceVersionV2 && candidate.Parsed.Session.OpenCodeHasLegacyRows) ||
 		(currentSV == opencode.SourceVersionV1 && candidate.Parsed.Session.OpenCodeHasSessionV2Table)
 	apiPreservingV2NoLegacy := currentSV == opencode.SourceVersionV2 &&
 		candidate.Parsed.Session.OpenCodeHasLegacyTables &&
@@ -1296,7 +1324,11 @@ func reconcileOpenCodeCutoverRescue(
 			case prior.Session.SourceVersion == "":
 				pre295MissingLegacyParts = openCodeMissingPreCutoffLegacyParts(candidate, storedHash, cutoffMs, true)
 				if pre295MissingLegacyParts > 0 {
-					pre295MissingLegacyParts = max(pre295MissingLegacyParts-openCodeSurvivingLostLegacyParts(candidate.Parsed.Session, prior.Messages, isPreCutoff), 0)
+					watermarkMs := cutoffMs
+					if stats, ok := opencode.ParseOpenCodeChildDigest(storedHash); ok && stats.WatermarkMs > 0 {
+						watermarkMs = stats.WatermarkMs
+					}
+					pre295MissingLegacyParts = max(pre295MissingLegacyParts-openCodeSurvivingLostLegacyParts(candidate.Parsed.Session, prior.Messages, isPreCutoff, options.ArchiveContent.UsageOnly(), watermarkMs), 0)
 				}
 				if pre295MissingLegacyParts == 0 && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
 					rescueMatchingIDsOnly = true
@@ -1819,7 +1851,8 @@ func reconcileOpenCodeCutoverRescue(
 			}
 		}
 
-		if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !hasDroppedPostCutoff {
+		if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !hasDroppedPostCutoff &&
+			!rescueMatchingIDsOnly && !rescueAPIAndMatchingIDs && pre295MissingLegacyParts == 0 {
 			hasNewOrEnriched := candTotal > rawPrefixTotal ||
 				hasUnmatchedOpenCodeUsageMessage(projCandidate, projPrior) ||
 				hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior)
@@ -1950,6 +1983,7 @@ func reconcileOpenCodeCutoverRescue(
 		}
 	}
 	if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !hasDroppedPostCutoff &&
+		!rescueMatchingIDsOnly && !rescueAPIAndMatchingIDs && pre295MissingLegacyParts == 0 &&
 		!openCodeFullCandidateHasNewOrEnriched(candidate.Messages, prior.Messages) {
 		return preservePrior()
 	}

@@ -1403,33 +1403,43 @@ func buildOpenCodeSessionContext(
 	var legacyMessageIDs map[string]struct{}
 	var legacyPartTimesMs []int64
 	var legacyAsstSummaries []parser.OpenCodeLegacyAsstSummary
-	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary) {
-		if len(rawParts) == 0 {
-			return nil, nil
+	var legacyZeroPartUserTimesMs []int64
+	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary, []int64) {
+		if len(rawMsgs) == 0 && len(rawParts) == 0 {
+			return nil, nil, nil
 		}
 		msgCreated := make(map[string]int64, len(rawMsgs))
 		var summaries []parser.OpenCodeLegacyAsstSummary
+		var zeroPartUsers []int64
 		for _, m := range rawMsgs {
 			msgCreated[m.id] = m.timeCreated
 			var md openCodeMessageData
-			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "assistant" {
-				summary := parser.OpenCodeLegacyAsstSummary{
-					MessageID:     m.id,
-					TimeCreatedMs: m.timeCreated,
-				}
-				for _, p := range rawParts[m.id] {
-					switch extractOpenCodePartType(p.data) {
-					case "step-start":
-						summary.HasStepStart = true
-					case "step-finish":
-						if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
-							summary.HasCost = true
+			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil {
+				switch md.Role {
+				case "assistant":
+					summary := parser.OpenCodeLegacyAsstSummary{
+						MessageID:     m.id,
+						TimeCreatedMs: m.timeCreated,
+					}
+					for _, p := range rawParts[m.id] {
+						switch extractOpenCodePartType(p.data) {
+						case "step-start":
+							summary.HasStepStart = true
+						case "step-finish":
+							if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
+								summary.HasCost = true
+							}
+						default:
+							summary.HasContent = true
+							summary.ContentPartCount++
 						}
-					default:
-						summary.HasContent = true
+					}
+					summaries = append(summaries, summary)
+				case "user":
+					if len(rawParts[m.id]) == 0 {
+						zeroPartUsers = append(zeroPartUsers, m.timeCreated)
 					}
 				}
-				summaries = append(summaries, summary)
 			}
 		}
 		var times []int64
@@ -1439,8 +1449,18 @@ func buildOpenCodeSessionContext(
 				times = append(times, max(p.timeCreated, mc))
 			}
 		}
-		return times, summaries
+		return times, summaries, zeroPartUsers
 	}
+	var decodedProjectedIDs map[string]struct{}
+	if table == "session_v2" && len(projected) > 0 {
+		decodedProjectedIDs = make(map[string]struct{}, len(projected))
+		for _, pm := range projected {
+			if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+				decodedProjectedIDs[base] = struct{}{}
+			}
+		}
+	}
+	unrecoveredMalformed := 0
 	var revertAt time.Time
 	var revertedMsgs, revertedUsers int
 	var revertedSubtaskMsgs, revertedSubtaskUsers int
@@ -1478,7 +1498,7 @@ func buildOpenCodeSessionContext(
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
-		legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
+		legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUserTimesMs = collectLegacyPartTimes(msgs, parts)
 		var legacy []parser.ParsedMessage
 		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
 		for _, lm := range legacy {
@@ -1538,8 +1558,9 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
-				legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
-				rawMalformed := countOpenCodeMalformedLegacyRows(msgs, parts)
+				legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUserTimesMs = collectLegacyPartTimes(msgs, parts)
+				rawMalformed, rawUnrecovered := countOpenCodeMalformedLegacyRows(msgs, parts, decodedProjectedIDs)
+				unrecoveredMalformed = rawUnrecovered
 				var trimmed []openCodeMessageRow
 				msgs, trimmed = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
 				if len(trimmed) > 0 {
@@ -1608,6 +1629,7 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
 	sess.OpenCodeLegacyPartTimesMs = legacyPartTimesMs
 	sess.OpenCodeLegacyAsstSummaries = legacyAsstSummaries
+	sess.OpenCodeLegacyZeroPartUserTimesMs = legacyZeroPartUserTimesMs
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
 	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
 	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
@@ -1619,12 +1641,14 @@ func buildOpenCodeSessionContext(
 	sess.File.Hash = metadata
 	switch table {
 	case "session_v2":
-		if rawLegacyCount > 0 && malformed == 0 {
+		if rawLegacyCount > 0 && unrecoveredMalformed == 0 {
 			// Keep SourceVersionV2V1 even when a full revert trimmed all v1 rows
-			// so ingest recognizes the legacy tables are still present and
-			// readable on disk and does not freeze the archive on the reverted
-			// messages. If any retained legacy row was unreadable, report
-			// SourceVersionV2 so archive protection retains prior messages/usage.
+			// or a malformed legacy part was recovered from an intact v2
+			// projection, so ingest recognizes the legacy tables are still
+			// present on disk and does not resurrect pre-migration undone turns.
+			// If any retained legacy row was unreadable without an intact v2
+			// projection, report SourceVersionV2 so archive protection retains
+			// prior messages/usage.
 			sess.SourceVersion = SourceVersionV2V1
 		} else {
 			sess.SourceVersion = SourceVersionV2

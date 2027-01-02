@@ -537,16 +537,21 @@ func openCodePartDataValid(data string) bool {
 
 // countOpenCodeMalformedLegacyRows counts unreadable message and part JSON
 // rows across all retained v1 rows before revert trimming so corrupted parts
-// on trailing turns cannot be hidden by revert detection.
+// on trailing turns cannot be hidden by revert detection. It also returns how
+// many of those malformed rows lack a decoded v2 projection in session_message.
 func countOpenCodeMalformedLegacyRows(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
-) int {
-	malformed := 0
+	decodedProjectedIDs map[string]struct{},
+) (total, unrecovered int) {
 	for _, m := range msgs {
+		_, recovered := decodedProjectedIDs[m.id]
 		var md openCodeMessageData
 		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() || json.Unmarshal([]byte(m.data), &md) != nil {
-			malformed++
+			total++
+			if !recovered {
+				unrecovered++
+			}
 			continue
 		}
 		if normalizeOpenCodeRole(md.Role) == "" {
@@ -554,11 +559,14 @@ func countOpenCodeMalformedLegacyRows(
 		}
 		for _, p := range parts[m.id] {
 			if !openCodePartDataValid(p.data) {
-				malformed++
+				total++
+				if !recovered {
+					unrecovered++
+				}
 			}
 		}
 	}
-	return malformed
+	return total, unrecovered
 }
 
 // trimOpenCodeV1RevertedRows removes retained v1 message rows that OpenCode 2's
