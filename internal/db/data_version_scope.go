@@ -214,6 +214,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	},
 	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
 	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {parser.AgentKiro, parser.AgentCopilot},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions

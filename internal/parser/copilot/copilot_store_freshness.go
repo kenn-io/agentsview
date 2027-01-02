@@ -43,6 +43,7 @@ type copilotTranscriptFingerprint struct {
 	Size, Mtime     int64
 	Hash, SessionID string
 	UsesStore       bool
+	LinkFiles       []string `json:"link_files,omitempty"`
 }
 
 func (f copilotTranscriptFingerprint) encode() (string, error) {
@@ -50,9 +51,9 @@ func (f copilotTranscriptFingerprint) encode() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 
-func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTranscriptFingerprint, bool) {
+func decodeCopilotTranscriptFingerprint(value string) (copilotTranscriptFingerprint, bool) {
 	parts := strings.SplitN(value, ":", 4)
-	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v4" || stat == 0 {
+	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v5" {
 		return copilotTranscriptFingerprint{}, false
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -60,10 +61,30 @@ func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTran
 		return copilotTranscriptFingerprint{}, false
 	}
 	var f copilotTranscriptFingerprint
-	if json.Unmarshal(data, &f) != nil || f.Stat != stat {
+	if json.Unmarshal(data, &f) != nil {
 		return copilotTranscriptFingerprint{}, false
 	}
+	for _, name := range f.LinkFiles {
+		if !validCopilotJournalFilename(name) {
+			return copilotTranscriptFingerprint{}, false
+		}
+	}
 	return f, true
+}
+
+func copilotStatPaths(path, workspace string, linkFiles []string) []string {
+	paths := make([]string, 0, 2+len(linkFiles))
+	paths = append(paths, path)
+	if workspace != "" {
+		paths = append(paths, workspace)
+	}
+	if len(linkFiles) > 0 {
+		dir := filepath.Dir(path)
+		for _, name := range linkFiles {
+			paths = append(paths, filepath.Join(dir, name))
+		}
+	}
+	return paths
 }
 
 type copilotStoreMember struct {
@@ -87,60 +108,106 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	workspace := copilotWorkspacePath(path)
-	paths := []string{path}
-	if workspace != "" {
-		paths = append(paths, workspace)
+	if prior, ok := c.transcripts[path]; ok {
+		stat := parser.FileStatTupleDigest(0xC3, copilotStatPaths(path, workspace, prior.LinkFiles)...)
+		if stat != 0 && prior.Stat == stat {
+			return prior, nil
+		}
 	}
-	stat := parser.FileStatTupleDigest(0xC3, paths...)
-	if prior, ok := c.transcripts[path]; ok && stat != 0 && prior.Stat == stat {
-		return prior, nil
-	}
-	if load != nil && stat != 0 {
+	if load != nil {
 		if value, ok := load(path); ok {
-			if prior, valid := restoreCopilotTranscriptFingerprint(value, stat); valid {
-				c.transcripts[path] = prior
-				return prior, nil
+			if prior, valid := decodeCopilotTranscriptFingerprint(value); valid {
+				stat := parser.FileStatTupleDigest(0xC3, copilotStatPaths(path, workspace, prior.LinkFiles)...)
+				if stat != 0 && prior.Stat == stat {
+					c.transcripts[path] = prior
+					return prior, nil
+				}
 			}
 		}
 	}
-	file, err := os.Open(path)
+	if err := ctx.Err(); err != nil {
+		return copilotTranscriptFingerprint{}, err
+	}
+	// Capture each file's stat tuple before reading it into a streaming digest
+	// matching FileStatTupleDigest(0xC3, copilotStatPaths(path, workspace, linkFiles)...),
+	// then verify once after all reads complete so no third unvalidated stat pass
+	// can pair newer metadata with older hashed bytes.
+	beforeDigest := parser.NewFileStatTupleHasher(0xC3)
+	beforeDigest.AddPath(path)
+	if workspace != "" {
+		beforeDigest.AddPath(workspace)
+	}
+	h := sha256.New()
+	started, sessionID, firstLink, firstLinkSessionID, err := c.hashTranscriptSegment(ctx, path, info.Size(), h)
 	if err != nil {
 		delete(c.transcripts, path)
 		return copilotTranscriptFingerprint{}, err
 	}
-	defer file.Close()
-	c.transcriptBytes += info.Size()
-	copilotTranscriptBytesRead.Add(info.Size())
-	counted := &parser.CountingReader{R: file}
-	defer func() { parser.RecordContentRead(ctx, counted.N) }()
-	h := sha256.New()
-	var started time.Time
-	sessionID := ""
-	lr := parser.NewLineReaderContext(ctx, io.TeeReader(counted, h), parser.MaxLineSize)
-	defer parser.ReleaseLineReader(lr)
-	for {
-		if err := ctx.Err(); err != nil {
-			return copilotTranscriptFingerprint{}, err
-		}
-		line, ok := lr.Next()
-		if !ok {
-			break
-		}
-		if !gjson.Valid(line) {
-			continue
-		}
-		if started.IsZero() {
-			started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-		}
-		if gjson.Get(line, "type").Str == copilotEventSessionStart {
-			if id := gjson.Get(line, "data.sessionId").Str; id != "" {
-				sessionID = id
+
+	expectedSessionID := parser.FirstNonEmptyJSONLString(sessionID, firstLinkSessionID)
+	var linkFiles []string
+	var existingPreds []string
+	hadPredReadErr := false
+	if filepath.Base(path) == "events.jsonl" && firstLink != "" {
+		visited := map[string]bool{filepath.Clean(path): true}
+		prevName := firstLink
+		for prevName != "" && len(linkFiles)+1 < maxCopilotJournalChain {
+			prevPath, ok := resolveCopilotJournalLink(path, prevName)
+			if !ok {
+				break
 			}
+			cleanPrev := filepath.Clean(prevPath)
+			if visited[cleanPrev] {
+				break
+			}
+			visited[cleanPrev] = true
+			linkFiles = append(linkFiles, prevName)
+			// Record pre-check stat even for a missing predecessor so a file
+			// arriving before the post-read verification invalidates the cache.
+			beforeDigest.AddPath(prevPath)
+			prevInfo, err := os.Lstat(prevPath)
+			if err != nil || !prevInfo.Mode().IsRegular() {
+				if err != nil && !os.IsNotExist(err) {
+					hadPredReadErr = true
+				}
+				break
+			}
+			segHash := sha256.New()
+			segStarted, segSessionID, nextLink, nextLinkSessionID, err := c.hashTranscriptSegment(ctx, prevPath, prevInfo.Size(), segHash)
+			if err != nil {
+				if ctx.Err() != nil {
+					delete(c.transcripts, path)
+					return copilotTranscriptFingerprint{}, err
+				}
+				// Unreadable older predecessor: keep linkFiles tracking
+				// prevName so permission recovery invalidates the stat tuple,
+				// mark hadPredReadErr so the failure is never cached as
+				// verified (ensuring recovery even with unchanged metadata),
+				// and stop walking as incomplete history instead of failing.
+				hadPredReadErr = true
+				fmt.Fprintf(h, "\x00journal-unreadable:%s\x00", prevName)
+				break
+			}
+			if !copilotJournalSessionIDMatches(expectedSessionID, segSessionID) ||
+				!copilotJournalSessionIDMatches(expectedSessionID, nextLinkSessionID) {
+				break
+			}
+			if expectedSessionID == "" {
+				expectedSessionID = parser.FirstNonEmptyJSONLString(segSessionID, nextLinkSessionID)
+			}
+			fmt.Fprintf(h, "\x00journal:%s\x00", prevName)
+			h.Write(segHash.Sum(nil))
+			if !segStarted.IsZero() && (started.IsZero() || segStarted.Before(started)) {
+				started = segStarted
+			}
+			if segSessionID != "" {
+				sessionID = segSessionID
+			}
+			existingPreds = append(existingPreds, prevPath)
+			prevName = nextLink
 		}
 	}
-	if err := lr.Err(); err != nil {
-		return copilotTranscriptFingerprint{}, err
-	}
+
 	if sessionID == "" {
 		sessionID = sessionIDFromPath(path)
 	}
@@ -152,14 +219,83 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 		fmt.Fprintf(h, "\x00workspace:%d\x00", len(data))
 		h.Write(data)
 	}
-	size, mtime := CopilotCompositeFileStat(path, info)
+	var stat uint64
+	if !hadPredReadErr {
+		if want := beforeDigest.Sum64(); want != 0 {
+			if got := parser.FileStatTupleDigest(0xC3, copilotStatPaths(path, workspace, linkFiles)...); got == want {
+				stat = want
+			}
+		}
+	}
+	size, mtime := copilotCompositeFileStat(path, info, existingPreds)
 	result := copilotTranscriptFingerprint{
 		Stat: stat, Size: size, Mtime: mtime,
 		Hash: hex.EncodeToString(h.Sum(nil)), SessionID: sessionID,
-		UsesStore: !started.Before(copilotUsageBasedPricingStartedAt),
+		UsesStore: !started.Before(copilotUsageBasedPricingStartedAt) ||
+			(started.IsZero() && (len(linkFiles) > 0 || hadPredReadErr)),
+		LinkFiles: linkFiles,
 	}
-	c.transcripts[path] = result
+	if stat != 0 {
+		c.transcripts[path] = result
+	} else {
+		delete(c.transcripts, path)
+	}
 	return result, nil
+}
+
+func (c *copilotSourceCache) hashTranscriptSegment(
+	ctx context.Context, path string, statSize int64, h hash.Hash,
+) (started time.Time, sessionID, prevLink, prevLinkSessionID string, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return time.Time{}, "", "", "", err
+	}
+	defer file.Close()
+	c.transcriptBytes += statSize
+	copilotTranscriptBytesRead.Add(statSize)
+	counted := &parser.CountingReader{R: file}
+	defer func() { parser.RecordContentRead(ctx, counted.N) }()
+	lr := parser.NewLineReaderContext(ctx, io.TeeReader(counted, h), parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	for {
+		if err := ctx.Err(); err != nil {
+			return time.Time{}, "", "", "", err
+		}
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		parsed := gjson.Parse(line)
+		typeRes := parsed.Get("type")
+		if !parsed.IsObject() || typeRes.Type != gjson.String || typeRes.Str == "" {
+			continue
+		}
+		kind := typeRes.Str
+		if kind == copilotEventJournalLink {
+			if prevLink == "" {
+				if prev := parsed.Get("data.previousFile").Str; validCopilotJournalFilename(prev) {
+					prevLink = prev
+					prevLinkSessionID = parsed.Get("data.sessionId").Str
+				}
+			}
+			continue
+		}
+		if ts := parser.ParseTimestamp(parsed.Get("timestamp").Str); !ts.IsZero() && (started.IsZero() || ts.Before(started)) {
+			started = ts
+		}
+		if kind == copilotEventSessionStart {
+			if id := parsed.Get("data.sessionId").Str; id != "" {
+				sessionID = id
+			}
+		}
+	}
+	if err := lr.Err(); err != nil {
+		return time.Time{}, "", "", "", err
+	}
+	return started, sessionID, prevLink, prevLinkSessionID, nil
 }
 
 func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID string) (string, error) {

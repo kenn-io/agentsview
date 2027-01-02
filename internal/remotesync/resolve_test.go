@@ -1856,3 +1856,62 @@ func TestRemoteSyncUnreadableSiblingHome(t *testing.T) {
 	assert.Equal(t, filepath.Join(root, "good", "conversations", "a.pb"), manifest.Files[0].Path)
 	require.NoError(t, remotesync.WriteArchive(t.Context(), io.Discard, targets))
 }
+
+func TestRemoteSyncIncludesCopilotRotatedJournals(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sessDir := filepath.Join(root, "session-state", "rot-remote-1")
+	require.NoError(t, os.MkdirAll(sessDir, 0o755))
+
+	head := filepath.Join(sessDir, "events.jsonl")
+	seg1 := filepath.Join(sessDir, "events.1.jsonl")
+	seg2 := filepath.Join(sessDir, "events.2.jsonl")
+	secret := filepath.Join(sessDir, "events.token.jsonl")
+	unrelated := filepath.Join(sessDir, "events.debug.jsonl")
+	for _, p := range []string{head, seg1, seg2, secret, unrelated} {
+		require.NoError(t, os.WriteFile(p, []byte("{}\n"), 0o600))
+	}
+
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	targets := resolveTargetsForTest(t, cfg)
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+
+	var paths []string
+	for _, f := range manifest.Files {
+		paths = append(paths, f.Path)
+	}
+	assert.ElementsMatch(t, []string{head, seg1, seg2}, paths)
+	assert.NotContains(t, paths, secret)
+	assert.NotContains(t, paths, unrelated)
+
+	_, err = remotesync.PlanArchive(t.Context(), cfg, remotesync.ArchiveRequest{
+		TargetSet:  targets,
+		DeltaFiles: []string{seg1, seg2, head},
+	})
+	require.NoError(t, err)
+	for _, disallowed := range []string{secret, unrelated} {
+		_, err = remotesync.PlanArchive(t.Context(), cfg, remotesync.ArchiveRequest{
+			TargetSet:  targets,
+			DeltaFiles: []string{disallowed},
+		})
+		require.ErrorIs(t, err, remotesync.ErrFileNotAllowed)
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
+	tr := tar.NewReader(&buf)
+	var archived []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		if hdr.Typeflag == tar.TypeDir {
+			continue
+		}
+		archived = append(archived, filepath.Base(hdr.Name))
+	}
+	assert.ElementsMatch(t, []string{"events.jsonl", "events.1.jsonl", "events.2.jsonl"}, archived)
+}

@@ -86,10 +86,16 @@ type Writer struct {
 	WorkerCountOverride int
 	// IncrementalCommittedHook is a test seam called after an incremental
 	// session write commits; nil in production.
-	IncrementalCommittedHook func(sessionID string)
-	UnresolvedCodexForks     unresolvedCodexForkTracker
-	parseRetentionOnce       gosync.Once
-	ParseRetentionBudget     *ParseRetentionBudget
+	IncrementalCommittedHook         func(sessionID string)
+	UnresolvedCodexForks             unresolvedCodexForkTracker
+	toolCallSubagentLinkMu           gosync.Mutex
+	pendingToolCallSubagentLinks     []pendingToolCallSubagentLink
+	pendingCopilotShutdownCovers     []pendingCopilotShutdownCover
+	pendingCopilotChildReportedCosts []pendingCopilotChildReportedCost
+	pendingCopilotLaunchRepairs      []pendingCopilotLaunchRepair
+	pendingCopilotPromotions         []string
+	parseRetentionOnce               gosync.Once
+	ParseRetentionBudget             *ParseRetentionBudget
 	// ActiveRetention points at the budget the in-flight pass admits parses
 	// through. Bulk archive passes (full sync, resync rebuild, remote import)
 	// install the byte-weighted bulk budget for their duration; when nil,

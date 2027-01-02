@@ -2,6 +2,7 @@ package sessionwrite
 
 import (
 	"context"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -20,6 +21,8 @@ type Verdict int
 const (
 	OK Verdict = iota
 	sessionWritePreserved
+	sessionWritePreservedResolved
+	sessionWriteEmptyResolved
 	sessionWritePreservedNeedsFullReparse
 	sessionWritePreservedFromArchive
 	SessionWriteCwdFiltered
@@ -145,16 +148,76 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
-	history, err := w.reconcileProviderHistoryContext(ctx, candidate)
+	history, err := w.reconcileProviderHistoryContext(ctx, candidate, pw.TruncatedCopilot)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+	if history.Action == ingest.HistoryPreserve &&
+		candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		isSubagent := strings.Contains(candidate.Session.ID, ":subagent:")
+		upgradedLaunch := false
+		var preservedLink *pendingToolCallSubagentLink
+		if isSubagent && candidate.Parsed.Session.SubagentLaunchCallID != "" {
+			upgraded, link, upErr := w.upgradePreservedCopilotLaunch(ctx, &history, candidate.Parsed.Session.SubagentLaunchCallID)
+			if upErr != nil {
+				return preparedSessionWrite{}, sessionWritePreserved, upErr
+			}
+			upgradedLaunch = upgraded
+			preservedLink = link
+		}
+		if !upgradedLaunch {
+			// Keep preparation strictly read-only (e.g. report-only parse-diff):
+			// return deferred post-write actions on preparedSessionWrite so
+			// writeBatchWithResolver applies them only when actually writing.
+			var preserved preparedSessionWrite
+			if preservedLink != nil {
+				preserved.copilotSubagentLinks = append(preserved.copilotSubagentLinks, *preservedLink)
+			}
+			if !isSubagent {
+				maxAt, hasModelShutdown, covErr := w.archivedCopilotMaxModelShutdownAt(ctx, candidate.Session.ID)
+				if covErr != nil {
+					return preparedSessionWrite{}, sessionWritePreserved, covErr
+				}
+				if hasModelShutdown {
+					preserved.copilotShutdownCovers = append(preserved.copilotShutdownCovers, pendingCopilotShutdownCover{
+						parentID:         candidate.Session.ID,
+						maxShutdownAt:    maxAt,
+						hasModelShutdown: true,
+					})
+				}
+				for _, ll := range candidate.Parsed.Session.CopilotLaunchLinks {
+					preserved.copilotLaunchRepairs = append(preserved.copilotLaunchRepairs, pendingCopilotLaunchRepair{
+						rootID:            candidate.Session.ID,
+						subagentSessionID: ApplyIDPrefixToID(w.IDPrefix, ll.SubagentSessionID),
+						launchCallID:      ll.LaunchCallID,
+					})
+				}
+			}
+			if w.ArchiveStore != nil {
+				preserved.copilotRebuildPromotionID = candidate.Session.ID
+			}
+			return preserved, sessionWritePreservedResolved, nil
+		}
+	}
+	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
+		ingest.IsEmptiedTranscript(candidate) {
 		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
 		len(history.Candidate.Messages) == 0 {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) &&
+		history.Action != ingest.HistoryPreserve &&
+		history.Action != ingest.HistoryMerge &&
+		len(history.Candidate.Messages) == 0 &&
+		len(history.Candidate.Parsed.UsageEvents) == 0 &&
+		history.Candidate.Session.MessageCount == 0 &&
+		history.Candidate.Session.UserMessageCount == 0 &&
+		(history.Candidate.Session.SessionName == nil || *history.Candidate.Session.SessionName == "") {
+		return preparedSessionWrite{}, sessionWriteEmptyResolved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(w.ArchiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
@@ -245,6 +308,78 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
 		if err := w.keepCodexCloudUsage(ctx, &prepared.PreparedSession); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		candidate.Parsed.Session.SubagentLaunchCallID != "" &&
+		strings.Contains(prepared.Session.ID, ":subagent:") {
+		link, err := w.resolveArchivedCopilotLaunchParent(
+			ctx, &prepared.Session, candidate.Parsed.Session.SubagentLaunchCallID,
+		)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if link != nil {
+			prepared.copilotSubagentLinks = append(prepared.copilotSubagentLinks, *link)
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		!strings.Contains(prepared.Session.ID, ":subagent:") &&
+		len(candidate.Parsed.Session.CopilotLaunchLinks) > 0 {
+		for _, ll := range candidate.Parsed.Session.CopilotLaunchLinks {
+			prepared.copilotLaunchRepairs = append(prepared.copilotLaunchRepairs, pendingCopilotLaunchRepair{
+				rootID:            prepared.Session.ID,
+				subagentSessionID: ApplyIDPrefixToID(w.IDPrefix, ll.SubagentSessionID),
+				launchCallID:      ll.LaunchCallID,
+			})
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		history.TruncatedCopilotMerged &&
+		history.Action == ingest.HistoryMerge {
+		usageChanged, covers, childCosts, needsChildCleanup, err := w.keepTruncatedCopilotUsage(
+			ctx, &prepared.PreparedSession,
+			candidate.Parsed.Session,
+			history,
+		)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if len(covers) > 0 {
+			prepared.copilotShutdownCovers = append(prepared.copilotShutdownCovers, covers...)
+		}
+		if len(childCosts) > 0 {
+			prepared.copilotChildReportedCosts = append(prepared.copilotChildReportedCosts, childCosts...)
+		}
+		if !history.TruncatedCopilotContentChanged && !usageChanged &&
+			len(prepared.copilotSubagentLinks) == 0 && !needsChildCleanup && len(childCosts) == 0 {
+			var preserved preparedSessionWrite
+			preserved.copilotLaunchRepairs = prepared.copilotLaunchRepairs
+			if w.ArchiveStore != nil {
+				preserved.copilotRebuildPromotionID = prepared.Session.ID
+			}
+			return preserved, sessionWritePreservedResolved, nil
+		}
+	} else if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		!strings.Contains(prepared.Session.ID, ":subagent:") &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		covers, childCosts, err := w.collectCopilotRootReplacePostWork(
+			ctx, &prepared.PreparedSession, candidate.Parsed.Session,
+		)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if len(covers) > 0 {
+			prepared.copilotShutdownCovers = append(prepared.copilotShutdownCovers, covers...)
+		}
+		if len(childCosts) > 0 {
+			prepared.copilotChildReportedCosts = append(prepared.copilotChildReportedCosts, childCosts...)
+		}
+	} else if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		strings.Contains(prepared.Session.ID, ":subagent:") &&
+		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
+		if err := w.applyArchivedCopilotParentShutdownCover(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}

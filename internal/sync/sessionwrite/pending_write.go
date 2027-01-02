@@ -9,11 +9,26 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// TruncatedCopilotPolicy records the pre-write preserve decision for all
+// sessions emitted by one incomplete rotated Copilot transcript so first
+// imports write every subagent and already-archived transcripts preserve every
+// descendant regardless of write order or nesting depth.
+type TruncatedCopilotPolicy uint8
+
+const (
+	TruncatedCopilotUnset TruncatedCopilotPolicy = iota
+	TruncatedCopilotAllow
+	TruncatedCopilotPreserve
+)
+
 // PendingWrite is one parsed session together with what its source proved.
 type PendingWrite struct {
 	Sess        parser.ParsedSession
 	Msgs        []parser.ParsedMessage
 	UsageEvents []parser.ParsedUsageEvent
+	// TruncatedCopilot carries the pre-write preservation decision for
+	// incomplete rotated Copilot transcripts.
+	TruncatedCopilot TruncatedCopilotPolicy
 	// SourceBytes is the source span carried from the parse result;
 	// collectAndBatch uses it to flush batches on estimated bytes as well as
 	// session count.
@@ -208,6 +223,14 @@ func (w *Writer) normalizePendingWriteMachines(
 func dataVersionForWrite(pw PendingWrite) int {
 	if !pw.NeedsRetry {
 		return db.CurrentDataVersion()
+	}
+	if pw.TruncatedCopilot == TruncatedCopilotAllow {
+		// Mark an in-progress first import of a multi-session incomplete
+		// Copilot transcript with DataVersion 0 until all members succeed and
+		// PromoteSourceOnComplete / atomicDAG promotes them to CurrentDataVersion.
+		// This distinguishes interrupted first imports from established archives
+		// (including prior-version upgrades with DataVersion >= 1).
+		return 0
 	}
 	// Keep successfully written fallback content visible while
 	// forcing the next sync to retry the higher-resolution source.

@@ -1,0 +1,5 @@
+{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"rotated","version":1}}
+{"type":"session.start","checkpoint":true,"timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"rotated","context":{"cwd":"/workspace/demo"}}}
+{"type":"assistant.message","checkpoint":true,"timestamp":"2026-09-01T10:00:02Z","data":{"content":"First reply","model":"gpt-5","outputTokens":40}}
+{"type":"user.message","timestamp":"2026-09-01T10:05:01Z","data":{"content":"After rotation"}}
+{"type":"assistant.message","timestamp":"2026-09-01T10:05:02Z","data":{"content":"Second reply","model":"gpt-5","outputTokens":60}}

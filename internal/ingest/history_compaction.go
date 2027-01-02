@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/deepseektui"
@@ -31,7 +32,7 @@ const maxCodeWhaleMovedFront = 3
 // one. CodeWhale has one summary, and the copies it kept stand in front of it.
 func reconcileCompactedArchive(
 	ctx context.Context, candidate Candidate, prior PriorSession,
-	options ContentOptions, result HistoryResult, copiesInFront bool,
+	options ContentOptions, result HistoryResult, copiesInFront, legacyPromptSummaries, hasMessageUsage bool,
 ) (HistoryResult, error) {
 	fresh := candidate.Messages
 	last := lastCompactBoundary(fresh)
@@ -54,7 +55,7 @@ func reconcileCompactedArchive(
 		})
 	}
 
-	if !slices.ContainsFunc(archived, isCompactBoundary) {
+	if legacyPromptSummaries && !slices.ContainsFunc(archived, isCompactBoundary) {
 		archived = markPromptSummaries(archived, fresh)
 	}
 	history := newCompactionHistory(archived, fresh)
@@ -77,8 +78,26 @@ func reconcileCompactedArchive(
 		if copiesInFront {
 			start = unsyncedCopies(stored, segment, source[:last])
 		} else {
-			start = min(last, history.firstNew(stored, source))
-			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
+			start = min(last, history.firstNew(archived, fresh, stored, source))
+			trimmed := repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)
+			if trimmed == 0 && !usageOnly && slices.ContainsFunc(archived[segment:], isUsageOnlyCompactionRow) {
+				// When switching a timestamped compaction archive (e.g. Kiro)
+				// from usage-only to full transcripts on a new summary, match
+				// textless archived replies against a usage-only projection of
+				// retained turns using timestamps so each retained turn restores
+				// full text once instead of duplicating its empty archived row.
+				usageOpts := options
+				usageOpts.ArchiveContent = config.ArchiveContentUsage
+				keptReplies := slices.DeleteFunc(slices.Clone(kept), func(m db.Message) bool {
+					return m.Role != "assistant"
+				})
+				if len(keptReplies) > 0 {
+					archUsageKeys := compactionKeys(candidate.Session, archived[segment:], usageOpts, false)
+					keptUsageKeys := compactionKeys(candidate.Session, keptReplies, usageOpts, false)
+					trimmed = repeatedTextlessRun(archived[segment:], keptReplies, archUsageKeys, keptUsageKeys)
+				}
+			}
+			frozen = archived[:len(archived)-trimmed]
 		}
 		live = fresh[start:]
 	}
@@ -107,19 +126,86 @@ func reconcileCompactedArchive(
 		merged[i].SessionID = candidate.Session.ID
 	}
 	candidate.Messages = merged
-	if usageOnly {
-		// Usage archives omit prompts, so these counts are a lower bound.
-		candidate.Session.MessageCount = max(prior.Session.MessageCount, candidate.Session.MessageCount, len(merged))
-		candidate.Session.UserMessageCount = max(prior.Session.UserMessageCount, candidate.Session.UserMessageCount)
+	archivedUsers := 0
+	for _, m := range archived {
+		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+			archivedUsers++
+		}
+	}
+	priorOmittedPrompts := !usageOnly &&
+		slices.ContainsFunc(archived, isUsageOnlyCompactionRow) &&
+		(prior.Session.UserMessageCount > archivedUsers || prior.Session.MessageCount > len(archived))
+	if usageOnly || priorOmittedPrompts {
+		// Usage archives (and full archives restored from a prior usage-only
+		// compaction) omit earlier prompt rows, so count newly observed turns
+		// strictly after the prior archived watermark without losing saved
+		// prompt counts or recounting retained rows.
+		priorEnd := prior.Session.EndedAt
+		for i := range archived {
+			if ts := archived[i].Timestamp; ts != "" {
+				priorEnd = laterSessionTime(priorEnd, &ts)
+			}
+		}
+		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
+		for i, m := range live {
+			ts := m.Timestamp
+			isUserPrompt := m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult
+			if ts == "" && !m.IsCompactBoundary {
+				for _, next := range live[i+1:] {
+					if next.Timestamp != "" {
+						ts = next.Timestamp
+						break
+					}
+				}
+			} else if isUserPrompt {
+				// A prompt submitted just before a compaction boundary whose
+				// paired assistant reply arrives after priorEnd belongs to the
+				// new post-compaction turn and must increment prompt/message
+				// counts without double-counting on subsequent syncs.
+				for _, next := range live[i+1:] {
+					if next.IsCompactBoundary || (next.Role == "user" && !next.IsSystem && next.SourceSubtype != parser.SourceSubtypeToolResult) {
+						break
+					}
+					if next.Role == "assistant" && next.Timestamp != "" {
+						if SessionTimeAfter(&next.Timestamp, &ts) {
+							ts = next.Timestamp
+						}
+						break
+					}
+				}
+			}
+			if ts == "" || priorEnd == nil || !SessionTimeAfter(&ts, priorEnd) {
+				if m.IsCompactBoundary && !history.knows(last) {
+					total++
+				}
+				continue
+			}
+			total++
+			if isUserPrompt {
+				users++
+			}
+		}
+		mergedUsers := 0
+		for _, m := range merged {
+			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+				mergedUsers++
+			}
+		}
+		candidate.Session.MessageCount = max(total, candidate.Session.MessageCount, len(merged))
+		candidate.Session.UserMessageCount = max(users, candidate.Session.UserMessageCount, mergedUsers)
 		candidate.Parsed.Session.CountsAuthoritative = true
 	}
 	if prior.Session.FirstMessage != nil {
 		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, usageOnly); err != nil {
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, candidate.Parsed.Session.CountsAuthoritative); err != nil {
 		return HistoryResult{}, err
 	}
-	if !copiesInFront { // CodeWhale records no usage per message.
+	if usageOnly || priorOmittedPrompts {
+		candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
+		candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
+	}
+	if hasMessageUsage { // CodeWhale and Kiro record no usage per message.
 		reported := candidate.Session
 		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
 			return HistoryResult{}, err
@@ -175,11 +261,12 @@ const codeWhaleMark = "\n" + deepseektui.CodeWhaleCheckpointMark
 
 // compactionHistory relates the summaries in the archive to those in the source.
 type compactionHistory struct {
-	archived  []db.Message
-	summaries []int // positions in the source
-	texts     []string
-	marks     int // summaries in the archive
-	lastMark  int // position of the last one, or -1
+	archived   []db.Message
+	summaries  []int // positions in the source
+	texts      []string
+	timestamps []string
+	marks      int // summaries in the archive
+	lastMark   int // position of the last one, or -1
 }
 
 func newCompactionHistory(archived, fresh []db.Message) *compactionHistory {
@@ -188,6 +275,7 @@ func newCompactionHistory(archived, fresh []db.Message) *compactionHistory {
 		if m.IsCompactBoundary {
 			h.summaries = append(h.summaries, i)
 			h.texts = append(h.texts, db.SanitizeUTF8(m.Content))
+			h.timestamps = append(h.timestamps, m.Timestamp)
 		}
 	}
 	for _, m := range archived {
@@ -219,6 +307,15 @@ func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) (
 		}
 		at := h.summaries[next]
 		if m.Content == "" {
+			// When both the archived marker and the source summary carry
+			// timestamps (e.g. Kiro, which keeps only its latest summary),
+			// restore text only onto the marker whose timestamp matches so an
+			// unavailable older summary is not overwritten by a newer one.
+			if m.Timestamp != "" && fresh[at].Timestamp != "" && m.Timestamp != fresh[at].Timestamp {
+				restored = append(append(restored, frozen[segment:i]...), m)
+				segment = i + 1
+				continue
+			}
 			restored = append(restored, fresh[from:at]...)
 			usage := m
 			m = fresh[at]
@@ -234,25 +331,46 @@ func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) (
 }
 
 // latest returns which source summary is the last one in the archive, or -1. A
-// usage archive stores no text, so there the position decides. The position also
-// tells summaries with the same text apart.
+// usage archive stores no text, so timestamp decides when available (e.g., Kiro
+// replaces its single latest_summary on each compaction) and position decides
+// for untimestamped summaries (e.g., Forge).
 func (h *compactionHistory) latest() int {
 	if h.lastMark < 0 {
 		return -1
 	}
 	text := h.archived[h.lastMark].Content
+	ts := h.archived[h.lastMark].Timestamp
 	if text == "" {
-		return min(h.marks, len(h.summaries)) - 1
+		if ts == "" {
+			return min(h.marks, len(h.summaries)) - 1
+		}
+		same := 0
+		for _, m := range h.archived {
+			if m.IsCompactBoundary && m.Timestamp == ts {
+				same++
+			}
+		}
+		latest := -1
+		for i, sumTS := range h.timestamps {
+			if sumTS == ts && same > 0 {
+				latest = i
+				same--
+			}
+		}
+		return latest
+	}
+	matchTS := func(a, b string) bool {
+		return a == "" || b == "" || a == b
 	}
 	same := 0
 	for _, m := range h.archived {
-		if m.IsCompactBoundary && m.Content == text {
+		if m.IsCompactBoundary && m.Content == text && matchTS(m.Timestamp, ts) {
 			same++
 		}
 	}
 	latest := -1
 	for i, summary := range h.texts {
-		if summary == text && same > 0 {
+		if summary == text && matchTS(h.timestamps[i], ts) && same > 0 {
 			latest = i
 			same--
 		}
@@ -268,13 +386,19 @@ func (h *compactionHistory) knows(summary int) bool {
 // firstNew returns where the source goes on behind the archive's last summary, or
 // from the start when the source does not have that summary. It skips the messages
 // that both begin with there.
-func (h *compactionHistory) firstNew(stored, source []string) int {
+func (h *compactionHistory) firstNew(archived, fresh []db.Message, stored, source []string) int {
 	start := 0
+	archOffset := 0
 	if latest := h.latest(); latest >= 0 {
-		start, stored = h.summaries[latest]+1, stored[h.lastMark+1:]
+		start = h.summaries[latest] + 1
+		archOffset = h.lastMark + 1
+		stored = stored[archOffset:]
 	}
-	for _, key := range stored {
+	for i, key := range stored {
 		if start == len(source) || source[start] != key {
+			break
+		}
+		if aTS, fTS := archived[archOffset+i].Timestamp, fresh[start].Timestamp; aTS != "" && fTS != "" && aTS != fTS {
 			break
 		}
 		start++
@@ -303,10 +427,16 @@ func compactionKeys(session db.Session, messages []db.Message, options ContentOp
 			text = fmt.Sprintf("%s %d %d %d", db.SanitizeUTF8(m.Model), usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens)
 		}
 		key.WriteString(m.Role + "\x00" + strings.TrimSpace(text))
+		if m.IsCompactBoundary {
+			key.WriteString("\x00boundary")
+		}
 		if reasoning && m.HasThinking {
 			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
 		}
 		for _, call := range m.ToolCalls {
+			if usageOnly && !db.UsageOnlySubagentCallRequired(call) {
+				continue
+			}
 			key.WriteString("\x00" + call.ToolUseID)
 		}
 		keys[i] = key.String()
@@ -332,6 +462,36 @@ func isRepeat(run, segment []string) bool {
 // messages. An uploaded session could hold any number of equal ones.
 const maxRepeatedRun = 1000
 
+// isUsageOnlyCompactionRow reports whether an archived compaction row is a
+// textless usage-only assistant reply or compact boundary.
+func isUsageOnlyCompactionRow(m db.Message) bool {
+	if m.IsCompactBoundary {
+		return m.Content == ""
+	}
+	return m.Role == "assistant" && m.Content == "" && len(m.ToolCalls) == 0
+}
+
+// repeatedTextlessRun matches a suffix of textless archived replies against a
+// prefix of retained source replies using matching non-empty timestamps and
+// usage keys so switching a timestamped compaction archive from usage-only to
+// full transcripts restores retained turns once.
+func repeatedTextlessRun(archived, kept []db.Message, archivedKeys, keptKeys []string) int {
+	for n := min(len(archived), len(kept), maxRepeatedRun); n > 0; n-- {
+		start := len(archived) - n
+		if slices.Equal(archivedKeys[start:], keptKeys[:n]) &&
+			slices.EqualFunc(archived[start:], kept[:n], func(a, f db.Message) bool {
+				return isUsageOnlyCompactionRow(a) &&
+					a.Role == "assistant" &&
+					a.Timestamp != "" && f.Timestamp != "" &&
+					a.Timestamp == f.Timestamp &&
+					usagefacts.ParseTokenUsage(string(a.TokenUsage)) == usagefacts.ParseTokenUsage(string(f.TokenUsage))
+			}) {
+			return n
+		}
+	}
+	return 0
+}
+
 // repeatedRun returns how many messages at the end of the archive the kept
 // messages begin with. The source must hold all that the archive has of them,
 // because its messages take their place.
@@ -346,10 +506,13 @@ func repeatedRun(archived, kept []db.Message, archivedKeys, keptKeys []string) i
 	return 0
 }
 
-// holdsArchived reports whether the source has the reasoning and usage of an
-// archived message with the same text. Forge adds the last removed reasoning to
-// the first reply it keeps.
+// holdsArchived reports whether the source has the timestamp, reasoning, and
+// usage of an archived message with the same text. Forge adds the last removed
+// reasoning to the first reply it keeps.
 func holdsArchived(archived, fresh db.Message) bool {
+	if archived.Timestamp != "" && fresh.Timestamp != "" && archived.Timestamp != fresh.Timestamp {
+		return false
+	}
 	return strings.Contains(db.SanitizeUTF8(fresh.ThinkingText), db.SanitizeUTF8(archived.ThinkingText)) &&
 		usagefacts.ParseTokenUsage(string(archived.TokenUsage)) == usagefacts.ParseTokenUsage(string(fresh.TokenUsage))
 }
@@ -560,10 +723,18 @@ func reconcileCompactionHistory(
 	options ContentOptions, result HistoryResult,
 ) (HistoryResult, error) {
 	copiesInFront := agent == parser.AgentDeepSeekTUI
-	// CodeWhale records no usage per message, so a usage archive holds nothing
-	// that a compaction could remove.
+	// Forge and CodeWhale historically stored compaction summaries as user
+	// prompts before compact boundaries were recognized; Kiro never did.
+	legacyPromptSummaries := agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI
+	// CodeWhale records no per-message usage or reply timestamps, so a usage
+	// archive holds nothing that a compaction could remove. Kiro keeps reply
+	// timestamps and user message counts in usage-only archives.
 	if copiesInFront && options.ArchiveContent.UsageOnly() {
 		return result, ctx.Err()
 	}
-	return reconcileCompactedArchive(ctx, candidate, prior, options, result, copiesInFront)
+	hasMessageUsage := !copiesInFront && agent != parser.AgentKiro
+	return reconcileCompactedArchive(
+		ctx, candidate, prior, options, result,
+		copiesInFront, legacyPromptSummaries, hasMessageUsage,
+	)
 }

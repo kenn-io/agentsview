@@ -2524,6 +2524,20 @@ fixtures retain this field; missing identities remain source-local.
   the YAML is unreadable or the name is blank, the session has no name. Data
   version 276 reparses available Copilot CLI sources in place.
 
+- **Journal rotation (2026-12-30):** Verified against the Copilot SDK generated
+  [`SessionEvent`](https://github.com/github/copilot-sdk/blob/a2431e0a31acfc89785111a7027234228e41f463/nodejs/src/generated/session-events.ts)
+  schema (`session.journal_link` and `SessionEventMetadata.checkpoint`).
+  When Copilot CLI rotates a directory session's `events.jsonl`, it moves the
+  prior segment into a sibling file in the same directory and writes a
+  `session.journal_link` event whose `data.previousFile` names that sibling
+  file, followed by replay copies marked with top-level `"checkpoint": true`.
+  Agentsview walks `session.journal_link` backwards within the session
+  directory (regular files only, cycle-checked, bounded to 64 segments),
+  replays segments oldest to newest, and skips `"checkpoint": true` events
+  whenever a predecessor file was read (retaining them if the predecessor is
+  missing on disk). Data version 295 reparses available Copilot CLI sources in
+  place.
+
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
   [native package](https://registry.npmjs.org/@github/copilot-darwin-arm64/-/copilot-darwin-arm64-1.0.83.tgz)
@@ -6318,6 +6332,19 @@ schemas keep their existing ordering behavior.
     outranks its current JSONL source is parsed from SQLite, which is not read
     for spawns, so it records no Task calls; its subagents still sync from their
     own transcripts.
+
+- **Compaction (`latest_summary`):** Verified against upstream
+  `aws/amazon-q-developer-cli`
+  [`conversation.rs`](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/conversation.rs).
+  `ConversationState.latest_summary` is `Option<(String, RequestMetadata)>`,
+  serialized in `conversations_v2.value` as `null` or
+  `[summary_text, request_metadata]`. When compaction runs, Kiro drains older
+  turns from `history` and writes the summary into `latest_summary`.
+  Agentsview parses `latest_summary` into a `compact_boundary` message
+  (timestamped from `request_metadata.stream_end_timestamp_ms`) before
+  `history`, and merges compacted snapshots through
+  `reconcileCompactionHistory` so pre-compaction messages remain archived.
+  Data version 295 reparses available Kiro CLI sources in place.
 
 ## Kiro IDE (`kiro-ide`)
 

@@ -390,7 +390,7 @@ func (s copilotSourceSet) fingerprint(ctx context.Context, source parser.SourceR
 	fingerprint := parser.SourceFingerprint{
 		Key:  parser.FirstNonEmptyJSONLString(source.FingerprintKey, source.Key, path),
 		Size: transcript.Size, MTimeNS: transcript.Mtime,
-		Hash: fmt.Sprintf("copilot-session:v4:%s:%s", encoded, storeHash),
+		Hash: fmt.Sprintf("copilot-session:v5:%s:%s", encoded, storeHash),
 	}
 	return fingerprint, nil
 }
@@ -422,6 +422,17 @@ func (s copilotSourceSet) sourceForChangedPath(
 	path := req.Path
 	if filepath.Base(path) == "workspace.yaml" {
 		return s.sourceRef(root, filepath.Join(filepath.Dir(path), "events.jsonl"))
+	}
+	// Rotated journal segments (for example events.1.jsonl) live alongside
+	// events.jsonl inside <root>/session-state/<session-id>/.
+	if rel, ok := parser.RelUnder(filepath.Clean(root), filepath.Clean(path)); ok {
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) == 3 &&
+			parts[0] == copilotStateDir &&
+			parts[2] != "events.jsonl" &&
+			strings.HasSuffix(parts[2], ".jsonl") {
+			return s.sourceRef(root, filepath.Join(filepath.Dir(path), "events.jsonl"))
+		}
 	}
 	if source, ok := s.sourceRef(root, path); ok {
 		return source, true
@@ -509,11 +520,21 @@ func copilotRootForEventsPath(eventsPath string) string {
 // CopilotCompositeFileStat describes only this transcript and its workspace.
 // Shared store writes are compared through per-session usage fingerprints.
 func CopilotCompositeFileStat(eventsPath string, info os.FileInfo) (size, mtime int64) {
+	return copilotCompositeFileStat(eventsPath, info, nil)
+}
+
+func copilotCompositeFileStat(eventsPath string, info os.FileInfo, extraPaths []string) (size, mtime int64) {
 	size, mtime = info.Size(), info.ModTime().UnixNano()
 	if workspace := copilotWorkspacePath(eventsPath); workspace != "" {
 		if ws, err := os.Stat(workspace); err == nil && !ws.IsDir() {
 			size += ws.Size()
 			mtime = max(mtime, ws.ModTime().UnixNano())
+		}
+	}
+	for _, extra := range extraPaths {
+		if st, err := os.Lstat(extra); err == nil && st.Mode().IsRegular() {
+			size += st.Size()
+			mtime = max(mtime, st.ModTime().UnixNano())
 		}
 	}
 	return size, mtime

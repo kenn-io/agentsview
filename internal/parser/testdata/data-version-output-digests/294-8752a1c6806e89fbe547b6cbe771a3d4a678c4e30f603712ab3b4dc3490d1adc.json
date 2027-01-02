@@ -1,0 +1,9 @@
+{
+  "version": 294,
+  "digest": "8752a1c6806e89fbe547b6cbe771a3d4a678c4e30f603712ab3b4dc3490d1adc",
+  "providers": {
+    "copilot": {
+      "session-state/rotated/events.jsonl": "6aa793b75ac6002768bbebb7ea31d261c5f7f9b67ac78fc583afc6572cbed7c7"
+    }
+  }
+}

@@ -1795,6 +1795,33 @@ type CodexMessageOrigin struct {
 	TurnContext int
 }
 
+// CopilotChildRequestCost records a single per-request receipt or store entry
+// attributed to a Copilot subagent in the current parse (including zero-charge
+// entries and token counts so parent and child reconciliation apply identical
+// 1-to-1 request matching).
+type CopilotChildRequestCost struct {
+	SessionID                string
+	Source                   string
+	Model                    string
+	DedupKey                 string
+	OccurredAt               string
+	NanoAIU                  int64
+	InputTokens              int
+	OutputTokens             int
+	CacheCreationInputTokens int
+	CacheReadInputTokens     int
+	ReasoningTokens          int
+}
+
+// CopilotLaunchLink records a launch-only subagent.started link whose subagent
+// had no messages or usage in the current parse, allowing reconciliation to
+// repair parent_session_id and tool_calls.subagent_session_id on already-
+// archived subagents without creating empty subagent sessions on first import.
+type CopilotLaunchLink struct {
+	SubagentSessionID string
+	LaunchCallID      string
+}
+
 // ParsedSession holds session metadata extracted from a JSONL file.
 type ParsedSession struct {
 	RecordedProject bool           `json:"-"`
@@ -1849,8 +1876,36 @@ type ParsedSession struct {
 	GenMetadataWithoutUsage bool
 	MalformedLines          int
 	IsTruncated             bool
-	FirstMessage            string
-	SessionName             string
+	// HasRotatedJournal reports that this Copilot session comes from a rotated
+	// journal chain (session.journal_link present), so shortened predecessors
+	// can still be reconciled against archived history even when the remaining
+	// files parse without syntax errors.
+	HasRotatedJournal bool
+	// SubagentLaunchCallID records the toolCallId from subagent.started when
+	// the launching tool call lived in a missing rotated predecessor, allowing
+	// reconciliation to link the subagent to its archived parent call.
+	SubagentLaunchCallID string
+	// CopilotLaunchLinks records launch-only subagent.started links carried on
+	// the root session when the launched subagent had no messages or usage in
+	// the current parse.
+	CopilotLaunchLinks []CopilotLaunchLink
+	// CopilotChildRequestCosts lists per-request reported charges (nanoAIU)
+	// attributed to subagents in the current parse alongside their session ID
+	// and timestamp, so truncated root shutdown reconciliation subtracts both
+	// archived and newly parsed child charges without double-subtraction.
+	CopilotChildRequestCosts []CopilotChildRequestCost
+	// CopilotShutdownRawCostMicros records the gross cumulative reported
+	// shutdown cost (before subtracting parsed subagents) for the latest
+	// Copilot reported shutdown in this parse, plus whether it was present.
+	CopilotShutdownRawCostMicros int64
+	HasCopilotShutdownRawCost    bool
+	// UsageCoveredAt records the latest timestamp already covered by per-turn
+	// usage receipts or shutdown totals in this parse (including a reply that
+	// immediately followed its receipt), so truncated-history merges do not
+	// double-count already-billed replies.
+	UsageCoveredAt time.Time
+	FirstMessage   string
+	SessionName    string
 	// SessionNamePresent distinguishes an explicitly present provider title
 	// (including a blank title) from no title signal. Codex, Antigravity,
 	// and Qoder keep titles outside the transcript, so a missing or

@@ -391,6 +391,11 @@ func sessionTimeBefore(a, b *string) bool {
 	return sessionTimeCompares(a, b, time.Time.Before)
 }
 
+// SessionTimeAfter reports whether RFC3339Nano timestamp a is strictly after b.
+func SessionTimeAfter(a, b *string) bool {
+	return a != nil && b != nil && sessionTimeAfter(a, b)
+}
+
 func sessionTimeAfter(a, b *string) bool {
 	return sessionTimeCompares(a, b, time.Time.After)
 }
