@@ -790,3 +790,68 @@ func TestReconcileReloadsOlderOccurrenceWhenNewestTrashedBeforeLastSignal(t *tes
 	assert.NotContains(t, got.Body, "claude:s-new")
 	assert.NotContains(t, got.Body, "NEW-TRASHED-EVIDENCE")
 }
+
+func TestReconcileSkipsWhenConcurrentTrashDropsBelowMinSessions(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "claude:s1", "proj")
+	dbtest.SeedSession(t, d, "claude:s2", "proj")
+
+	sig1 := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "shared failure", Ordinal: new(1),
+		Evidence: "LIVE-S1",
+	}
+	sig2 := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s2", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "shared failure", Ordinal: new(2),
+		Evidence: "TRASHED-S2",
+	}
+	snap, err := review.EncodeSnapshot(review.Snapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Signals: []friction.Signal{sig1, sig2}, SessionsScanned: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+		MarkdownSHA256: "sha", RunID: "run-1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "claude:s1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "claude:s2", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: sig1.Fingerprint(), Kind: "error", Title: sig1.Title(), Date: "2026-09-15", SubjectID: "claude:s1", Ordinal: sig1.Ordinal, Occurrences: 1},
+		{Fingerprint: sig2.Fingerprint(), Kind: "error", Title: sig2.Title(), Date: "2026-09-15", SubjectID: "claude:s2", Ordinal: sig2.Ordinal, Occurrences: 1},
+	}))
+
+	// Trash s2 while Reconcile reads the 2026-09-15 digest: live sessions drop
+	// from 2 to 1 (below MinSessions=2), so Reconcile must not file or mark
+	// needs_person.
+	trashed := false
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{
+		Kata: conn,
+		Store: &hookGetDigestStore{
+			DB: d,
+			onGet: func(date string) {
+				if date == "2026-09-15" && !trashed {
+					trashed = true
+					_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s2"})
+					require.NoError(t, err)
+				}
+			},
+		},
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-15",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{}, rep)
+	row := patternRow(t, d, sig1.Fingerprint())
+	assert.Nil(t, row.Issue, "pattern dropped below MinSessions must not be filed to Kata")
+	assert.Nil(t, row.Filing, "pattern dropped below MinSessions must not be marked needs_person")
+	assert.Equal(t, 1, row.SessionCount)
+}

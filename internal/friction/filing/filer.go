@@ -118,7 +118,7 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
-	sig, date, err := f.lastSignal(ctx, p, nil)
+	sig, date, _, err := f.lastSignal(ctx, p, nil)
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
@@ -150,13 +150,31 @@ var errPatternGone = fmt.Errorf("%w: no live sessions remain", ErrPatternNotFoun
 var errPolicyNotMet = fmt.Errorf("%w: automatic filing policy no longer met", ErrPatternNotFound)
 
 // loadLivePatternSignal loads the pattern and its latest live signal. If a
-// concurrent trash or deletion moved the pattern to an earlier digest date or
-// removed it between the pattern and digest reads, it reloads once before
-// failing so a still-eligible pattern is never marked needs_person.
+// concurrent trash or deletion moved the pattern to an earlier digest date,
+// changed its session count, or removed it between the pattern and digest
+// reads, it reloads before failing so a still-eligible pattern is never marked
+// needs_person and an ineligible pattern never files below MinSessions.
 func (f *Filer) loadLivePatternSignal(
 	ctx context.Context, fingerprint string, auto bool, policy *Policy, days dailySignals,
 ) (frictiondb.FrictionPattern, friction.Signal, string, error) {
-	for attempt := range 2 {
+	checkPattern := func(p frictiondb.FrictionPattern) error {
+		if p.Issue != nil {
+			return nil
+		}
+		if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
+			return errPausedBeforeCreate
+		}
+		if policy != nil {
+			if policy.MinSessions > 0 && p.SessionCount < policy.MinSessions {
+				return errPolicyNotMet
+			}
+			if policy.Since != "" && p.LastSeenDate < policy.Since {
+				return errPolicyNotMet
+			}
+		}
+		return nil
+	}
+	for attempt := range 3 {
 		p, err := f.pattern(ctx, fingerprint)
 		if err != nil {
 			if auto && errors.Is(err, ErrPatternNotFound) {
@@ -167,28 +185,49 @@ func (f *Filer) loadLivePatternSignal(
 		if p.Issue != nil {
 			return p, friction.Signal{}, "", nil
 		}
-		if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
-			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPausedBeforeCreate
+		if err := checkPattern(p); err != nil {
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
 		}
-		if policy != nil {
-			if policy.MinSessions > 0 && p.SessionCount < policy.MinSessions {
-				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
+		sig, date, daySessions, err := f.lastSignal(ctx, p, days)
+		if err != nil {
+			if auto && errors.Is(err, ErrPatternNotFound) {
+				if attempt < 2 {
+					continue
+				}
+				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
 			}
-			if policy.Since != "" && p.LastSeenDate < policy.Since {
-				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
+		}
+		// Re-check pattern state after reading the digest so a concurrent trash
+		// or deletion during GetFrictionDigest cannot leave a stale SessionCount
+		// that slips past MinSessions or quotes inflated counts to Kata.
+		current, err := f.pattern(ctx, fingerprint)
+		if err != nil {
+			if auto && errors.Is(err, ErrPatternNotFound) {
+				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
 			}
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
 		}
-		sig, date, err := f.lastSignal(ctx, p, days)
-		if err == nil {
-			return p, sig, date, nil
+		if current.Issue != nil {
+			return current, friction.Signal{}, "", nil
 		}
-		if auto && errors.Is(err, ErrPatternNotFound) {
-			if attempt == 0 {
+		if err := checkPattern(current); err != nil {
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
+		}
+		if policy != nil && policy.MinSessions > 0 &&
+			current.FirstSeenDate == current.LastSeenDate && current.LastSeenDate == date &&
+			daySessions < policy.MinSessions {
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
+		}
+		if current.SessionCount != p.SessionCount ||
+			current.LastSeenDate != p.LastSeenDate ||
+			current.LastSubjectID != p.LastSubjectID {
+			if attempt < 2 {
 				continue
 			}
-			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+			return current, sig, date, nil
 		}
-		return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
+		return current, sig, date, nil
 	}
 	return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
 }
@@ -385,20 +424,27 @@ func (f *Filer) pattern(ctx context.Context, fingerprint string) (frictiondb.Fri
 }
 
 // lastSignal loads the signal a fileable pattern was last seen as, from the
-// digest of its last-seen date, and that date.
-func (f *Filer) lastSignal(ctx context.Context, p frictiondb.FrictionPattern, days dailySignals) (friction.Signal, string, error) {
+// digest of its last-seen date, along with that date and the count of distinct
+// sessions carrying the fingerprint in that day's digest.
+func (f *Filer) lastSignal(ctx context.Context, p frictiondb.FrictionPattern, days dailySignals) (friction.Signal, string, int, error) {
 	if !friction.Fileable(friction.Kind(p.Kind)) {
-		return friction.Signal{}, "", fmt.Errorf("%w: %s", ErrNotFileable, p.Kind)
+		return friction.Signal{}, "", 0, fmt.Errorf("%w: %s", ErrNotFileable, p.Kind)
 	}
 	signals, err := days.load(ctx, f.Store, p.LastSeenDate)
 	if err != nil {
-		return friction.Signal{}, "", err
+		return friction.Signal{}, "", 0, err
 	}
 	sig, ok := lastOccurrence(signals, p)
 	if !ok {
-		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, p.LastSeenDate)
+		return friction.Signal{}, "", 0, fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, p.LastSeenDate)
 	}
-	return sig, p.LastSeenDate, nil
+	daySessions := map[string]bool{}
+	for _, s := range signals {
+		if s.Fingerprint() == p.Fingerprint && s.SubjectID != "" {
+			daySessions[s.SubjectID] = true
+		}
+	}
+	return sig, p.LastSeenDate, len(daySessions), nil
 }
 
 // dailySignals reuses decoded signals until a pass sees a new build or

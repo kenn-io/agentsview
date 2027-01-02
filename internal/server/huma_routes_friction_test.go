@@ -83,6 +83,11 @@ func frictionTestSnapshot(date string) review.Snapshot {
 func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
 	snap := frictionTestSnapshot(date)
+	for _, skippedID := range snap.SessionsSkipped {
+		if existing, err := d.GetSessionFull(t.Context(), skippedID); err == nil && existing == nil {
+			dbtest.SeedSession(t, d, skippedID, "proj")
+		}
+	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)

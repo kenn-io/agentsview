@@ -355,6 +355,11 @@ func (db *DB) SetFrictionSeatPatterns(patterns []friction.SeatPattern) {
 	db.frictionSeatPatterns.Store(&cp)
 }
 
+// FrictionSeatPatterns returns the configured [friction] seat_patterns.
+func (db *DB) FrictionSeatPatterns() []friction.SeatPattern {
+	return db.frictionSeatPatternsSlice()
+}
+
 func (db *DB) frictionSeatPatternsSlice() []friction.SeatPattern {
 	if p := db.frictionSeatPatterns.Load(); p != nil {
 		return *p

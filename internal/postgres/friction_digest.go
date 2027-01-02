@@ -339,16 +339,18 @@ func (s *Store) SaveFrictionDigest(
 	sort.Slice(orderedSubjects, func(i, j int) bool {
 		return orderedSubjects[i].SubjectID < orderedSubjects[j].SubjectID
 	})
-	if !s.cockroach {
+	if !s.cockroach && column != "crdb_internal_mvcc_timestamp" {
 		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
 			return err
 		}
 	}
 	versionQuery := `SELECT ` + column + `::text FROM sessions WHERE id = $1 AND deleted_at IS NULL`
+	checkedIDs := map[string]bool{}
 	for _, sub := range orderedSubjects {
 		if sub.SessionVersion == "" {
 			continue
 		}
+		checkedIDs[sub.SubjectID] = true
 		var version string
 		err := tx.QueryRowContext(ctx, versionQuery, sub.SubjectID).Scan(&version)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -359,6 +361,23 @@ func (s *Store) SaveFrictionDigest(
 		}
 		if version != sub.SessionVersion {
 			return frictiondb.ErrFrictionSubjectsChanged
+		}
+	}
+	skippedIDs, err := friction.SkippedSessionIDs(d.SnapshotJSON)
+	if err != nil {
+		return fmt.Errorf("checking skipped friction sessions for %s: %w", d.Date, err)
+	}
+	for _, id := range skippedIDs {
+		if checkedIDs[id] {
+			continue
+		}
+		var ok int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return frictiondb.ErrFrictionSubjectsChanged
+		}
+		if err != nil {
+			return fmt.Errorf("checking skipped friction session liveness %s: %w", id, err)
 		}
 	}
 	if d.Revision <= 1 {
@@ -513,6 +532,9 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
 
 	extraCheck := map[string]bool{}
 	for _, sig := range snap.Signals {
@@ -539,55 +561,13 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 			extraLive[id] = true
 		}
 	}
-	isLive := func(id string) bool { return liveMembers[id] || extraLive[id] }
-
-	var (
-		keptSignals  []friction.Signal
-		errorSignals []friction.Signal
-		liveSignalID = map[string]bool{}
+	rebuilt, rebuiltDirty := friction.SanitizeSnapshotForReadOnly(
+		snap, len(liveMembers), dirty,
+		func(id string) bool { return liveMembers[id] || extraLive[id] },
+		func(id string) bool { return subAgent[id] },
 	)
-	for _, sig := range snap.Signals {
-		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession && !isLive(sig.SubjectID) {
-			dirty = true
-			continue
-		}
-		keptSignals = append(keptSignals, sig)
-		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession && sig.SubjectID != "" {
-			liveSignalID[sig.SubjectID] = true
-		}
-		if sig.Kind == friction.KindError {
-			errorSignals = append(errorSignals, sig)
-		}
-	}
-	var keptSkipped []string
-	for _, id := range snap.SessionsSkipped {
-		if isLive(id) {
-			keptSkipped = append(keptSkipped, id)
-		} else {
-			dirty = true
-		}
-	}
-	if !dirty {
+	if !rebuiltDirty {
 		return nil
-	}
-	var keptCounted []friction.PatternSubject
-	for _, ps := range snap.Counted {
-		if ps.SubjectID == "" || isLive(ps.SubjectID) {
-			keptCounted = append(keptCounted, ps)
-		}
-	}
-	rebuilt := friction.StoredSnapshot{
-		Timezone:        snap.Timezone,
-		RulesVersion:    snap.RulesVersion,
-		Counted:         keptCounted,
-		Date:            snap.Date,
-		Signals:         keptSignals,
-		P0Alerts:        friction.DetectP0Alerts(errorSignals, func(id string) bool { return subAgent[id] }),
-		SessionsScanned: max(len(liveMembers), len(liveSignalID)),
-		SessionsSkipped: keptSkipped,
-	}
-	if rebuilt.Signals == nil {
-		rebuilt.Signals = []friction.Signal{}
 	}
 	snapJSON, err := friction.EncodeStoredSnapshot(rebuilt)
 	if err != nil {
@@ -607,7 +587,9 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 // isFrictionReviewInsightStaleReadOnly reports whether a cached friction_review
 // insight belongs to a date whose stored digest still contains pre-upgrade
 // trashed or deleted sessions (only checked when this role is read-only and
-// could not run startup reconciliation).
+// could not run startup reconciliation). Insufficient-privilege errors fail
+// closed (treating the insight as stale) so restricted readers cannot leak
+// deleted session summaries.
 func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insight annotationdb.Insight) (bool, error) {
 	if s.FrictionAvailable() {
 		return false, nil
@@ -619,43 +601,64 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 	if !pgHasTable(ctx, s.pg, "friction_digests") || !pgHasTable(ctx, s.pg, "friction_digest_sessions") {
 		return false, nil
 	}
-	var dirtyMember bool
-	if err := s.pg.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM friction_digest_sessions ds
-			LEFT JOIN sessions s ON s.id = ds.subject_id
-			WHERE ds.date = $1 AND ds.subject_kind = 'session'
-			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
-		)`, insight.DateFrom).Scan(&dirtyMember); err != nil {
-		if isInsufficientPrivilege(err) || isUndefinedTable(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
-	}
-	if dirtyMember {
-		return true, nil
-	}
 	var (
-		rawSnap string
-		rev     int
+		rawSnap         string
+		rev             int
+		sessionsScanned int
 	)
 	err := s.pg.QueryRowContext(ctx,
-		`SELECT snapshot_json, revision FROM friction_digests WHERE date = $1`,
+		`SELECT snapshot_json, revision, sessions_scanned FROM friction_digests WHERE date = $1`,
 		insight.DateFrom,
-	).Scan(&rawSnap, &rev)
+	).Scan(&rawSnap, &rev, &sessionsScanned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
 	if err != nil {
-		if isInsufficientPrivilege(err) || isUndefinedTable(err) {
+		if isUndefinedTable(err) {
 			return false, nil
+		}
+		if isInsufficientPrivilege(err) {
+			return true, nil
 		}
 		return false, fmt.Errorf("checking friction insight digest for %s: %w", insight.DateFrom, err)
 	}
-	if wantRev, hasRev := annotationdb.FrictionDigestRevisionFromProvenance(insight.ProvenanceJSON); hasRev && rev != wantRev {
+	wantRev, hasRev := annotationdb.FrictionDigestRevisionFromProvenance(insight.ProvenanceJSON)
+	if hasRev && rev != wantRev {
 		return true, nil
 	}
+
+	var (
+		deletedMembers int
+		trashedMembers int
+		liveMembers    int
+	)
+	if err := s.pg.QueryRowContext(ctx, `
+		SELECT
+			COALESCE(COUNT(*) FILTER (WHERE s.id IS NULL), 0),
+			COALESCE(COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NOT NULL), 0),
+			COALESCE(COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NULL), 0)
+		FROM friction_digest_sessions ds
+		LEFT JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.date = $1 AND ds.subject_kind = 'session'`, insight.DateFrom).Scan(&deletedMembers, &trashedMembers, &liveMembers); err != nil {
+		if isUndefinedTable(err) {
+			return false, nil
+		}
+		if isInsufficientPrivilege(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
+	}
+	if deletedMembers > 0 {
+		return true, nil
+	}
+	// Trashed sessions intentionally remain in friction_digest_sessions so
+	// restore knows which date to rebuild. A revision-matched summary whose
+	// digest already scrubbed the trashed session (sessions_scanned <= live)
+	// stays visible; an unreconciled or legacy summary stays hidden.
+	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveMembers) {
+		return true, nil
+	}
+
 	trimmed := strings.TrimSpace(rawSnap)
 	if trimmed == "" || trimmed == "{}" {
 		return false, nil
@@ -682,6 +685,9 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 		`SELECT id FROM sessions WHERE deleted_at IS NULL AND id = ANY($1)`,
 		slices.Sorted(maps.Keys(checkIDs)))
 	if err != nil {
+		if isInsufficientPrivilege(err) {
+			return true, nil
+		}
 		return false, fmt.Errorf("checking live sessions for friction insight %s: %w", insight.DateFrom, err)
 	}
 	return len(liveIDs) < len(checkIDs), nil
@@ -973,7 +979,8 @@ func (s *pgFrictionReconcileStore) CheckWriteAccess(ctx context.Context, permane
 			AND has_table_privilege(to_regclass('friction_patterns'), 'INSERT')
 			AND has_table_privilege(to_regclass('friction_patterns'), 'UPDATE')
 			AND has_table_privilege(to_regclass('friction_patterns'), 'DELETE')
-			AND (to_regclass('friction_filing_state') IS NULL OR has_table_privilege(to_regclass('friction_filing_state'), 'DELETE'))
+			AND (to_regclass('friction_filing_state') IS NULL OR (has_table_privilege(to_regclass('friction_filing_state'), 'SELECT') AND has_table_privilege(to_regclass('friction_filing_state'), 'DELETE')))
+			AND (to_regclass('insights') IS NULL OR (has_table_privilege(to_regclass('insights'), 'SELECT') AND has_table_privilege(to_regclass('insights'), 'DELETE')))
 			AND (NOT $1 OR has_table_privilege(to_regclass('friction_digest_sessions'), 'DELETE')),
 			false)`, permanent,
 	).Scan(&canWrite); err != nil {

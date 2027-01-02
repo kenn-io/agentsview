@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -1841,7 +1842,11 @@ func (s *Sync) pushBatchAttempt(
 	// Reconcile friction digests if any pushed session transitioned between
 	// live and trashed in PG (including locally live sessions that inherited
 	// a parent's remote trash scope during write).
-	if err := reconcilePushedSessionTrashTogglesTx(ctx, tx, priorTrashed, (*pushed)[pushedStart:]); err != nil {
+	var seatPatterns []friction.SeatPattern
+	if s.local != nil {
+		seatPatterns = s.local.FrictionSeatPatterns()
+	}
+	if err := reconcilePushedSessionTrashTogglesTx(ctx, tx, priorTrashed, (*pushed)[pushedStart:], seatPatterns); err != nil {
 		_ = tx.Rollback()
 		*pushed = (*pushed)[:pushedStart]
 		return batchResult{}, err
@@ -3098,6 +3103,7 @@ type pgSessionQueryExecer interface {
 // remote trash scope.
 func reconcilePushedSessionTrashTogglesTx(
 	ctx context.Context, tx *sql.Tx, priorTrashed map[string]bool, pushed []db.Session,
+	seatPatterns []friction.SeatPattern,
 ) error {
 	if len(pushed) == 0 {
 		return nil
@@ -3124,7 +3130,7 @@ func reconcilePushedSessionTrashTogglesTx(
 	if len(toggledIDs) == 0 {
 		return nil
 	}
-	return reconcilePGFrictionForSessionsTx(ctx, tx, toggledIDs, false)
+	return reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, toggledIDs, false, seatPatterns)
 }
 
 func deletePGExcludedSessionRows(

@@ -434,16 +434,28 @@ func (s *Store) ListInsights(
 		if err != nil {
 			return nil, fmt.Errorf("scanning insight: %w", err)
 		}
-		stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, row)
-		if err != nil {
-			return nil, err
-		}
-		if stale {
-			continue
-		}
 		insights = append(insights, row)
 	}
-	return insights, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if !s.FrictionAvailable() && len(insights) > 0 {
+		filtered := insights[:0]
+		for _, row := range insights {
+			stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			if !stale {
+				filtered = append(filtered, row)
+			}
+		}
+		insights = filtered
+	}
+	return insights, nil
 }
 
 // GetInsight returns a single insight by ID.

@@ -371,6 +371,78 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 			return err
 		}
 	}
+	// Because RecomputePatternsFromSnapshots derived friction_patterns strictly
+	// from live signals, any other date in [minDate, maxDate] whose Counted list
+	// still records a pair for affectedFingerprints with no matching live signal
+	// would suppress re-counting if that finding returns on a later rebuild.
+	for _, date := range slices.Sorted(maps.Keys(snapshots)) {
+		if affectedDates[date] {
+			continue
+		}
+		snap := snapshots[date]
+		if len(snap.Counted) == 0 {
+			continue
+		}
+		livePairs := map[PatternSubject]bool{}
+		for _, sig := range snap.Signals {
+			if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+				livePairs[PatternSubject{Fingerprint: sig.Fingerprint(), SubjectID: sig.SubjectID}] = true
+			}
+		}
+		pruned := false
+		for _, ps := range snap.Counted {
+			if affectedFingerprints[ps.Fingerprint] && !livePairs[ps] {
+				pruned = true
+				break
+			}
+		}
+		if !pruned {
+			continue
+		}
+		rawSnap, revision, found, err := store.LoadDigestForReconcile(ctx, date)
+		if err != nil {
+			return err
+		}
+		if !found || rawSnap == "" {
+			continue
+		}
+		lockedSnap, err := DecodeStoredSnapshot([]byte(rawSnap))
+		if err != nil {
+			return fmt.Errorf("decoding friction digest %s for counted cleanup: %w", date, err)
+		}
+		lockedLive := map[PatternSubject]bool{}
+		for _, sig := range lockedSnap.Signals {
+			if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+				lockedLive[PatternSubject{Fingerprint: sig.Fingerprint(), SubjectID: sig.SubjectID}] = true
+			}
+		}
+		var nextCounted []PatternSubject
+		changedCounted := false
+		for _, ps := range lockedSnap.Counted {
+			if affectedFingerprints[ps.Fingerprint] && !lockedLive[ps] {
+				changedCounted = true
+				continue
+			}
+			nextCounted = append(nextCounted, ps)
+		}
+		if !changedCounted {
+			continue
+		}
+		lockedSnap.Counted = nextCounted
+		newSnapJSON, err := EncodeStoredSnapshot(lockedSnap)
+		if err != nil {
+			return fmt.Errorf("encoding friction digest %s for counted cleanup: %w", date, err)
+		}
+		md := RenderMarkdown(lockedSnap.DigestSnapshot)
+		summary := RenderSummaryJSON(lockedSnap.DigestSnapshot)
+		sum := sha256.Sum256(md)
+		if err := store.SaveReconciledDigest(
+			ctx, date, lockedSnap.SessionsScanned, newSnapJSON, summary, md,
+			hex.EncodeToString(sum[:]), revision+1,
+		); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -490,7 +562,7 @@ func rebuildSnapshot(
 
 	countedSet := map[PatternSubject]bool{}
 	for _, ps := range prior.Counted {
-		if ps.SubjectID != "" && isLive(ps.SubjectID) {
+		if ps.SubjectID != "" && isLive(ps.SubjectID) && !touchedFPs[ps.Fingerprint] {
 			countedSet[ps] = true
 		}
 	}
@@ -653,4 +725,98 @@ func RecomputePatternsFromSnapshots(
 		}
 	}
 	return out
+}
+
+// SkippedSessionIDs extracts unique non-empty session IDs from the
+// sessions_skipped array of a digest snapshot JSON payload.
+func SkippedSessionIDs(snapshotJSON []byte) ([]string, error) {
+	trimmed := bytes.TrimSpace(snapshotJSON)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("{}")) {
+		return nil, nil
+	}
+	var header struct {
+		SessionsSkipped []string `json:"sessions_skipped"`
+	}
+	if err := json.Unmarshal(trimmed, &header); err != nil {
+		return nil, err
+	}
+	if len(header.SessionsSkipped) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(header.SessionsSkipped))
+	out := make([]string, 0, len(header.SessionsSkipped))
+	for _, id := range header.SessionsSkipped {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// SanitizeSnapshotForReadOnly strips non-live session signals, skipped session
+// IDs, and counted pairs from a stored digest snapshot in memory for read-only
+// stores that could not run startup reconciliation.
+func SanitizeSnapshotForReadOnly(
+	snap StoredSnapshot,
+	liveMemberCount int,
+	hasDirtyMember bool,
+	isLive func(string) bool,
+	isSubAgent func(string) bool,
+) (StoredSnapshot, bool) {
+	dirty := hasDirtyMember
+	var (
+		keptSignals  []Signal
+		errorSignals []Signal
+		liveSignalID = map[string]bool{}
+	)
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && !isLive(sig.SubjectID) {
+			dirty = true
+			continue
+		}
+		keptSignals = append(keptSignals, sig)
+		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+			liveSignalID[sig.SubjectID] = true
+		}
+		if sig.Kind == KindError {
+			errorSignals = append(errorSignals, sig)
+		}
+	}
+	var keptSkipped []string
+	for _, id := range snap.SessionsSkipped {
+		if isLive(id) {
+			keptSkipped = append(keptSkipped, id)
+		} else {
+			dirty = true
+		}
+	}
+	sessionsScanned := max(liveMemberCount, len(liveSignalID))
+	if sessionsScanned != snap.SessionsScanned {
+		dirty = true
+	}
+	if !dirty {
+		return snap, false
+	}
+	var keptCounted []PatternSubject
+	for _, ps := range snap.Counted {
+		if ps.SubjectID == "" || isLive(ps.SubjectID) {
+			keptCounted = append(keptCounted, ps)
+		}
+	}
+	if keptSignals == nil {
+		keptSignals = []Signal{}
+	}
+	rebuilt := StoredSnapshot{
+		Timezone:        snap.Timezone,
+		RulesVersion:    snap.RulesVersion,
+		Counted:         keptCounted,
+		Date:            snap.Date,
+		Signals:         keptSignals,
+		P0Alerts:        DetectP0Alerts(errorSignals, isSubAgent),
+		SessionsScanned: sessionsScanned,
+		SessionsSkipped: keptSkipped,
+	}
+	return rebuilt, true
 }

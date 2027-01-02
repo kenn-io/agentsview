@@ -257,9 +257,16 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 		)
 	}
 	store.DetectFrictionAvailability(ctx)
-	if !readOnly && store.FrictionAvailable() {
+	if store.FrictionAvailable() {
 		if err := store.reconcilePGOrphanAndTrashedFrictionSessions(ctx); err != nil {
-			return fmt.Errorf("reconciling friction sessions: %w", err)
+			if IsReadOnlyError(err) {
+				// Role can insert/update friction tables but lacks a cleanup
+				// privilege (such as DELETE on insights or filing state); keep
+				// read-time filtering active so deleted data stays hidden.
+				store.runtimeState().frictionAvailable.Store(false)
+			} else {
+				return fmt.Errorf("reconciling friction sessions: %w", err)
+			}
 		}
 	}
 	return nil

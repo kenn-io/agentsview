@@ -1,15 +1,19 @@
 package annotationdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 // ErrStaleFrictionInsight reports that the friction digest revision changed
@@ -219,6 +223,15 @@ func (store *Annotation) GetCachedInsight(
 			"getting cached insight: %w", err,
 		)
 	}
+	if store.ReadOnly() {
+		stale, err := store.isFrictionReviewInsightStaleReadOnly(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			return nil, nil
+		}
+	}
 	return &s, nil
 }
 
@@ -249,7 +262,26 @@ func (store *Annotation) ListInsights(
 		}
 		insights = append(insights, s)
 	}
-	return insights, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if store.ReadOnly() && len(insights) > 0 {
+		filtered := insights[:0]
+		for _, s := range insights {
+			stale, err := store.isFrictionReviewInsightStaleReadOnly(ctx, s)
+			if err != nil {
+				return nil, err
+			}
+			if !stale {
+				filtered = append(filtered, s)
+			}
+		}
+		insights = filtered
+	}
+	return insights, nil
 }
 
 // GetInsight returns a single insight by ID.
@@ -272,7 +304,110 @@ func (store *Annotation) GetInsight(
 			"getting insight %d: %w", id, err,
 		)
 	}
+	if store.ReadOnly() {
+		stale, err := store.isFrictionReviewInsightStaleReadOnly(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			return nil, nil
+		}
+	}
 	return &s, nil
+}
+
+// isFrictionReviewInsightStaleReadOnly mirrors the PostgreSQL read-only stale
+// check so a read-only SQLite archive never serves pre-upgrade deleted or
+// trashed session text from saved friction_review insights while still serving
+// clean, revision-matched summaries generated after a session was trashed.
+func (store *Annotation) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insight Insight) (bool, error) {
+	if insight.Type != "llm_canned" || insight.Kind != "friction_review" ||
+		insight.DateFrom == "" || insight.DateFrom != insight.DateTo {
+		return false, nil
+	}
+	var (
+		rawSnap         string
+		rev             int
+		sessionsScanned int
+	)
+	err := store.Reader().QueryRowContext(ctx,
+		`SELECT snapshot_json, revision, sessions_scanned FROM friction_digests WHERE date = ?`,
+		insight.DateFrom,
+	).Scan(&rawSnap, &rev, &sessionsScanned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking friction insight digest for %s: %w", insight.DateFrom, err)
+	}
+	wantRev, hasRev := FrictionDigestRevisionFromProvenance(insight.ProvenanceJSON)
+	if hasRev && rev != wantRev {
+		return true, nil
+	}
+
+	var (
+		deletedMembers int
+		trashedMembers int
+		liveMembers    int
+	)
+	if err := store.Reader().QueryRowContext(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN s.id IS NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN s.id IS NOT NULL AND s.deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN s.id IS NOT NULL AND s.deleted_at IS NULL THEN 1 ELSE 0 END), 0)
+		FROM friction_digest_sessions ds
+		LEFT JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.date = ? AND ds.subject_kind = 'session'`,
+		insight.DateFrom,
+	).Scan(&deletedMembers, &trashedMembers, &liveMembers); err != nil {
+		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
+	}
+	if deletedMembers > 0 {
+		return true, nil
+	}
+	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveMembers) {
+		return true, nil
+	}
+
+	trimmed := strings.TrimSpace(rawSnap)
+	if trimmed == "" || trimmed == "{}" {
+		return false, nil
+	}
+	snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
+	if err != nil {
+		return false, fmt.Errorf("decoding friction snapshot for %s: %w", insight.DateFrom, err)
+	}
+	checkIDs := map[string]bool{}
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession && sig.SubjectID != "" {
+			checkIDs[sig.SubjectID] = true
+		}
+	}
+	for _, id := range snap.SessionsSkipped {
+		if id != "" {
+			checkIDs[id] = true
+		}
+	}
+	if len(checkIDs) == 0 {
+		return false, nil
+	}
+	allIDs := slices.Sorted(maps.Keys(checkIDs))
+	liveCount := 0
+	for chunk := range slices.Chunk(allIDs, db.MaxSQLVars) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		var n int
+		if err := store.Reader().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL AND id IN (`+ph+`)`, args...,
+		).Scan(&n); err != nil {
+			return false, fmt.Errorf("checking live sessions for friction insight %s: %w", insight.DateFrom, err)
+		}
+		liveCount += n
+	}
+	return liveCount < len(allIDs), nil
 }
 
 // CopyInsightsFrom copies all insights from the database at

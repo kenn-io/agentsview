@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -729,6 +730,10 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"codex:page-1"}}}, nil
 		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
 			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
+			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
 		case strings.Contains(query, "SELECT DISTINCT date"):
@@ -754,9 +759,98 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 	// yet became trashed in PG after inheriting its parent's remote trash scope.
 	err = reconcilePushedSessionTrashTogglesTx(t.Context(), tx, map[string]bool{}, []db.Session{
 		{ID: "codex:page-1", DeletedAt: nil},
-	})
+	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"codex:page-1"}, reconciledIDs)
+}
+
+func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) {
+	seatPatterns, err := friction.CompileSeatPatterns([]string{"/work/{seat}/"})
+	require.NoError(t, err)
+
+	oldSnap, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 0,
+	})
+	require.NoError(t, err)
+
+	var updatedSnap string
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL"):
+			// Session was previously trashed, now live in PG (restored).
+			return &staticDriverRows{cols: []string{"id"}}, nil
+		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
+			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
+			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		case strings.Contains(query, "pg_advisory_xact_lock"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT date"):
+			return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
+			return &staticDriverRows{cols: []string{"d", "s"}}, nil
+		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
+		case strings.Contains(query, "FROM friction_digests") && strings.Contains(query, "FOR UPDATE"):
+			return &staticDriverRows{
+				cols: []string{"snap", "rev"},
+				rows: [][]driver.Value{{string(oldSnap), int64(1)}},
+			}, nil
+		case strings.Contains(query, "to_regclass('sync_metadata')"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "SELECT key, value FROM sync_metadata"):
+			return &staticDriverRows{cols: []string{"k", "v"}}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds"):
+			return &staticDriverRows{
+				cols: []string{"id", "m", "fp", "ag", "sub"},
+				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false}},
+			}, nil
+		case strings.Contains(query, "FROM friction_findings"):
+			return &staticDriverRows{
+				cols: []string{"sid", "kind", "det", "ord", "ci", "tn", "lbl", "txt", "ev", "occ", "seq"},
+				rows: [][]driver.Value{{
+					"s-seat", "correction", "correction", int64(1), nil, "", "", "fix seat label", "",
+					nil, int64(0),
+				}},
+			}, nil
+		case strings.Contains(query, "UPDATE friction_digests"):
+			if len(args) > 1 {
+				if s, ok := args[1].Value.(string); ok {
+					updatedSnap = s
+				}
+			}
+			return &staticDriverRows{cols: []string{"ok"}}, nil
+		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "FROM friction_digests"):
+			return &staticDriverRows{cols: []string{"d", "s"}, rows: [][]driver.Value{{"2026-09-15", updatedSnap}}}, nil
+		case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL"):
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"s-seat"}}}, nil
+		case strings.Contains(query, "SELECT fingerprint, first_seen_date, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "first", "last"}}, nil
+		case strings.Contains(query, "DELETE FROM friction_patterns") ||
+			strings.Contains(query, "INSERT INTO friction_patterns") ||
+			strings.Contains(query, "DELETE FROM friction_filing_state") ||
+			strings.Contains(query, "DELETE FROM insights"):
+			return &staticDriverRows{cols: []string{"ok"}}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	tx, err := pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	err = reconcilePushedSessionTrashTogglesTx(t.Context(), tx, map[string]bool{"s-seat": true}, []db.Session{
+		{ID: "s-seat", DeletedAt: nil},
+	}, seatPatterns)
+	require.NoError(t, err)
+	require.NotEmpty(t, updatedSnap)
+	rebuilt, err := friction.DecodeStoredSnapshot([]byte(updatedSnap))
+	require.NoError(t, err)
+	require.Len(t, rebuilt.Signals, 1)
+	assert.Equal(t, "alpha", rebuilt.Signals[0].Dims.Seat, "PG push restore must preserve configured seat_patterns")
 }
 
 func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {

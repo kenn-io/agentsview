@@ -685,6 +685,9 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 	session := archivepush.ReplicaSession{
 		Connect: func(c context.Context) (storage.Pusher, error) {
 			cli.ApplyClassifierConfig(b.appCfg)
+			if err := configureFrictionSeatPatterns(b.appCfg, b.database); err != nil {
+				return nil, err
+			}
 			return backend.NewPusher(
 				c, target.Target, b.database,
 				replicaPusherOptions(target, projects, excludeProjects, vectorSource),
@@ -817,6 +820,9 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 			backend,
 			func(c context.Context) (storage.Pusher, error) {
 				cli.ApplyClassifierConfig(b.appCfg)
+				if err := configureFrictionSeatPatterns(b.appCfg, b.database); err != nil {
+					return nil, err
+				}
 				return backend.NewPusher(
 					c, target.Target, b.database,
 					replicaPusherOptions(target, projects, exclude, vectorSource),
