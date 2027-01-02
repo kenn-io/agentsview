@@ -114,11 +114,11 @@ func maskDisplaySubject(raw string) (rawSanitized, maskedInner string) {
 // preserved so provider-prefixed session IDs are not mistaken for key:value
 // credentials.
 func RedactTitle(title string) string {
-	if prefix, body, ok := splitSessionTitlePrefix(title); ok {
+	if prefix, node, body, ok := splitSessionTitlePrefix(title); ok {
 		if body == "" {
 			return prefix
 		}
-		return prefix + redactTitleBody(body)
+		return prefix + redactTitleBody(node, body)
 	}
 	if head, ok := strings.CutSuffix(title, TruncatedMarker); ok {
 		return secrets.RedactTruncated(head) + TruncatedMarker
@@ -129,9 +129,9 @@ func RedactTitle(title string) string {
 	return secrets.Redact(title)
 }
 
-func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
+func splitSessionTitlePrefix(title string) (prefix, node, body string, ok bool) {
 	if rest, found := strings.CutPrefix(title, "[friction/interruption] "); found && isProviderSessionID(rest) {
-		return title, "", true
+		return title, "", "", true
 	}
 	for _, tag := range [...]string{
 		"[friction/correction] ",
@@ -145,16 +145,19 @@ func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
 		}
 		if id, tail, hasBody := strings.Cut(rest, ": "); hasBody {
 			if !isProviderSessionID(id) {
-				return "", "", false
+				return "", "", "", false
 			}
-			return title[:len(tag)+len(id)+2], tail, true
+			// Keep the trailing 12-hex UUID node so redacting the body
+			// preserves the same "<word>: <body...>" assignment boundary as
+			// full-title redaction without touching the session ID itself.
+			return title[:len(tag)+len(id)+2], id[len(id)-12:], tail, true
 		}
 		if isProviderSessionID(rest) {
-			return title, "", true
+			return title, "", "", true
 		}
-		return "", "", false
+		return "", "", "", false
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 func isProviderSessionID(id string) bool {
@@ -173,7 +176,7 @@ func isProviderSessionID(id string) bool {
 }
 
 func isMachinePrefix(s string) bool {
-	if s == "" || len(secrets.Scan(s)) > 0 {
+	if s == "" || secrets.Redact(s) != s {
 		return false
 	}
 	for i := range len(s) {
@@ -205,14 +208,19 @@ func isUUID(s string) bool {
 	return true
 }
 
-func redactTitleBody(body string) string {
-	if head, ok := strings.CutSuffix(body, TruncatedMarker); ok {
-		return secrets.RedactTruncated(head) + TruncatedMarker
+func redactTitleBody(node, body string) string {
+	ctxPrefix := node + ": "
+	var masked string
+	switch {
+	case strings.HasSuffix(body, TruncatedMarker):
+		head := strings.TrimSuffix(body, TruncatedMarker)
+		masked = secrets.RedactTruncated(ctxPrefix+head) + TruncatedMarker
+	case utf8.RuneCountInString(body) >= titleContextRunes:
+		masked = secrets.RedactTruncated(ctxPrefix + body)
+	default:
+		masked = secrets.Redact(ctxPrefix + body)
 	}
-	if utf8.RuneCountInString(body) >= titleContextRunes {
-		return secrets.RedactTruncated(body)
-	}
-	return secrets.Redact(body)
+	return strings.TrimPrefix(masked, ctxPrefix)
 }
 
 // RedactMarkdown redacts a rendered Friction Log Markdown document, including

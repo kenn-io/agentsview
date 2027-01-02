@@ -167,10 +167,19 @@ func findAssignments(text string) []span {
 
 		origEnd := end
 		if namesCredentialValue(name, quoted) && end < len(text) && (text[end] == '.' || text[end] == ':') {
-			extEnd := trimBeforeDefinite(text, origEnd, extendStructuredCredential(text, start, end))
-			if extEnd > origEnd && validAssignmentValue(name, text[start:extEnd], quoted) {
-				out = append(out, span{start, extEnd})
-				continue
+			extEnd := extendStructuredCredential(text, start, end)
+			if extEnd > origEnd {
+				var handled bool
+				out, handled = appendExtendedAssignmentSpans(out, text, start, origEnd, extEnd, func(v string) bool {
+					return validAssignmentValue(name, v, quoted)
+				})
+				if handled {
+					continue
+				}
+				if validAssignmentValue(name, text[start:extEnd], quoted) {
+					out = append(out, span{start, extEnd})
+					continue
+				}
 			}
 		}
 		if !validAssignmentValue(name, text[start:origEnd], quoted) {
@@ -261,8 +270,15 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 		}
 		origEnd := end
 		if end < len(text) && (text[end] == '.' || text[end] == ':') {
-			extEnd := trimBeforeDefinite(text, origEnd, extendStructuredCredential(text, start, end))
+			extEnd := extendStructuredCredential(text, start, end)
 			if extEnd > origEnd {
+				var handled bool
+				out, handled = appendExtendedAssignmentSpans(out, text, start, origEnd, extEnd, func(v string) bool {
+					return highEntropyValue(v) && !isNonSecretPathOrURL(v)
+				})
+				if handled {
+					continue
+				}
 				extValue := text[start:extEnd]
 				if isNonSecretPathOrURL(extValue) {
 					if looksLikeRelativePath(text[start:origEnd]) {
@@ -286,35 +302,81 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 	return out
 }
 
-// trimBeforeDefinite shortens an extended credential span [start, extEnd) so
-// it stops before the earliest definite vendor secret inside text[origEnd+1:extEnd].
-// Dropping a trailing "." or ":" separator right before the vendor secret keeps
-// preceding multipart segments masked and scanned while letting the definite
-// rule emit its own finding.
-func trimBeforeDefinite(text string, origEnd, extEnd int) int {
+// appendExtendedAssignmentSpans splits an extended credential [start, extEnd)
+// around any definite vendor secrets inside text[origEnd+1:extEnd] so every
+// surrounding qualifying segment is masked and reported without overlapping
+// the definite finding. When no definite secret appears in the extension, it
+// returns (out, false) so the caller runs the single-span check.
+func appendExtendedAssignmentSpans(
+	out []span,
+	text string,
+	start, origEnd, extEnd int,
+	accept func(string) bool,
+) ([]span, bool) {
 	if extEnd <= origEnd+1 {
-		return extEnd
+		return out, false
 	}
 	definite := scanRulesRaw(text[origEnd+1:extEnd], definiteRules)
 	if len(definite) == 0 {
-		return extEnd
+		return out, false
 	}
-	earliest := definite[0].Start
+	sortMatches(definite)
+
+	firstStart := origEnd + 1 + definite[0].Start
+	leadEnd := trimTrailingDotColon(text, start, firstStart)
+	if leadEnd > origEnd && accept(text[start:leadEnd]) {
+		out = append(out, span{start, leadEnd})
+	} else if accept(text[start:origEnd]) {
+		out = append(out, span{start, origEnd})
+	}
+
+	prevEnd := origEnd + 1 + definite[0].End
 	for _, m := range definite[1:] {
-		if m.Start < earliest {
-			earliest = m.Start
+		mStart, mEnd := origEnd+1+m.Start, origEnd+1+m.End
+		if mStart > prevEnd {
+			out = appendResidualSpan(out, text, prevEnd, mStart, accept)
+		}
+		if mEnd > prevEnd {
+			prevEnd = mEnd
 		}
 	}
-	cut := origEnd + 1 + earliest
-	if cut > origEnd && (text[cut-1] == '.' || text[cut-1] == ':') {
-		cut--
+	if extEnd > prevEnd {
+		out = appendResidualSpan(out, text, prevEnd, extEnd, accept)
 	}
-	return cut
+	return out, true
+}
+
+func appendResidualSpan(out []span, text string, lo, hi int, accept func(string) bool) []span {
+	segStart, segEnd := trimDotColon(text, lo, hi)
+	if segEnd <= segStart {
+		return out
+	}
+	if accept(text[segStart:segEnd]) {
+		return append(out, span{segStart, segEnd})
+	}
+	if firstEnd := scanTokenSegment(text, segStart); firstEnd < segEnd && accept(text[segStart:firstEnd]) {
+		return append(out, span{segStart, firstEnd})
+	}
+	return out
+}
+
+func trimTrailingDotColon(text string, lo, hi int) int {
+	for hi > lo && (text[hi-1] == '.' || text[hi-1] == ':') {
+		hi--
+	}
+	return hi
+}
+
+func trimDotColon(text string, lo, hi int) (int, int) {
+	for lo < hi && (text[lo] == '.' || text[lo] == ':') {
+		lo++
+	}
+	return lo, trimTrailingDotColon(text, lo, hi)
 }
 
 // looksLikeRelativePath reports whether v reads like a slash-separated
-// lowercase filesystem path (such as "config/production/login_token_v2")
-// rather than a random secret that happens to contain "/" before an extension.
+// filesystem path (such as "config/Production/login_token_v2") rather than
+// a random secret that happens to contain "/" before an extension.
 func looksLikeRelativePath(v string) bool {
 	if !strings.ContainsRune(v, '/') || strings.ContainsAny(v, "+=") {
 		return false
@@ -335,19 +397,8 @@ func isPathWordSegment(seg string) bool {
 		if part == "" {
 			continue
 		}
-		sawDigit := false
-		for i := range len(part) {
-			c := part[i]
-			switch {
-			case c >= 'a' && c <= 'z':
-				if sawDigit {
-					return false
-				}
-			case c >= '0' && c <= '9':
-				sawDigit = true
-			default:
-				return false
-			}
+		if _, ok := variableSegmentWords(part); !ok {
+			return false
 		}
 	}
 	return true

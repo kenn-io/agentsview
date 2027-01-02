@@ -127,4 +127,20 @@ func TestRedactTitlePreservesProviderSessionID(t *testing.T) {
 		"[friction/correction] AKIA…Y7NR~codex:…"+sid[len(sid)-4:]+": foo",
 		RedactTitle("[friction/correction] AKIA3GB6TZJ9SPX2Y7NR~"+sid+": foo"),
 	)
+	assert.Equal(t,
+		"[friction/correction] build_AKIA…Y7NR~codex:…"+sid[len(sid)-4:]+": foo",
+		RedactTitle("[friction/correction] build_AKIA3GB6TZJ9SPX2Y7NR~"+sid+": foo"),
+	)
+	// When the UUID's final node starts with a letter (e.g. ad9f2a1be94b), an
+	// opaque key immediately following ": " must still be masked just as
+	// full-title redaction masks it.
+	letterNodeSID := "codex:019c7198-958a-7463-a4a8-ad9f2a1be94b"
+	assert.Equal(t,
+		"[friction/correction] "+letterNodeSID+": …9ZmG",
+		RedactTitle("[friction/correction] "+letterNodeSID+": "+key),
+	)
+	assert.Equal(t,
+		"[friction/correction] host-a~"+letterNodeSID+": …9ZmG",
+		RedactTitle("[friction/correction] host-a~"+letterNodeSID+": "+key),
+	)
 }
