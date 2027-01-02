@@ -9,6 +9,8 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
@@ -158,4 +160,122 @@ func TestKiroCompactionPreservesArchivedHistoryAndPins(t *testing.T) {
 	}, got2)
 	assert.True(t, afterSecond[4].IsCompactBoundary)
 	assert.True(t, afterSecond[9].IsCompactBoundary)
+}
+
+func kiroToolTurn(prompt, reply, toolID, toolName, userTS string, replyMS int64) map[string]any {
+	return map[string]any{
+		"user": map[string]any{
+			"content":   map[string]any{"Prompt": map[string]any{"prompt": prompt}},
+			"timestamp": userTS,
+		},
+		"assistant": map[string]any{
+			"ToolUse": map[string]any{
+				"content": reply,
+				"tool_uses": []any{
+					map[string]any{
+						"id":   toolID,
+						"name": toolName,
+						"args": map[string]any{"cmd": "ls"},
+					},
+				},
+			},
+		},
+		"request_metadata": map[string]any{"stream_end_timestamp_ms": replyMS},
+	}
+}
+
+func TestKiroCompactionUsageOnlyRepeatedRebuildsToolTurnsAndPromptCount(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	env.DB.SetArchiveContent(config.ArchiveContentUsage)
+	kiroDB := createKiroTestDB(t, env.KiroDir)
+
+	const rawID = "kiro-compact-usage-1"
+	const sessionID = "kiro:" + rawID
+
+	turn1 := kiroToolTurn("Inspect repo", "Listing files.", "tc-1", "execute_bash", "2026-06-02T10:00:00Z", 1780394405000)
+	turn2 := kiroTurn("Summarize layout", "Layout summarized.", "2026-06-02T10:01:00Z", 1780394465000)
+	turn3 := kiroToolTurn("Run tests", "Running tests.", "tc-2", "execute_bash", "2026-06-02T10:02:00Z", 1780394525000)
+
+	// 1. Initial sync before compaction.
+	saveKiroConversation(t, kiroDB, rawID, map[string]any{
+		"history": []any{turn1, turn2, turn3},
+	}, 1780394400000, 1780394525000)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	sess, err := env.DB.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 3, sess.UserMessageCount)
+
+	// 2. First compaction keeps tool-bearing turn3 and introduces Summary 1.
+	saveKiroConversation(t, kiroDB, rawID, map[string]any{
+		"latest_summary": []any{
+			"Summary 1: inspected repo and summarized layout.",
+			map[string]any{"stream_end_timestamp_ms": 1780394550000},
+		},
+		"history": []any{turn3},
+	}, 1780394400000, 1780394550000)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	afterFirst := syncenv.FetchMessages(t, env.DB, sessionID)
+	// 3 assistant replies + 1 compact boundary = 4 rows in usage-only mode.
+	boundaryCount := func(msgs []db.Message) int {
+		n := 0
+		for _, m := range msgs {
+			if m.IsCompactBoundary {
+				n++
+			}
+		}
+		return n
+	}
+	assert.Equal(t, 1, boundaryCount(afterFirst))
+	firstLen := len(afterFirst)
+
+	// Repeated rebuilds must stay idempotent without duplicating the boundary or tool turn.
+	for range 2 {
+		rebuild := env.Engine.ResyncAll(t.Context(), nil)
+		assert.False(t, rebuild.Aborted)
+		msgs := syncenv.FetchMessages(t, env.DB, sessionID)
+		assert.Len(t, msgs, firstLen)
+		assert.Equal(t, 1, boundaryCount(msgs))
+	}
+
+	// 3. Append a brand-new turn4 after compaction; prompt count must advance to 4.
+	turn4 := kiroTurn("Verify fix", "Verified.", "2026-06-02T10:04:00Z", 1780394645000)
+	saveKiroConversation(t, kiroDB, rawID, map[string]any{
+		"latest_summary": []any{
+			"Summary 1: inspected repo and summarized layout.",
+			map[string]any{"stream_end_timestamp_ms": 1780394550000},
+		},
+		"history": []any{turn3, turn4},
+	}, 1780394400000, 1780394645000)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	sess, err = env.DB.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, 4, sess.UserMessageCount, "new post-compaction prompt must increment UserMessageCount in usage-only mode")
+
+	// 4. Second compaction drains history; boundary count must become 2 (no duplication).
+	saveKiroConversation(t, kiroDB, rawID, map[string]any{
+		"latest_summary": []any{
+			"Summary 2: ran tests and verified fix.",
+			map[string]any{"stream_end_timestamp_ms": 1780394700000},
+		},
+		"history": []any{},
+	}, 1780394400000, 1780394700000)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	afterSecond := syncenv.FetchMessages(t, env.DB, sessionID)
+	assert.Equal(t, 2, boundaryCount(afterSecond))
+	secondLen := len(afterSecond)
+
+	rebuild := env.Engine.ResyncAll(t.Context(), nil)
+	assert.False(t, rebuild.Aborted)
+	afterSecondRebuild := syncenv.FetchMessages(t, env.DB, sessionID)
+	assert.Len(t, afterSecondRebuild, secondLen)
+	assert.Equal(t, 2, boundaryCount(afterSecondRebuild))
+	sess, err = env.DB.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, 4, sess.UserMessageCount)
 }

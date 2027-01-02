@@ -2,6 +2,7 @@ package sessionwrite
 
 import (
 	"context"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -161,6 +162,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		candidate.Parsed.Session.IsTruncated &&
 		len(history.Candidate.Messages) == 0 &&
+		len(history.Candidate.Parsed.UsageEvents) == 0 &&
 		history.Action != ingest.HistoryPreserve {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
@@ -257,12 +259,21 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
-		candidate.Parsed.Session.IsTruncated &&
+		candidate.Parsed.Session.SubagentLaunchCallID != "" &&
+		strings.Contains(prepared.Session.ID, ":subagent:") {
+		if err := w.resolveArchivedCopilotLaunchParent(
+			ctx, &prepared.Session, candidate.Parsed.Session.SubagentLaunchCallID,
+		); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		history.TruncatedCopilotMerged &&
 		history.Action == ingest.HistoryMerge {
 		usageChanged, err := w.keepTruncatedCopilotUsage(
 			ctx, &prepared.PreparedSession,
-			history.TruncatedCopilotPriorEnd,
-			candidate.Parsed.Session.UsageCoveredAt,
+			candidate.Parsed.Session,
+			history,
 		)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

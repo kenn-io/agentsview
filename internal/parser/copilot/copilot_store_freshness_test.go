@@ -77,3 +77,66 @@ func TestCopilotStoreFingerprintWorkScalesWithChangedUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotStoreFreshnessPredecessorErrorsAndTimestampSelection(t *testing.T) {
+	t.Run("unreadable predecessor is never cached as verified and recovers on chmod", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file read permissions")
+		}
+		root := t.TempDir()
+		sessDir := filepath.Join(root, copilotStateDir, "pred-err")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(`{"type":"session.start","timestamp":"2026-09-04T17:00:00Z","data":{"sessionId":"pred-err"}}`+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(
+			`{"type":"session.journal_link","timestamp":"2026-09-04T17:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"pred-err","version":1}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-04T17:05:01Z","data":{"content":"hi"}}`+"\n"), 0o644))
+		require.NoError(t, os.Chmod(seg1, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(seg1, 0o644) })
+
+		cache := newCopilotSourceCache()
+		info, err := os.Stat(head)
+		require.NoError(t, err)
+		fp1, err := cache.transcript(t.Context(), head, info, nil)
+		require.NoError(t, err)
+		assert.Zero(t, fp1.Stat, "unreadable predecessor must not produce a verified cached stat")
+		assert.NotContains(t, cache.transcripts, head)
+
+		require.NoError(t, os.Chmod(seg1, 0o644))
+		fp2, err := cache.transcript(t.Context(), head, info, nil)
+		require.NoError(t, err)
+		assert.NotZero(t, fp2.Stat)
+		assert.NotEqual(t, fp1.Hash, fp2.Hash)
+	})
+
+	t.Run("hashTranscriptSegment skips journal_link and non-object lines and keeps earliest timestamp across segments", func(t *testing.T) {
+		root := t.TempDir()
+		sessDir := filepath.Join(root, copilotStateDir, "ts-order")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		// Pre-store timestamp in predecessor (2025) must win over post-store
+		// timestamp in head (2026), and non-object/journal_link timestamps must be ignored.
+		require.NoError(t, os.WriteFile(seg1, []byte(
+			`["not-an-object"]`+"\n"+
+				`{"timestamp":"2020-01-01T00:00:00Z"}`+"\n"+
+				`{"type":"session.start","timestamp":"2025-01-01T10:00:00Z","data":{"sessionId":"ts-order"}}`+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(
+			`{"type":"session.journal_link","timestamp":"2020-01-01T00:00:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"ts-order","version":1}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-05T10:00:00Z","data":{"content":"hi"}}`+"\n"), 0o644))
+
+		cache := newCopilotSourceCache()
+		info, err := os.Stat(head)
+		require.NoError(t, err)
+		fp, err := cache.transcript(t.Context(), head, info, nil)
+		require.NoError(t, err)
+		assert.False(t, fp.UsesStore, "earliest valid event timestamp in predecessor (2025) must disable store pricing")
+
+		// Verify FileStatTupleHasher produces the exact same digest as FileStatTupleDigest.
+		h := parser.NewFileStatTupleHasher(0xC3)
+		h.AddPath(head)
+		h.AddPath(seg1)
+		assert.Equal(t, parser.FileStatTupleDigest(0xC3, head, seg1), h.Sum64())
+	})
+}

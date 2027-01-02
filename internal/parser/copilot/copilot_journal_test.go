@@ -1,6 +1,7 @@
 package copilot
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -342,30 +343,88 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 
 	t.Run("mid-read failure in predecessor discards partial segment without doubling checkpoint usage", func(t *testing.T) {
 		t.Parallel()
-		failAfter := &errAfterReader{
-			r: strings.NewReader("" +
-				`{"type":"session.start","id":"e0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}` + "\n" +
-				`{"type":"session.usage_record","id":"u1","timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}` + "\n"),
-			err: errors.New("injected read error"),
-		}
-		_, err := readCopilotJournalSegmentFromReader(t.Context(), "events.1.jsonl", nil, failAfter)
-		require.Error(t, err, "predecessor read error must abort before building session state")
-
 		sessDir := filepath.Join(root, copilotStateDir, "sess-midread")
+		seg1Path := filepath.Join(sessDir, "events.1.jsonl")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, seg1Path, ""+
+			`{"type":"session.start","id":"e0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}`+"\n"+
+			`{"type":"session.usage_record","id":"u1","timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}`+"\n")
 		writeCopilotFile(t, eventsPath, ""+
 			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-midread","version":1}}`+"\n"+
 			`{"type":"session.start","id":"e0","checkpoint":true,"timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}`+"\n"+
 			`{"type":"user.message","id":"e1","checkpoint":true,"timestamp":"2026-09-01T10:00:01Z","data":{"content":"Prompt"}}`+"\n"+
 			`{"type":"assistant.message","id":"e2","checkpoint":true,"timestamp":"2026-09-01T10:00:02Z","data":{"content":"Reply","model":"gpt-5","outputTokens":40}}`+"\n"+
 			`{"type":"session.usage_record","id":"u1","checkpoint":true,"timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}`+"\n")
-		headSeg, err := readCopilotJournalSegment(t.Context(), eventsPath)
+
+		segments, incomplete, err := readCopilotJournalChainWithReader(t.Context(), eventsPath, func(ctx context.Context, p string) (copilotJournalSegment, error) {
+			if filepath.Base(p) == "events.1.jsonl" {
+				failAfter := &errAfterReader{
+					r: strings.NewReader("" +
+						`{"type":"session.start","id":"e0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}` + "\n" +
+						`{"type":"session.usage_record","id":"u1","timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}` + "\n"),
+					err: errors.New("injected read error"),
+				}
+				return readCopilotJournalSegmentFromReader(ctx, p, nil, failAfter)
+			}
+			return readCopilotJournalSegment(ctx, p)
+		})
 		require.NoError(t, err)
+		assert.True(t, incomplete, "mid-read predecessor failure must mark chain incomplete")
+		require.Len(t, segments, 1, "partial predecessor segment must be discarded")
+
 		provider := newCopilotTestProvider(t, root)
-		results, err := provider.parseJournalSegments(t.Context(), eventsPath, "local", "", []copilotJournalSegment{headSeg}, true)
+		results, err := provider.parseJournalSegments(t.Context(), eventsPath, "local", "", segments, incomplete)
 		require.NoError(t, err)
 		require.Len(t, results, 1)
 		assert.Equal(t, 40, results[0].Session.TotalOutputTokens, "checkpoint receipt must be counted once, not doubled")
+	})
+
+	t.Run("meaningless predecessor marks chain incomplete", func(t *testing.T) {
+		t.Parallel()
+		sessDir := filepath.Join(root, copilotStateDir, "sess-empty-pred")
+		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), `{"type":"assistant.message"}`+"\n")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-empty-pred","version":1}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-01T10:05:01Z","data":{"content":"After rotation"}}`+"\n")
+
+		_, incomplete, err := readCopilotJournalChain(t.Context(), eventsPath)
+		require.NoError(t, err)
+		assert.True(t, incomplete, "predecessor with only empty assistant.message shell must be treated as incomplete")
+	})
+
+	t.Run("truncated head emits child-only usage_record and late tool.execution_start", func(t *testing.T) {
+		t.Parallel()
+		sessDir := filepath.Join(root, copilotStateDir, "sess-child-usage-start")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-child-usage-start","version":1}}`+"\n"+
+			`{"type":"tool.execution_start","id":"ts-1","timestamp":"2026-09-01T10:05:01Z","data":{"toolCallId":"call-prev"}}`+"\n"+
+			`{"type":"session.usage_record","id":"u-sub","agentId":"sub-only","timestamp":"2026-09-01T10:05:02Z","data":{"usage":{"model":"gpt-5","inputTokens":50,"outputTokens":25}}}`+"\n")
+
+		provider := newCopilotTestProvider(t, root)
+		results, err := provider.parseSessions(t.Context(), eventsPath, "local", "")
+		require.NoError(t, err)
+		require.Len(t, results, 2)
+		var rootRes, childRes *parser.ParseResult
+		for i := range results {
+			switch results[i].Session.ID {
+			case "copilot:sess-child-usage-start":
+				rootRes = &results[i]
+			case "copilot:sess-child-usage-start:subagent:sub-only":
+				childRes = &results[i]
+			}
+		}
+		require.NotNil(t, rootRes)
+		require.Len(t, rootRes.Messages, 1)
+		require.Len(t, rootRes.Messages[0].ToolResults, 1)
+		assert.Equal(t, "call-prev", rootRes.Messages[0].ToolResults[0].ToolUseID)
+		assert.Equal(t, "started", rootRes.Messages[0].ToolResults[0].Status)
+
+		require.NotNil(t, childRes)
+		assert.Empty(t, childRes.Messages)
+		require.Len(t, childRes.UsageEvents, 1)
+		assert.Equal(t, 25, childRes.UsageEvents[0].OutputTokens)
 	})
 
 	t.Run("metadata-only incomplete replay head emits truncated placeholder", func(t *testing.T) {

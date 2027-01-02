@@ -4703,3 +4703,25 @@ func DecodeStoredTokenUsage(raw string) jsontext.Value {
 	}
 	return v
 }
+
+// LinkToolCallSubagent attaches subagentSessionID to an unlinked tool_call row
+// matching (sessionID, toolUseID) when a late subagent launch arrives after
+// its parent tool call was already archived in a pruned rotated segment.
+func (db *DB) LinkToolCallSubagent(
+	ctx context.Context, sessionID, toolUseID, subagentSessionID string,
+) (bool, error) {
+	if sessionID == "" || toolUseID == "" || subagentSessionID == "" {
+		return false, nil
+	}
+	res, err := db.Writer().ExecContext(ctx,
+		`UPDATE tool_calls SET subagent_session_id = ?
+		 WHERE session_id = ? AND tool_use_id = ?
+		   AND COALESCE(subagent_session_id, '') = ''`,
+		subagentSessionID, sessionID, toolUseID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("linking tool_call subagent %s/%s: %w", sessionID, toolUseID, err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}

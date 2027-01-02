@@ -108,9 +108,26 @@ func reconcileCompactedArchive(
 	}
 	candidate.Messages = merged
 	if usageOnly {
-		// Usage archives omit prompts, so these counts are a lower bound.
-		candidate.Session.MessageCount = max(prior.Session.MessageCount, candidate.Session.MessageCount, len(merged))
-		candidate.Session.UserMessageCount = max(prior.Session.UserMessageCount, candidate.Session.UserMessageCount)
+		// Usage archives omit prompts, so count newly observed turns strictly
+		// after the prior archived watermark without recounting retained rows.
+		priorEnd := prior.Session.EndedAt
+		for i := range archived {
+			if ts := archived[i].Timestamp; ts != "" {
+				priorEnd = laterSessionTime(priorEnd, &ts)
+			}
+		}
+		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
+		for _, m := range live {
+			if m.Timestamp == "" || priorEnd == nil || !SessionTimeAfter(&m.Timestamp, priorEnd) {
+				continue
+			}
+			total++
+			if m.Role == "user" && !m.IsSystem {
+				users++
+			}
+		}
+		candidate.Session.MessageCount = max(total, candidate.Session.MessageCount, len(merged))
+		candidate.Session.UserMessageCount = max(users, candidate.Session.UserMessageCount)
 		candidate.Parsed.Session.CountsAuthoritative = true
 	}
 	if prior.Session.FirstMessage != nil {
@@ -240,8 +257,9 @@ func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) (
 }
 
 // latest returns which source summary is the last one in the archive, or -1. A
-// usage archive stores no text, so there the position decides. The position also
-// tells summaries with the same text apart.
+// usage archive stores no text, so timestamp decides when available (e.g., Kiro
+// replaces its single latest_summary on each compaction) and position decides
+// for untimestamped summaries (e.g., Forge).
 func (h *compactionHistory) latest() int {
 	if h.lastMark < 0 {
 		return -1
@@ -249,7 +267,23 @@ func (h *compactionHistory) latest() int {
 	text := h.archived[h.lastMark].Content
 	ts := h.archived[h.lastMark].Timestamp
 	if text == "" {
-		return min(h.marks, len(h.summaries)) - 1
+		if ts == "" {
+			return min(h.marks, len(h.summaries)) - 1
+		}
+		same := 0
+		for _, m := range h.archived {
+			if m.IsCompactBoundary && m.Timestamp == ts {
+				same++
+			}
+		}
+		latest := -1
+		for i, sumTS := range h.timestamps {
+			if sumTS == ts && same > 0 {
+				latest = i
+				same--
+			}
+		}
+		return latest
 	}
 	matchTS := func(a, b string) bool {
 		return a == "" || b == "" || a == b
@@ -319,10 +353,16 @@ func compactionKeys(session db.Session, messages []db.Message, options ContentOp
 			text = fmt.Sprintf("%s %d %d %d", db.SanitizeUTF8(m.Model), usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens)
 		}
 		key.WriteString(m.Role + "\x00" + strings.TrimSpace(text))
+		if m.IsCompactBoundary {
+			key.WriteString("\x00boundary")
+		}
 		if reasoning && m.HasThinking {
 			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
 		}
 		for _, call := range m.ToolCalls {
+			if usageOnly && !db.UsageOnlySubagentCallRequired(call) {
+				continue
+			}
 			key.WriteString("\x00" + call.ToolUseID)
 		}
 		keys[i] = key.String()

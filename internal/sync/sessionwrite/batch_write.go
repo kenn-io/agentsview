@@ -50,6 +50,10 @@ func (w *Writer) LinkSubagentSessions(ctx context.Context) (int, error) {
 	if runtimeMetrics := ReconciliationRuntimeMetricsFor(ctx); runtimeMetrics != nil {
 		runtimeMetrics.globalLinkPass()
 	}
+	if err := w.flushPendingToolCallSubagentLinks(ctx); err != nil {
+		w.SubagentLinkPending = true
+		return 0, err
+	}
 	updated, err := w.DB.LinkSubagentSessionsContext(ctx)
 	w.SubagentLinkPending = err != nil
 	if err != nil {

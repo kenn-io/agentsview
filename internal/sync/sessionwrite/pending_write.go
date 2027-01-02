@@ -224,6 +224,14 @@ func dataVersionForWrite(pw PendingWrite) int {
 	if !pw.NeedsRetry {
 		return db.CurrentDataVersion()
 	}
+	if pw.TruncatedCopilot == TruncatedCopilotAllow {
+		// Mark an in-progress first import of a multi-session incomplete
+		// Copilot transcript with DataVersion 0 until all members succeed and
+		// PromoteSourceOnComplete / atomicDAG promotes them to CurrentDataVersion.
+		// This distinguishes interrupted first imports from established archives
+		// (including prior-version upgrades with DataVersion >= 1).
+		return 0
+	}
 	// Keep successfully written fallback content visible while
 	// forcing the next sync to retry the higher-resolution source.
 	v := db.CurrentDataVersion() - 1

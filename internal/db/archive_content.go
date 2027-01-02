@@ -474,8 +474,8 @@ func UsageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 		// Grok's content-addressed prompt IDs distinguish replayed prompts
 		// from new turns after compaction. Legacy Grok has no blob IDs.
 		grokBlob := agent == string(parser.AgentGrok) && message.SourceUUID != ""
-		forgeBoundary := agent == string(parser.AgentForge) && message.IsCompactBoundary
-		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob, forgeBoundary); ok {
+		compactBoundary := (agent == string(parser.AgentForge) || agent == string(parser.AgentKiro)) && message.IsCompactBoundary
+		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob, compactBoundary); ok {
 			stored = append(stored, projected)
 		}
 	}

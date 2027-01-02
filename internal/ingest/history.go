@@ -59,11 +59,17 @@ type HistoryResult struct {
 	Candidate        Candidate
 	Action           HistoryAction
 	PriorContributed bool
-	// TruncatedCopilotPriorEnd and TruncatedCopilotContentChanged describe
-	// updates from reconcileTruncatedCopilotHistory so sessionwrite can merge
-	// usage and skip no-op writes when nothing changed.
-	TruncatedCopilotPriorEnd       *string
-	TruncatedCopilotContentChanged bool
+	// TruncatedCopilot* fields describe updates from
+	// reconcileTruncatedCopilotHistory so sessionwrite can merge usage,
+	// reconcile per-message coverage, and skip no-op writes when nothing changed.
+	TruncatedCopilotMerged          bool
+	TruncatedCopilotPriorStart      *string
+	TruncatedCopilotPriorEnd        *string
+	TruncatedCopilotPriorMessages   []db.Message
+	TruncatedCopilotPrefixCount     int
+	TruncatedCopilotTailStart       int
+	TruncatedCopilotUserPromptTimes []string
+	TruncatedCopilotContentChanged  bool
 }
 
 // IsEmptiedTranscript identifies message-free parses that need the saved
@@ -191,9 +197,17 @@ func ReconcileProviderHistory(
 	case parser.AgentForge, parser.AgentDeepSeekTUI, parser.AgentKiro:
 		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
 	case parser.AgentCopilot:
-		if candidate.Parsed.Session.IsTruncated &&
-			(prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0) {
+		hasPrior := prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0 || prior.Session.TotalOutputTokens > 0
+		if hasPrior && candidate.Parsed.Session.IsTruncated {
 			return reconcileTruncatedCopilotHistory(ctx, candidate, prior, options)
+		}
+		if hasPrior && candidate.Parsed.Session.HasRotatedJournal {
+			if err := prior.loadMessages(ctx); err != nil {
+				return HistoryResult{}, err
+			}
+			if !copilotCandidateRetainsPrior(prior.Session, prior.Messages, candidate.Session, candidate.Messages, options) {
+				return reconcileTruncatedCopilotHistory(ctx, candidate, prior, options)
+			}
 		}
 		return result, ctx.Err()
 	case parser.AgentOpenClaw:
@@ -1024,12 +1038,58 @@ func copilotPriorEndTime(prior *PriorSession) *string {
 	return end
 }
 
-func copilotResultEventMatches(a, b db.ToolResultEvent) bool {
-	return a.ToolUseID == b.ToolUseID &&
-		a.Source == b.Source &&
-		a.Status == b.Status &&
-		a.Timestamp == b.Timestamp &&
-		db.SanitizeUTF8(a.Content) == db.SanitizeUTF8(b.Content)
+func copilotPriorStartTime(prior *PriorSession) *string {
+	start := cloneStringPtr(prior.Session.StartedAt)
+	for i := range prior.Messages {
+		ts := prior.Messages[i].Timestamp
+		if ts != "" {
+			start = earlierSessionTime(start, &ts)
+		}
+	}
+	return start
+}
+
+func copilotCandidateRetainsPrior(
+	priorSess db.Session, priorMsgs []db.Message,
+	candSess db.Session, candMsgs []db.Message,
+	options ContentOptions,
+) bool {
+	if len(priorMsgs) == 0 {
+		return true
+	}
+	usageOnly := options.ArchiveContent.UsageOnly()
+	_, projPrior := db.ProjectSessionForStoragePolicy(priorSess, priorMsgs, options.ArchiveContent)
+	_, projCand := db.ProjectSessionForStoragePolicy(candSess, candMsgs, options.ArchiveContent)
+	if len(projPrior) == 0 {
+		return true
+	}
+	if len(projCand) < len(projPrior) {
+		return false
+	}
+	j := 0
+	for i := range projPrior {
+		for j < len(projCand) && !copilotTruncatedMessageMatches(projCand[j], projPrior[i], usageOnly) {
+			j++
+		}
+		if j == len(projCand) {
+			return false
+		}
+		j++
+	}
+	return true
+}
+
+func copilotResultEventMatches(a, b db.ToolResultEvent, omitContent bool) bool {
+	if a.ToolUseID != b.ToolUseID ||
+		a.Source != b.Source ||
+		a.Status != b.Status ||
+		a.Timestamp != b.Timestamp {
+		return false
+	}
+	if omitContent {
+		return true
+	}
+	return db.SanitizeUTF8(a.Content) == db.SanitizeUTF8(b.Content)
 }
 
 type copilotToolUpdate struct {
@@ -1039,12 +1099,12 @@ type copilotToolUpdate struct {
 	events              []db.ToolResultEvent
 }
 
-// mergeCopilotArchivedToolUpdates propagates late tool completions and subagent
-// links from a truncated journal into already-archived Copilot messages,
-// covering both paired tool calls on messages still present in the head segment
-// and unpaired tool.execution_complete events whose assistant call lived in a
-// missing predecessor.
-func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate) ([]db.Message, bool) {
+// mergeCopilotArchivedToolUpdates propagates late tool completions, starts, and
+// subagent links from a truncated journal into already-archived Copilot
+// messages, covering both paired tool calls on messages still present in the
+// head segment and unpaired tool.execution_start/complete events whose
+// assistant call lived in a missing predecessor.
+func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate, omitContent bool) ([]db.Message, bool) {
 	updates := make(map[string]*copilotToolUpdate)
 	addUpdate := func(toolUseID, content string, contentLen int, subagentID string, events []db.ToolResultEvent) {
 		if toolUseID == "" {
@@ -1064,7 +1124,7 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 		}
 		for _, ev := range events {
 			if !slices.ContainsFunc(u.events, func(existing db.ToolResultEvent) bool {
-				return copilotResultEventMatches(existing, ev)
+				return copilotResultEventMatches(existing, ev, omitContent)
 			}) {
 				u.events = append(u.events, ev)
 			}
@@ -1118,7 +1178,7 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 			callChanged := false
 			for _, ev := range u.events {
 				if slices.ContainsFunc(next.ResultEvents, func(existing db.ToolResultEvent) bool {
-					return copilotResultEventMatches(existing, ev)
+					return copilotResultEventMatches(existing, ev, omitContent)
 				}) {
 					continue
 				}
@@ -1161,10 +1221,11 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 }
 
 // reconcileTruncatedCopilotHistory preserves already-archived Copilot history
-// when a rotated journal chain is incomplete (deleted, torn, or unreadable
-// predecessor, or >64 rotated files) while still appending genuinely new tail
-// turns, propagating late tool completions, and allowing late usage/shutdown
-// updates.
+// when a rotated journal chain is incomplete (deleted, torn, shortened, or
+// unreadable predecessor, or >64 rotated files) while still prepending restored
+// earlier segments, appending genuinely new tail turns (including equal-timestamp
+// continuations), propagating late tool starts/completions, applying workspace
+// renames, and allowing late usage/shutdown updates.
 func reconcileTruncatedCopilotHistory(
 	ctx context.Context,
 	candidate Candidate,
@@ -1179,7 +1240,16 @@ func reconcileTruncatedCopilotHistory(
 	preserve.Candidate.Session = prior.Session
 	preserve.Candidate.Messages = prior.Messages
 
-	if len(candidate.Messages) == 0 && len(candidate.Parsed.Messages) == 0 && len(candidate.Parsed.UsageEvents) == 0 {
+	isSubagent := strings.Contains(candidate.Session.ID, ":subagent:")
+	metadataChanged := prior.Session.DataVersion == 0
+	if !isSubagent && !stringPtrEmpty(candidate.Session.SessionName) {
+		if stringPtrEmpty(prior.Session.SessionName) || *candidate.Session.SessionName != *prior.Session.SessionName {
+			metadataChanged = true
+		}
+	}
+
+	if len(candidate.Messages) == 0 && len(candidate.Parsed.Messages) == 0 &&
+		len(candidate.Parsed.UsageEvents) == 0 && !metadataChanged {
 		return preserve, ctx.Err()
 	}
 	if err := prior.loadMessages(ctx); err != nil {
@@ -1187,8 +1257,52 @@ func reconcileTruncatedCopilotHistory(
 	}
 	preserve.Candidate.Messages = prior.Messages
 
+	priorStart := copilotPriorStartTime(prior)
 	priorEnd := copilotPriorEndTime(prior)
 	usageOnly := options.ArchiveContent.UsageOnly()
+
+	var userPromptTimes []string
+	for _, m := range candidate.Messages {
+		if m.Role == "user" && !m.IsSystem && m.Timestamp != "" {
+			userPromptTimes = append(userPromptTimes, m.Timestamp)
+		}
+	}
+
+	// Detect restored intermediate segments whose messages precede the earliest
+	// archived turn (e.g. events.2.jsonl restored while events.1.jsonl remains missing).
+	var prefix []db.Message
+	prefixLimit := len(candidate.Messages)
+	if len(prior.Messages) > 0 && len(candidate.Messages) > 0 {
+		firstPrior := prior.Messages[0]
+		if !usageOnly {
+			_, matchCand := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
+			_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, prior.Messages, options.ArchiveContent)
+			if len(matchCand) == len(candidate.Messages) && len(matchPrior) > 0 {
+				target := matchPrior[0]
+				for j, m := range matchCand {
+					if copilotTruncatedMessageMatches(m, target, false) {
+						prefixLimit = j
+						break
+					}
+				}
+			}
+		} else {
+			for j := range candidate.Messages {
+				_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[j:j+1], options.ArchiveContent)
+				if len(projected) == 1 && copilotTruncatedMessageMatches(projected[0], firstPrior, true) {
+					prefixLimit = j
+					break
+				}
+			}
+		}
+	}
+	if priorStart != nil {
+		for _, m := range candidate.Messages[:prefixLimit] {
+			if m.Timestamp != "" && SessionTimeAfter(priorStart, &m.Timestamp) {
+				prefix = append(prefix, m)
+			}
+		}
+	}
 
 	cut := len(candidate.Messages)
 	matched := false
@@ -1218,18 +1332,28 @@ func reconcileTruncatedCopilotHistory(
 			}
 		}
 	}
+	// Track already-archived messages at priorEnd so newly arriving events with
+	// timestamp == priorEnd are appended without duplicating archived ones.
+	var priorAtEnd []db.Message
 	if !matched {
 		for j, m := range candidate.Messages {
-			if m.Timestamp != "" && SessionTimeAfter(&m.Timestamp, priorEnd) {
+			if m.Timestamp != "" && (priorEnd == nil || !SessionTimeAfter(priorEnd, &m.Timestamp)) {
 				cut = j
 				break
+			}
+		}
+		if priorEnd != nil {
+			for _, m := range prior.Messages {
+				if m.Timestamp == *priorEnd {
+					priorAtEnd = append(priorAtEnd, m)
+				}
 			}
 		}
 	}
 
 	var tail []db.Message
-	for _, m := range candidate.Messages[cut:] {
-		if m.Timestamp != "" && SessionTimeAfter(priorEnd, &m.Timestamp) {
+	for j, m := range candidate.Messages[cut:] {
+		if priorEnd != nil && m.Timestamp != "" && SessionTimeAfter(priorEnd, &m.Timestamp) {
 			continue
 		}
 		if usageOnly && m.Role != "assistant" {
@@ -1237,27 +1361,46 @@ func reconcileTruncatedCopilotHistory(
 			// ends at the last assistant reply even when a pending prompt was
 			// already counted and advanced priorEnd. Only count prompts whose
 			// timestamp is strictly after priorEnd.
-			if m.Timestamp == "" || !SessionTimeAfter(&m.Timestamp, priorEnd) {
+			if m.Timestamp == "" || (priorEnd != nil && !SessionTimeAfter(&m.Timestamp, priorEnd)) {
+				continue
+			}
+		}
+		if !matched && priorEnd != nil && m.Timestamp == *priorEnd && len(priorAtEnd) > 0 {
+			candMsg := candidate.Messages[cut+j]
+			_, proj := db.ProjectSessionForStoragePolicy(candidate.Session, []db.Message{candMsg}, options.ArchiveContent)
+			if len(proj) == 1 {
+				candMsg = proj[0]
+			}
+			if idx := slices.IndexFunc(priorAtEnd, func(prev db.Message) bool {
+				return copilotTruncatedMessageMatches(candMsg, prev, usageOnly)
+			}); idx >= 0 {
+				priorAtEnd = slices.Delete(priorAtEnd, idx, idx+1)
 				continue
 			}
 		}
 		tail = append(tail, m)
 	}
 
-	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate)
-	contentChanged := len(tail) > 0 || toolsUpdated
+	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate, options.ArchiveContent.OmitsToolContent())
+	contentChanged := len(prefix) > 0 || len(tail) > 0 || toolsUpdated || metadataChanged
 	if !contentChanged && len(candidate.Parsed.UsageEvents) == 0 {
 		return preserve, ctx.Err()
 	}
 
 	addedUsers := 0
+	for _, m := range prefix {
+		if m.Role == "user" && !m.IsSystem {
+			addedUsers++
+		}
+	}
 	for _, m := range tail {
 		if m.Role == "user" && !m.IsSystem {
 			addedUsers++
 		}
 	}
 
-	merged := make([]db.Message, 0, len(updatedPrior)+len(tail))
+	merged := make([]db.Message, 0, len(prefix)+len(updatedPrior)+len(tail))
+	merged = append(merged, prefix...)
 	merged = append(merged, updatedPrior...)
 	merged = append(merged, tail...)
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
@@ -1266,11 +1409,26 @@ func reconcileTruncatedCopilotHistory(
 		merged[i].SessionID = candidate.Session.ID
 	}
 
+	projPrefixCount := len(prefix)
+	projPriorCount := len(updatedPrior)
+	if usageOnly {
+		_, pp := db.ProjectSessionForStoragePolicy(candidate.Session, prefix, options.ArchiveContent)
+		_, pu := db.ProjectSessionForStoragePolicy(candidate.Session, updatedPrior, options.ArchiveContent)
+		projPrefixCount = len(pp)
+		projPriorCount = len(pu)
+	}
+
 	candidate.Messages = merged
 	session := &candidate.Session
 	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
 	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
-	if prior.Session.FirstMessage != nil {
+	if len(prefix) > 0 {
+		if firstPrompt := firstNonEmptyUserMessage(prefix); firstPrompt != "" {
+			session.FirstMessage = &firstPrompt
+		} else if prior.Session.FirstMessage != nil {
+			session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+		}
+	} else if prior.Session.FirstMessage != nil {
 		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
 	if stringPtrEmpty(session.SessionName) && prior.Session.SessionName != nil {
@@ -1296,7 +1454,7 @@ func reconcileTruncatedCopilotHistory(
 	session.NextOrdinal = max(prior.Session.NextOrdinal, len(merged))
 
 	if usageOnly {
-		session.MessageCount = prior.Session.MessageCount + len(tail)
+		session.MessageCount = prior.Session.MessageCount + len(prefix) + len(tail)
 		session.UserMessageCount = prior.Session.UserMessageCount + addedUsers
 		candidate.Parsed.Session.CountsAuthoritative = true
 	} else {
@@ -1306,10 +1464,25 @@ func reconcileTruncatedCopilotHistory(
 		return HistoryResult{}, err
 	}
 	return HistoryResult{
-		Candidate:                      candidate,
-		Action:                         HistoryMerge,
-		PriorContributed:               true,
-		TruncatedCopilotPriorEnd:       priorEnd,
-		TruncatedCopilotContentChanged: contentChanged,
+		Candidate:                       candidate,
+		Action:                          HistoryMerge,
+		PriorContributed:                true,
+		TruncatedCopilotMerged:          true,
+		TruncatedCopilotPriorStart:      priorStart,
+		TruncatedCopilotPriorEnd:        priorEnd,
+		TruncatedCopilotPriorMessages:   prior.Messages,
+		TruncatedCopilotPrefixCount:     projPrefixCount,
+		TruncatedCopilotTailStart:       projPrefixCount + projPriorCount,
+		TruncatedCopilotUserPromptTimes: userPromptTimes,
+		TruncatedCopilotContentChanged:  contentChanged,
 	}, ctx.Err()
+}
+
+func firstNonEmptyUserMessage(msgs []db.Message) string {
+	for _, m := range msgs {
+		if m.Role == "user" && !m.IsSystem && strings.TrimSpace(m.Content) != "" {
+			return parser.Truncate(strings.ReplaceAll(strings.TrimSpace(m.Content), "\n", " "), 300)
+		}
+	}
+	return ""
 }
