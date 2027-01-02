@@ -400,7 +400,7 @@ func (w *Writer) ShouldPreserveTruncatedCopilotResults(
 		if err != nil {
 			return nil, err
 		}
-		if truncatedCopilotHasArchivedData(stored) {
+		if stored != nil && truncatedCopilotHasArchivedData(stored) {
 			archivedMember[i] = true
 			anyArchived = true
 			if stored.DataVersion > 0 {
@@ -471,7 +471,7 @@ func (w *Writer) ResolveTruncatedCopilotBatch(ctx context.Context, batch []Pendi
 			if err != nil {
 				return err
 			}
-			if truncatedCopilotHasArchivedData(stored) {
+			if stored != nil && truncatedCopilotHasArchivedData(stored) {
 				archived[k] = true
 				anyArchived = true
 				if stored.DataVersion > 0 {
@@ -731,7 +731,7 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		return ev.Source == "session-store"
 	})
 
-	var kept []db.UsageEvent
+	kept := make([]db.UsageEvent, 0, len(archivedEvents)+len(prepared.UsageEvents))
 	usedKeys := make(map[string]bool, len(archivedEvents)+len(prepared.UsageEvents))
 	nextPos := len(archivedEvents)
 	allocKey := func(ev *db.UsageEvent) {
@@ -983,7 +983,7 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		}
 	} else {
 		// Non-store path (usage-record and/or shutdown events).
-		kept = slices.Clone(archivedEvents)
+		kept = append(kept, archivedEvents...)
 		archivedVals := make(map[copilotUsageValKey]int, len(archivedEvents))
 		hasArchivedReceipts := false
 		for _, ev := range archivedEvents {
