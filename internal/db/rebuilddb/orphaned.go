@@ -1750,6 +1750,7 @@ func (store *Rebuild) CopySessionMetadataFrom(
 			AND key NOT GLOB 'usage_turn_aliases:*'
 			AND key NOT GLOB 'usage_turn_digests:*'
 			AND key NOT GLOB 'gptme_ts_evidence:*'
+			AND key NOT GLOB 'live_estimate_prov:*'
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
 				created_at = excluded.created_at,
@@ -3972,9 +3973,18 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			m.IsCompactBoundary = isCompact != 0
 			msgs = append(msgs, m)
 		}
-		return msgs, errors.Join(mRows.Err(), mRows.Close())
+		if err := errors.Join(mRows.Err(), mRows.Close()); err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(sessionID, "forge:") {
+			if err := db.AttachMessageToolCallIDsTx(ctx, tx, "main", sessionID, msgs); err != nil {
+				return nil, err
+			}
+		}
+		return msgs, nil
 	}
 
+	hasOldToolCalls := db.OldDBHasTable(ctx, tx, "tool_calls")
 	loadOldMsgs := func(oldSessionID, targetSessionID string) ([]db.Message, error) {
 		oldIsSysExpr := "0"
 		if hasIsSystem {
@@ -3993,7 +4003,7 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			oldCompactExpr = "is_compact_boundary"
 		}
 		mRows, err := tx.QueryContext(ctx, `
-			SELECT ordinal, role, content, COALESCE(timestamp, ''), `+oldUUIDExpr+`, `+oldIsSysExpr+`, `+oldSubtypeExpr+`, `+oldCompactExpr+`
+			SELECT id, ordinal, role, content, COALESCE(timestamp, ''), `+oldUUIDExpr+`, `+oldIsSysExpr+`, `+oldSubtypeExpr+`, `+oldCompactExpr+`
 			FROM old_db.messages
 			WHERE session_id = ?
 			ORDER BY ordinal`, oldSessionID)
@@ -4009,14 +4019,22 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				isCompact int
 			)
 			m.SessionID = targetSessionID
-			if err := mRows.Scan(&m.Ordinal, &m.Role, &m.Content, &m.Timestamp, &m.SourceUUID, &isSystem, &m.SourceSubtype, &isCompact); err != nil {
+			if err := mRows.Scan(&m.ID, &m.Ordinal, &m.Role, &m.Content, &m.Timestamp, &m.SourceUUID, &isSystem, &m.SourceSubtype, &isCompact); err != nil {
 				return nil, err
 			}
 			m.IsSystem = isSystem != 0
 			m.IsCompactBoundary = isCompact != 0
 			msgs = append(msgs, m)
 		}
-		return msgs, errors.Join(mRows.Err(), mRows.Close())
+		if err := errors.Join(mRows.Err(), mRows.Close()); err != nil {
+			return nil, err
+		}
+		if hasOldToolCalls && strings.HasPrefix(targetSessionID, "forge:") {
+			if err := db.AttachMessageToolCallIDsTx(ctx, tx, "old_db", oldSessionID, msgs); err != nil {
+				return nil, err
+			}
+		}
+		return msgs, nil
 	}
 
 	insertPin := func(sessionID string, msgID int64, ordinal int, note sql.NullString, createdAt string) error {

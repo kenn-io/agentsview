@@ -433,3 +433,92 @@ func TestReconcileProviderHistoryForgeKeepsReportedTotals(t *testing.T) {
 	assert.Equal(t, 42, result.Candidate.Session.TotalOutputTokens)
 	assert.Equal(t, 7, result.Candidate.Session.PeakContextTokens)
 }
+
+func TestReconcileProviderHistoryForgeUsageOnlyToolCallsAndFullSwitch(t *testing.T) {
+	t.Parallel()
+	const salt = "0123456789abcdef0123456789abcdef"
+	user := func(text string) db.Message { return db.Message{Role: "user", Content: text} }
+	reply := func(text, ts string, output int, calls ...db.ToolCall) db.Message {
+		return db.Message{
+			Role: "assistant", Model: "claude-sonnet-4", Content: text, Timestamp: ts,
+			OutputTokens: output, HasOutputTokens: true,
+			ContextTokens: output * 10, HasContextTokens: true,
+			TokenUsage: fmt.Appendf(nil, `{"input_tokens":%d,"output_tokens":%d}`, output*10, output),
+			ToolCalls:  calls,
+		}
+	}
+	summaryNoUsage := func(text string) db.Message {
+		return db.Message{Role: "system", Model: "claude-sonnet-4", Content: text, IsSystem: true, IsCompactBoundary: true}
+	}
+	totalOutput := func(msgs []db.Message) int {
+		sum := 0
+		for _, m := range msgs {
+			sum += m.OutputTokens
+		}
+		return sum
+	}
+
+	t.Run("usage-only retains tool-bearing reply across usage-less summary without double-counting", func(t *testing.T) {
+		t.Parallel()
+		sess := db.Session{ID: "forge:tool-compact", Agent: "forge"}
+		rawPrior := []db.Message{
+			user("p1"),
+			reply("r1", "2026-10-10T10:00:00Z", 100),
+			user("p2"),
+			reply("r2", "2026-10-10T10:01:00Z", 200, db.ToolCall{ToolUseID: "call_1", ToolName: "Bash", Category: "Bash"}),
+		}
+		withIDs := db.PrepareUsageTurnIdentities(rawPrior, sess.ID, salt)
+		digests := db.CollectUsageTurnDigests(withIDs, sess.ID, salt)
+		_, stored := db.ProjectSessionForStoragePolicy(sess, withIDs, config.ArchiveContentUsage)
+
+		cand := ingest.Candidate{
+			Session: sess,
+			Messages: []db.Message{
+				user("p1"),
+				summaryNoUsage("s1"),
+				user("p2"),
+				reply("r2", "2026-10-10T10:01:00Z", 200, db.ToolCall{ToolUseID: "call_1", ToolName: "Bash", Category: "Bash"}),
+			},
+			Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+		res, err := ingest.ReconcileProviderHistory(t.Context(), cand, &ingest.PriorSession{
+			Messages:         stored,
+			UsageTurnDigests: digests,
+		}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage, ArchiveSalt: salt})
+		require.NoError(t, err)
+		assert.Equal(t, 300, totalOutput(res.Candidate.Messages), "retained tool-bearing reply must not be double-counted")
+		assert.NotEmpty(t, res.UsageTurnAliases, "retained tool-bearing reply must emit a pre->post compaction alias")
+	})
+
+	t.Run("switching usage-only to full across usage-less summary bills surviving reply once", func(t *testing.T) {
+		t.Parallel()
+		sess := db.Session{ID: "forge:switch-full-usage-less", Agent: "forge"}
+		rawPrior := []db.Message{
+			user("p1"),
+			reply("r1", "2026-10-10T10:00:00Z", 100),
+			user("p2"),
+			reply("r2", "2026-10-10T10:01:00Z", 20),
+		}
+		withIDs := db.PrepareUsageTurnIdentities(rawPrior, sess.ID, salt)
+		digests := db.CollectUsageTurnDigests(withIDs, sess.ID, salt)
+		_, stored := db.ProjectSessionForStoragePolicy(sess, withIDs, config.ArchiveContentUsage)
+
+		cand := ingest.Candidate{
+			Session: sess,
+			Messages: []db.Message{
+				user("p1"),
+				summaryNoUsage("s1"),
+				user("p2"),
+				reply("r2", "2026-10-10T10:01:00Z", 20),
+			},
+			Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+		res, err := ingest.ReconcileProviderHistory(t.Context(), cand, &ingest.PriorSession{
+			Messages:         stored,
+			UsageTurnDigests: digests,
+		}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull, ArchiveSalt: salt})
+		require.NoError(t, err)
+		assert.Equal(t, 120, totalOutput(res.Candidate.Messages), "surviving reply must not be billed on both blank stub and live full-text row")
+		assert.NotEmpty(t, res.UsageTurnAliases)
+	})
+}

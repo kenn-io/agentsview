@@ -80,6 +80,17 @@ func parseDeepSeekTUISession(
 		if !ok {
 			if !isDeepSeekTUISkippedRole(roleStr) {
 				malformedLines++
+				return true
+			}
+			// Validate non-display role payloads before skipping so malformed
+			// blocks cannot silently replace an archived reply.
+			contentField := msg.Get("content")
+			if !contentField.Exists() || (contentField.Type != gjson.String && !contentField.IsArray()) {
+				malformedLines++
+				return true
+			}
+			if _, _, _, _, _, _, contentMalformed := extractDeepSeekTUIContent(contentField); contentMalformed {
+				malformedLines++
 			}
 			return true
 		}

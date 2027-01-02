@@ -175,6 +175,11 @@ func reconcileCompactedArchive(
 						}
 						if matchByUsageDigest && droppedStart+di < len(frozen) {
 							frozen[droppedStart+di].SourceUUID = ""
+							frozen[droppedStart+di].TokenUsage = nil
+							frozen[droppedStart+di].OutputTokens = 0
+							frozen[droppedStart+di].HasOutputTokens = false
+							frozen[droppedStart+di].ContextTokens = 0
+							frozen[droppedStart+di].HasContextTokens = false
 						}
 						di++
 					}
@@ -445,8 +450,10 @@ func compactionKeys(
 		if reasoning && m.HasThinking {
 			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
 		}
-		for _, call := range m.ToolCalls {
-			key.WriteString("\x00" + call.ToolUseID)
+		if !usageOnly {
+			for _, call := range m.ToolCalls {
+				key.WriteString("\x00" + call.ToolUseID)
+			}
 		}
 		keys[i] = key.String()
 	}

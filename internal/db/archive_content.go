@@ -125,6 +125,43 @@ func UsageTurnIdentityKeyFromPrefix(sessionID string, prefixDigest [sha256.Size]
 	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, mac.Sum(nil))
 }
 
+func normalizedUsageTurnToolID(callID, sessionID, salt string) string {
+	if callID == "" || strings.HasPrefix(callID, RepositoryTouchKeyPrefix) {
+		return callID
+	}
+	return UsageRepositoryTouchKey(callID, sessionID, salt)
+}
+
+// UsageTurnIdentityKeyForMessage derives an opaque, archive-scoped HMAC key
+// for a UUID-less ordinary assistant turn. Undated turns use the v2 prefix+
+// content key; dated Forge turns also bind their canonical UTC timestamp and
+// normalized tool-call IDs so regenerated replies with identical text at a
+// different time or tool call never inherit an earlier turn's identity.
+func UsageTurnIdentityKeyForMessage(sessionID string, prefixDigest [sha256.Size]byte, m Message, salt string) string {
+	if salt == "" || m.Content == "" {
+		return ""
+	}
+	if m.Timestamp == "" {
+		return UsageTurnIdentityKeyFromPrefix(sessionID, prefixDigest, m.Role, m.Content, salt)
+	}
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write([]byte("usage-turn-dated-v1\x00"))
+	mac.Write([]byte(sessionID))
+	mac.Write([]byte{0})
+	mac.Write(prefixDigest[:])
+	mac.Write([]byte{0})
+	mac.Write([]byte(m.Role))
+	mac.Write([]byte{0})
+	mac.Write([]byte(canonicalTimestampKey(m.Timestamp)))
+	mac.Write([]byte{0})
+	mac.Write([]byte(m.Content))
+	for _, call := range m.ToolCalls {
+		mac.Write([]byte{0})
+		mac.Write([]byte(normalizedUsageTurnToolID(call.ToolUseID, sessionID, salt)))
+	}
+	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, mac.Sum(nil))
+}
+
 func needsUsageTurnIdentity(sid string, m Message) bool {
 	if m.Role != "assistant" || m.SourceUUID != "" || m.Content == "" {
 		return false
@@ -180,7 +217,7 @@ func UsageTurnContentDigestAt(sessionID string, messages []Message, idx int, sal
 	mac.Write([]byte(text))
 	for _, call := range m.ToolCalls {
 		mac.Write([]byte{0})
-		mac.Write([]byte(call.ToolUseID))
+		mac.Write([]byte(normalizedUsageTurnToolID(call.ToolUseID, sessionID, salt)))
 	}
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
@@ -252,7 +289,7 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 		}
 		sid := cmp.Or(sessionID, m.SessionID)
 		if needsUsageTurnIdentity(sid, *m) {
-			m.SourceUUID = UsageTurnIdentityKeyFromPrefix(sid, prefix.Digest(), m.Role, m.Content, salt)
+			m.SourceUUID = UsageTurnIdentityKeyForMessage(sid, prefix.Digest(), *m, salt)
 		}
 		prefix.Append(m.Role, m.Content)
 	}
@@ -340,7 +377,13 @@ func (db *DB) sessionMessagesAndDigestsForStorage(
 	projected := db.ProjectToolPayloads(messages, cutoff)
 	var digests map[string]string
 	if db.UsageOnlyStorage() {
-		if salt := db.CachedArchiveSalt(); salt != "" {
+		salt := db.CachedArchiveSalt()
+		if salt == "" {
+			if loaded, err := db.GetArchiveSalt(context.Background()); err == nil {
+				salt = loaded
+			}
+		}
+		if salt != "" {
 			projected = PrepareUsageTurnIdentities(projected, session.ID, salt)
 			if session.Agent == string(parser.AgentForge) {
 				digests = CollectUsageTurnDigests(projected, session.ID, salt)
@@ -1172,18 +1215,63 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	return nil
 }
 
+// AttachMessageToolCallIDsTx loads tool_use_id values from tool_calls onto
+// assistant messages that need dated Forge usage-turn identity derivation.
+func AttachMessageToolCallIDsTx(ctx context.Context, tx *sql.Tx, schemaPrefix, sessionID string, msgs []Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	byID := make(map[int64]int, len(msgs))
+	for i := range msgs {
+		if msgs[i].ID > 0 && msgs[i].Role == "assistant" && msgs[i].SourceUUID == "" && msgs[i].Content != "" && len(msgs[i].ToolCalls) == 0 {
+			byID[msgs[i].ID] = i
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	table := "tool_calls"
+	if schemaPrefix != "" {
+		table = schemaPrefix + ".tool_calls"
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT message_id, COALESCE(tool_use_id, '')
+		FROM `+table+`
+		WHERE session_id = ?
+		ORDER BY id ASC`, sessionID)
+	if err != nil {
+		return fmt.Errorf("loading tool_call ids for %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			msgID  int64
+			callID string
+		)
+		if err := rows.Scan(&msgID, &callID); err != nil {
+			return fmt.Errorf("scanning tool_call id for %s: %w", sessionID, err)
+		}
+		if idx, ok := byID[msgID]; ok {
+			msgs[idx].ToolCalls = append(msgs[idx].ToolCalls, ToolCall{ToolUseID: callID})
+		}
+	}
+	return rows.Err()
+}
+
 func prepareCopiedUsageTurnIdentities(
 	ctx context.Context, tx *sql.Tx, inCopied string,
 ) error {
 	idRows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT session_id FROM messages
-		WHERE session_id`+inCopied+`
-			AND role = 'assistant'
-			AND (is_system = 0 OR source_subtype = 'withdrawn')
-			AND COALESCE(source_uuid, '') = ''
-			AND COALESCE(timestamp, '') = ''
-			AND content != ''
-		ORDER BY session_id`)
+		SELECT DISTINCT m.session_id
+		FROM messages m
+		JOIN sessions s ON s.id = m.session_id
+		WHERE m.session_id`+inCopied+`
+			AND m.role = 'assistant'
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
+			AND COALESCE(m.source_uuid, '') = ''
+			AND (COALESCE(m.timestamp, '') = '' OR s.agent = 'forge')
+			AND m.content != ''
+		ORDER BY m.session_id`)
 	if err != nil {
 		return err
 	}
@@ -1223,60 +1311,75 @@ func prepareCopiedUsageTurnIdentities(
 	}
 	// Process one session at a time so transcript content is released after
 	// each row and never buffered across sessions.
-	scanSession := func(sid, liveID string) ([]turnUpdate, error) {
+	scanSession := func(sid, liveID string) ([]turnUpdate, map[string]string, error) {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT id, role, content, is_system, COALESCE(source_subtype, ''),
-			       COALESCE(source_uuid, ''), COALESCE(timestamp, ''), is_compact_boundary
+			       COALESCE(source_uuid, ''), COALESCE(timestamp, ''),
+			       is_compact_boundary, has_thinking, COALESCE(thinking_text, '')
 			FROM messages
 			WHERE session_id = ?
 			ORDER BY ordinal`, sid)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer rows.Close()
-		var updates []turnUpdate
-		prefix := NewOrdinaryPrefixHasher()
+		var msgs []Message
 		for rows.Next() {
 			var (
-				id         int64
-				role       string
-				content    string
-				isSystem   int
-				subtype    string
-				sourceUUID string
-				timestamp  string
-				isCompact  int
+				m           Message
+				isSystem    int
+				isCompact   int
+				hasThinking int
 			)
-			if err := rows.Scan(&id, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp, &isCompact); err != nil {
-				return nil, err
+			m.SessionID = sid
+			if err := rows.Scan(
+				&m.ID, &m.Role, &m.Content, &isSystem, &m.SourceSubtype,
+				&m.SourceUUID, &m.Timestamp, &isCompact, &hasThinking, &m.ThinkingText,
+			); err != nil {
+				return nil, nil, err
 			}
-			if isCompact != 0 {
-				prefix.Reset()
-				prefix.Append("compact", content)
-				continue
-			}
-			ordinary := isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
-			if !ordinary || (role != "user" && role != "assistant") {
-				continue
-			}
-			if role == "assistant" && sourceUUID == "" && timestamp == "" && content != "" {
-				key := UsageTurnIdentityKeyFromPrefix(liveID, prefix.Digest(), role, content, scope.ArchiveSalt)
-				updates = append(updates, turnUpdate{id: id, key: key})
-			}
-			prefix.Append(role, content)
+			m.IsSystem = isSystem != 0
+			m.IsCompactBoundary = isCompact != 0
+			m.HasThinking = hasThinking != 0
+			msgs = append(msgs, m)
 		}
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return updates, nil
+		if err := rows.Close(); err != nil {
+			return nil, nil, err
+		}
+		if strings.HasPrefix(liveID, "forge:") {
+			if err := AttachMessageToolCallIDsTx(ctx, tx, "", sid, msgs); err != nil {
+				return nil, nil, err
+			}
+		}
+		prepared := PrepareUsageTurnIdentities(msgs, liveID, scope.ArchiveSalt)
+		var updates []turnUpdate
+		for i := range prepared {
+			if msgs[i].SourceUUID == "" && IsUsageTurnIdentity(prepared[i].SourceUUID) {
+				updates = append(updates, turnUpdate{id: prepared[i].ID, key: prepared[i].SourceUUID})
+			}
+		}
+		var digests map[string]string
+		if strings.HasPrefix(liveID, "forge:") {
+			digests = CollectUsageTurnDigests(prepared, liveID, scope.ArchiveSalt)
+		}
+		return updates, digests, nil
 	}
 	for _, sid := range qualifyingIDs {
-		updates, err := scanSession(sid, effectiveIDBySession[sid])
+		liveID := effectiveIDBySession[sid]
+		updates, digests, err := scanSession(sid, liveID)
 		if err != nil {
 			return err
 		}
 		for _, u := range updates {
 			if _, err := stmt.ExecContext(ctx, u.key, u.id); err != nil {
+				return err
+			}
+		}
+		if len(digests) > 0 {
+			if err := SaveUsageTurnDigestsTx(ctx, tx, liveID, digests); err != nil {
 				return err
 			}
 		}
@@ -1296,10 +1399,10 @@ func compactCopiedSessionsForUsageTx(
 	grokBlob := `(source_uuid != '' AND source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%' AND session_id IN (SELECT id FROM sessions WHERE agent = 'grok'))`
 	forgeBoundary := `(is_compact_boundary = 1 AND session_id IN (SELECT id FROM sessions WHERE agent = 'forge'))`
 	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
-	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
+	if err := prepareCopiedUsageTurnIdentities(ctx, tx, inCopied); err != nil {
 		return err
 	}
-	if err := prepareCopiedUsageTurnIdentities(ctx, tx, inCopied); err != nil {
+	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
 	}
 	statements := []struct {

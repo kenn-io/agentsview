@@ -990,6 +990,11 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	}
+	if !isCopy && replaceMessages {
+		if err := deleteLiveEstimateProvenanceTx(ctx, tx, write.Session.ID); err != nil {
+			return 0, err
+		}
+	}
 	if replaceMessages {
 		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
 		sameMessageCount := priorMessageCount == write.Session.MessageCount
@@ -1003,6 +1008,12 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 		}
+		archiveSalt := db.CachedArchiveSalt()
+		if archiveSalt == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, ArchiveMetadataArchiveSaltKey).Scan(&archiveSalt); err == nil && archiveSalt != "" {
+				db.SetCachedArchiveSalt(archiveSalt)
+			}
+		}
 		if err := restorePinsTx(
 			queries, write.Session.ID, pins, pinRestoreContext{
 				unchangedSource:      unchangedSource,
@@ -1012,7 +1023,7 @@ func (db *DB) writeOneSessionBatchTx(
 				usageOnly:            usageOnly,
 				storedMsgs:           stored,
 				newMsgs:              write.Messages,
-				archiveSalt:          db.CachedArchiveSalt(),
+				archiveSalt:          archiveSalt,
 				usageTurnAliases:     usageTurnAliases,
 			},
 		); err != nil {

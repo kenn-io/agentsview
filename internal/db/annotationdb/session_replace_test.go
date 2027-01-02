@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // seedReplaceSession stores a renamed three-message session with a tool call, two pins, and a usage event.
@@ -1454,4 +1456,388 @@ func TestRewindCopyNotifications(t *testing.T) {
 			assert.Contains(t, fill.Overflow, ids[0])
 		})
 	}
+}
+
+func TestPR5505ReconciliationRegressions(t *testing.T) {
+	t.Parallel()
+	t.Run("forge regenerated reply with different timestamp or tool ID keeps Trash copy", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			nextTS string
+			nextID string
+		}{
+			{name: "different timestamp", nextTS: "2026-10-20T10:05:00Z", nextID: "call_1"},
+			{name: "different tool call ID", nextTS: "2026-10-20T10:00:01Z", nextID: "call_2"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				d := testDB(t)
+				d.SetArchiveContent(config.ArchiveContentUsage)
+				ctx := t.Context()
+				const id = "forge:regen-pin"
+				seed := coretest.MessageCountWrite(id, 2)
+				seed.Session.Agent = "forge"
+				seed.Messages[0].Role, seed.Messages[0].Content = "user", "same prompt"
+				seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "same reply"
+				seed.Messages[1].Timestamp = "2026-10-20T10:00:01Z"
+				seed.Messages[1].Model = "claude-sonnet-4-6"
+				seed.Messages[1].TokenUsage = []byte(`{"input_tokens":100,"output_tokens":50}`)
+				seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 50, true
+				seed.Messages[1].ToolCalls = []db.ToolCall{{ToolUseID: "call_1", ToolName: "Bash", Category: "Bash"}}
+				_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+				require.NoError(t, err)
+				stored, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, stored, 1)
+				_, err = d.PinMessage(ctx, id, stored[0].ID, nil)
+				require.NoError(t, err)
+
+				next := coretest.MessageCountWrite(id, 2)
+				next.Session.Agent = "forge"
+				next.Messages[0].Role, next.Messages[0].Content = "user", "same prompt"
+				next.Messages[1].Role, next.Messages[1].Content = "assistant", "same reply"
+				next.Messages[1].Timestamp = tc.nextTS
+				next.Messages[1].Model = "claude-sonnet-4-6"
+				next.Messages[1].TokenUsage = []byte(`{"input_tokens":120,"output_tokens":60}`)
+				next.Messages[1].OutputTokens, next.Messages[1].HasOutputTokens = 60, true
+				next.Messages[1].ToolCalls = []db.ToolCall{{ToolUseID: tc.nextID, ToolName: "Bash", Category: "Bash"}}
+				next.KeepTrashedCopyOnlyOnPinLoss = true
+				copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, next)
+				require.NoError(t, err)
+				require.NotEmpty(t, copyID, "regenerated reply with distinct %s must create a Trash copy", tc.name)
+				livePins, err := d.ListPinnedMessages(ctx, id, "")
+				require.NoError(t, err)
+				assert.Empty(t, livePins, "pin must not transfer to distinct replacement turn")
+				copyPins, err := d.ListPinnedMessages(ctx, copyID, "")
+				require.NoError(t, err)
+				assert.Len(t, copyPins, 1)
+			})
+		}
+	})
+
+	t.Run("forge full to usage-only replacement with changed reply at same timestamp does not transfer pin", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "forge:policy-switch-edit"
+		seed := coretest.MessageCountWrite(id, 2)
+		seed.Session.Agent = "forge"
+		seed.Messages[0].Role, seed.Messages[0].Content = "user", "original prompt"
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "original reply"
+		seed.Messages[1].Timestamp = "2026-10-20T11:00:01Z"
+		seed.Messages[1].Model = "claude-sonnet-4-6"
+		seed.Messages[1].TokenUsage = []byte(`{"input_tokens":100,"output_tokens":50}`)
+		seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 50, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[1].ID, nil)
+		require.NoError(t, err)
+
+		d.SetArchiveContent(config.ArchiveContentUsage)
+		next := coretest.MessageCountWrite(id, 2)
+		next.Session.Agent = "forge"
+		next.Messages[0].Role, next.Messages[0].Content = "user", "original prompt"
+		next.Messages[1].Role, next.Messages[1].Content = "assistant", "different reply"
+		next.Messages[1].Timestamp = "2026-10-20T11:00:01Z"
+		next.Messages[1].Model = "claude-sonnet-4-6"
+		next.Messages[1].TokenUsage = []byte(`{"input_tokens":100,"output_tokens":50}`)
+		next.Messages[1].OutputTokens, next.Messages[1].HasOutputTokens = 50, true
+		next.KeepTrashedCopyOnlyOnPinLoss = true
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, next)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+		livePins, err := d.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		assert.Empty(t, livePins, "timestamp fallback must not override conflicting usage-turn identity")
+	})
+
+	t.Run("hermes and augure zero-primary live correction suppresses restored copy primary usage", func(t *testing.T) {
+		t.Parallel()
+		for _, agent := range []string{"hermes", "augure-desktop"} {
+			t.Run(agent, func(t *testing.T) {
+				t.Parallel()
+				d := testDB(t)
+				ctx := t.Context()
+				id := agent + ":zero-primary"
+				seed := coretest.MessageCountWrite(id, 2)
+				seed.Session.Agent = agent
+				seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "pinned reply"
+				seed.UsageEvents = []db.UsageEvent{
+					{
+						Source: "session", Model: "claude-sonnet-4-6", ProviderID: "anthropic",
+						DedupKey: "session:" + id + ":claude-sonnet-4-6", OutputTokens: 50,
+						Cost: &money.Money{Microdollars: 10_000}, CostStatus: "exact", CostSource: "provider-reported",
+						OccurredAt: "2026-10-21T10:00:00Z",
+					},
+					{
+						Source: "session", Model: "claude-sonnet-4-6", ProviderID: "anthropic",
+						DedupKey:     `ledger:"` + id + `":"claude-sonnet-4-6":"anthropic":"background":"route-1":"call-1"`,
+						OutputTokens: 100, Cost: &money.Money{Microdollars: 20_000},
+						CostStatus: "exact", CostSource: "provider-reported",
+						OccurredAt: "2026-10-21T10:00:00Z",
+					},
+				}
+				_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+				require.NoError(t, err)
+				stored, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				_, err = d.PinMessage(ctx, id, stored[1].ID, nil)
+				require.NoError(t, err)
+
+				// Rewind live to zero primary + 20 background on the same background route.
+				next := coretest.MessageCountWrite(id, 1)
+				next.Session.Agent = agent
+				next.Messages[0].Role, next.Messages[0].Content = "user", "only prompt"
+				next.UsageEvents = []db.UsageEvent{
+					{
+						Source: "session", Model: "claude-sonnet-4-6", ProviderID: "anthropic",
+						DedupKey:     `ledger:"` + id + `":"claude-sonnet-4-6":"anthropic":"background":"route-1":"call-1"`,
+						OutputTokens: 20, Cost: &money.Money{Microdollars: 4_000},
+						CostStatus: "exact", CostSource: "provider-reported",
+						OccurredAt: "2026-10-21T10:05:00Z",
+					},
+				}
+				next.KeepTrashedCopyOnlyOnPinLoss = true
+				copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, next)
+				require.NoError(t, err)
+				require.NotEmpty(t, copyID)
+
+				_, err = d.RestoreSession(ctx, copyID)
+				require.NoError(t, err)
+				daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+					From: "2026-10-21", To: "2026-10-21", Timezone: "UTC",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, 20, daily.Totals.OutputTokens)
+				assert.Equal(t, int64(4_000), daily.Totals.TotalCost.Microdollars)
+			})
+		}
+	})
+
+	t.Run("codex-cloud live coverage-only row does not suppress restored copy plan report", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "codex-cloud:coverage-only-live"
+		weekly := 1.5
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "codex-cloud"
+		seed.Messages[3].Content = "pinned turn 2"
+		seed.UsageEvents = []db.UsageEvent{
+			{Source: "live", Model: "gpt-5.4", DedupKey: "turn-1", OutputTokens: 100, OccurredAt: "2026-10-22T10:00:00Z"},
+			{Source: "live", Model: "gpt-5.4", DedupKey: "turn-2", OutputTokens: 200, OccurredAt: "2026-10-22T10:01:00Z"},
+		}
+		seed.PlanUsage = &db.SessionPlanUsage{
+			HasPlanUsage: true, DataStatus: "available", DataAsOf: "2026-10-22T10:02:00Z",
+			WeeklyPercent: &weekly, HasCoverage: true, LastCaptureAt: "2026-10-22T10:01:00Z",
+		}
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, nil)
+		require.NoError(t, err)
+
+		next := coretest.MessageCountWrite(id, 2)
+		next.Session.Agent = "codex-cloud"
+		next.UsageEvents = []db.UsageEvent{seed.UsageEvents[0]}
+		next.PlanUsage = &db.SessionPlanUsage{HasCoverage: true, LastCaptureAt: "2026-10-22T10:00:00Z"}
+		next.KeepTrashedCopyOnlyOnPinLoss = true
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, next)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		copyPlan, err := usagedb.New(d.DB).GetSessionPlanUsage(ctx, copyID)
+		require.NoError(t, err)
+		require.NotNil(t, copyPlan)
+		assert.True(t, copyPlan.HasPlanUsage, "coverage-only live row must not hide the only plan report on a restored copy")
+		require.NotNil(t, copyPlan.WeeklyPercent)
+		assert.InDelta(t, 1.5, *copyPlan.WeeklyPercent, 1e-9)
+	})
+
+	t.Run("gptme exact copy charge reversibly suppresses overlapping unpriced live estimate", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "gptme:exact-vs-estimate"
+		ord1 := 1
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "gptme"
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "shared priced reply"
+		seed.Messages[1].Model = "claude-sonnet-4-6"
+		seed.Messages[1].Timestamp = "2026-10-23T10:00:01Z"
+		seed.Messages[3].Role, seed.Messages[3].Content = "assistant", "pinned rewound reply"
+		seed.Messages[3].Model = "claude-sonnet-4-6"
+		seed.Messages[3].Timestamp = "2026-10-23T10:01:01Z"
+		seed.UsageEvents = []db.UsageEvent{
+			{
+				MessageOrdinal: &ord1, Source: "message", Model: "claude-sonnet-4-6",
+				InputTokens: 1000, OutputTokens: 100, Cost: &money.Money{Microdollars: 12_345},
+				CostStatus: "exact", CostSource: "provider-reported",
+				OccurredAt: "2026-10-23T10:00:01Z", DedupKey: "gptme:msg:1",
+			},
+		}
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 100, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, nil)
+		require.NoError(t, err)
+
+		// Rewrite drops provider price on turn 1 (falls back to unpriced messages.token_usage)
+		// and rewinds pinned turn 2.
+		next := coretest.MessageCountWrite(id, 2)
+		next.Session.Agent = "gptme"
+		next.Messages[1].Role, next.Messages[1].Content = "assistant", "shared priced reply"
+		next.Messages[1].Model = "claude-sonnet-4-6"
+		next.Messages[1].Timestamp = "2026-10-23T10:00:01Z"
+		next.Messages[1].TokenUsage = []byte(`{"input_tokens":1000,"output_tokens":100}`)
+		next.Messages[1].OutputTokens, next.Messages[1].HasOutputTokens = 100, true
+		next.Session.TotalOutputTokens, next.Session.HasTotalOutputTokens = 100, true
+		next.ReplaceMessages = true
+		next.KeepTrashedCopyOnlyOnPinLoss = true
+		_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{next})
+		require.NoError(t, err)
+		trashedIDs := coretest.TrashedSessionIDs(t, listingdb.New(d.DB))
+		require.Len(t, trashedIDs, 1)
+		copyID := trashedIDs[0]
+
+		// Restoring the copy counts turn 1 ONCE using the exact provider charge.
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-23", To: "2026-10-23", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 100, daily.Totals.OutputTokens, "exact copy charge and live unpriced estimate must not double-count")
+		assert.Equal(t, int64(12_345), daily.Totals.TotalCost.Microdollars)
+
+		// Trashing/deleting the copy restores the live unpriced estimate.
+		require.NoError(t, d.DeleteSession(ctx, copyID))
+		dailyAfterDelete, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-23", To: "2026-10-23", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 100, dailyAfterDelete.Totals.OutputTokens, "deleting the priced copy must restore live's unpriced estimate")
+	})
+
+	t.Run("gptme current-version timezone change between parses deduplicates shared turn", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		salt, err := d.GetOrCreateArchiveSalt(ctx)
+		require.NoError(t, err)
+		const id = "gptme:current-tz-change"
+
+		// Initial parse in UTC-4: naive 10:00:01 -> 14:00:01Z, naive 10:01:01 -> 14:01:01Z.
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "gptme"
+		seed.DataVersion = db.CurrentDataVersion()
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "shared reply"
+		seed.Messages[1].Model = "claude-sonnet-4-6"
+		seed.Messages[1].Timestamp = "2026-10-24T14:00:01Z"
+		seed.Messages[1].TokenUsage = []byte(`{"input_tokens":1000,"output_tokens":100}`)
+		seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 100, true
+		seed.Messages[3].Role, seed.Messages[3].Content = "assistant", "pinned reply"
+		seed.Messages[3].Model = "claude-sonnet-4-6"
+		seed.Messages[3].Timestamp = "2026-10-24T14:01:01Z"
+		seed.Messages[3].TokenUsage = []byte(`{"input_tokens":2000,"output_tokens":200}`)
+		seed.Messages[3].OutputTokens, seed.Messages[3].HasOutputTokens = 200, true
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 300, true
+		seed.GptmeTimestampEvidence = db.BuildGptmeTimestampEvidence([]parser.GptmeTimestampObservation{
+			{Role: parser.RoleAssistant, UTC: "2026-10-24T14:00:01Z", Pre262UTC: "2026-10-24T10:00:01Z", Content: "shared reply"},
+			{Role: parser.RoleAssistant, UTC: "2026-10-24T14:01:01Z", Pre262UTC: "2026-10-24T10:01:01Z", Content: "pinned reply"},
+		}, salt)
+		_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, nil)
+		require.NoError(t, err)
+
+		// Second parse on same CurrentDataVersion in UTC: naive 10:00:01 -> 10:00:01Z, turn 2 rewound.
+		next := coretest.MessageCountWrite(id, 2)
+		next.Session.Agent = "gptme"
+		next.DataVersion = db.CurrentDataVersion()
+		next.Messages[1].Role, next.Messages[1].Content = "assistant", "shared reply"
+		next.Messages[1].Model = "claude-sonnet-4-6"
+		next.Messages[1].Timestamp = "2026-10-24T10:00:01Z"
+		next.Messages[1].TokenUsage = []byte(`{"input_tokens":1000,"output_tokens":100}`)
+		next.Messages[1].OutputTokens, next.Messages[1].HasOutputTokens = 100, true
+		next.Session.TotalOutputTokens, next.Session.HasTotalOutputTokens = 100, true
+		next.GptmeTimestampEvidence = db.BuildGptmeTimestampEvidence([]parser.GptmeTimestampObservation{
+			{Role: parser.RoleAssistant, UTC: "2026-10-24T10:00:01Z", Pre262UTC: "2026-10-24T10:00:01Z", Content: "shared reply"},
+		}, salt)
+		next.KeepTrashedCopyOnlyOnPinLoss = true
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, next)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-24", To: "2026-10-24", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 300, daily.Totals.OutputTokens, "shared naive turn across UTC-4 -> UTC switch must not double-count")
+	})
+}
+
+func TestGptmeUTCPlus4TimezoneUpgradePinNoMigration(t *testing.T) {
+	origLocal := time.Local                      //nolint:forbidigo // test simulates UTC+4 local timezone for gptme v261->v262 pin migration
+	time.Local = time.FixedZone("UTC+4", 4*3600) //nolint:forbidigo // test simulates UTC+4 local timezone for gptme v261->v262 pin migration
+	defer func() {
+		time.Local = origLocal //nolint:forbidigo // restore local timezone after test
+	}()
+
+	const salt = "0123456789abcdef0123456789abcdef"
+	ev := db.BuildGptmeTimestampEvidence([]parser.GptmeTimestampObservation{
+		{Role: parser.RoleUser, UTC: "2026-10-25T06:00:00Z", Pre262UTC: "2026-10-25T10:00:00Z", Content: "repeat"},
+		{Role: parser.RoleAssistant, UTC: "2026-10-25T06:00:01Z", Pre262UTC: "2026-10-25T10:00:01Z", Content: "ok"},
+		{Role: parser.RoleUser, UTC: "2026-10-25T10:00:00Z", IsExplicit: true, Content: "repeat"},
+		{Role: parser.RoleAssistant, UTC: "2026-10-25T10:00:01Z", IsExplicit: true, Content: "ok"},
+	}, salt)
+
+	// Full mode with repeated prompt: both assistant and user pins stay on ordinals 1 and 0.
+	oldFull := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "repeat", Timestamp: "2026-10-25T10:00:00Z"},
+		{Ordinal: 1, Role: "assistant", Content: "ok", Timestamp: "2026-10-25T10:00:01Z"},
+	}
+	newFull := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "repeat", Timestamp: "2026-10-25T06:00:00Z"},
+		{Ordinal: 1, Role: "assistant", Content: "ok", Timestamp: "2026-10-25T06:00:01Z"},
+		{Ordinal: 2, Role: "user", Content: "repeat", Timestamp: "2026-10-25T10:00:00Z"},
+		{Ordinal: 3, Role: "assistant", Content: "ok", Timestamp: "2026-10-25T10:00:01Z"},
+	}
+	gotAsst, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+		oldFull, newFull, 1, "assistant", "ok", "2026-10-25T10:00:01Z", true, false, ev, salt,
+	)
+	require.True(t, ok)
+	assert.Equal(t, 1, gotAsst.Ordinal, "assistant pin must stay on ordinal 1")
+
+	gotUser, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+		oldFull, newFull, 0, "user", "repeat", "2026-10-25T10:00:00Z", true, false, ev, salt,
+	)
+	require.True(t, ok)
+	assert.Equal(t, 0, gotUser.Ordinal, "user pin must stay on ordinal 0")
+
+	// Usage-only mode (empty content): assistant pin stays on ordinal 1.
+	oldUsage := []db.Message{
+		{Ordinal: 1, Role: "assistant", Content: "", Timestamp: "2026-10-25T10:00:01Z"},
+	}
+	newUsage := []db.Message{
+		{Ordinal: 1, Role: "assistant", Content: "", Timestamp: "2026-10-25T06:00:01Z"},
+		{Ordinal: 3, Role: "assistant", Content: "", Timestamp: "2026-10-25T10:00:01Z"},
+	}
+	gotUsage, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+		oldUsage, newUsage, 1, "assistant", "", "2026-10-25T10:00:01Z", true, true, ev, salt,
+	)
+	require.True(t, ok)
+	assert.Equal(t, 1, gotUsage.Ordinal, "usage-only assistant pin must stay on ordinal 1")
 }

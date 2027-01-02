@@ -4101,6 +4101,54 @@ func (e GptmeTimestampEvidence) AllowsRawMatch(role, v262TS, content, salt strin
 	return !gptmeHasNonZeroLocalOffset(v262TS)
 }
 
+// NaiveWallClockKeys returns the recorded naive wall-clock UTC keys (as v261
+// would have stored them) for a message observed at v262TS under this
+// parse-time evidence. It checks message-scoped evidence first when available
+// before falling back to role-scoped pairs.
+func (e GptmeTimestampEvidence) NaiveWallClockKeys(role, v262TS, content, salt string) []string {
+	if !e.Known || role == "" || v262TS == "" {
+		return nil
+	}
+	canon := canonicalTimestampKey(v262TS)
+	if mk := gptmeEvidenceMsgKey(role, canon, content, salt); mk != "" && (e.NaiveMsg[mk] || e.ExplicitMsg[mk]) {
+		if !e.NaiveMsg[mk] {
+			return nil
+		}
+		prefix := role + "\x00"
+		midSuffix := "\x00" + canon + "\x00"
+		var out []string
+		for k := range e.NaiveMsgPairs {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			rest := k[len(prefix):]
+			pre, _, ok := strings.Cut(rest, midSuffix)
+			if !ok || pre == "" || strings.Contains(pre, "\x00") {
+				continue
+			}
+			if gptmeEvidenceMsgPairKey(role, pre, canon, content, salt) == k && !slices.Contains(out, pre) {
+				out = append(out, pre)
+			}
+		}
+		return out
+	}
+	if !e.NaiveRole[gptmeEvidenceRoleKey(role, canon)] {
+		return nil
+	}
+	prefix := role + "\x00"
+	suffix := "\x00" + canon
+	var out []string
+	for k := range e.NaivePairs {
+		if strings.HasPrefix(k, prefix) && strings.HasSuffix(k, suffix) {
+			mid := k[len(prefix) : len(k)-len(suffix)]
+			if mid != "" && !strings.Contains(mid, "\x00") && !slices.Contains(out, mid) {
+				out = append(out, mid)
+			}
+		}
+	}
+	return out
+}
+
 // PrefersConverted reports whether evidence proves v262TS came from a naive
 // local timestamp and no explicit-offset message of the same role was observed
 // at priorTS.
@@ -4210,6 +4258,9 @@ func MatchDatedPolicySwitchPin(
 		return Message{}, false
 	}
 	target := newMatches[oldRank-1]
+	if IsUsageTurnIdentity(target.SourceUUID) {
+		return Message{}, false
+	}
 	if !targetUsageOnly && target.Content == "" {
 		return Message{}, false
 	}
@@ -4521,10 +4572,11 @@ func matchGptmeTimezoneUpgradePin(
 				rAvail := rawAvail(k)
 				if len(rAvail) > 0 && len(cAvail) == oldN {
 					var convMatchesCtx, rawMatchesCtx bool
-					if !ignoreContent {
+					if !ignoreContent && pinnedRole != "user" {
 						convMatchesCtx = bucketPromptsMatch(oldOrds, cAvail)
 						rawMatchesCtx = bucketPromptsMatch(oldOrds, rAvail)
-					} else {
+					}
+					if convMatchesCtx == rawMatchesCtx {
 						convMatchesCtx = bucketOrdinalsMatch(oldOrds, cAvail)
 						rawMatchesCtx = bucketOrdinalsMatch(oldOrds, rAvail)
 					}
@@ -5072,6 +5124,12 @@ func restorePinsTx(
 					return err
 				}
 			}
+			if restored == 0 && hasNewUsageTurn() {
+				restored, err = restorePinToDerivedUsageTurnIndexedTx(tx, sessionID, sp, getOldDerivedByOrd(), getNewMsgOrdsByKey(), rctx.usageTurnAliases)
+				if err != nil {
+					return err
+				}
+			}
 			if restored == 0 && sp.timestamp != "" {
 				if target, ok := MatchDatedPolicySwitchPin(
 					rctx.storedMsgs, rctx.newMsgs,
@@ -5081,12 +5139,6 @@ func restorePinsTx(
 					if err != nil {
 						return err
 					}
-				}
-			}
-			if restored == 0 && hasNewUsageTurn() {
-				restored, err = restorePinToDerivedUsageTurnIndexedTx(tx, sessionID, sp, getOldDerivedByOrd(), getNewMsgOrdsByKey(), rctx.usageTurnAliases)
-				if err != nil {
-					return err
 				}
 			}
 		}

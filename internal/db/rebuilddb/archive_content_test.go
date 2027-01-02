@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -516,5 +518,62 @@ func TestUsageOnlyForgeRetainsContentFreeCompactBoundaries(t *testing.T) {
 		got, err := dest.GetAllMessages(t.Context(), "forge:s")
 		require.NoError(t, err)
 		check(t, got)
+	})
+
+	t.Run("dated forge copy preserves turn identities and digests on usage-only rebuild", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		source := testDB(t)
+		const id = "forge:dated-copy"
+		seed := coretest.MessageCountWrite(id, 2)
+		seed.Session.Agent = "forge"
+		seed.Messages[0].Role, seed.Messages[0].Content = "user", "prompt"
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "reply A"
+		seed.Messages[1].Model = "claude-sonnet-4-6"
+		seed.Messages[1].Timestamp = "2026-10-26T10:00:01Z"
+		seed.Messages[1].TokenUsage = []byte(`{"input_tokens":100,"output_tokens":50}`)
+		seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 50, true
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 50, true
+		_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := source.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = annotationdb.New(source.DB).PinMessage(ctx, id, stored[1].ID, nil)
+		require.NoError(t, err)
+
+		// Replace with distinct reply B sharing the exact same timestamp, model, and counters.
+		next := coretest.MessageCountWrite(id, 2)
+		next.Session.Agent = "forge"
+		next.Messages[0].Role, next.Messages[0].Content = "user", "prompt"
+		next.Messages[1].Role, next.Messages[1].Content = "assistant", "reply B"
+		next.Messages[1].Model = "claude-sonnet-4-6"
+		next.Messages[1].Timestamp = "2026-10-26T10:00:01Z"
+		next.Messages[1].TokenUsage = []byte(`{"input_tokens":100,"output_tokens":50}`)
+		next.Messages[1].OutputTokens, next.Messages[1].HasOutputTokens = 50, true
+		next.Session.TotalOutputTokens, next.Session.HasTotalOutputTokens = 50, true
+		next.KeepTrashedCopyOnlyOnPinLoss = true
+		copyID, err := source.ReplaceSessionKeepingTrashedCopy(ctx, next)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		dest := testDB(t)
+		dest.SetArchiveContent(config.ArchiveContentUsage)
+		_, err = dest.CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
+		require.NoError(t, err)
+
+		liveMsgs, err := dest.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, liveMsgs, 1)
+		assert.True(t, db.IsUsageTurnIdentity(liveMsgs[0].SourceUUID), "dated forge live row must receive usage-turn identity")
+
+		copyMsgs, err := dest.GetAllMessages(ctx, copyID)
+		require.NoError(t, err)
+		require.Len(t, copyMsgs, 1)
+		assert.True(t, db.IsUsageTurnIdentity(copyMsgs[0].SourceUUID), "dated forge copy row must receive usage-turn identity")
+		assert.NotEqual(t, liveMsgs[0].SourceUUID, copyMsgs[0].SourceUUID, "distinct replies at same timestamp must have distinct identities")
+
+		digests, err := dest.LoadUsageTurnDigests(ctx, id)
+		require.NoError(t, err)
+		assert.NotEmpty(t, digests[liveMsgs[0].SourceUUID], "usage-only rebuild must persist forge content digests before stripping text")
 	})
 }

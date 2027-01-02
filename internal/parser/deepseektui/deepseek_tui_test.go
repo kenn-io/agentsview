@@ -276,3 +276,33 @@ func TestCodeWhaleCompactionCheckpoint(t *testing.T) {
 		assert.Equal(t, want, messages[i+1].Content)
 	}
 }
+
+func TestCodeWhaleMalformedSkippedRoleCountsAsMalformed(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"system", "developer", "latest_reminder"} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			path := testkit.CreateFile(t, "session_"+role+".json", `{"metadata":{"id":"session_`+role+`"},"messages":[
+				{"role":"user","content":[{"type":"text","text":"prompt"}]},
+				{"role":"`+role+`","content":[{"type":"text","text":42}]}
+			]}`)
+			provider, ok := newTestProvider(parser.AgentDeepSeekTUI, parser.ProviderConfig{
+				Roots:   []string{filepath.Dir(path)},
+				Machine: "local",
+			})
+			require.True(t, ok)
+			outcome, err := provider.Parse(t.Context(), parser.ParseRequest{
+				Source: parser.SourceRef{
+					Provider:       parser.AgentDeepSeekTUI,
+					Key:            path,
+					DisplayPath:    path,
+					FingerprintKey: path,
+				},
+				Machine: "local",
+			})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Positive(t, outcome.Results[0].Result.Session.MalformedLines, "malformed content on skipped role %s must flag MalformedLines", role)
+		})
+	}
+}
