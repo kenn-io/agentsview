@@ -28,6 +28,7 @@ type SessionBatchWrite struct {
 	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
 	StagedToolKeys    map[string]string
+	UsageTurnAliases  []UsageTurnAlias
 	ArchiveProvenance *ArchiveSessionProvenance
 	Session           Session
 	Messages          []Message
@@ -942,15 +943,38 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	}
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, write.Session.ID)
+	if err != nil {
+		return 0, err
+	}
+	if !isCopy && len(write.UsageTurnAliases) > 0 {
+		if err := SaveUsageTurnAliasesTx(ctx, tx, write.Session.ID, write.UsageTurnAliases); err != nil {
+			return 0, err
+		}
+	}
+	var gptmeEvidence GptmeTimestampEvidence
+	if !isCopy && (write.Session.Agent == string(parser.AgentGptme) || priorAgent == string(parser.AgentGptme)) {
+		var observed GptmeTimestampEvidence
+		if write.Session.FilePath != nil && *write.Session.FilePath != "" {
+			observed = LoadGptmeTimestampEvidence(ctx, *write.Session.FilePath)
+		}
+		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, write.Session.ID, observed)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if replaceMessages {
 		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
 		sameMessageCount := priorMessageCount == write.Session.MessageCount
 		gptmeTZUpgrade := priorAgent == string(parser.AgentGptme) &&
 			priorDataVersion > 0 && priorDataVersion < 262 &&
 			write.DataVersion >= 262
-		var gptmeEvidence GptmeTimestampEvidence
-		if gptmeTZUpgrade && write.Session.FilePath != nil && *write.Session.FilePath != "" {
-			gptmeEvidence = LoadGptmeTimestampEvidence(ctx, *write.Session.FilePath)
+		var usageTurnAliases UsageTurnAliasGraph
+		if !isCopy {
+			usageTurnAliases, err = LoadUsageTurnAliasesTx(ctx, tx, write.Session.ID)
+			if err != nil {
+				return 0, err
+			}
 		}
 		if err := restorePinsTx(
 			queries, write.Session.ID, pins, pinRestoreContext{
@@ -962,6 +986,7 @@ func (db *DB) writeOneSessionBatchTx(
 				storedMsgs:           stored,
 				newMsgs:              write.Messages,
 				archiveSalt:          db.CachedArchiveSalt(),
+				usageTurnAliases:     usageTurnAliases,
 			},
 		); err != nil {
 			return 0, err
@@ -997,10 +1022,6 @@ func (db *DB) writeOneSessionBatchTx(
 				write.Session.ID, err,
 			)
 		}
-	}
-	isCopy, err := isReplacedSessionCopyTx(ctx, tx, write.Session.ID)
-	if err != nil {
-		return 0, err
 	}
 	if !isCopy {
 		changedCopies, err := db.reconcileReplacedFamilyTx(ctx, tx, write.Session.ID)

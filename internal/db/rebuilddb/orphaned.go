@@ -4170,6 +4170,11 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			return oldDerivedByOrd, nil
 		}
 
+		usageTurnAliases, err := db.LoadUsageTurnAliasesTx(ctx, tx, newSID)
+		if err != nil {
+			return fmt.Errorf("loading usage-turn aliases for %s: %w", newSID, err)
+		}
+
 		for _, u := range group {
 			isGptmeTZ := u.oldAgent == string(parser.AgentGptme) &&
 				u.oldDataVersion > 0 && u.oldDataVersion < 262 &&
@@ -4185,7 +4190,14 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				if !targetUsageOnly && salt == "" {
 					continue
 				}
-				matches := getNewDerivedByKey()[derivedKey{u.sourceUUID, u.role, u.ordinary}]
+				derivedByKey := getNewDerivedByKey()
+				var matches []db.Message
+				for _, candUUID := range usageTurnAliases.Equivalents(u.sourceUUID) {
+					if m := derivedByKey[derivedKey{candUUID, u.role, u.ordinary}]; len(m) > 0 {
+						matches = m
+						break
+					}
+				}
 				if len(matches) > 0 {
 					oldIdx, err := getOldUsageTurnByOrd()
 					if err != nil {
@@ -4212,7 +4224,13 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 					return fmt.Errorf("deriving prior usage-turn identity for %s: %w", oldSID, err)
 				}
 				if entry, ok := odIdx[u.ordinal]; ok && db.IsUsageTurnIdentity(entry.uuid) {
-					matches := newUsageTurnByKey[derivedKey{entry.uuid, u.role, u.ordinary}]
+					var matches []db.Message
+					for _, candUUID := range usageTurnAliases.Equivalents(entry.uuid) {
+						if m := newUsageTurnByKey[derivedKey{candUUID, u.role, u.ordinary}]; len(m) > 0 {
+							matches = m
+							break
+						}
+					}
 					if len(matches) > 0 && ((entry.count == 1 && len(matches) == 1) || (len(matches) == entry.count && entry.rank >= 1 && entry.rank <= len(matches))) {
 						target := matches[entry.rank-1]
 						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
@@ -4243,7 +4261,10 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				}
 				var gptmeFilePath string
 				_ = tx.QueryRowContext(ctx, `SELECT COALESCE(file_path, '') FROM sessions WHERE id = ?`, newSID).Scan(&gptmeFilePath)
-				gptmeEvidence := db.LoadGptmeTimestampEvidence(ctx, gptmeFilePath)
+				gptmeEvidence, err := db.SaveGptmeTimestampEvidenceTx(ctx, tx, newSID, db.LoadGptmeTimestampEvidence(ctx, gptmeFilePath))
+				if err != nil {
+					return fmt.Errorf("loading gptme timestamp evidence for %s: %w", newSID, err)
+				}
 				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
 					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly, gptmeEvidence,
 				); ok {

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -3351,6 +3353,178 @@ type pinRestoreContext struct {
 	storedMsgs           []Message
 	newMsgs              []Message
 	archiveSalt          string
+	usageTurnAliases     UsageTurnAliasGraph
+}
+
+const (
+	gptmeTimestampEvidenceMetadataPrefix = "gptme_ts_evidence:"
+	usageTurnAliasesMetadataPrefix       = "usage_turn_aliases:"
+)
+
+// UsageTurnAlias links a pre-compaction derived usage-turn identity to its
+// canonical post-compaction identity for the same retained assistant reply.
+type UsageTurnAlias struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// UsageTurnAliasGraph tracks transitive equivalence classes among derived
+// usage-turn identities across compactions for one live session.
+type UsageTurnAliasGraph struct {
+	adj map[string][]string
+}
+
+func newUsageTurnAliasGraph(edges map[string]string) UsageTurnAliasGraph {
+	if len(edges) == 0 {
+		return UsageTurnAliasGraph{}
+	}
+	adj := make(map[string][]string, len(edges)*2)
+	add := func(a, b string) {
+		if !slices.Contains(adj[a], b) {
+			adj[a] = append(adj[a], b)
+		}
+	}
+	for from, to := range edges {
+		if !IsUsageTurnIdentity(from) || !IsUsageTurnIdentity(to) || from == to {
+			continue
+		}
+		add(from, to)
+		add(to, from)
+	}
+	if len(adj) == 0 {
+		return UsageTurnAliasGraph{}
+	}
+	for k := range adj {
+		slices.Sort(adj[k])
+	}
+	return UsageTurnAliasGraph{adj: adj}
+}
+
+// Equivalents returns uuid followed by every usage-turn identity transitively
+// linked to it in deterministic order.
+func (g UsageTurnAliasGraph) Equivalents(uuid string) []string {
+	if uuid == "" {
+		return nil
+	}
+	if len(g.adj) == 0 || len(g.adj[uuid]) == 0 {
+		return []string{uuid}
+	}
+	seen := map[string]bool{uuid: true}
+	queue := []string{uuid}
+	for i := 0; i < len(queue); i++ {
+		cur := queue[i]
+		for _, next := range g.adj[cur] {
+			if !seen[next] {
+				seen[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	if len(queue) > 2 {
+		slices.Sort(queue[1:])
+	}
+	return queue
+}
+
+// LoadUsageTurnAliasesTx loads persisted compaction turn-identity aliases for
+// liveSessionID from archive_metadata.
+func LoadUsageTurnAliasesTx(ctx context.Context, tx *sql.Tx, liveSessionID string) (UsageTurnAliasGraph, error) {
+	if liveSessionID == "" {
+		return UsageTurnAliasGraph{}, nil
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, usageTurnAliasesMetadataPrefix+liveSessionID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UsageTurnAliasGraph{}, nil
+	}
+	if err != nil {
+		return UsageTurnAliasGraph{}, fmt.Errorf("loading usage turn aliases for %s: %w", liveSessionID, err)
+	}
+	var edges map[string]string
+	if err := json.Unmarshal([]byte(raw), &edges); err != nil {
+		return UsageTurnAliasGraph{}, fmt.Errorf("decoding usage turn aliases for %s: %w", liveSessionID, err)
+	}
+	return newUsageTurnAliasGraph(edges), nil
+}
+
+// SaveUsageTurnAliasesTx merges aliases into archive_metadata for liveSessionID.
+func SaveUsageTurnAliasesTx(ctx context.Context, tx *sql.Tx, liveSessionID string, aliases []UsageTurnAlias) error {
+	if liveSessionID == "" || len(aliases) == 0 {
+		return nil
+	}
+	edges := make(map[string]string)
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, usageTurnAliasesMetadataPrefix+liveSessionID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading usage turn aliases for %s: %w", liveSessionID, err)
+	}
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &edges)
+	}
+	changed := false
+	for _, a := range aliases {
+		if !IsUsageTurnIdentity(a.From) || !IsUsageTurnIdentity(a.To) || a.From == a.To {
+			continue
+		}
+		if edges[a.From] != a.To {
+			edges[a.From] = a.To
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.Marshal(edges, json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("marshaling usage turn aliases for %s: %w", liveSessionID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_metadata (key, value, updated_at)
+		VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		ON CONFLICT(key) DO UPDATE SET
+			value = excluded.value,
+			updated_at = excluded.updated_at`,
+		usageTurnAliasesMetadataPrefix+liveSessionID, string(encoded),
+	); err != nil {
+		return fmt.Errorf("saving usage turn aliases for %s: %w", liveSessionID, err)
+	}
+	return nil
+}
+
+// ComputeCompactedArchiveTurnAliases returns pre-compaction-to-post-compaction
+// usage-turn aliases for assistant replies behind a compact boundary in a full
+// transcript before usage-only projection removes prompts.
+func ComputeCompactedArchiveTurnAliases(messages []Message, sessionID, salt string) []UsageTurnAlias {
+	if salt == "" || len(messages) == 0 {
+		return nil
+	}
+	prefix := NewOrdinaryPrefixHasher()
+	continuous := NewOrdinaryPrefixHasher()
+	sawCompact := false
+	var aliases []UsageTurnAlias
+	for _, m := range messages {
+		if m.IsCompactBoundary {
+			sawCompact = true
+			prefix.Reset()
+			prefix.Append("compact", m.Content)
+			continue
+		}
+		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
+			continue
+		}
+		if sawCompact && m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
+			sid := cmp.Or(sessionID, m.SessionID)
+			postKey := UsageTurnIdentityKeyFromPrefix(sid, prefix.Digest(), m.Role, m.Content, salt)
+			preKey := UsageTurnIdentityKeyFromPrefix(sid, continuous.Digest(), m.Role, m.Content, salt)
+			if IsUsageTurnIdentity(preKey) && IsUsageTurnIdentity(postKey) && preKey != postKey {
+				aliases = append(aliases, UsageTurnAlias{From: preKey, To: postKey})
+			}
+		}
+		prefix.Append(m.Role, m.Content)
+		continuous.Append(m.Role, m.Content)
+	}
+	return aliases
 }
 
 // GptmeTimestampEvidence classifies canonical UTC timestamps observed in a
@@ -3426,19 +3600,137 @@ func LoadGptmeTimestampEvidence(ctx context.Context, filePath string) GptmeTimes
 	}
 }
 
+// Merge combines two gptme timestamp evidence sets monotonically.
+func (e GptmeTimestampEvidence) Merge(other GptmeTimestampEvidence) GptmeTimestampEvidence {
+	if !other.Known {
+		return e
+	}
+	if !e.Known {
+		return GptmeTimestampEvidence{
+			Known:       true,
+			NaiveUTC:    maps.Clone(other.NaiveUTC),
+			ExplicitUTC: maps.Clone(other.ExplicitUTC),
+		}
+	}
+	out := GptmeTimestampEvidence{
+		Known:       true,
+		NaiveUTC:    maps.Clone(e.NaiveUTC),
+		ExplicitUTC: maps.Clone(e.ExplicitUTC),
+	}
+	for k := range other.NaiveUTC {
+		if out.NaiveUTC == nil {
+			out.NaiveUTC = make(map[string]bool)
+		}
+		out.NaiveUTC[k] = true
+	}
+	for k := range other.ExplicitUTC {
+		if out.ExplicitUTC == nil {
+			out.ExplicitUTC = make(map[string]bool)
+		}
+		out.ExplicitUTC[k] = true
+	}
+	return out
+}
+
+type persistedGptmeTimestampEvidence struct {
+	Naive    []string `json:"naive,omitempty"`
+	Explicit []string `json:"explicit,omitempty"`
+}
+
+// LoadPersistedGptmeTimestampEvidenceTx loads archived gptme timestamp evidence
+// for liveSessionID from archive_metadata.
+func LoadPersistedGptmeTimestampEvidenceTx(ctx context.Context, tx *sql.Tx, liveSessionID string) (GptmeTimestampEvidence, error) {
+	if liveSessionID == "" {
+		return GptmeTimestampEvidence{}, nil
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, gptmeTimestampEvidenceMetadataPrefix+liveSessionID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GptmeTimestampEvidence{}, nil
+	}
+	if err != nil {
+		return GptmeTimestampEvidence{}, fmt.Errorf("loading gptme timestamp evidence for %s: %w", liveSessionID, err)
+	}
+	var doc persistedGptmeTimestampEvidence
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return GptmeTimestampEvidence{}, fmt.Errorf("decoding gptme timestamp evidence for %s: %w", liveSessionID, err)
+	}
+	if len(doc.Naive) == 0 && len(doc.Explicit) == 0 {
+		return GptmeTimestampEvidence{}, nil
+	}
+	var naiveUTC, explicitUTC map[string]bool
+	if len(doc.Naive) > 0 {
+		naiveUTC = make(map[string]bool, len(doc.Naive))
+		for _, k := range doc.Naive {
+			if k != "" {
+				naiveUTC[k] = true
+			}
+		}
+	}
+	if len(doc.Explicit) > 0 {
+		explicitUTC = make(map[string]bool, len(doc.Explicit))
+		for _, k := range doc.Explicit {
+			if k != "" {
+				explicitUTC[k] = true
+			}
+		}
+	}
+	return GptmeTimestampEvidence{
+		Known:       true,
+		NaiveUTC:    naiveUTC,
+		ExplicitUTC: explicitUTC,
+	}, nil
+}
+
+// SaveGptmeTimestampEvidenceTx merges observed gptme timestamp evidence into
+// archive_metadata for liveSessionID and returns the combined evidence.
+func SaveGptmeTimestampEvidenceTx(ctx context.Context, tx *sql.Tx, liveSessionID string, observed GptmeTimestampEvidence) (GptmeTimestampEvidence, error) {
+	persisted, err := LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveSessionID)
+	if err != nil {
+		return GptmeTimestampEvidence{}, err
+	}
+	merged := persisted.Merge(observed)
+	if !merged.Known || liveSessionID == "" {
+		return merged, nil
+	}
+	if persisted.Known && len(merged.NaiveUTC) == len(persisted.NaiveUTC) && len(merged.ExplicitUTC) == len(persisted.ExplicitUTC) {
+		return merged, nil
+	}
+	doc := persistedGptmeTimestampEvidence{}
+	for k := range merged.NaiveUTC {
+		doc.Naive = append(doc.Naive, k)
+	}
+	for k := range merged.ExplicitUTC {
+		doc.Explicit = append(doc.Explicit, k)
+	}
+	slices.Sort(doc.Naive)
+	slices.Sort(doc.Explicit)
+	encoded, err := json.Marshal(doc, json.Deterministic(true))
+	if err != nil {
+		return GptmeTimestampEvidence{}, fmt.Errorf("marshaling gptme timestamp evidence for %s: %w", liveSessionID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_metadata (key, value, updated_at)
+		VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		ON CONFLICT(key) DO UPDATE SET
+			value = excluded.value,
+			updated_at = excluded.updated_at`,
+		gptmeTimestampEvidenceMetadataPrefix+liveSessionID, string(encoded),
+	); err != nil {
+		return GptmeTimestampEvidence{}, fmt.Errorf("saving gptme timestamp evidence for %s: %w", liveSessionID, err)
+	}
+	return merged, nil
+}
+
 // AllowsConvertedTo reports whether a v262+ UTC timestamp may match a pre-v262
-// timestamp via naive local-to-UTC conversion. Explicit-offset timestamps in
-// the source file are rejected; timestamps absent from the current file fall
-// back to allowed.
+// timestamp via naive local-to-UTC conversion. When evidence is known, only
+// timestamps verified to originate from naive local wall-clock strings are
+// permitted to convert.
 func (e GptmeTimestampEvidence) AllowsConvertedTo(v262TS string) bool {
 	if !e.Known || v262TS == "" {
 		return true
 	}
-	k := canonicalTimestampKey(v262TS)
-	if !e.NaiveUTC[k] && !e.ExplicitUTC[k] {
-		return true
-	}
-	return e.NaiveUTC[k]
+	return e.NaiveUTC[canonicalTimestampKey(v262TS)]
 }
 
 func canonicalTimestampKey(ts string) string {
@@ -3721,6 +4013,44 @@ func matchGptmeTimezoneUpgradePin(
 		}
 		if !progressed {
 			break
+		}
+	}
+
+	// Phase 2.5: when source evidence proves the converted target came from a
+	// naive local timestamp and no explicit-offset timestamp exists at the raw
+	// UTC instant, prefer the verified conversion over an appended naive reply
+	// whose converted UTC happens to equal the old raw key (e.g., UTC+4
+	// 10:00:01 -> 06:00:01Z plus appended 14:00:01 -> 10:00:01Z).
+	if evidence.Known {
+		for {
+			progressed := false
+			for _, k := range oldKeys {
+				if done[k] {
+					continue
+				}
+				ck := convKey[k]
+				if ck == "" || len(newAvail[ck]) == 0 {
+					continue
+				}
+				if !evidence.NaiveUTC[ck] || evidence.ExplicitUTC[k] {
+					continue
+				}
+				oldN := len(oldBuckets[k])
+				avail := newAvail[ck]
+				if len(avail) == oldN {
+					resolved[k] = avail
+					delete(newAvail, ck)
+					done[k] = true
+					progressed = true
+				} else if len(avail) < oldN {
+					delete(newAvail, ck)
+					done[k] = true
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
 		}
 	}
 
@@ -4165,11 +4495,19 @@ func restorePinsTx(
 		}
 		if sp.SourceUUID != "" {
 			if IsUsageTurnIdentity(sp.SourceUUID) && !rctx.usageOnly {
-				// Switching usage-only -> full: match the derived identity on
-				// full-text rows directly and never attach to a blank
-				// historical stub row or blind ordinal fallback.
-				if _, err := restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, sp, getNewDerivedOrds()); err != nil {
-					return err
+				// Switching usage-only -> full: match the derived identity (or
+				// any compaction alias) on full-text rows directly and never
+				// attach to a blank historical stub row or blind ordinal fallback.
+				for _, candUUID := range rctx.usageTurnAliases.Equivalents(sp.SourceUUID) {
+					candPin := sp
+					candPin.SourceUUID = candUUID
+					n, err := restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, candPin, getNewDerivedOrds())
+					if err != nil {
+						return err
+					}
+					if n > 0 {
+						break
+					}
 				}
 				continue
 			}
@@ -4178,9 +4516,32 @@ func restorePinsTx(
 				return err
 			}
 			if restored == 0 && IsUsageTurnIdentity(sp.SourceUUID) {
-				restored, err = restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, sp, getNewDerivedOrds())
-				if err != nil {
-					return err
+				for _, candUUID := range rctx.usageTurnAliases.Equivalents(sp.SourceUUID) {
+					if candUUID == sp.SourceUUID {
+						continue
+					}
+					candPin := sp
+					candPin.SourceUUID = candUUID
+					restored, err = restorePinBySourceUUIDTx(tx, sessionID, candPin)
+					if err != nil {
+						return err
+					}
+					if restored > 0 {
+						break
+					}
+				}
+			}
+			if restored == 0 && IsUsageTurnIdentity(sp.SourceUUID) {
+				for _, candUUID := range rctx.usageTurnAliases.Equivalents(sp.SourceUUID) {
+					candPin := sp
+					candPin.SourceUUID = candUUID
+					restored, err = restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, candPin, getNewDerivedOrds())
+					if err != nil {
+						return err
+					}
+					if restored > 0 {
+						break
+					}
 				}
 			}
 		} else {
@@ -4211,7 +4572,7 @@ func restorePinsTx(
 				}
 			}
 			if restored == 0 && hasNewUsageTurn() {
-				restored, err = restorePinToDerivedUsageTurnIndexedTx(tx, sessionID, sp, getOldDerivedByOrd(), getNewMsgOrdsByKey())
+				restored, err = restorePinToDerivedUsageTurnIndexedTx(tx, sessionID, sp, getOldDerivedByOrd(), getNewMsgOrdsByKey(), rctx.usageTurnAliases)
 				if err != nil {
 					return err
 				}
@@ -4237,6 +4598,7 @@ func restorePinsTx(
 func restorePinToDerivedUsageTurnIndexedTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 	oldDerivedByOrd map[int]derivedOldEntry, newMsgOrdsByKey map[derivedPinKey][]int,
+	aliases UsageTurnAliasGraph,
 ) (int64, error) {
 	if len(oldDerivedByOrd) == 0 || len(newMsgOrdsByKey) == 0 {
 		return 0, nil
@@ -4245,7 +4607,13 @@ func restorePinToDerivedUsageTurnIndexedTx(
 	if !ok || !IsUsageTurnIdentity(entry.uuid) || entry.count == 0 || entry.rank == 0 {
 		return 0, nil
 	}
-	matchingOrds := newMsgOrdsByKey[derivedPinKey{entry.uuid, sp.Role, sp.ordinary}]
+	var matchingOrds []int
+	for _, candUUID := range aliases.Equivalents(entry.uuid) {
+		if ords := newMsgOrdsByKey[derivedPinKey{candUUID, sp.Role, sp.ordinary}]; len(ords) > 0 {
+			matchingOrds = ords
+			break
+		}
+	}
 	if len(matchingOrds) == 0 {
 		return 0, nil
 	}

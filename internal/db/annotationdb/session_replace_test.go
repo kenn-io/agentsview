@@ -284,14 +284,28 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 	//   to ordinal 4 ("gptme:keys-test:message:4") after an earlier turn is edited/removed
 	// - event 3 has a distinct non-empty dedup key ("ev-prior") whose counters
 	//   happen to match a different live event ("ev-live")
-	seed := coretest.MessageCountWrite("keys-test", 4)
+	seed := coretest.MessageCountWrite("keys-test", 6)
 	seed.Session.Agent = "gptme"
 	seed.Session.TotalOutputTokens = 700
 	seed.Session.HasTotalOutputTokens = true
 	seed.Session.PeakContextTokens = 9000
 	seed.Session.HasPeakContextTokens = true
+	seed.Messages[1].Role = "assistant"
+	seed.Messages[1].Model = "claude-sonnet-4-6"
+	seed.Messages[1].Timestamp = "2026-10-03T10:00:00Z"
 	seed.Messages[1].ContextTokens, seed.Messages[1].HasContextTokens = 9000, true // display-only (no TokenUsage)
+	seed.Messages[3].Role = "assistant"
 	seed.Messages[3].Content = "pinned reply"
+	seed.Messages[3].Model = "claude-sonnet-4-6"
+	seed.Messages[3].Timestamp = "2026-10-03T10:01:00Z"
+	seed.Messages[3].OutputTokens, seed.Messages[3].HasOutputTokens = 400, true
+	seed.Messages[3].ContextTokens, seed.Messages[3].HasContextTokens = 2500, true
+	seed.Messages[5].Role = "assistant"
+	seed.Messages[5].Content = "shifted surviving reply"
+	seed.Messages[5].Model = "claude-sonnet-4-6"
+	seed.Messages[5].Timestamp = "2026-10-03T10:01:30Z"
+	seed.Messages[5].OutputTokens, seed.Messages[5].HasOutputTokens = 100, true
+	seed.Messages[5].ContextTokens, seed.Messages[5].HasContextTokens = 1200, true
 	seed.UsageEvents = []db.UsageEvent{
 		{
 			// Zero-output event with 9000 input tokens still triggers peak-context recomputation when stripped.
@@ -327,13 +341,28 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 	_, err = d.PinMessage(ctx, "keys-test", stored[3].ID, coretest.Ptr("important"))
 	require.NoError(t, err)
 
-	rewound := coretest.MessageCountWrite("keys-test", 4)
+	rewound := coretest.MessageCountWrite("keys-test", 5)
 	rewound.Session.Agent = "gptme"
 	rewound.Session.TotalOutputTokens = 600
 	rewound.Session.HasTotalOutputTokens = true
 	rewound.Session.PeakContextTokens = 9000
 	rewound.Session.HasPeakContextTokens = true
+	rewound.Messages[1].Role = "assistant"
+	rewound.Messages[1].Model = "claude-sonnet-4-6"
+	rewound.Messages[1].Timestamp = "2026-10-03T10:00:00Z"
+	rewound.Messages[1].ContextTokens, rewound.Messages[1].HasContextTokens = 9000, true
+	rewound.Messages[3].Role = "assistant"
 	rewound.Messages[3].Content = "replacement reply"
+	rewound.Messages[3].Model = "claude-sonnet-4-6"
+	rewound.Messages[3].Timestamp = "2026-10-03T10:03:00Z"
+	rewound.Messages[3].OutputTokens, rewound.Messages[3].HasOutputTokens = 300, true
+	rewound.Messages[3].ContextTokens, rewound.Messages[3].HasContextTokens = 3000, true
+	rewound.Messages[4].Role = "assistant"
+	rewound.Messages[4].Content = "shifted surviving reply"
+	rewound.Messages[4].Model = "claude-sonnet-4-6"
+	rewound.Messages[4].Timestamp = "2026-10-03T10:01:30Z"
+	rewound.Messages[4].OutputTokens, rewound.Messages[4].HasOutputTokens = 100, true
+	rewound.Messages[4].ContextTokens, rewound.Messages[4].HasContextTokens = 1200, true
 	rewound.UsageEvents = []db.UsageEvent{
 		{
 			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:1",
@@ -378,6 +407,18 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 	require.NoError(t, err)
 	require.Len(t, copyEvents, 2, "exact shared event and shifted gptme positional event are omitted; reused positional key and distinct key are kept")
 	assert.Equal(t, []string{"gptme:keys-test:message:3", "ev-prior"}, []string{copyEvents[0].DedupKey, copyEvents[1].DedupKey})
+
+	copyMsgs, err := d.GetAllMessages(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyMsgs, 6)
+	assert.Equal(t, 400, copyMsgs[3].OutputTokens, "distinct rewound reply preserves display output counter")
+	assert.True(t, copyMsgs[3].HasOutputTokens)
+	assert.Equal(t, 2500, copyMsgs[3].ContextTokens)
+	assert.True(t, copyMsgs[3].HasContextTokens)
+	assert.Equal(t, 0, copyMsgs[5].OutputTokens, "shared shifted reply clears display output counter so model-filtered analytics do not double-count")
+	assert.False(t, copyMsgs[5].HasOutputTokens)
+	assert.Equal(t, 0, copyMsgs[5].ContextTokens)
+	assert.False(t, copyMsgs[5].HasContextTokens)
 
 	copySess, err := d.GetSessionFull(ctx, copyID)
 	require.NoError(t, err)

@@ -471,14 +471,19 @@ func sliceUndatedAt(s []undatedTurnIDs, idx int) undatedTurnIDs {
 	return s[idx]
 }
 
-func messageEffectiveUUIDs(m Message, synth undatedTurnIDs) []string {
+func messageEffectiveUUIDs(m Message, synth undatedTurnIDs, aliases UsageTurnAliasGraph) []string {
 	if m.SourceUUID != "" && !IsUsageTurnIdentity(m.SourceUUID) {
 		return []string{m.SourceUUID}
 	}
 	var ids []string
 	add := func(id string) {
-		if id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		if id == "" {
+			return
+		}
+		for _, eq := range aliases.Equivalents(id) {
+			if eq != "" && !slices.Contains(ids, eq) {
+				ids = append(ids, eq)
+			}
 		}
 	}
 	add(m.SourceUUID)
@@ -1100,8 +1105,19 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 	})
 
 	var gptmeEvidence GptmeTimestampEvidence
-	if hasGptme && liveFilePath != "" {
-		gptmeEvidence = LoadGptmeTimestampEvidence(ctx, liveFilePath)
+	if hasGptme {
+		var observed GptmeTimestampEvidence
+		if liveFilePath != "" {
+			observed = LoadGptmeTimestampEvidence(ctx, liveFilePath)
+		}
+		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, liveID, observed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	usageTurnAliases, err := LoadUsageTurnAliasesTx(ctx, tx, liveID)
+	if err != nil {
+		return nil, err
 	}
 
 	var hermesMembers []hermesFamilyMember
@@ -1152,6 +1168,7 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 				priorDataVersion: copySess.DataVersion,
 				liveDataVersion:  pool.dataVersion,
 				gptmeEvidence:    gptmeEvidence,
+				usageTurnAliases: usageTurnAliases,
 			}
 			var stripped int
 			desiredMsgs, stripped = stripSharedMessageUsage(
@@ -1483,6 +1500,7 @@ type usageMigrationContext struct {
 	priorDataVersion int
 	liveDataVersion  int
 	gptmeEvidence    GptmeTimestampEvidence
+	usageTurnAliases UsageTurnAliasGraph
 }
 
 func (m usageMigrationContext) gptmeTimezoneDirection() int {
@@ -1513,16 +1531,48 @@ func (m usageMigrationContext) matchesGptmeTimezone(priorTS, liveTS string) bool
 	}
 }
 
+func (m usageMigrationContext) prefersGptmeConverted(priorTS, liveTS string) bool {
+	if !m.gptmeEvidence.Known || !m.matchesGptmeTimezone(priorTS, liveTS) {
+		return false
+	}
+	switch m.gptmeTimezoneDirection() {
+	case 1:
+		return m.gptmeEvidence.NaiveUTC[canonicalTimestampKey(liveTS)] &&
+			!m.gptmeEvidence.ExplicitUTC[canonicalTimestampKey(priorTS)]
+	case -1:
+		return m.gptmeEvidence.NaiveUTC[canonicalTimestampKey(priorTS)] &&
+			!m.gptmeEvidence.ExplicitUTC[canonicalTimestampKey(liveTS)]
+	default:
+		return false
+	}
+}
+
 func (m usageMigrationContext) isGptmeModelSuffixUpgrade() bool {
 	return m.agent == string(parser.AgentGptme) &&
 		m.priorDataVersion > 0 && m.liveDataVersion > 0 &&
 		(m.priorDataVersion < 247) != (m.liveDataVersion < 247)
 }
 
-func (m usageMigrationContext) isOpenCodePreV100Upgrade() bool {
-	return m.agent == string(parser.AgentOpenCode) &&
+func isOpenCodeFamilyAgent(agent string) bool {
+	switch agent {
+	case string(parser.AgentOpenCode), string(parser.AgentKilo),
+		string(parser.AgentMiMoCode), string(parser.AgentIcodemate):
+		return true
+	default:
+		return false
+	}
+}
+
+func (m usageMigrationContext) isOpenCodePreV105UUIDUpgrade() bool {
+	return isOpenCodeFamilyAgent(m.agent) &&
 		m.priorDataVersion > 0 && m.liveDataVersion > 0 &&
-		(m.priorDataVersion < 100) != (m.liveDataVersion < 100)
+		(m.priorDataVersion < 105) != (m.liveDataVersion < 105)
+}
+
+func (m usageMigrationContext) isOpenCodePreV179ReasoningUpgrade() bool {
+	return isOpenCodeFamilyAgent(m.agent) &&
+		m.priorDataVersion > 0 && m.liveDataVersion > 0 &&
+		(m.priorDataVersion < 179) != (m.liveDataVersion < 179)
 }
 
 // isHermesCumulativeEvent reports whether ev is a whole-session cumulative
@@ -1542,6 +1592,59 @@ func isHermesCumulativeAgentEvent(agent string, ev UsageEvent) bool {
 	}
 	key := strings.TrimPrefix(ev.DedupKey, "legacy:")
 	return strings.HasPrefix(key, "session:") || strings.HasPrefix(key, "ledger:")
+}
+
+// hermesLedgerTask extracts the task field from a Hermes/Augure ledger
+// DedupKey ("ledger:%q:%q:%q:%q:%q:%q" for sessionID, model, provider,
+// baseURL, mode, task). Unstructured synthetic ledger keys default to task="".
+func hermesLedgerTask(dedupKey string) (task string, isLedger bool) {
+	key := strings.TrimPrefix(dedupKey, "legacy:")
+	rest, ok := strings.CutPrefix(key, "ledger:")
+	if !ok {
+		return "", false
+	}
+	var fields [6]string
+	cur := rest
+	for i := range fields {
+		quoted, err := strconv.QuotedPrefix(cur)
+		if err != nil {
+			return "", true
+		}
+		val, err := strconv.Unquote(quoted)
+		if err != nil {
+			return "", true
+		}
+		fields[i] = val
+		cur = cur[len(quoted):]
+		if i < len(fields)-1 {
+			if !strings.HasPrefix(cur, ":") {
+				return "", true
+			}
+			cur = cur[1:]
+		}
+	}
+	if cur != "" {
+		return "", true
+	}
+	return fields[5], true
+}
+
+func hermesIsPrimaryLedgerTask(task string) bool {
+	return task == "" || task == "voice_chat"
+}
+
+func hermesEventBucket(agent string, ev UsageEvent) (isSummary, isPrimaryLedger, isAuxLedger bool) {
+	if !isHermesCumulativeAgentEvent(agent, ev) {
+		return false, false, false
+	}
+	task, isLedger := hermesLedgerTask(ev.DedupKey)
+	if !isLedger {
+		return true, false, false
+	}
+	if hermesIsPrimaryLedgerTask(task) {
+		return false, true, false
+	}
+	return false, false, true
 }
 
 type hermesFamilyMember struct {
@@ -1586,31 +1689,41 @@ func hermesProvidersCompatible(a, b string) bool {
 	return a == "" || b == "" || a == b
 }
 
-func hermesModelAggregate(agent, model, providerID string, events []UsageEvent) (sum hermesTokenTuple, count int, hasLedger bool) {
+// hermesPrimaryAggregate sums all foreground and voice_chat usage across every
+// model and provider (including uncovered session: remainders) while excluding
+// auxiliary background tasks that do not roll into Hermes session totals.
+func hermesPrimaryAggregate(agent string, events []UsageEvent) (sum hermesTokenTuple, count int, hasLedger, hasSummary bool) {
 	for _, ev := range events {
-		if !isHermesCumulativeAgentEvent(agent, ev) {
-			continue
-		}
-		if ev.Model != model || !hermesProvidersCompatible(providerID, ev.ProviderID) {
+		isSummary, isPrimaryLedger, _ := hermesEventBucket(agent, ev)
+		if !isSummary && !isPrimaryLedger {
 			continue
 		}
 		sum = sum.add(hermesTokensOf(ev))
 		count++
-		if strings.HasPrefix(strings.TrimPrefix(ev.DedupKey, "legacy:"), "ledger:") {
+		if isPrimaryLedger {
 			hasLedger = true
 		}
+		if isSummary {
+			hasSummary = true
+		}
 	}
-	return sum, count, hasLedger
+	return sum, count, hasLedger, hasSummary
 }
 
 func hermesEventDominatedByMember(
 	agent string, ev UsageEvent, selfRank int, selfEvents []UsageEvent, other hermesFamilyMember,
 ) bool {
+	evIsSummary, evIsPrimaryLedger, evIsAuxLedger := hermesEventBucket(agent, ev)
+	if !evIsSummary && !evIsPrimaryLedger && !evIsAuxLedger {
+		return false
+	}
 	evKey := strings.TrimPrefix(ev.DedupKey, "legacy:")
-	evIsLedger := strings.HasPrefix(evKey, "ledger:")
+	evIsLedger := evIsPrimaryLedger || evIsAuxLedger
 	evTok := hermesTokensOf(ev)
 
 	// 1. Same-key dominance (session: vs session:, or exact same ledger: route).
+	// Auxiliary background tasks only ever match an identical auxiliary route;
+	// they never roll into or get covered by session: summaries.
 	// Cost is intentionally ignored so downward billing corrections (e.g. $0.01 -> $0.008)
 	// on the same running total still supersede earlier snapshots.
 	for _, o := range other.events {
@@ -1638,32 +1751,25 @@ func hermesEventDominatedByMember(
 			return true
 		}
 	}
+	if evIsAuxLedger {
+		return false
+	}
 
-	// 2. Cross-format dominance between a whole-session summary (session:) and
-	// backfilled per-route ledger rows (ledger:) for the same model.
-	selfSum, _, selfHasLedger := hermesModelAggregate(agent, ev.Model, ev.ProviderID, selfEvents)
-	otherSum, otherCount, otherHasLedger := hermesModelAggregate(agent, ev.Model, ev.ProviderID, other.events)
+	// 2. Cross-format dominance between whole-session summaries (session:) and
+	// backfilled foreground/voice_chat ledger rows across all models/providers.
+	selfSum, _, selfHasLedger, _ := hermesPrimaryAggregate(agent, selfEvents)
+	otherSum, otherCount, otherHasLedger, otherHasSummary := hermesPrimaryAggregate(agent, other.events)
 	if otherCount == 0 {
 		return false
 	}
-	if !evIsLedger && otherHasLedger && otherSum.ge(evTok) {
+	if evIsSummary && otherHasLedger && otherSum.ge(evTok) && otherSum.ge(selfSum) {
 		if other.isLive || otherSum.gt(selfSum) || (otherSum == selfSum && (!selfHasLedger || other.rank < selfRank)) {
 			return true
 		}
 	}
-	if evIsLedger {
-		for _, o := range other.events {
-			if !isHermesCumulativeAgentEvent(agent, o) || o.Model != ev.Model {
-				continue
-			}
-			oKey := strings.TrimPrefix(o.DedupKey, "legacy:")
-			if !strings.HasPrefix(oKey, "session:") || !hermesProvidersCompatible(ev.ProviderID, o.ProviderID) {
-				continue
-			}
-			oTok := hermesTokensOf(o)
-			if oTok.gt(selfSum) || (other.isLive && oTok.ge(selfSum)) {
-				return true
-			}
+	if evIsPrimaryLedger && otherHasSummary && otherSum.ge(selfSum) {
+		if otherSum.gt(selfSum) || (other.isLive && otherSum.ge(selfSum)) {
+			return true
 		}
 	}
 	return false
@@ -1711,14 +1817,26 @@ func hermesCumulativeCoveredBy(prior, live UsageEvent, mig usageMigrationContext
 	if prior.Source != live.Source {
 		return false
 	}
-	if mig.normalizeModel(prior.Model) != mig.normalizeModel(live.Model) {
+	pSummary, pPrimary, pAux := hermesEventBucket(mig.agent, prior)
+	lSummary, lPrimary, lAux := hermesEventBucket(mig.agent, live)
+	if (!pSummary && !pPrimary && !pAux) || (!lSummary && !lPrimary && !lAux) {
 		return false
 	}
 	pKey := strings.TrimPrefix(prior.DedupKey, "legacy:")
 	lKey := strings.TrimPrefix(live.DedupKey, "legacy:")
-	pLedger := strings.HasPrefix(pKey, "ledger:")
-	lLedger := strings.HasPrefix(lKey, "ledger:")
-	if pLedger && lLedger {
+	if pAux || lAux {
+		if !pAux || !lAux {
+			return false
+		}
+		if pKey != lKey || mig.normalizeModel(prior.Model) != mig.normalizeModel(live.Model) || prior.ProviderID != live.ProviderID {
+			return false
+		}
+		return hermesTokensOf(live).ge(hermesTokensOf(prior))
+	}
+	if mig.normalizeModel(prior.Model) != mig.normalizeModel(live.Model) {
+		return false
+	}
+	if pPrimary && lPrimary {
 		if pKey != lKey || prior.ProviderID != live.ProviderID {
 			return false
 		}
@@ -1793,6 +1911,20 @@ func makeUsageEventValueKey(ev UsageEvent, mig usageMigrationContext, includeTim
 		k.costMicrodollars = ev.Cost.Microdollars
 	}
 	return k
+}
+
+func makeUsageEventValueKeys(ev UsageEvent, mig usageMigrationContext, includeTimestamp bool) []usageEventValueKey {
+	k := makeUsageEventValueKey(ev, mig, includeTimestamp)
+	if !mig.isOpenCodePreV179ReasoningUpgrade() {
+		return []usageEventValueKey{k}
+	}
+	k.reasoning = 0
+	if ev.ReasoningTokens > 0 && ev.OutputTokens >= ev.ReasoningTokens {
+		sub := k
+		sub.output -= ev.ReasoningTokens
+		return []usageEventValueKey{k, sub}
+	}
+	return []usageEventValueKey{k}
 }
 
 // filterSharedCopyUsageEvents returns the prior usage events that are no longer
@@ -1873,7 +2005,8 @@ func filterSharedCopyUsageEvents(
 	}
 
 	gptmeTZ := mig.isGptmeTimezoneUpgrade()
-	openCodePre100 := mig.isOpenCodePreV100Upgrade()
+	openCodePre105 := mig.isOpenCodePreV105UUIDUpgrade()
+	openCodePre179 := mig.isOpenCodePreV179ReasoningUpgrade()
 	liveUsed := make([]bool, len(live))
 	liveExact := make(map[keyedValue][]int)
 	liveByVal := make(map[usageEventValueKey][]int)
@@ -1882,14 +2015,16 @@ func filterSharedCopyUsageEvents(
 	liveGrokLegacy := make(map[grokMigKey][]int)
 	var liveHermes []int
 	for i, ev := range live {
-		vk := makeUsageEventValueKey(ev, mig, true)
-		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
-			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
-		)
-		liveByVal[vk] = append(liveByVal[vk], i)
+		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
+			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
+				liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
+			)
+			liveByVal[vk] = append(liveByVal[vk], i)
+		}
 		if gptmeTZ && ev.OccurredAt != "" {
-			ntk := makeUsageEventValueKey(ev, mig, false)
-			liveNoTS[ntk] = append(liveNoTS[ntk], i)
+			for _, ntk := range makeUsageEventValueKeys(ev, mig, false) {
+				liveNoTS[ntk] = append(liveNoTS[ntk], i)
+			}
 		}
 		if strings.Contains(ev.DedupKey, "session:grok:") {
 			gk := makeGrokMigKey(ev)
@@ -1913,23 +2048,26 @@ func filterSharedCopyUsageEvents(
 	// identical replies while preserving explicit-TZ timestamps.
 	if gptmeTZ && len(live) > 0 {
 		findRaw := func(ev UsageEvent) int {
-			vk := makeUsageEventValueKey(ev, mig, true)
-			for _, idx := range liveByVal[vk] {
-				if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
-					return idx
+			for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
+				for _, idx := range liveByVal[vk] {
+					if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
+						return idx
+					}
 				}
 			}
 			return -1
 		}
-		findConv := func(ev UsageEvent) int {
+		findConv := func(ev UsageEvent, preferOnly bool) int {
 			if ev.OccurredAt == "" {
 				return -1
 			}
-			ntk := makeUsageEventValueKey(ev, mig, false)
-			for _, idx := range liveNoTS[ntk] {
-				if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
-					mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
-					return idx
+			for _, ntk := range makeUsageEventValueKeys(ev, mig, false) {
+				for _, idx := range liveNoTS[ntk] {
+					if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
+						mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) &&
+						(!preferOnly || mig.prefersGptmeConverted(ev.OccurredAt, live[idx].OccurredAt)) {
+						return idx
+					}
 				}
 			}
 			return -1
@@ -1940,7 +2078,7 @@ func filterSharedCopyUsageEvents(
 				if omitted[i] {
 					continue
 				}
-				convIdx := findConv(ev)
+				convIdx := findConv(ev, false)
 				if convIdx >= 0 && findRaw(ev) < 0 {
 					liveUsed[convIdx] = true
 					omitted[i] = true
@@ -1959,8 +2097,25 @@ func filterSharedCopyUsageEvents(
 					continue
 				}
 				rawIdx := findRaw(ev)
-				if rawIdx >= 0 && findConv(ev) < 0 {
+				if rawIdx >= 0 && findConv(ev, false) < 0 {
 					liveUsed[rawIdx] = true
+					omitted[i] = true
+					changed = true
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
+		}
+		for {
+			progressed := false
+			for i, ev := range prior {
+				if omitted[i] {
+					continue
+				}
+				if convIdx := findConv(ev, true); convIdx >= 0 {
+					liveUsed[convIdx] = true
 					omitted[i] = true
 					changed = true
 					progressed = true
@@ -1978,17 +2133,24 @@ func filterSharedCopyUsageEvents(
 		if omitted[i] {
 			continue
 		}
-		kv := keyedValue{value: makeUsageEventValueKey(ev, mig, true), dedupKey: ev.DedupKey}
-		for len(liveExact[kv]) > 0 {
-			idx := liveExact[kv][0]
-			liveExact[kv] = liveExact[kv][1:]
-			if liveUsed[idx] {
-				continue
+		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
+			kv := keyedValue{value: vk, dedupKey: ev.DedupKey}
+			matched := false
+			for len(liveExact[kv]) > 0 {
+				idx := liveExact[kv][0]
+				liveExact[kv] = liveExact[kv][1:]
+				if liveUsed[idx] {
+					continue
+				}
+				liveUsed[idx] = true
+				omitted[i] = true
+				changed = true
+				matched = true
+				break
 			}
-			liveUsed[idx] = true
-			omitted[i] = true
-			changed = true
-			break
+			if matched {
+				break
+			}
 		}
 	}
 
@@ -1999,33 +2161,41 @@ func filterSharedCopyUsageEvents(
 			continue
 		}
 		matched := false
-		vk := makeUsageEventValueKey(ev, mig, true)
-		for _, idx := range liveByVal[vk] {
-			if liveUsed[idx] {
-				continue
-			}
-			if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
-				continue
-			}
-			liveUsed[idx] = true
-			matched = true
-			break
-		}
-		if !matched && gptmeTZ && ev.OccurredAt != "" {
-			ntk := makeUsageEventValueKey(ev, mig, false)
-			for _, idx := range liveNoTS[ntk] {
+		for _, vk := range makeUsageEventValueKeys(ev, mig, true) {
+			for _, idx := range liveByVal[vk] {
 				if liveUsed[idx] {
 					continue
 				}
 				if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
 					continue
 				}
-				if !mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
-					continue
-				}
 				liveUsed[idx] = true
 				matched = true
 				break
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched && gptmeTZ && ev.OccurredAt != "" {
+			for _, ntk := range makeUsageEventValueKeys(ev, mig, false) {
+				for _, idx := range liveNoTS[ntk] {
+					if liveUsed[idx] {
+						continue
+					}
+					if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
+						continue
+					}
+					if !mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
+						continue
+					}
+					liveUsed[idx] = true
+					matched = true
+					break
+				}
+				if matched {
+					break
+				}
 			}
 		}
 		if !matched && strings.Contains(ev.DedupKey, "session:grok:") {
@@ -2100,74 +2270,76 @@ func filterSharedCopyUsageEvents(
 			idx             int
 			msg             Message
 			uuids           []string
-			usage           normalizedTokenUsage
 			hasRecordedCost bool
 			normModel       string
 		}
-		var liveMsgEntries []msgCrossEntry
+		type msgCrossExactKey struct {
+			usage     normalizedTokenUsage
+			normModel string
+			timestamp string
+		}
+		type msgCrossNoTSKey struct {
+			usage     normalizedTokenUsage
+			normModel string
+		}
+		usageVariants := func(u normalizedTokenUsage) []normalizedTokenUsage {
+			u.hasRecordedCost = false
+			u.recordedCost = 0
+			if !openCodePre179 {
+				return []normalizedTokenUsage{u}
+			}
+			rawReasoning := u.reasoning
+			u.reasoning = 0
+			if rawReasoning > 0 && u.output >= rawReasoning {
+				sub := u
+				sub.output -= rawReasoning
+				return []normalizedTokenUsage{u, sub}
+			}
+			return []normalizedTokenUsage{u}
+		}
+		liveMsgByExact := make(map[msgCrossExactKey][]msgCrossEntry)
+		liveMsgByNoTS := make(map[msgCrossNoTSKey][]msgCrossEntry)
 		for i, sm := range liveMsgs {
 			if len(sm.TokenUsage) == 0 {
 				continue
 			}
-			u := normalizeTokenUsageJSON(sm.TokenUsage)
-			hasRecCost := u.hasRecordedCost
-			u.hasRecordedCost = false
-			u.recordedCost = 0
-			if openCodePre100 {
-				u.reasoning = 0
-			}
-			liveMsgEntries = append(liveMsgEntries, msgCrossEntry{
+			raw := normalizeTokenUsageJSON(sm.TokenUsage)
+			entry := msgCrossEntry{
 				idx:             i,
 				msg:             sm,
-				uuids:           messageEffectiveUUIDs(sm, sliceUndatedAt(liveSynth, i)),
-				usage:           u,
-				hasRecordedCost: hasRecCost,
+				uuids:           messageEffectiveUUIDs(sm, sliceUndatedAt(liveSynth, i), mig.usageTurnAliases),
+				hasRecordedCost: raw.hasRecordedCost,
 				normModel:       mig.normalizeModel(sm.Model),
-			})
+			}
+			for _, u := range usageVariants(raw) {
+				ek := msgCrossExactKey{usage: u, normModel: entry.normModel, timestamp: sm.Timestamp}
+				liveMsgByExact[ek] = append(liveMsgByExact[ek], entry)
+				if gptmeTZ && sm.Timestamp != "" {
+					nk := msgCrossNoTSKey{usage: u, normModel: entry.normModel}
+					liveMsgByNoTS[nk] = append(liveMsgByNoTS[nk], entry)
+				}
+			}
 		}
 		liveMsgUsed := make([]bool, len(liveMsgs))
-		evMatchesLiveMsg := func(ev UsageEvent, sm msgCrossEntry, requireContent, convertedTS bool) bool {
-			if ev.MessageOrdinal == nil {
-				return false
-			}
+		evMatchesLiveMsgEntry := func(ev UsageEvent, pmEntry priorMsgEntry, hasPM bool, evUUIDs []string, evTS string, sm msgCrossEntry, requireContent, convertedTS, preferConvOnly bool) bool {
 			if ev.Cost != nil && !sm.hasRecordedCost {
-				return false
-			}
-			evU := normalizeUsageEventAsTokenUsage(ev)
-			if openCodePre100 {
-				evU.reasoning = 0
-			}
-			if evU != sm.usage {
-				return false
-			}
-			pmEntry, hasPM := priorMsgByOrd[*ev.MessageOrdinal]
-			evModel := ev.Model
-			if evModel == "" && hasPM {
-				evModel = pmEntry.msg.Model
-			}
-			if mig.normalizeModel(evModel) != sm.normModel {
 				return false
 			}
 			if ev.ProviderID != "" && sm.msg.ProviderID != "" && ev.ProviderID != sm.msg.ProviderID {
 				return false
 			}
-			var evUUIDs []string
-			if hasPM {
-				evUUIDs = messageEffectiveUUIDs(pmEntry.msg, pmEntry.synth)
-			}
 			if len(evUUIDs) > 0 || len(sm.uuids) > 0 {
-				if openCodePre100 && (len(evUUIDs) == 0 || len(sm.uuids) == 0) {
-					// Pre-v100 OpenCode rows lacked SourceUUID.
+				if openCodePre105 && (len(evUUIDs) == 0 || len(sm.uuids) == 0) {
+					// Pre-v105 OpenCode rows lacked SourceUUID.
 				} else if !effectiveUUIDsOverlap(evUUIDs, sm.uuids) {
 					return false
 				}
 			}
-			evTS := ev.OccurredAt
-			if evTS == "" && hasPM {
-				evTS = pmEntry.msg.Timestamp
-			}
 			if convertedTS {
 				if !gptmeTZ || evTS == "" || sm.msg.Timestamp == "" || !mig.matchesGptmeTimezone(evTS, sm.msg.Timestamp) {
+					return false
+				}
+				if preferConvOnly && !mig.prefersGptmeConverted(evTS, sm.msg.Timestamp) {
 					return false
 				}
 			} else if evTS != sm.msg.Timestamp {
@@ -2180,10 +2352,35 @@ func filterSharedCopyUsageEvents(
 			}
 			return true
 		}
-		findLiveMsg := func(ev UsageEvent, requireContent, convertedTS bool) int {
-			for _, sm := range liveMsgEntries {
-				if !liveMsgUsed[sm.idx] && evMatchesLiveMsg(ev, sm, requireContent, convertedTS) {
-					return sm.idx
+		findLiveMsg := func(ev UsageEvent, requireContent, convertedTS, preferConvOnly bool) int {
+			if ev.MessageOrdinal == nil {
+				return -1
+			}
+			pmEntry, hasPM := priorMsgByOrd[*ev.MessageOrdinal]
+			evModel := ev.Model
+			if evModel == "" && hasPM {
+				evModel = pmEntry.msg.Model
+			}
+			normModel := mig.normalizeModel(evModel)
+			var evUUIDs []string
+			if hasPM {
+				evUUIDs = messageEffectiveUUIDs(pmEntry.msg, pmEntry.synth, mig.usageTurnAliases)
+			}
+			evTS := ev.OccurredAt
+			if evTS == "" && hasPM {
+				evTS = pmEntry.msg.Timestamp
+			}
+			for _, evU := range usageVariants(normalizeUsageEventAsTokenUsage(ev)) {
+				var bucket []msgCrossEntry
+				if convertedTS {
+					bucket = liveMsgByNoTS[msgCrossNoTSKey{usage: evU, normModel: normModel}]
+				} else {
+					bucket = liveMsgByExact[msgCrossExactKey{usage: evU, normModel: normModel, timestamp: evTS}]
+				}
+				for _, sm := range bucket {
+					if !liveMsgUsed[sm.idx] && evMatchesLiveMsgEntry(ev, pmEntry, hasPM, evUUIDs, evTS, sm, requireContent, convertedTS, preferConvOnly) {
+						return sm.idx
+					}
 				}
 			}
 			return -1
@@ -2196,7 +2393,7 @@ func filterSharedCopyUsageEvents(
 						if omitted[i] || ev.MessageOrdinal == nil {
 							continue
 						}
-						if convIdx := findLiveMsg(ev, requireContent, true); convIdx >= 0 && findLiveMsg(ev, requireContent, false) < 0 {
+						if convIdx := findLiveMsg(ev, requireContent, true, false); convIdx >= 0 && findLiveMsg(ev, requireContent, false, false) < 0 {
 							liveMsgUsed[convIdx] = true
 							omitted[i] = true
 							changed = true
@@ -2213,8 +2410,25 @@ func filterSharedCopyUsageEvents(
 						if omitted[i] || ev.MessageOrdinal == nil {
 							continue
 						}
-						if rawIdx := findLiveMsg(ev, requireContent, false); rawIdx >= 0 && findLiveMsg(ev, requireContent, true) < 0 {
+						if rawIdx := findLiveMsg(ev, requireContent, false, false); rawIdx >= 0 && findLiveMsg(ev, requireContent, true, false) < 0 {
 							liveMsgUsed[rawIdx] = true
+							omitted[i] = true
+							changed = true
+							progressed = true
+						}
+					}
+					if !progressed {
+						break
+					}
+				}
+				for {
+					progressed := false
+					for i, ev := range prior {
+						if omitted[i] || ev.MessageOrdinal == nil {
+							continue
+						}
+						if convIdx := findLiveMsg(ev, requireContent, true, true); convIdx >= 0 {
+							liveMsgUsed[convIdx] = true
 							omitted[i] = true
 							changed = true
 							progressed = true
@@ -2229,14 +2443,14 @@ func filterSharedCopyUsageEvents(
 				if omitted[i] || ev.MessageOrdinal == nil {
 					continue
 				}
-				if rawIdx := findLiveMsg(ev, requireContent, false); rawIdx >= 0 {
+				if rawIdx := findLiveMsg(ev, requireContent, false, false); rawIdx >= 0 {
 					liveMsgUsed[rawIdx] = true
 					omitted[i] = true
 					changed = true
 					continue
 				}
 				if gptmeTZ {
-					if convIdx := findLiveMsg(ev, requireContent, true); convIdx >= 0 {
+					if convIdx := findLiveMsg(ev, requireContent, true, false); convIdx >= 0 {
 						liveMsgUsed[convIdx] = true
 						omitted[i] = true
 						changed = true
@@ -2343,7 +2557,8 @@ func stripSharedMessageUsage(
 		return nil, 0
 	}
 	gptmeTZ := mig.isGptmeTimezoneUpgrade()
-	openCodePre100 := mig.isOpenCodePreV100Upgrade()
+	openCodePre105 := mig.isOpenCodePreV105UUIDUpgrade()
+	openCodePre179 := mig.isOpenCodePreV179ReasoningUpgrade()
 	liveEventByOrdinal := make(map[int]UsageEvent)
 	for _, ev := range liveEvents {
 		if ev.MessageOrdinal != nil && usageEventCountsForPeakContext(ev) {
@@ -2374,9 +2589,9 @@ func stripSharedMessageUsage(
 		if includeTimestamp {
 			ts = m.Timestamp
 		}
-		if openCodePre100 {
-			// Pre-v100 OpenCode archives did not persist reasoning_tokens on
-			// messages.token_usage while keeping the same output_tokens total.
+		if openCodePre179 {
+			// Pre-v179 OpenCode-family archives did not persist reasoning_tokens
+			// on messages.token_usage.
 			usage.reasoning = 0
 		}
 		return messageUsageKey{
@@ -2421,6 +2636,22 @@ func stripSharedMessageUsage(
 			noCost.recordedCost = 0
 			variants = append(variants, usageVariant{msg: m, usage: noCost})
 		}
+		if openCodePre179 {
+			baseLen := len(variants)
+			for vi := range baseLen {
+				v := variants[vi]
+				if v.usage.reasoning <= 0 || v.usage.output < v.usage.reasoning {
+					continue
+				}
+				subUsage := v.usage
+				subUsage.output -= v.usage.reasoning
+				subMsg := v.msg
+				if subMsg.HasOutputTokens && subMsg.OutputTokens >= int(v.usage.reasoning) {
+					subMsg.OutputTokens -= int(v.usage.reasoning)
+				}
+				variants = append(variants, usageVariant{msg: subMsg, usage: subUsage})
+			}
+		}
 		return variants, fromEvent
 	}
 	type claudeKey struct{ msgID, reqID string }
@@ -2450,7 +2681,7 @@ func stripSharedMessageUsage(
 			liveClaude[claudeKey{m.ClaudeMessageID, m.ClaudeRequestID}] = true
 			continue
 		}
-		liveUUIDs := messageEffectiveUUIDs(m, sliceUndatedAt(liveSynth, i))
+		liveUUIDs := messageEffectiveUUIDs(m, sliceUndatedAt(liveSynth, i), mig.usageTurnAliases)
 		liveHasUUID[i] = len(liveUUIDs) > 0
 		for _, v := range variants {
 			for _, liveUUID := range liveUUIDs {
@@ -2494,7 +2725,7 @@ func stripSharedMessageUsage(
 	}
 
 	priorUUIDsOf := func(i int) []string {
-		return messageEffectiveUUIDs(out[i], sliceUndatedAt(priorSynth, i))
+		return messageEffectiveUUIDs(out[i], sliceUndatedAt(priorSynth, i), mig.usageTurnAliases)
 	}
 
 	// Pass 0a: Claude streaming snapshots sharing (ClaudeMessageID, ClaudeRequestID)
@@ -2593,7 +2824,7 @@ func stripSharedMessageUsage(
 		}
 		return -1
 	}
-	findConvMatch := func(m Message, includeContent bool) int {
+	findConvMatch := func(m Message, includeContent, preferOnly bool) int {
 		variants, _ := variantsFor(m, priorEventByOrdinal)
 		for _, v := range variants {
 			key := makeKeyWithUsage(v.msg, v.usage, includeContent, false)
@@ -2602,7 +2833,8 @@ func stripSharedMessageUsage(
 				list = liveTZ[key]
 			}
 			for _, idx := range list {
-				if !liveUsed[idx] && mig.matchesGptmeTimezone(m.Timestamp, live[idx].Timestamp) {
+				if !liveUsed[idx] && mig.matchesGptmeTimezone(m.Timestamp, live[idx].Timestamp) &&
+					(!preferOnly || mig.prefersGptmeConverted(m.Timestamp, live[idx].Timestamp)) {
 					return idx
 				}
 			}
@@ -2627,7 +2859,7 @@ func stripSharedMessageUsage(
 					if !hasMessageUsage(m) || len(priorUUIDsOf(i)) > 0 || m.ClaudeMessageID != "" || m.Timestamp == "" {
 						continue
 					}
-					if convIdx := findConvMatch(m, includeContent); convIdx >= 0 && findRawMatch(m, includeContent, false) < 0 {
+					if convIdx := findConvMatch(m, includeContent, false); convIdx >= 0 && findRawMatch(m, includeContent, false) < 0 {
 						liveUsed[convIdx] = true
 						strip(i)
 						progressed = true
@@ -2647,8 +2879,28 @@ func stripSharedMessageUsage(
 					if !hasMessageUsage(m) || len(priorUUIDsOf(i)) > 0 || m.ClaudeMessageID != "" || m.Timestamp == "" {
 						continue
 					}
-					if rawIdx := findRawMatch(m, includeContent, false); rawIdx >= 0 && findConvMatch(m, includeContent) < 0 {
+					if rawIdx := findRawMatch(m, includeContent, false); rawIdx >= 0 && findConvMatch(m, includeContent, false) < 0 {
 						liveUsed[rawIdx] = true
+						strip(i)
+						progressed = true
+					}
+				}
+				if !progressed {
+					break
+				}
+			}
+			for {
+				progressed := false
+				for i := range out {
+					if stripped[i] {
+						continue
+					}
+					m := out[i]
+					if !hasMessageUsage(m) || len(priorUUIDsOf(i)) > 0 || m.ClaudeMessageID != "" || m.Timestamp == "" {
+						continue
+					}
+					if convIdx := findConvMatch(m, includeContent, true); convIdx >= 0 {
+						liveUsed[convIdx] = true
 						strip(i)
 						progressed = true
 					}
@@ -2665,14 +2917,14 @@ func stripSharedMessageUsage(
 	}
 
 	// Pass 1: keyless exact match (including content in full-text archives),
-	// plus pre-v100 OpenCode cross-version matching against UUID-less rows.
+	// plus pre-v105 OpenCode-family cross-version matching against UUID-less rows.
 	for i := range out {
 		if stripped[i] {
 			continue
 		}
 		m := &out[i]
 		hasPriorUUID := len(priorUUIDsOf(i)) > 0
-		if !hasMessageUsage(*m) || m.ClaudeMessageID != "" || (hasPriorUUID && !openCodePre100) {
+		if !hasMessageUsage(*m) || m.ClaudeMessageID != "" || (hasPriorUUID && !openCodePre105) {
 			continue
 		}
 		if idx := findRawMatch(*m, !omitContent, hasPriorUUID); idx >= 0 {
@@ -2689,7 +2941,7 @@ func stripSharedMessageUsage(
 			}
 			m := &out[i]
 			hasPriorUUID := len(priorUUIDsOf(i)) > 0
-			if !hasMessageUsage(*m) || m.ClaudeMessageID != "" || m.Timestamp == "" || (hasPriorUUID && !openCodePre100) {
+			if !hasMessageUsage(*m) || m.ClaudeMessageID != "" || m.Timestamp == "" || (hasPriorUUID && !openCodePre105) {
 				continue
 			}
 			if idx := findRawMatch(*m, false, hasPriorUUID); idx >= 0 {
@@ -2714,7 +2966,7 @@ func stripSharedMessageUsage(
 				if !hasMessageUsage(m) || len(priorUUIDsOf(i)) > 0 || m.ClaudeMessageID != "" || m.Timestamp == "" {
 					continue
 				}
-				if convIdx := findConvMatch(m, includeContent); convIdx >= 0 {
+				if convIdx := findConvMatch(m, includeContent, false); convIdx >= 0 {
 					liveUsed[convIdx] = true
 					strip(i)
 				}

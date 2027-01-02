@@ -309,6 +309,8 @@ func extractDeepSeekTUIContent(
 			} else {
 				malformed = true
 			}
+		default:
+			malformed = true
 		}
 		return true
 	})

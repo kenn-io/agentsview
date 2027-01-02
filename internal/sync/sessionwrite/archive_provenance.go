@@ -21,7 +21,7 @@ func (w *Writer) writeAttachedStaged(ctx context.Context, prepared preparedSessi
 	observation, hasObservation := w.projectIdentityObservationForFullParse(ctx, pw, prepared.Session)
 	snapshotProject := w.snapshotProjectForWrite(ctx, pw, prepared.Session)
 	write := db.SessionBatchWrite{
-		CodexForkState: prepared.codexForkState, StagedToolKeys: prepared.stagedToolKeys,
+		CodexForkState: prepared.codexForkState, StagedToolKeys: prepared.stagedToolKeys, UsageTurnAliases: prepared.usageTurnAliases,
 		Session: prepared.Session, Messages: prepared.Messages, UsageEvents: prepared.UsageEvents, PlanUsage: prepared.PlanUsage,
 		SessionTotal: prepared.SessionTotal, ReplaceSessionTotal: true,
 		ToolResultImages: &prepared.imagePolicy, ArchiveProvenance: provenance,

@@ -337,6 +337,7 @@ func (w *Writer) writeBatchWithResolver(
 			write: db.SessionBatchWrite{
 				CodexForkState:      prepared.codexForkState,
 				StagedToolKeys:      prepared.stagedToolKeys,
+				UsageTurnAliases:    prepared.usageTurnAliases,
 				ArchiveProvenance:   provenance,
 				Session:             s,
 				Messages:            msgs,

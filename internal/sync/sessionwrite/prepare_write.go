@@ -200,7 +200,8 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
-		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
+		stagedToolKeys: stagedToolKeys, usageTurnAliases: history.UsageTurnAliases,
+		imagePolicy: imagePolicy,
 	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that

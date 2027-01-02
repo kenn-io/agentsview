@@ -59,6 +59,7 @@ type HistoryResult struct {
 	Candidate        Candidate
 	Action           HistoryAction
 	PriorContributed bool
+	UsageTurnAliases []db.UsageTurnAlias
 }
 
 // IsEmptiedTranscript identifies message-free parses that need the saved

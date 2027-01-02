@@ -241,6 +241,12 @@ func (w *Writer) reconcileProviderHistoryContext(
 		BlockedResultCategories: w.BlockedResultCategories,
 		ToolResultImages:        w.ToolResultImages,
 		ArchiveContent:          w.DB.ArchiveContent(),
+		ArchiveSalt:             w.DB.CachedArchiveSalt(),
+	}
+	if options.ArchiveSalt == "" {
+		if salt, err := w.DB.GetArchiveSalt(ctx); err == nil {
+			options.ArchiveSalt = salt
+		}
 	}
 	var prior *ingest.PriorSession
 	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||

@@ -46,7 +46,15 @@ func reconcileCompactedArchive(
 		return result, ctx.Err()
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
+	var turnAliases []db.UsageTurnAlias
 	if usageOnly {
+		// Derive usage-turn identities from the full archived transcript
+		// (including prompts) before stripping prompts so switching from full
+		// to usage-only assigns the exact same keys as copied transcripts.
+		if options.ArchiveSalt != "" {
+			turnAliases = append(turnAliases, db.ComputeCompactedArchiveTurnAliases(archived, candidate.Session.ID, options.ArchiveSalt)...)
+			archived = db.PrepareUsageTurnIdentities(archived, candidate.Session.ID, options.ArchiveSalt)
+		}
 		// A usage archive holds replies and summaries. Leave out the prompts of
 		// an earlier full archive.
 		archived = slices.DeleteFunc(slices.Clone(archived), func(m db.Message) bool {
@@ -63,30 +71,6 @@ func reconcileCompactedArchive(
 	if history.knows(last) {
 		frozen = archived[:history.lastMark]
 		live = slices.Clone(fresh[last:])
-		// Carry forward archived turn identities (e.g. pre-compaction
-		// usage-turn keys) onto matching post-compaction rows across repeat syncs.
-		prevTail := archived[history.lastMark+1:]
-		if len(prevTail) > 0 && len(live) > 1 {
-			prevKeys := compactionKeys(candidate.Session, prevTail, options, copiesInFront)
-			liveTail := live[1:]
-			liveKeys := compactionKeys(candidate.Session, liveTail, options, copiesInFront)
-			pi := 0
-			for li := range liveTail {
-				if usageOnly && liveTail[li].Role != "assistant" {
-					continue
-				}
-				if pi >= len(prevTail) {
-					break
-				}
-				if liveKeys[li] != prevKeys[pi] {
-					break
-				}
-				if liveTail[li].SourceUUID == "" && prevTail[pi].SourceUUID != "" {
-					liveTail[li].SourceUUID = prevTail[pi].SourceUUID
-				}
-				pi++
-			}
-		}
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
@@ -107,19 +91,28 @@ func reconcileCompactedArchive(
 			rep := repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)
 			frozen = archived[:len(archived)-rep]
 			live = slices.Clone(fresh[start:])
-			if rep > 0 {
-				// Preserve archived turn identities (such as usage-turn keys
-				// assigned before compaction) on retained turns moved behind
-				// the new compaction summary.
-				dropped := archived[len(archived)-rep:]
+			if rep > 0 && options.ArchiveSalt != "" {
+				// Record pre-compaction -> post-compaction usage-turn aliases
+				// instead of overwriting SourceUUID, so retained turns keep
+				// their canonical post-compaction identity (matching full-text
+				// rebuilds and catching later text edits with equal tokens)
+				// while still linking pre-compaction pins and Trash copies.
+				archivedWithIDs := archived
+				if !usageOnly {
+					archivedWithIDs = db.PrepareUsageTurnIdentities(archived, candidate.Session.ID, options.ArchiveSalt)
+				}
+				dropped := archivedWithIDs[len(archivedWithIDs)-rep:]
+				liveDerived := db.PrepareUsageTurnIdentities(live, candidate.Session.ID, options.ArchiveSalt)
 				retainedStart := last + 1 - start
 				di := 0
 				for li := retainedStart; li < len(live) && di < len(dropped); li++ {
 					if usageOnly && live[li].Role != "assistant" {
 						continue
 					}
-					if live[li].SourceUUID == "" && dropped[di].SourceUUID != "" {
-						live[li].SourceUUID = dropped[di].SourceUUID
+					oldKey := dropped[di].SourceUUID
+					newKey := liveDerived[li].SourceUUID
+					if db.IsUsageTurnIdentity(oldKey) && db.IsUsageTurnIdentity(newKey) && oldKey != newKey {
+						turnAliases = append(turnAliases, db.UsageTurnAlias{From: oldKey, To: newKey})
 					}
 					di++
 				}
@@ -183,7 +176,7 @@ func reconcileCompactedArchive(
 		session.PeakContextTokens = max(session.PeakContextTokens, reported.PeakContextTokens)
 		session.HasPeakContextTokens = session.HasPeakContextTokens || reported.HasPeakContextTokens
 	}
-	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true, UsageTurnAliases: turnAliases}, ctx.Err()
 }
 
 func isCompactBoundary(m db.Message) bool { return m.IsCompactBoundary }
