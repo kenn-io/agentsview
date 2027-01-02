@@ -709,7 +709,7 @@ func openCodeSurvivingLostLegacyParts(
 			}
 			expectedContent := len(m.ToolCalls)
 			if usageOnly {
-				if expectedContent == 0 && m.OutputTokens > 0 && anyAsstHasContent {
+				if expectedContent == 0 && m.OutputTokens > 0 && anyAsstHasContent && !m.IsSystem {
 					expectedContent = 1
 				}
 			} else {
@@ -727,7 +727,7 @@ func openCodeSurvivingLostLegacyParts(
 		}
 	}
 	for _, u := range sess.OpenCodeLegacyZeroPartUsers {
-		if watermarkMs <= 0 || u.TimeCreatedMs <= watermarkMs {
+		if u.PartCount == 0 && (watermarkMs <= 0 || u.TimeCreatedMs <= watermarkMs) {
 			lost++
 		}
 	}
@@ -785,7 +785,7 @@ func openCodeMinLegacyPartsFull(m db.Message, allAsstStepStart bool) int {
 
 func openCodeMinLegacyPartsUsage(m db.Message, gap int, asstHasContent, allAsstStepStart, useHiddenUser bool) int {
 	parts := len(m.ToolCalls)
-	if asstHasContent && parts == 0 {
+	if asstHasContent && parts == 0 && !m.IsSystem {
 		parts = 1
 	}
 	if len(m.TokenUsage) > 0 {
@@ -904,10 +904,11 @@ func openCodeUndonePre295FullIndices(
 			for start > 0 && !surviving[start-1] {
 				if preCutoffPrior[start-1].Role == string(parser.RoleAssistant) {
 					// Merge consecutive assistant messages (e.g. tool-call +
-					// answer steps of one prompt) only when no hidden /review
-					// subtask rows exist in the session, or when the earlier
-					// assistant row actually emitted tool calls.
-					if hiddenUserRows > 0 && len(preCutoffPrior[start-1].ToolCalls) == 0 {
+					// answer steps of one prompt) only when the earlier
+					// assistant row actually emitted tool calls. A finished
+					// non-tool reply does not continue into an overlapping
+					// /api/session reply.
+					if len(preCutoffPrior[start-1].ToolCalls) == 0 && !preCutoffPrior[start-1].HasToolUse {
 						break
 					}
 					start--
@@ -1027,8 +1028,24 @@ func openCodeUndonePre295UsageIndices(
 		}
 		start := idx
 		for start > 0 && !surviving[start-1] && !openCodeIsUserPrompt(projPrior[start]) &&
-			projPrior[start].Ordinal == projPrior[start-1].Ordinal+1 &&
-			(hiddenUserRows == 0 || len(projPrior[start-1].ToolCalls) > 0) {
+			projPrior[start].Ordinal == projPrior[start-1].Ordinal+1 {
+			hasTool := len(projPrior[start-1].ToolCalls) > 0 || projPrior[start-1].HasToolUse
+			if hiddenUserRows > 0 && !hasTool {
+				break
+			}
+			prevOrd := -1
+			if start-1 > 0 {
+				prevOrd = projPrior[start-2].Ordinal
+			}
+			prevGap := max(projPrior[start-1].Ordinal-prevOrd-1, 0)
+			prevExcessUsers := prevGap - min(missingAttachedExcess, max(prevGap-1, 0))
+			if !hasTool && prevExcessUsers > 1 {
+				// Multiple user prompts precede projPrior[start-1], so
+				// projPrior[start] is a separate overlapping turn (such as an
+				// /api/session reply whose prompt sits in that gap), not a
+				// continuation step of projPrior[start-1].
+				break
+			}
 			start--
 		}
 		ms, ok := openCodeParseTimestampMillis(projPrior[start].Timestamp)
@@ -1066,6 +1083,7 @@ func openCodeUndonePre295UsageIndices(
 	// provenance distinguishes undone CLI turns from wiped /api/session turns.
 	survivingCLIAssts := 0
 	survivingCLIAsstsAllHaveCost := true
+	survivingCLIAsstsNoneHaveCost := true
 	anyPreCutoffAsstHasCost := false
 	hasMissingWithCost := false
 	hasMissingWithoutCost := false
@@ -1090,6 +1108,8 @@ func openCodeUndonePre295UsageIndices(
 			survivingCLIAssts++
 			if !hasCost {
 				survivingCLIAsstsAllHaveCost = false
+			} else {
+				survivingCLIAsstsNoneHaveCost = false
 			}
 		} else if !surviving[idx] {
 			if hasCost {
@@ -1099,9 +1119,6 @@ func openCodeUndonePre295UsageIndices(
 			}
 		}
 	}
-	costDistinguishesCLIAndAPI := ((survivingCLIAssts > 0 && survivingCLIAsstsAllHaveCost) ||
-		(survivingCLIAssts == 0 && anyPreCutoffAsstHasCost)) &&
-		hasMissingWithCost && hasMissingWithoutCost
 	maxDroppableUsers := max(priorUsers-survivingPreCutoffUsers, 0)
 	remainingNonUserZero := max(priorTotal-len(projPrior)-priorUsers-survivingNonUserZero, 0)
 	remParts := missingParts
@@ -1115,43 +1132,124 @@ func openCodeUndonePre295UsageIndices(
 	}
 	lastPriorOrd := projPrior[lastIdx].Ordinal
 	trailingTotal := max(priorTotal-(lastPriorOrd+1), 0)
-	if trailingTotal > 0 && !lastIsAfterSessionTime {
-		if surviving[lastIdx] {
-			survivingTrailing := 0
-			lastTS := projPrior[lastIdx].Timestamp
-			for _, cm := range candMessages {
-				if !isPreCutoff(cm.Timestamp) {
-					continue
-				}
-				if lastTS != "" && cm.Timestamp != "" && sessionTimeAfter(&cm.Timestamp, &lastTS) {
-					survivingTrailing++
-				}
+	if trailingTotal > 0 && !lastIsAfterSessionTime && surviving[lastIdx] {
+		survivingTrailing := 0
+		lastTS := projPrior[lastIdx].Timestamp
+		for _, cm := range candMessages {
+			if !isPreCutoff(cm.Timestamp) {
+				continue
 			}
-			trailingTotal = max(trailingTotal-survivingTrailing, 0)
+			if lastTS != "" && cm.Timestamp != "" && sessionTimeAfter(&cm.Timestamp, &lastTS) {
+				survivingTrailing++
+			}
 		}
-		if trailingTotal > 0 && remParts > 0 {
-			dropTrail := min(trailingTotal, remParts)
-			extraNonUsers := min(max(dropTrail-1, 0), remainingNonUserZero)
-			remainingNonUserZero -= extraNonUsers
-			droppedTotal += dropTrail
-			addUsers := min(dropTrail-extraNonUsers, maxDroppableUsers-droppedUsers)
-			if addUsers > 0 {
-				droppedUsers += addUsers
+		trailingTotal = max(trailingTotal-survivingTrailing, 0)
+	}
+	consumeTrailing := func() (consumedAttached bool) {
+		if trailingTotal <= 0 || lastIsAfterSessionTime || remParts <= 0 {
+			return false
+		}
+		dropTrail := min(trailingTotal, remParts)
+		extraNonUsers := min(max(dropTrail-1, 0), remainingNonUserZero)
+		remainingNonUserZero -= extraNonUsers
+		droppedTotal += dropTrail
+		addUsers := min(dropTrail-extraNonUsers, maxDroppableUsers-droppedUsers)
+		if addUsers > 0 {
+			droppedUsers += addUsers
+		}
+		remParts -= dropTrail
+		trailingTotal -= dropTrail
+		return extraNonUsers > 0 && missingAttachedExcess > 0
+	}
+	// Compute minimum legacy parts for missing costed vs uncosted rows before
+	// the surviving boundary so cost provenance only skips rows whose opposite
+	// provenance can actually absorb missingParts.
+	costedMinParts := 0
+	uncostedMinParts := 0
+	if hasMissingWithCost && hasMissingWithoutCost {
+		simHidden := hiddenUserRows
+		simNonUserZero := remainingNonUserZero
+		simSkippedZeroGap := 0
+		for i := len(projPrior) - 1; i >= 0; i-- {
+			if !isPreCutoff(projPrior[i].Timestamp) {
+				continue
 			}
-			remParts -= dropTrail
+			if isAfterSessionTime(i) {
+				if projPrior[i].Role == string(parser.RoleAssistant) && i > 0 && projPrior[i].Ordinal == projPrior[i-1].Ordinal+1 {
+					simSkippedZeroGap++
+				}
+				continue
+			}
+			if surviving[i] {
+				break
+			}
+			prevOrd := -1
+			if i > 0 {
+				prevOrd = projPrior[i-1].Ordinal
+			}
+			gap := max(projPrior[i].Ordinal-prevOrd-1, 0)
+			if gap > 1 && simSkippedZeroGap > 0 {
+				borrowed := min(gap-1, simSkippedZeroGap)
+				gap -= borrowed
+				simSkippedZeroGap -= borrowed
+			}
+			useHidden := simHidden > 0 && asstHasContent && (gap == 0 || simNonUserZero >= gap)
+			parts := openCodeMinLegacyPartsUsage(projPrior[i], gap, asstHasContent, allAsstStepStart, useHidden)
+			if projPrior[i].Role == string(parser.RoleAssistant) && !projPrior[i].IsSystem && len(projPrior[i].TokenUsage) > 0 {
+				if openCodeMessageHasRecordedCost(projPrior[i]) {
+					costedMinParts += parts
+				} else {
+					uncostedMinParts += parts
+				}
+			}
+			if useHidden {
+				simHidden--
+				simNonUserZero -= min(gap, simNonUserZero)
+			} else {
+				simNonUserZero -= min(max(gap-1, 0), simNonUserZero)
+			}
 		}
 	}
+	skipUncosted := hasMissingWithCost && hasMissingWithoutCost &&
+		(((survivingCLIAssts > 0 && survivingCLIAsstsAllHaveCost) || (survivingCLIAssts == 0 && anyPreCutoffAsstHasCost)) &&
+			(costedMinParts >= remParts || missingAttachedExcess > 0) ||
+			(costedMinParts >= remParts && uncostedMinParts < remParts))
+	skipCosted := hasMissingWithCost && hasMissingWithoutCost && !skipUncosted &&
+		uncostedMinParts >= remParts && costedMinParts < remParts &&
+		((survivingCLIAssts > 0 && survivingCLIAsstsNoneHaveCost) || (survivingCLIAssts > 0 && survivingCLIAsstsAllHaveCost))
+	costDistinguishesCLIAndAPI := skipUncosted || skipCosted
+
+	// Only consume trailing zero-token messages before the main loop when they
+	// carry an :attached row (which only CLI emits). Non-attached trailing rows
+	// may be an unanswered /api/session prompt (0 legacy parts) and are checked
+	// after the main loop against any remaining parts.
+	trailingHasAttached := trailingTotal > 1 && remainingNonUserZero > 0 && missingAttachedExcess > 0
+	if trailingHasAttached && !lastIsAfterSessionTime {
+		if consumeTrailing() && !costDistinguishesCLIAndAPI {
+			return undone, droppedTotal, droppedUsers
+		}
+	}
+
+	skippedZeroGapAPI := 0
 	for i := len(projPrior) - 1; i >= 0 && remParts > 0; i-- {
 		if !isPreCutoff(projPrior[i].Timestamp) {
 			continue
 		}
 		if isAfterSessionTime(i) {
+			if projPrior[i].Role == string(parser.RoleAssistant) && i > 0 && projPrior[i].Ordinal == projPrior[i-1].Ordinal+1 {
+				skippedZeroGapAPI++
+			}
 			continue
 		}
 		if surviving[i] {
 			break
 		}
-		if costDistinguishesCLIAndAPI && projPrior[i].Role == string(parser.RoleAssistant) && !projPrior[i].IsSystem && len(projPrior[i].TokenUsage) > 0 && !openCodeMessageHasRecordedCost(projPrior[i]) {
+		isRegularAsst := projPrior[i].Role == string(parser.RoleAssistant) && !projPrior[i].IsSystem && len(projPrior[i].TokenUsage) > 0
+		if isRegularAsst && ((skipUncosted && !openCodeMessageHasRecordedCost(projPrior[i])) ||
+			(skipCosted && openCodeMessageHasRecordedCost(projPrior[i]))) {
+			if i > 0 && projPrior[i].Ordinal == projPrior[i-1].Ordinal+1 {
+				skippedZeroGapAPI++
+			}
 			continue
 		}
 		prevOrd := -1
@@ -1159,9 +1257,56 @@ func openCodeUndonePre295UsageIndices(
 			prevOrd = projPrior[i-1].Ordinal
 		}
 		gap := max(projPrior[i].Ordinal-prevOrd-1, 0)
+		if gap > 1 && skippedZeroGapAPI > 0 {
+			borrowed := min(gap-1, skippedZeroGapAPI)
+			gap -= borrowed
+			skippedZeroGapAPI -= borrowed
+		}
 		useHiddenUser := hiddenUserRows > 0 && asstHasContent &&
 			(gap == 0 || remainingNonUserZero >= gap)
 		exParts := openCodeMinLegacyPartsUsage(projPrior[i], gap, asstHasContent, allAsstStepStart, useHiddenUser)
+		// When partial CLI cost loss leaves both costed and uncosted missing
+		// rows but neither alone covers missingParts, skip an uncosted
+		// standalone assistant whose consumption would strand leftover parts
+		// while an earlier costed row fits remParts cleanly.
+		_, nextUndone := undone[i+1]
+		if !costDistinguishesCLIAndAPI && hasMissingWithCost && hasMissingWithoutCost &&
+			isRegularAsst && !openCodeMessageHasRecordedCost(projPrior[i]) &&
+			len(projPrior[i].ToolCalls) == 0 && !projPrior[i].HasToolUse && exParts < remParts &&
+			!(i+1 < len(projPrior) && nextUndone && projPrior[i+1].Ordinal == projPrior[i].Ordinal+1) {
+			earlierCostedExactFit := false
+			nextFitsRemainder := false
+			for j := i - 1; j >= 0; j-- {
+				if !isPreCutoff(projPrior[j].Timestamp) || isAfterSessionTime(j) {
+					continue
+				}
+				if surviving[j] {
+					break
+				}
+				jPrevOrd := -1
+				if j > 0 {
+					jPrevOrd = projPrior[j-1].Ordinal
+				}
+				jGap := max(projPrior[j].Ordinal-jPrevOrd-1, 0)
+				jUseHidden := hiddenUserRows > 0 && asstHasContent && (jGap == 0 || remainingNonUserZero >= jGap)
+				jParts := openCodeMinLegacyPartsUsage(projPrior[j], jGap, asstHasContent, allAsstStepStart, jUseHidden)
+				if jParts <= remParts-exParts {
+					nextFitsRemainder = true
+				}
+				if projPrior[j].Role == string(parser.RoleAssistant) && !projPrior[j].IsSystem &&
+					len(projPrior[j].TokenUsage) > 0 && openCodeMessageHasRecordedCost(projPrior[j]) &&
+					jParts == remParts {
+					earlierCostedExactFit = true
+				}
+				break
+			}
+			if earlierCostedExactFit && !nextFitsRemainder {
+				if i > 0 && projPrior[i].Ordinal == projPrior[i-1].Ordinal+1 {
+					skippedZeroGapAPI++
+				}
+				continue
+			}
+		}
 		if exParts > remParts {
 			break
 		}
@@ -1194,6 +1339,9 @@ func openCodeUndonePre295UsageIndices(
 		if consumedAttached && !costDistinguishesCLIAndAPI {
 			break
 		}
+	}
+	if !trailingHasAttached && trailingTotal > 0 && !lastIsAfterSessionTime && remParts > 0 {
+		consumeTrailing()
 	}
 	return undone, droppedTotal, droppedUsers
 }

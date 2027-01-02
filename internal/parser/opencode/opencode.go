@@ -1401,45 +1401,34 @@ func buildOpenCodeSessionContext(
 	var legacyPartTimesMs []int64
 	var legacyAsstSummaries []parser.OpenCodeLegacyAsstSummary
 	var legacyZeroPartUsers []parser.OpenCodeLegacyZeroPartUser
-	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary, []parser.OpenCodeLegacyZeroPartUser) {
+	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary) {
 		if len(rawMsgs) == 0 && len(rawParts) == 0 {
-			return nil, nil, nil
+			return nil, nil
 		}
 		msgCreated := make(map[string]int64, len(rawMsgs))
 		var summaries []parser.OpenCodeLegacyAsstSummary
-		var zeroPartUsers []parser.OpenCodeLegacyZeroPartUser
 		for _, m := range rawMsgs {
 			msgCreated[m.id] = m.timeCreated
 			var md openCodeMessageData
-			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil {
-				switch md.Role {
-				case "assistant":
-					summary := parser.OpenCodeLegacyAsstSummary{
-						MessageID:     m.id,
-						TimeCreatedMs: m.timeCreated,
-					}
-					for _, p := range rawParts[m.id] {
-						switch extractOpenCodePartType(p.data) {
-						case "step-start":
-							summary.HasStepStart = true
-						case "step-finish":
-							if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
-								summary.HasCost = true
-							}
-						default:
-							summary.HasContent = true
-							summary.ContentPartCount++
+			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "assistant" {
+				summary := parser.OpenCodeLegacyAsstSummary{
+					MessageID:     m.id,
+					TimeCreatedMs: m.timeCreated,
+				}
+				for _, p := range rawParts[m.id] {
+					switch extractOpenCodePartType(p.data) {
+					case "step-start":
+						summary.HasStepStart = true
+					case "step-finish":
+						if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
+							summary.HasCost = true
 						}
-					}
-					summaries = append(summaries, summary)
-				case "user":
-					if len(rawParts[m.id]) == 0 {
-						zeroPartUsers = append(zeroPartUsers, parser.OpenCodeLegacyZeroPartUser{
-							MessageID:     m.id,
-							TimeCreatedMs: m.timeCreated,
-						})
+					default:
+						summary.HasContent = true
+						summary.ContentPartCount++
 					}
 				}
+				summaries = append(summaries, summary)
 			}
 		}
 		var times []int64
@@ -1449,7 +1438,44 @@ func buildOpenCodeSessionContext(
 				times = append(times, max(p.timeCreated, mc))
 			}
 		}
-		return times, summaries, zeroPartUsers
+		return times, summaries
+	}
+	collectOmittedLegacyUsers := func(
+		rawMsgs []openCodeMessageRow,
+		rawParts map[string][]openCodePartRow,
+		decoded []parser.ParsedMessage,
+		subtasks map[string]struct{},
+	) []parser.OpenCodeLegacyZeroPartUser {
+		if len(rawMsgs) == 0 {
+			return nil
+		}
+		decodedIDs := make(map[string]struct{}, len(decoded))
+		for _, dm := range decoded {
+			if base := openCodeV2MessageBaseID(dm.SourceUUID); base != "" {
+				decodedIDs[base] = struct{}{}
+			}
+		}
+		var omitted []parser.OpenCodeLegacyZeroPartUser
+		for _, m := range rawMsgs {
+			if m.id == "" {
+				continue
+			}
+			if _, ok := decodedIDs[m.id]; ok {
+				continue
+			}
+			if _, ok := subtasks[m.id]; ok {
+				continue
+			}
+			var md openCodeMessageData
+			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "user" {
+				omitted = append(omitted, parser.OpenCodeLegacyZeroPartUser{
+					MessageID:     m.id,
+					TimeCreatedMs: m.timeCreated,
+					PartCount:     len(rawParts[m.id]),
+				})
+			}
+		}
+		return omitted
 	}
 	var decodedProjectedIDs map[string]struct{}
 	if table == "session_v2" && len(projected) > 0 {
@@ -1495,9 +1521,10 @@ func buildOpenCodeSessionContext(
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
-		legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUsers = collectLegacyPartTimes(msgs, parts)
+		legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
 		var legacy []parser.ParsedMessage
 		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+		legacyZeroPartUsers = collectOmittedLegacyUsers(msgs, parts, legacy, subtaskPromptIDs)
 		for _, lm := range legacy {
 			if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
 				maxLegacyAt = lm.Timestamp
@@ -1552,7 +1579,7 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
-				legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUsers = collectLegacyPartTimes(msgs, parts)
+				legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
 				rawMalformed, rawUnrecovered := countOpenCodeMalformedLegacyRows(msgs, parts, decodedProjectedIDs)
 				unrecoveredMalformed = rawUnrecovered
 				var trimmed []openCodeMessageRow
@@ -1587,6 +1614,7 @@ func buildOpenCodeSessionContext(
 					}
 					var legacy []parser.ParsedMessage
 					legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+					legacyZeroPartUsers = collectOmittedLegacyUsers(msgs, parts, legacy, subtaskPromptIDs)
 					for _, lm := range legacy {
 						if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
 							maxLegacyAt = lm.Timestamp

@@ -2023,10 +2023,12 @@ type OpenCodeLegacyAsstSummary struct {
 }
 
 // OpenCodeLegacyZeroPartUser records a surviving OpenCode v1 user message row
-// that currently has zero rows in the legacy part table.
+// that currently produces zero decoded messages (either zero legacy part rows
+// or only empty/invalid part payloads).
 type OpenCodeLegacyZeroPartUser struct {
 	MessageID     string
 	TimeCreatedMs int64
+	PartCount     int
 }
 
 // ParsedToolCall holds a single tool invocation extracted from
