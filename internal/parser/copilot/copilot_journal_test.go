@@ -459,6 +459,48 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		assert.True(t, out.Results[0].Result.Session.IsTruncated)
 		assert.Empty(t, out.Results[0].Result.Messages)
 	})
+
+	t.Run("spooled checkpoint replay preserves equal-timestamp parentId order", func(t *testing.T) {
+		t.Parallel()
+		sessDir := filepath.Join(root, copilotStateDir, "sess-spooled-order")
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, seg1, ""+
+			`{"type":"session.start","id":"s0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-spooled-order"}}`+"\n"+
+			`{"type":"user.message","id":"u1","parentId":"s0","timestamp":"2026-09-01T10:00:01Z","data":{"content":"P1"}}`+"\n")
+		// Build a spooled successor with reversed equal-timestamp parentId order.
+		spoolPath := filepath.Join(sessDir, "spool.jsonl")
+		spoolContent := "" +
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-spooled-order","version":1}}` + "\n" +
+			`{"type":"assistant.message","id":"a2","parentId":"a1","checkpoint":true,"timestamp":"2026-09-01T10:00:01Z","data":{"content":"A2","model":"gpt-5","outputTokens":20}}` + "\n" +
+			`{"type":"assistant.message","id":"a1","parentId":"u1","checkpoint":true,"timestamp":"2026-09-01T10:00:01Z","data":{"content":"A1","model":"gpt-5","outputTokens":10}}` + "\n" +
+			`{"type":"user.message","id":"u2","parentId":"a2","timestamp":"2026-09-01T10:00:01Z","data":{"content":"P2"}}` + "\n"
+		writeCopilotFile(t, head, spoolContent)
+		writeCopilotFile(t, spoolPath, spoolContent)
+
+		seg1Info, err := os.Stat(seg1)
+		require.NoError(t, err)
+		seg1Data, err := readCopilotJournalSegment(t.Context(), seg1)
+		require.NoError(t, err)
+		headInfo, err := os.Stat(head)
+		require.NoError(t, err)
+		segments := []copilotJournalSegment{
+			seg1Data,
+			{path: head, info: headInfo, spoolPath: spoolPath},
+		}
+		_ = seg1Info
+
+		provider := newCopilotTestProvider(t, root)
+		results, err := provider.parseJournalSegments(t.Context(), head, "local", "", segments, false)
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		msgs := results[0].Messages
+		require.Len(t, msgs, 4)
+		assert.Equal(t, []string{"P1", "A1", "A2", "P2"}, []string{
+			msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content,
+		})
+		assert.Equal(t, 30, results[0].Session.TotalOutputTokens)
+	})
 }
 
 type errAfterReader struct {

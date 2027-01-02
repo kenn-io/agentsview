@@ -149,10 +149,27 @@ func reconcileCompactedArchive(
 		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
 		for i, m := range live {
 			ts := m.Timestamp
+			isUserPrompt := m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult
 			if ts == "" && !m.IsCompactBoundary {
 				for _, next := range live[i+1:] {
 					if next.Timestamp != "" {
 						ts = next.Timestamp
+						break
+					}
+				}
+			} else if isUserPrompt {
+				// A prompt submitted just before a compaction boundary whose
+				// paired assistant reply arrives after priorEnd belongs to the
+				// new post-compaction turn and must increment prompt/message
+				// counts without double-counting on subsequent syncs.
+				for _, next := range live[i+1:] {
+					if next.IsCompactBoundary || (next.Role == "user" && !next.IsSystem && next.SourceSubtype != parser.SourceSubtypeToolResult) {
+						break
+					}
+					if next.Role == "assistant" && next.Timestamp != "" {
+						if SessionTimeAfter(&next.Timestamp, &ts) {
+							ts = next.Timestamp
+						}
 						break
 					}
 				}
@@ -164,7 +181,7 @@ func reconcileCompactedArchive(
 				continue
 			}
 			total++
-			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+			if isUserPrompt {
 				users++
 			}
 		}

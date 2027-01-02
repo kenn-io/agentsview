@@ -4744,20 +4744,129 @@ func (db *DB) LinkToolCallSubagent(
 	return changed, nil
 }
 
-// ClearCopilotFallbackUsageUpTo clears fallback message token_usage on an
-// archived Copilot subagent for assistant replies at or before maxShutdownAt
-// when a late inclusive parent shutdown arrives after journal rotation, and
-// updates the subagent's total_output_tokens to match its remaining uncovered
-// replies and usage events.
-func (db *DB) ClearCopilotFallbackUsageUpTo(
-	ctx context.Context, sessionID, maxShutdownAt string,
+// RepairCopilotLaunchLink links an already-archived Copilot subagent session
+// to its launching parent session and tool_calls row when a rotated journal
+// head recovers only the subagent.started event (without messages or usage on
+// the child). It never creates missing sessions, so first imports never create
+// empty subagent rows. It returns resolved=true once both the subagent and its
+// launching tool call exist in db (even if already linked).
+func (db *DB) RepairCopilotLaunchLink(
+	ctx context.Context, rootID, subagentSessionID, launchCallID string,
+) (bool, error) {
+	if rootID == "" || subagentSessionID == "" || launchCallID == "" {
+		return false, nil
+	}
+	var subExists int
+	if err := db.Reader().QueryRowContext(ctx,
+		`SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL`,
+		subagentSessionID,
+	).Scan(&subExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking copilot subagent %s: %w", subagentSessionID, err)
+	}
+
+	ownerID, err := func() (string, error) {
+		rows, err := db.Reader().QueryContext(ctx,
+			`SELECT DISTINCT tc.session_id
+			 FROM tool_calls tc
+			 JOIN sessions s ON s.id = tc.session_id
+			 WHERE tc.tool_use_id = ?
+			   AND s.deleted_at IS NULL
+			   AND s.agent = 'copilot'`,
+			launchCallID,
+		)
+		if err != nil {
+			return "", fmt.Errorf("finding copilot launch owner for %s: %w", launchCallID, err)
+		}
+		defer func() { _ = rows.Close() }()
+		var found string
+		subPrefix := rootID + ":subagent:"
+		for rows.Next() {
+			var cand string
+			if err := rows.Scan(&cand); err != nil {
+				return "", fmt.Errorf("scanning copilot launch owner for %s: %w", launchCallID, err)
+			}
+			if cand == subagentSessionID {
+				continue
+			}
+			if cand == rootID || strings.HasPrefix(cand, subPrefix) {
+				found = cand
+				if strings.HasPrefix(cand, subPrefix) {
+					break
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return "", fmt.Errorf("iterating copilot launch owner for %s: %w", launchCallID, err)
+		}
+		return found, nil
+	}()
+	if err != nil {
+		return false, err
+	}
+	if ownerID == "" {
+		return false, nil
+	}
+
+	if _, err := db.LinkToolCallSubagent(ctx, ownerID, launchCallID, subagentSessionID); err != nil {
+		return false, err
+	}
+
+	tx, err := db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin copilot launch parent repair tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE sessions
+		 SET parent_session_id = ?,
+		     relationship_type = 'subagent'
+		 WHERE id = ?
+		   AND deleted_at IS NULL
+		   AND (COALESCE(parent_session_id, '') != ? OR relationship_type != 'subagent')`,
+		ownerID, subagentSessionID, ownerID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("updating copilot subagent parent for %s: %w", subagentSessionID, err)
+	}
+	changed := false
+	if n, _ := res.RowsAffected(); n > 0 {
+		changed = true
+		if err := bumpLocalModifiedTx(tx, subagentSessionID, "copilot launch parent repair"); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing copilot launch parent repair for %s: %w", subagentSessionID, err)
+	}
+	if changed {
+		db.NotifyUsageSessions([]string{subagentSessionID})
+	}
+	return true, nil
+}
+
+// ReconcileCopilotChildShutdownCoverage reconciles fallback message
+// token_usage and session total_output_tokens on an archived Copilot subagent
+// against its parent's retained model-backed shutdown watermark:
+//   - Replies at or before maxShutdownAt (when hasShutdown is true) have their
+//     fallback token_usage cleared so parent shutdown totals are not double-counted.
+//   - Replies after maxShutdownAt (or all replies when hasShutdown is false,
+//     e.g. after a parent shutdown is superseded by a sibling receipt) have
+//     their fallback token_usage restored for known-model replies and counted in
+//     total_output_tokens.
+//   - Children with their own independent per-request receipts or session-store
+//     rows are left untouched.
+func (db *DB) ReconcileCopilotChildShutdownCoverage(
+	ctx context.Context, sessionID string, hasShutdown bool, maxShutdownAt string,
 ) (bool, error) {
 	if sessionID == "" {
 		return false, nil
 	}
 	var maxTS time.Time
 	hasMaxTS := false
-	if maxShutdownAt != "" {
+	if hasShutdown && maxShutdownAt != "" {
 		if parsed, err := time.Parse(time.RFC3339Nano, maxShutdownAt); err == nil {
 			maxTS = parsed
 			hasMaxTS = true
@@ -4784,7 +4893,7 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 	}
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, timestamp, output_tokens, token_usage
+		`SELECT id, timestamp, model, output_tokens, token_usage
 		 FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
@@ -4796,31 +4905,44 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 	}
 	defer func() { _ = rows.Close() }()
 	var clearIDs []int64
+	type restoreRow struct {
+		id  int64
+		out int
+	}
+	var restoreRows []restoreRow
 	var uncoveredOut int
 	for rows.Next() {
 		var id int64
-		var ts string
+		var ts, model, tokUsage string
 		var out int
-		var tokUsage string
-		if err := rows.Scan(&id, &ts, &out, &tokUsage); err != nil {
+		if err := rows.Scan(&id, &ts, &model, &out, &tokUsage); err != nil {
 			return false, fmt.Errorf("scanning copilot child assistant message for %s: %w", sessionID, err)
 		}
-		afterShutdown := false
-		if maxShutdownAt != "" && ts != "" {
-			if hasMaxTS {
-				if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-					afterShutdown = parsed.After(maxTS)
+		covered := false
+		if hasShutdown {
+			afterShutdown := false
+			if maxShutdownAt != "" && ts != "" {
+				if hasMaxTS {
+					if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+						afterShutdown = parsed.After(maxTS)
+					} else {
+						afterShutdown = ts > maxShutdownAt
+					}
 				} else {
 					afterShutdown = ts > maxShutdownAt
 				}
-			} else {
-				afterShutdown = ts > maxShutdownAt
 			}
+			covered = !afterShutdown
 		}
-		if afterShutdown {
+		if covered {
+			if tokUsage != "" {
+				clearIDs = append(clearIDs, id)
+			}
+		} else {
 			uncoveredOut += out
-		} else if tokUsage != "" {
-			clearIDs = append(clearIDs, id)
+			if model != "" && tokUsage == "" {
+				restoreRows = append(restoreRows, restoreRow{id: id, out: out})
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -4846,6 +4968,23 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 			changed = true
 		}
 	}
+	for _, rr := range restoreRows {
+		tokJSON := fmt.Sprintf(`{"output_tokens":%d}`, rr.out)
+		res, err := tx.ExecContext(ctx,
+			`UPDATE messages
+			 SET token_usage = ?,
+			     usage_output_tokens = ?,
+			     usage_web_search_requests = 0
+			 WHERE id = ?`,
+			tokJSON, rr.out, rr.id,
+		)
+		if err != nil {
+			return false, fmt.Errorf("restoring uncovered copilot child token_usage for %s: %w", sessionID, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+	}
 
 	var eventOut int
 	if err := tx.QueryRowContext(ctx,
@@ -4855,12 +4994,16 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 		return false, fmt.Errorf("summing copilot child usage events for %s: %w", sessionID, err)
 	}
 	totalOut := eventOut + uncoveredOut
+	hasTotal := 0
+	if totalOut > 0 {
+		hasTotal = 1
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE sessions
 		 SET total_output_tokens = ?,
-		     has_total_output_tokens = CASE WHEN ? > 0 THEN 1 ELSE 0 END
-		 WHERE id = ? AND total_output_tokens != ?`,
-		totalOut, totalOut, sessionID, totalOut,
+		     has_total_output_tokens = ?
+		 WHERE id = ? AND (total_output_tokens != ? OR has_total_output_tokens != ?)`,
+		totalOut, hasTotal, sessionID, totalOut, hasTotal,
 	)
 	if err != nil {
 		return false, fmt.Errorf("updating copilot child total_output_tokens for %s: %w", sessionID, err)
@@ -4882,11 +5025,11 @@ func (db *DB) ClearCopilotFallbackUsageUpTo(
 	return changed, nil
 }
 
-// HasCopilotFallbackUsageUpTo reports whether sessionID still has non-empty
-// fallback token_usage on any assistant reply at or before maxShutdownAt (and
-// lacks per-request receipts). Used to replay interrupted descendant cleanup.
-func (db *DB) HasCopilotFallbackUsageUpTo(
-	ctx context.Context, sessionID, maxShutdownAt string,
+// NeedsCopilotChildShutdownCoverageSync reports whether sessionID (a receipt-
+// free Copilot subagent) still needs fallback token_usage cleared/restored or
+// total_output_tokens updated to match its parent's retained shutdown coverage.
+func (db *DB) NeedsCopilotChildShutdownCoverageSync(
+	ctx context.Context, sessionID string, hasShutdown bool, maxShutdownAt string,
 ) (bool, error) {
 	if sessionID == "" {
 		return false, nil
@@ -4905,47 +5048,85 @@ func (db *DB) HasCopilotFallbackUsageUpTo(
 
 	var maxTS time.Time
 	hasMaxTS := false
-	if maxShutdownAt != "" {
+	if hasShutdown && maxShutdownAt != "" {
 		if parsed, err := time.Parse(time.RFC3339Nano, maxShutdownAt); err == nil {
 			maxTS = parsed
 			hasMaxTS = true
 		}
 	}
 	rows, err := db.Reader().QueryContext(ctx,
-		`SELECT timestamp
+		`SELECT timestamp, model, output_tokens, token_usage
 		 FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
-		   AND output_tokens > 0
-		   AND token_usage != ''`,
+		   AND output_tokens > 0`,
 		sessionID,
 	)
 	if err != nil {
 		return false, fmt.Errorf("checking copilot child fallback usage for %s: %w", sessionID, err)
 	}
 	defer func() { _ = rows.Close() }()
+	uncoveredOut := 0
 	for rows.Next() {
-		var ts string
-		if err := rows.Scan(&ts); err != nil {
+		var ts, model, tokUsage string
+		var out int
+		if err := rows.Scan(&ts, &model, &out, &tokUsage); err != nil {
 			return false, fmt.Errorf("scanning copilot child fallback usage for %s: %w", sessionID, err)
 		}
-		afterShutdown := false
-		if maxShutdownAt != "" && ts != "" {
-			if hasMaxTS {
-				if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-					afterShutdown = parsed.After(maxTS)
+		covered := false
+		if hasShutdown {
+			afterShutdown := false
+			if maxShutdownAt != "" && ts != "" {
+				if hasMaxTS {
+					if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+						afterShutdown = parsed.After(maxTS)
+					} else {
+						afterShutdown = ts > maxShutdownAt
+					}
 				} else {
 					afterShutdown = ts > maxShutdownAt
 				}
-			} else {
-				afterShutdown = ts > maxShutdownAt
+			}
+			covered = !afterShutdown
+		}
+		if covered {
+			if tokUsage != "" {
+				return true, nil
+			}
+		} else {
+			uncoveredOut += out
+			if model != "" && tokUsage == "" {
+				return true, nil
 			}
 		}
-		if !afterShutdown {
-			return true, nil
-		}
 	}
-	return false, rows.Err()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	var eventOut int
+	if err := db.Reader().QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(output_tokens), 0) FROM usage_events WHERE session_id = ?`,
+		sessionID,
+	).Scan(&eventOut); err != nil {
+		return false, fmt.Errorf("summing copilot child usage events for %s: %w", sessionID, err)
+	}
+	var storedOut int
+	var storedHasTotal int
+	if err := db.Reader().QueryRowContext(ctx,
+		`SELECT total_output_tokens, has_total_output_tokens FROM sessions WHERE id = ? AND deleted_at IS NULL`,
+		sessionID,
+	).Scan(&storedOut, &storedHasTotal); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading copilot child total_output_tokens for %s: %w", sessionID, err)
+	}
+	wantOut := eventOut + uncoveredOut
+	wantHas := 0
+	if wantOut > 0 {
+		wantHas = 1
+	}
+	return storedOut != wantOut || storedHasTotal != wantHas, nil
 }
 
 // AssignCopilotChildReportedCost installs or updates the exact
@@ -4988,7 +5169,7 @@ func (db *DB) AssignCopilotChildReportedCost(
 	).Scan(&existingID, &existingCost, &existingOccurredAt)
 	if err == nil && existingCost.Valid && existingCost.Int64 == costMicros &&
 		(occurredAt == "" || existingOccurredAt >= occurredAt) {
-		return false, nil
+		return true, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("checking copilot child reported cost for %s: %w", sessionID, err)

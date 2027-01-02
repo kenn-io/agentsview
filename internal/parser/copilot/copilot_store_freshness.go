@@ -231,7 +231,8 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 	result := copilotTranscriptFingerprint{
 		Stat: stat, Size: size, Mtime: mtime,
 		Hash: hex.EncodeToString(h.Sum(nil)), SessionID: sessionID,
-		UsesStore: !started.Before(copilotUsageBasedPricingStartedAt),
+		UsesStore: !started.Before(copilotUsageBasedPricingStartedAt) ||
+			(started.IsZero() && (len(linkFiles) > 0 || hadPredReadErr)),
 		LinkFiles: linkFiles,
 	}
 	if stat != 0 {

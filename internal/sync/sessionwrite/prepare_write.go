@@ -157,23 +157,47 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		(candidate.Parsed.Session.IsTruncated || candidate.Parsed.Session.HasRotatedJournal) {
 		isSubagent := strings.Contains(candidate.Session.ID, ":subagent:")
 		upgradedLaunch := false
+		var preservedLink *pendingToolCallSubagentLink
 		if isSubagent && candidate.Parsed.Session.SubagentLaunchCallID != "" {
-			upgraded, upErr := w.upgradePreservedCopilotLaunch(ctx, &history, candidate.Parsed.Session.SubagentLaunchCallID)
+			upgraded, link, upErr := w.upgradePreservedCopilotLaunch(ctx, &history, candidate.Parsed.Session.SubagentLaunchCallID)
 			if upErr != nil {
 				return preparedSessionWrite{}, sessionWritePreserved, upErr
 			}
 			upgradedLaunch = upgraded
+			preservedLink = link
 		}
 		if !upgradedLaunch {
+			// Keep preparation strictly read-only (e.g. report-only parse-diff):
+			// return deferred post-write actions on preparedSessionWrite so
+			// writeBatchWithResolver applies them only when actually writing.
+			var preserved preparedSessionWrite
+			if preservedLink != nil {
+				preserved.copilotSubagentLinks = append(preserved.copilotSubagentLinks, *preservedLink)
+			}
 			if !isSubagent {
-				if covErr := w.propagatePreservedCopilotParentShutdownCover(ctx, candidate.Session.ID); covErr != nil {
+				maxAt, hasModelShutdown, covErr := w.archivedCopilotMaxModelShutdownAt(ctx, candidate.Session.ID)
+				if covErr != nil {
 					return preparedSessionWrite{}, sessionWritePreserved, covErr
+				}
+				if hasModelShutdown {
+					preserved.copilotShutdownCovers = append(preserved.copilotShutdownCovers, pendingCopilotShutdownCover{
+						parentID:         candidate.Session.ID,
+						maxShutdownAt:    maxAt,
+						hasModelShutdown: true,
+					})
+				}
+				for _, ll := range candidate.Parsed.Session.CopilotLaunchLinks {
+					preserved.copilotLaunchRepairs = append(preserved.copilotLaunchRepairs, pendingCopilotLaunchRepair{
+						rootID:            candidate.Session.ID,
+						subagentSessionID: ApplyIDPrefixToID(w.IDPrefix, ll.SubagentSessionID),
+						launchCallID:      ll.LaunchCallID,
+					})
 				}
 			}
 			if w.ArchiveStore != nil {
-				w.recordCopilotRebuildPromotion(candidate.Session.ID)
+				preserved.copilotRebuildPromotionID = candidate.Session.ID
 			}
-			return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+			return preserved, sessionWritePreservedResolved, nil
 		}
 	}
 	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
@@ -301,6 +325,17 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		!strings.Contains(prepared.Session.ID, ":subagent:") &&
+		len(candidate.Parsed.Session.CopilotLaunchLinks) > 0 {
+		for _, ll := range candidate.Parsed.Session.CopilotLaunchLinks {
+			prepared.copilotLaunchRepairs = append(prepared.copilotLaunchRepairs, pendingCopilotLaunchRepair{
+				rootID:            prepared.Session.ID,
+				subagentSessionID: ApplyIDPrefixToID(w.IDPrefix, ll.SubagentSessionID),
+				launchCallID:      ll.LaunchCallID,
+			})
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		history.TruncatedCopilotMerged &&
 		history.Action == ingest.HistoryMerge {
 		usageChanged, covers, childCosts, needsChildCleanup, err := w.keepTruncatedCopilotUsage(
@@ -319,10 +354,12 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		}
 		if !history.TruncatedCopilotContentChanged && !usageChanged &&
 			len(prepared.copilotSubagentLinks) == 0 && !needsChildCleanup && len(childCosts) == 0 {
+			var preserved preparedSessionWrite
+			preserved.copilotLaunchRepairs = prepared.copilotLaunchRepairs
 			if w.ArchiveStore != nil {
-				w.recordCopilotRebuildPromotion(prepared.Session.ID)
+				preserved.copilotRebuildPromotionID = prepared.Session.ID
 			}
-			return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+			return preserved, sessionWritePreservedResolved, nil
 		}
 	} else if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		!strings.Contains(prepared.Session.ID, ":subagent:") &&

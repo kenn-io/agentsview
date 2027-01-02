@@ -92,6 +92,7 @@ type Writer struct {
 	pendingToolCallSubagentLinks     []pendingToolCallSubagentLink
 	pendingCopilotShutdownCovers     []pendingCopilotShutdownCover
 	pendingCopilotChildReportedCosts []pendingCopilotChildReportedCost
+	pendingCopilotLaunchRepairs      []pendingCopilotLaunchRepair
 	pendingCopilotPromotions         []string
 	parseRetentionOnce               gosync.Once
 	ParseRetentionBudget             *ParseRetentionBudget

@@ -1161,7 +1161,7 @@ func copilotPriorWasUsageOnly(priorMsgs []db.Message) bool {
 	return true
 }
 
-func copilotToolCallsRetainPrior(cand, prior []db.ToolCall, omitContent bool) bool {
+func copilotToolCallsRetainPrior(cand, prior []db.ToolCall, omitContent, usageOnly bool) bool {
 	if len(cand) != len(prior) {
 		return false
 	}
@@ -1173,6 +1173,9 @@ func copilotToolCallsRetainPrior(cand, prior []db.ToolCall, omitContent bool) bo
 		}
 		if p.SubagentSessionID != "" && c.SubagentSessionID != p.SubagentSessionID {
 			return false
+		}
+		if usageOnly {
+			continue
 		}
 		if !omitContent {
 			pLen := db.ResolveResultContentLength(p.ResultContent, p.ResultContentLength)
@@ -1246,7 +1249,25 @@ func copilotCandidateRetainsPrior(
 		compareUsageOnly = true
 	}
 	_, projPrior := db.ProjectSessionForStoragePolicy(priorSess, priorMsgs, comparePolicy)
-	_, projCand := db.ProjectSessionForStoragePolicy(candSess, candMsgs, comparePolicy)
+	var projCand []db.Message
+	var projCandOrigIdx []int
+	if compareUsageOnly {
+		if priorSess.StartedAt != nil && candSess.StartedAt != nil &&
+			SessionTimeAfter(candSess.StartedAt, priorSess.StartedAt) {
+			return false
+		}
+		projCand = make([]db.Message, 0, len(candMsgs))
+		projCandOrigIdx = make([]int, 0, len(candMsgs))
+		for idx := range candMsgs {
+			_, single := db.ProjectSessionForStoragePolicy(candSess, candMsgs[idx:idx+1], comparePolicy)
+			if len(single) == 1 {
+				projCand = append(projCand, single[0])
+				projCandOrigIdx = append(projCandOrigIdx, idx)
+			}
+		}
+	} else {
+		_, projCand = db.ProjectSessionForStoragePolicy(candSess, candMsgs, comparePolicy)
+	}
 	if len(projPrior) == 0 {
 		return true
 	}
@@ -1257,6 +1278,7 @@ func copilotCandidateRetainsPrior(
 		return false
 	}
 	j := 0
+	lastMatchedOrigIdx := -1
 	for i := range projPrior {
 		for j < len(projCand) && !copilotTruncatedMessageMatches(projCand[j], projPrior[i], compareUsageOnly) {
 			j++
@@ -1265,22 +1287,65 @@ func copilotCandidateRetainsPrior(
 			return false
 		}
 		// Never replace an archived message with a candidate that lost its
-		// inherited model, content, or token counts (e.g. pruned model_change).
+		// inherited model, content, task-call links, or token counts.
 		if db.SanitizeUTF8(projPrior[i].Model) != "" && db.SanitizeUTF8(projCand[j].Model) != db.SanitizeUTF8(projPrior[i].Model) {
+			return false
+		}
+		if !copilotToolCallsRetainPrior(projCand[j].ToolCalls, projPrior[i].ToolCalls, omitContent, compareUsageOnly) {
 			return false
 		}
 		if !compareUsageOnly {
 			if projPrior[i].Content != "" && db.SanitizeUTF8(projCand[j].Content) != db.SanitizeUTF8(projPrior[i].Content) {
 				return false
 			}
-			if !copilotToolCallsRetainPrior(projCand[j].ToolCalls, projPrior[i].ToolCalls, omitContent) {
-				return false
-			}
 		} else if projCand[j].OutputTokens < projPrior[i].OutputTokens ||
 			projCand[j].ContextTokens < projPrior[i].ContextTokens {
 			return false
 		}
+		if compareUsageOnly {
+			lastMatchedOrigIdx = projCandOrigIdx[j]
+		}
 		j++
+	}
+	if compareUsageOnly && lastMatchedOrigIdx >= 0 {
+		// In usage-only mode, appending a new turn in the same sync that drops
+		// an earlier prompt can keep aggregate counts >= prior. Require the
+		// matched historical prefix (up through the last matched archived reply
+		// and prior EndedAt) to retain prior's counted prompts and messages.
+		priorEnd := cloneStringPtr(priorSess.EndedAt)
+		for i := range priorMsgs {
+			if ts := priorMsgs[i].Timestamp; ts != "" {
+				priorEnd = laterSessionTime(priorEnd, &ts)
+			}
+		}
+		lastMatchedTS := candMsgs[lastMatchedOrigIdx].Timestamp
+		hasNewReplyAfterLastMatched := false
+		for idx := lastMatchedOrigIdx + 1; idx < len(candMsgs); idx++ {
+			if candMsgs[idx].Role == "assistant" {
+				hasNewReplyAfterLastMatched = true
+				break
+			}
+		}
+		prefixMsgs := 0
+		prefixUsers := 0
+		for idx, m := range candMsgs {
+			inPrefix := idx <= lastMatchedOrigIdx
+			if !inPrefix && priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(&m.Timestamp, priorEnd) {
+				if lastMatchedTS == "" || SessionTimeAfter(&m.Timestamp, &lastMatchedTS) || !hasNewReplyAfterLastMatched {
+					inPrefix = true
+				}
+			}
+			if !inPrefix {
+				continue
+			}
+			prefixMsgs++
+			if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+				prefixUsers++
+			}
+		}
+		if prefixUsers < priorSess.UserMessageCount || prefixMsgs < priorSess.MessageCount {
+			return false
+		}
 	}
 	return true
 }
@@ -1409,15 +1474,10 @@ func copilotCandidateRetainsUsage(priorUsage []db.UsageEvent, candUsage []parser
 			remaining[key]--
 		case "usage-record":
 			if candHasStore {
-				// Store rows supersede overlapping usage-records within the
-				// recovered store window or matching a store row's model/tokens
-				// within the short request flush skew window.
-				outsideWindow := minCandStoreAt == "" ||
-					(ev.OccurredAt != "" && (SessionTimeAfter(&minCandStoreAt, &ev.OccurredAt) ||
-						(maxCandStoreAt != "" && SessionTimeAfter(&ev.OccurredAt, &maxCandStoreAt))))
-				if !outsideWindow {
-					continue
-				}
+				// Store rows supersede only 1-to-1 matched usage-records
+				// (same model and token counts within the request flush skew
+				// window); unmatched receipts in store gaps must still be
+				// retained or reconciled via HistoryMerge.
 				matchedStore := false
 				for si, se := range candStoreEvents {
 					if storeMatched[si] {
@@ -1495,7 +1555,7 @@ type copilotToolUpdate struct {
 // messages, covering both paired tool calls on messages still present in the
 // head segment and unpaired tool.execution_start/complete events whose
 // assistant call lived in a missing predecessor.
-func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate, omitContent bool) ([]db.Message, bool) {
+func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate, omitContent, usageOnly bool) ([]db.Message, bool) {
 	updates := make(map[string]*copilotToolUpdate)
 	addUpdate := func(toolUseID, content string, contentLen int, subagentID string, events []db.ToolResultEvent) {
 		if toolUseID == "" {
@@ -1506,19 +1566,28 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 			u = &copilotToolUpdate{}
 			updates[toolUseID] = u
 		}
-		if contentLen > u.resultContentLength || (u.resultContent == "" && content != "") {
-			u.resultContent = content
-			u.resultContentLength = max(contentLen, len(content))
+		if !usageOnly {
+			if omitContent {
+				content = ""
+			}
+			if contentLen > u.resultContentLength || (u.resultContent == "" && content != "") {
+				u.resultContent = content
+				u.resultContentLength = max(contentLen, len(content))
+			}
+			for _, ev := range events {
+				if omitContent {
+					ev.ContentLength = db.ResolveResultContentLength(ev.Content, ev.ContentLength)
+					ev.Content = ""
+				}
+				if !slices.ContainsFunc(u.events, func(existing db.ToolResultEvent) bool {
+					return copilotResultEventMatches(existing, ev, omitContent)
+				}) {
+					u.events = append(u.events, ev)
+				}
+			}
 		}
 		if u.subagentSessionID == "" && subagentID != "" {
 			u.subagentSessionID = subagentID
-		}
-		for _, ev := range events {
-			if !slices.ContainsFunc(u.events, func(existing db.ToolResultEvent) bool {
-				return copilotResultEventMatches(existing, ev, omitContent)
-			}) {
-				u.events = append(u.events, ev)
-			}
 		}
 	}
 	for _, m := range candidate.Messages {
@@ -1567,24 +1636,31 @@ func mergeCopilotArchivedToolUpdates(priorMsgs []db.Message, candidate Candidate
 			}
 			next := tc
 			callChanged := false
-			for _, ev := range u.events {
-				if slices.ContainsFunc(next.ResultEvents, func(existing db.ToolResultEvent) bool {
-					return copilotResultEventMatches(existing, ev, omitContent)
-				}) {
-					continue
+			if !usageOnly {
+				for _, ev := range u.events {
+					if slices.ContainsFunc(next.ResultEvents, func(existing db.ToolResultEvent) bool {
+						return copilotResultEventMatches(existing, ev, omitContent)
+					}) {
+						continue
+					}
+					if !callChanged {
+						next.ResultEvents = slices.Clone(next.ResultEvents)
+					}
+					ev.EventIndex = len(next.ResultEvents)
+					next.ResultEvents = append(next.ResultEvents, ev)
+					callChanged = true
 				}
-				if !callChanged {
-					next.ResultEvents = slices.Clone(next.ResultEvents)
+				existingLen := db.ResolveResultContentLength(next.ResultContent, next.ResultContentLength)
+				if existingLen == 0 && (u.resultContentLength > 0 || u.resultContent != "") {
+					if omitContent {
+						next.ResultContent = ""
+						next.ResultContentLength = u.resultContentLength
+					} else {
+						next.ResultContent = u.resultContent
+						next.ResultContentLength = max(u.resultContentLength, len(u.resultContent))
+					}
+					callChanged = true
 				}
-				ev.EventIndex = len(next.ResultEvents)
-				next.ResultEvents = append(next.ResultEvents, ev)
-				callChanged = true
-			}
-			existingLen := db.ResolveResultContentLength(next.ResultContent, next.ResultContentLength)
-			if existingLen == 0 && (u.resultContentLength > 0 || u.resultContent != "") {
-				next.ResultContent = u.resultContent
-				next.ResultContentLength = max(u.resultContentLength, len(u.resultContent))
-				callChanged = true
 			}
 			if next.SubagentSessionID == "" && u.subagentSessionID != "" {
 				next.SubagentSessionID = u.subagentSessionID
@@ -1818,8 +1894,20 @@ func reconcileTruncatedCopilotHistory(
 
 	isSubagent := strings.Contains(candidate.Session.ID, ":subagent:")
 	metadataChanged := prior.Session.DataVersion == 0
-	if !isSubagent && !stringPtrEmpty(candidate.Session.SessionName) {
-		if stringPtrEmpty(prior.Session.SessionName) || *candidate.Session.SessionName != *prior.Session.SessionName {
+	if !isSubagent {
+		priorName := ""
+		if prior.Session.SessionName != nil {
+			priorName = *prior.Session.SessionName
+		}
+		candName := ""
+		if candidate.Session.SessionName != nil {
+			candName = *candidate.Session.SessionName
+		}
+		if candidate.Parsed.Session.SessionNamePresent {
+			if candName != priorName {
+				metadataChanged = true
+			}
+		} else if candName != "" && candName != priorName {
 			metadataChanged = true
 		}
 	}
@@ -1852,7 +1940,7 @@ func reconcileTruncatedCopilotHistory(
 		}
 	}
 
-	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate, options.ArchiveContent.OmitsToolContent())
+	updatedPrior, toolsUpdated := mergeCopilotArchivedToolUpdates(prior.Messages, candidate, options.ArchiveContent.OmitsToolContent(), usageOnly)
 	if updatedPrior == nil {
 		updatedPrior = []db.Message{}
 	}
@@ -2143,6 +2231,51 @@ func reconcileTruncatedCopilotHistory(
 		}
 		missingMatchedUsers := max(0, matchedAtOrAfterUsers-prior.Session.UserMessageCount)
 		missingMatchedNonUser := max(0, matchedAtOrAfterNonUser-priorOmittedNonUser)
+		var lastPriorMsgTS *string
+		for i := range prior.Messages {
+			if ts := prior.Messages[i].Timestamp; ts != "" {
+				lastPriorMsgTS = laterSessionTime(lastPriorMsgTS, &ts)
+			}
+		}
+		prunedPrefixUsers := 0
+		if len(anchors) > 0 {
+			firstAnchorPrior := anchors[0].priorIdx
+			firstAnchorCand := anchors[0].candIdx
+			for pi := range firstAnchorPrior {
+				if prior.Messages[pi].Role == "assistant" {
+					prunedPrefixUsers++
+				}
+			}
+			candUsersBeforeFirst := 0
+			for ci := range firstAnchorCand {
+				if !isMatchableCand[ci] && candidate.Messages[ci].Role == "user" && !candidate.Messages[ci].IsSystem {
+					candUsersBeforeFirst++
+				}
+			}
+			if candUsersBeforeFirst == 0 && candidate.Messages[firstAnchorCand].Role == "assistant" {
+				prunedPrefixUsers++
+			}
+		}
+		historicalCandUsers := 0
+		historicalCandNonUser := 0
+		if len(anchors) > 0 {
+			for ci := range lastAnchorCand {
+				if isMatchableCand[ci] {
+					continue
+				}
+				m := candidate.Messages[ci]
+				if priorCountedStart != nil && m.Timestamp != "" && SessionTimeAfter(priorCountedStart, &m.Timestamp) {
+					continue
+				}
+				if m.Role == "user" && !m.IsSystem {
+					historicalCandUsers++
+				} else {
+					historicalCandNonUser++
+				}
+			}
+		}
+		tailPendingUsers := max(0, prior.Session.UserMessageCount-(max(matchedAtOrAfterUsers, historicalCandUsers)+prunedPrefixUsers))
+		tailPendingNonUser := max(0, priorOmittedNonUser-max(matchedAtOrAfterNonUser, historicalCandNonUser))
 		pendingWindowUsers := 0
 		pendingWindowNonUser := 0
 		if len(anchors) == 0 {
@@ -2171,12 +2304,30 @@ func reconcileTruncatedCopilotHistory(
 			case nextMatchable >= 0:
 				// This prompt belongs to a newly inserted assistant reply.
 				// Skip prompts already counted as pending before the reply
-				// arrived (either after the last anchor or inside the prior
-				// counted window when prior had no stored assistant rows yet).
+				// arrived, while still counting a new turn's prompt that
+				// happens to share the previous reply's timestamp when prior
+				// has no evidence of an already-counted pending prompt.
 				if len(anchors) > 0 {
 					inTail := ci > lastAnchorCand
 					if inTail && priorEnd != nil && m.Timestamp != "" && !SessionTimeAfter(&m.Timestamp, priorEnd) {
-						countIt = false
+						afterLastMsg := lastPriorMsgTS != nil && SessionTimeAfter(&m.Timestamp, lastPriorMsgTS)
+						switch {
+						case afterLastMsg:
+							countIt = false
+							if isUserPrompt && tailPendingUsers > 0 {
+								tailPendingUsers--
+							} else if !isUserPrompt && tailPendingNonUser > 0 {
+								tailPendingNonUser--
+							}
+						case isUserPrompt && tailPendingUsers > 0:
+							tailPendingUsers--
+							countIt = false
+						case !isUserPrompt && tailPendingNonUser > 0:
+							tailPendingNonUser--
+							countIt = false
+						default:
+							countIt = true
+						}
 					} else {
 						countIt = true
 					}
@@ -2265,7 +2416,7 @@ func reconcileTruncatedCopilotHistory(
 	} else if prior.Session.FirstMessage != nil {
 		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
-	if stringPtrEmpty(session.SessionName) && prior.Session.SessionName != nil {
+	if !candidate.Parsed.Session.SessionNamePresent && stringPtrEmpty(session.SessionName) && prior.Session.SessionName != nil {
 		session.SessionName = cloneStringPtr(prior.Session.SessionName)
 	}
 	if session.Cwd == "" && prior.Session.Cwd != "" {

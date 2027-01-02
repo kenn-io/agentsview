@@ -263,7 +263,7 @@ func (w *Writer) WriteBatchContext(
 		if ctx.Err() != nil {
 			return outcome
 		}
-		written := w.WriteBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace)
+		written := w.writeBatchBulkKeepPending(ctx, batch[i:i+1], forceReplace)
 		outcome.WrittenSessions += written.WrittenSessions
 		outcome.WrittenMessages += written.WrittenMessages
 		outcome.FailedSessions += written.FailedSessions
@@ -279,6 +279,9 @@ func (w *Writer) WriteBatchContext(
 		if written.Err != nil {
 			outcome.Err = errors.Join(outcome.Err, written.Err)
 		}
+	}
+	if err := w.flushPendingCopilotBatchPostWork(ctx, true); err != nil {
+		outcome.Err = errors.Join(outcome.Err, err)
 	}
 	return outcome
 }
@@ -404,7 +407,7 @@ func (w *Writer) WriteSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	outcome := w.writeBatchWithResolver(ctx, preserved, true, resolveWorktreeProject)
+	outcome := w.writeBatchWithResolver(ctx, preserved, true, resolveWorktreeProject, true)
 	if outcome.Err != nil {
 		return outcome.Err
 	}

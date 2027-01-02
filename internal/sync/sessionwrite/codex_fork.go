@@ -29,6 +29,8 @@ type preparedSessionWrite struct {
 	copilotSubagentLinks      []pendingToolCallSubagentLink
 	copilotShutdownCovers     []pendingCopilotShutdownCover
 	copilotChildReportedCosts []pendingCopilotChildReportedCost
+	copilotLaunchRepairs      []pendingCopilotLaunchRepair
+	copilotRebuildPromotionID string
 }
 
 const CodexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."

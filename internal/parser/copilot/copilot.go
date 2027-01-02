@@ -1,6 +1,8 @@
 package copilot
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -1006,6 +1008,45 @@ func (s *copilotJournalSegment) spillToTempFile() error {
 	return nil
 }
 
+func (s *copilotJournalSegment) forEachLineWithLoc(
+	ctx context.Context, fn func(lineIdx int, offset int64, length int, line string),
+) error {
+	if s.spoolPath == "" {
+		for idx, line := range s.lines {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fn(idx, 0, len(line), line)
+		}
+		return nil
+	}
+	f, err := os.Open(s.spoolPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	br := bufio.NewReaderSize(f, 64*1024)
+	var offset int64
+	for idx := 0; ; idx++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		raw, err := br.ReadBytes('\n')
+		if len(raw) > 0 {
+			lineOffset := offset
+			offset += int64(len(raw))
+			lineBytes := bytes.TrimSuffix(raw, []byte{'\n'})
+			fn(idx, lineOffset, len(lineBytes), string(lineBytes))
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
 func (s *copilotJournalSegment) forEachLine(ctx context.Context, fn func(string)) error {
 	if s.spoolPath == "" {
 		for _, line := range s.lines {
@@ -1485,8 +1526,10 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	sessionID := "copilot:" + rawSessionID
 	b.name = readCopilotWorkspaceName(path)
 
+	isEventsDir := filepath.Base(path) == "events.jsonl"
 	var requests []copilotRequest
-	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) {
+	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) ||
+		(b.startedAt.IsZero() && (incomplete || hasRotatedJournal)) {
 		var err error
 		requests, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
 		if err != nil {
@@ -1512,31 +1555,57 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	if !hasContent && !incomplete && !hasRotatedUpdate && len(requests) == 0 {
 		return nil, nil
 	}
-	if !allowOrphanSubagents {
-		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
-			return len(child.messages) == 0
-		})
-	}
 	if len(requests) == 0 {
 		requests = b.usageRecords
 	} else {
 		b.uncoveredShutdownUsage = nil
 	}
+	childHasRequest := make(map[string]bool, len(requests))
+	for _, req := range requests {
+		if req.agentID != "" {
+			childHasRequest[req.agentID] = true
+		}
+	}
+	var launchOnlyLinks []parser.CopilotLaunchLink
+	if !allowOrphanSubagents {
+		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
+			return len(child.messages) == 0
+		})
+	} else {
+		// Remove launch-only children that have neither messages nor assigned
+		// requests BEFORE split-session accounting runs so they cannot trigger
+		// split-session remainder accounting followed by standalone fallback.
+		// Preserve their launch links on the root result so reconciliation can
+		// repair parent/tool links on already-archived children without
+		// creating empty child sessions on first import.
+		for id, child := range b.children {
+			if len(child.messages) == 0 && len(child.usageEvents) == 0 && !childHasRequest[id] {
+				if child.launchCallID != "" {
+					launchOnlyLinks = append(launchOnlyLinks, parser.CopilotLaunchLink{
+						SubagentSessionID: sessionID + ":subagent:" + id,
+						LaunchCallID:      child.launchCallID,
+					})
+				}
+				delete(b.children, id)
+			}
+		}
+		slices.SortFunc(launchOnlyLinks, func(a, b parser.CopilotLaunchLink) int {
+			if c := strings.Compare(a.SubagentSessionID, b.SubagentSessionID); c != 0 {
+				return c
+			}
+			return strings.Compare(a.LaunchCallID, b.LaunchCallID)
+		})
+	}
 	if len(requests) > 0 {
 		if b.receiptAfterReportedCost && (requests[0].Source == "usage-record" || len(b.children) > 0) {
 			b.clearReportedCost()
 		}
-		b.applyRequests(requests, sessionID, allowOrphanSubagents, filepath.Base(path) == "events.jsonl")
+		b.applyRequests(requests, sessionID, allowOrphanSubagents, isEventsDir)
 	} else if len(b.charges) > 0 {
 		latest := b.charges[len(b.charges)-1]
 		if latest.hasModels && (len(b.usageEvents) > latest.end || b.hasUncoveredReply()) {
 			b.settleCoveredRows()
 		}
-	}
-	if allowOrphanSubagents {
-		maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
-			return len(child.messages) == 0 && len(child.usageEvents) == 0
-		})
 	}
 	if len(requests) == 0 || len(b.children) == 0 {
 		b.applyMessageUsageFallback()
@@ -1558,10 +1627,20 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	results[0].Session.MalformedLines = skippedLines
 	results[0].Session.IsTruncated = incomplete
 	results[0].Session.HasRotatedJournal = hasRotatedJournal
-	results[0].Session.SessionNamePresent = b.name != ""
+	results[0].Session.SessionNamePresent = isEventsDir || b.name != ""
+	results[0].Session.CopilotLaunchLinks = launchOnlyLinks
 	results[0].Session.CopilotChildRequestCosts = b.childRequestCosts
 	results[0].Session.CopilotShutdownRawCostMicros = b.rawShutdownCostMicros
 	results[0].Session.HasCopilotShutdownRawCost = b.hasRawShutdownCost
+	if !b.hasRawShutdownCost {
+		for _, ev := range b.usageEvents {
+			if ev.Source == "shutdown" && ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+				results[0].Session.CopilotShutdownRawCostMicros = ev.Cost.Microdollars
+				results[0].Session.HasCopilotShutdownRawCost = true
+				break
+			}
+		}
+	}
 	if len(b.children) == 0 {
 		return results, nil
 	}
@@ -1602,8 +1681,97 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 }
 
 type copilotUncoveredCheckpoint struct {
-	line string
-	ts   time.Time
+	segIdx   int
+	lineIdx  int
+	offset   int64
+	length   int
+	order    int
+	phase    int
+	ts       time.Time
+	id       string
+	parentID string
+}
+
+func copilotEventReplayPhase(kind string) int {
+	switch kind {
+	case copilotEventSessionStart:
+		return 0
+	case copilotEventModelChange:
+		return 1
+	case copilotEventSubagentStarted:
+		return 2
+	case copilotEventUserMessage:
+		return 3
+	case copilotEventUsageRecord:
+		return 5
+	case copilotEventSessionShutdown:
+		return 6
+	default:
+		return 4
+	}
+}
+
+func sortCopilotEqualTimestampCheckpoints(run []copilotUncoveredCheckpoint) {
+	if len(run) <= 1 {
+		return
+	}
+	// First order by event phase and original discovery order.
+	slices.SortStableFunc(run, func(a, b copilotUncoveredCheckpoint) int {
+		if a.phase != b.phase {
+			return a.phase - b.phase
+		}
+		return a.order - b.order
+	})
+	// Then enforce parentId -> id topological ordering within the equal-
+	// timestamp run while preserving the earliest ready item by phase/order.
+	idToIdx := make(map[string]int, len(run))
+	for i, cp := range run {
+		if cp.id != "" {
+			if _, exists := idToIdx[cp.id]; !exists {
+				idToIdx[cp.id] = i
+			}
+		}
+	}
+	hasEdge := false
+	inDegree := make([]int, len(run))
+	children := make([][]int, len(run))
+	for i, cp := range run {
+		if cp.parentID != "" {
+			if pIdx, ok := idToIdx[cp.parentID]; ok && pIdx != i {
+				children[pIdx] = append(children[pIdx], i)
+				inDegree[i]++
+				hasEdge = true
+			}
+		}
+	}
+	if !hasEdge {
+		return
+	}
+	placed := make([]bool, len(run))
+	ordered := make([]copilotUncoveredCheckpoint, 0, len(run))
+	for len(ordered) < len(run) {
+		pick := -1
+		for i := range run {
+			if !placed[i] && inDegree[i] == 0 {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 {
+			for i := range run {
+				if !placed[i] {
+					pick = i
+					break
+				}
+			}
+		}
+		placed[pick] = true
+		ordered = append(ordered, run[pick])
+		for _, ch := range children[pick] {
+			inDegree[ch]--
+		}
+	}
+	copy(run, ordered)
 }
 
 func copilotCheckpointDigest(line string) ([sha256.Size]byte, bool) {
@@ -1617,9 +1785,10 @@ func copilotCheckpointDigest(line string) ([sha256.Size]byte, bool) {
 // replayCopilotJournalChain replays a multi-segment rotated journal chain while
 // merging uncovered checkpoint copies into chronological order across all
 // segments. Keeping authoritative event IDs (cloned to free raw input lines)
-// separate from fixed-size digests for keyless events prevents both
-// out-of-order replay duplication on shortened/damaged predecessors and
-// payload-sized memory retention on large chains.
+// separate from fixed-size digests for keyless events and storing only compact
+// segment/offset locators for timed checkpoints prevents both out-of-order
+// replay duplication on shortened/damaged predecessors and payload-sized
+// memory retention on large spooled chains.
 func replayCopilotJournalChain(
 	ctx context.Context,
 	chain []copilotJournalSegment,
@@ -1648,7 +1817,7 @@ func replayCopilotJournalChain(
 	seenCheckpointIDs := make(map[string]bool)
 	seenCheckpointDigests := make(map[[sha256.Size]byte]bool)
 	for i := range chain {
-		err := chain[i].forEachLine(ctx, func(line string) {
+		err := chain[i].forEachLineWithLoc(ctx, func(lineIdx int, offset int64, length int, line string) {
 			if !gjson.Get(line, "checkpoint").Bool() {
 				return
 			}
@@ -1656,7 +1825,8 @@ func replayCopilotJournalChain(
 			if ts.IsZero() {
 				return
 			}
-			if eventID := gjson.Get(line, "id").Str; eventID != "" {
+			eventID := gjson.Get(line, "id").Str
+			if eventID != "" {
 				if nonCheckpointIDs[eventID] || seenCheckpointIDs[eventID] {
 					return
 				}
@@ -1667,9 +1837,17 @@ func replayCopilotJournalChain(
 				}
 				seenCheckpointDigests[digest] = true
 			}
+			parentID := gjson.Get(line, "parentId").Str
 			timed = append(timed, copilotUncoveredCheckpoint{
-				line: strings.Clone(line),
-				ts:   ts,
+				segIdx:   i,
+				lineIdx:  lineIdx,
+				offset:   offset,
+				length:   length,
+				order:    len(timed),
+				phase:    copilotEventReplayPhase(gjson.Get(line, "type").Str),
+				ts:       ts,
+				id:       strings.Clone(eventID),
+				parentID: strings.Clone(parentID),
 			})
 		})
 		if err != nil {
@@ -1679,14 +1857,76 @@ func replayCopilotJournalChain(
 	slices.SortStableFunc(timed, func(a, b copilotUncoveredCheckpoint) int {
 		return a.ts.Compare(b.ts)
 	})
+	for start := 0; start < len(timed); {
+		end := start + 1
+		for end < len(timed) && timed[end].ts.Equal(timed[start].ts) {
+			end++
+		}
+		sortCopilotEqualTimestampCheckpoints(timed[start:end])
+		start = end
+	}
 
+	spoolFiles := make([]*os.File, len(chain))
+	defer func() {
+		for _, f := range spoolFiles {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}()
+	var readBuf []byte
+	readCheckpointLine := func(cp copilotUncoveredCheckpoint) (string, error) {
+		seg := &chain[cp.segIdx]
+		if seg.spoolPath == "" {
+			return seg.lines[cp.lineIdx], nil
+		}
+		f := spoolFiles[cp.segIdx]
+		if f == nil {
+			var err error
+			f, err = os.Open(seg.spoolPath)
+			if err != nil {
+				return "", err
+			}
+			spoolFiles[cp.segIdx] = f
+		}
+		if cap(readBuf) < cp.length {
+			readBuf = make([]byte, cp.length)
+		}
+		buf := readBuf[:cp.length]
+		if _, err := f.ReadAt(buf, cp.offset); err != nil {
+			return "", err
+		}
+		return string(buf), nil
+	}
+
+	consumed := make([]bool, len(timed))
 	cpIdx := 0
+	advanceCP := func() {
+		for cpIdx < len(timed) && consumed[cpIdx] {
+			cpIdx++
+		}
+	}
+	flushOne := func(idx int) error {
+		consumed[idx] = true
+		line, err := readCheckpointLine(timed[idx])
+		if err != nil {
+			return err
+		}
+		b.processLine(ctx, line, allowOrphanSubagents)
+		advanceCP()
+		return nil
+	}
+
 	skippedLines := 0
 	seenUntimedIDs := make(map[string]bool)
 	seenUntimedDigests := make(map[[sha256.Size]byte]bool)
+	var replayErr error
 	for i := range chain {
 		skippedLines += chain[i].skippedLines
 		err := chain[i].forEachLine(ctx, func(line string) {
+			if replayErr != nil {
+				return
+			}
 			if gjson.Get(line, "checkpoint").Bool() {
 				if !parser.ParseTimestamp(gjson.Get(line, "timestamp").Str).IsZero() {
 					return
@@ -1708,19 +1948,79 @@ func replayCopilotJournalChain(
 			kind := gjson.Get(line, "type").Str
 			if kind != copilotEventJournalLink && cpIdx < len(timed) {
 				if lineTS := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str); !lineTS.IsZero() {
-					strictBefore := kind == copilotEventSessionStart ||
-						kind == copilotEventModelChange ||
-						kind == copilotEventUserMessage
-					for cpIdx < len(timed) {
-						if strictBefore {
-							if !timed[cpIdx].ts.Before(lineTS) {
-								break
-							}
-						} else if timed[cpIdx].ts.After(lineTS) {
-							break
+					// Flush every checkpoint strictly earlier than lineTS first.
+					for cpIdx < len(timed) && timed[cpIdx].ts.Before(lineTS) {
+						if err := flushOne(cpIdx); err != nil {
+							replayErr = err
+							return
 						}
-						b.processLine(ctx, timed[cpIdx].line, allowOrphanSubagents)
-						cpIdx++
+					}
+					// At equal timestamps, flush only checkpoints that must
+					// precede line: explicit parentId ancestors (transitively
+					// within the equal-timestamp run), earlier event phases,
+					// or same-phase checkpoints from earlier segments. Never
+					// flush a checkpoint from a later segment or whose parentId
+					// names line before line itself.
+					if cpIdx < len(timed) && timed[cpIdx].ts.Equal(lineTS) {
+						runEnd := cpIdx + 1
+						for runEnd < len(timed) && timed[runEnd].ts.Equal(lineTS) {
+							runEnd++
+						}
+						lineID := gjson.Get(line, "id").Str
+						lineParentID := gjson.Get(line, "parentId").Str
+						linePhase := copilotEventReplayPhase(kind)
+						ancestorIDs := make(map[string]bool)
+						if lineParentID != "" {
+							ancestorIDs[lineParentID] = true
+							for changed := true; changed; {
+								changed = false
+								for k := cpIdx; k < runEnd; k++ {
+									if consumed[k] {
+										continue
+									}
+									if timed[k].id != "" && ancestorIDs[timed[k].id] &&
+										timed[k].parentID != "" && !ancestorIDs[timed[k].parentID] {
+										ancestorIDs[timed[k].parentID] = true
+										changed = true
+									}
+								}
+							}
+						}
+						descendantIDs := make(map[string]bool)
+						if lineID != "" {
+							descendantIDs[lineID] = true
+							for changed := true; changed; {
+								changed = false
+								for k := cpIdx; k < runEnd; k++ {
+									if consumed[k] {
+										continue
+									}
+									if timed[k].parentID != "" && descendantIDs[timed[k].parentID] &&
+										timed[k].id != "" && !descendantIDs[timed[k].id] {
+										descendantIDs[timed[k].id] = true
+										changed = true
+									}
+								}
+							}
+						}
+						for k := cpIdx; k < runEnd; k++ {
+							if consumed[k] {
+								continue
+							}
+							cp := timed[k]
+							if lineID != "" && (cp.parentID == lineID || (cp.id != "" && descendantIDs[cp.id])) {
+								continue
+							}
+							isAncestor := cp.id != "" && ancestorIDs[cp.id]
+							phaseBefore := cp.phase < linePhase
+							segBefore := cp.phase == linePhase && cp.segIdx <= i
+							if isAncestor || phaseBefore || segBefore {
+								if err := flushOne(k); err != nil {
+									replayErr = err
+									return
+								}
+							}
+						}
 					}
 				}
 			}
@@ -1729,11 +2029,14 @@ func replayCopilotJournalChain(
 		if err != nil {
 			return 0, err
 		}
-		chain[i].cleanup()
+		if replayErr != nil {
+			return 0, replayErr
+		}
 	}
 	for cpIdx < len(timed) {
-		b.processLine(ctx, timed[cpIdx].line, allowOrphanSubagents)
-		cpIdx++
+		if err := flushOne(cpIdx); err != nil {
+			return 0, err
+		}
 	}
 	return skippedLines, nil
 }
@@ -1792,12 +2095,17 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 		owner.nanoAIU += request.nanoAIU
 		if owner != b && request.agentID != "" {
 			reqCost := parser.CopilotChildRequestCost{
-				SessionID:  rootSessionID + ":subagent:" + request.agentID,
-				Source:     request.Source,
-				Model:      ev.Model,
-				DedupKey:   ev.DedupKey,
-				OccurredAt: request.OccurredAt,
-				NanoAIU:    request.nanoAIU,
+				SessionID:                rootSessionID + ":subagent:" + request.agentID,
+				Source:                   request.Source,
+				Model:                    ev.Model,
+				DedupKey:                 ev.DedupKey,
+				OccurredAt:               request.OccurredAt,
+				NanoAIU:                  request.nanoAIU,
+				InputTokens:              ev.InputTokens,
+				OutputTokens:             ev.OutputTokens,
+				CacheCreationInputTokens: ev.CacheCreationInputTokens,
+				CacheReadInputTokens:     ev.CacheReadInputTokens,
+				ReasoningTokens:          ev.ReasoningTokens,
 			}
 			owner.childRequestCosts = append(owner.childRequestCosts, reqCost)
 			b.childRequestCosts = append(b.childRequestCosts, reqCost)
@@ -1989,11 +2297,20 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.Fi
 			}
 		}
 	}
+	isRootDirSession := filepath.Base(file.Path) == "events.jsonl" && !strings.Contains(sessionID, ":subagent:")
 	for i := range b.usageEvents {
 		b.usageEvents[i].SessionID = sessionID
 		tag := ""
 		if b.usageEvents[i].Source == "shutdown" {
 			tag = chargeBoundaryTag[i]
+		}
+		if isRootDirSession && b.usageEvents[i].Source == "shutdown" &&
+			b.usageEvents[i].CostSource == parser.CopilotReportedCostSource && b.usageEvents[i].Cost != nil {
+			rawMicros := b.usageEvents[i].Cost.Microdollars
+			if b.hasRawShutdownCost {
+				rawMicros = b.rawShutdownCostMicros
+			}
+			tag = fmt.Sprintf("|raw=%d%s", rawMicros, tag)
 		}
 		if b.usageEvents[i].DedupKey == "" {
 			b.usageEvents[i].DedupKey = fmt.Sprintf(
@@ -2003,7 +2320,7 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.Fi
 				i,
 				tag,
 			)
-		} else if tag != "" && !strings.Contains(b.usageEvents[i].DedupKey, "|charge=") {
+		} else if tag != "" && !strings.Contains(b.usageEvents[i].DedupKey, "|charge=") && !strings.Contains(b.usageEvents[i].DedupKey, "|raw=") {
 			b.usageEvents[i].DedupKey += tag
 		}
 	}

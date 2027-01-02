@@ -144,7 +144,14 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []PendingWrite, forceReplace bool,
 ) BatchOutcome {
 	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
-	return w.writeBatchWithResolver(ctx, batch, forceReplace, w.LoadWorktreeProjectResolverContext(ctx))
+	return w.writeBatchWithResolver(ctx, batch, forceReplace, w.LoadWorktreeProjectResolverContext(ctx), true)
+}
+
+func (w *Writer) writeBatchBulkKeepPending(
+	ctx context.Context, batch []PendingWrite, forceReplace bool,
+) BatchOutcome {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
+	return w.writeBatchWithResolver(ctx, batch, forceReplace, w.LoadWorktreeProjectResolverContext(ctx), false)
 }
 
 func canceledWrite(err error) bool {
@@ -152,7 +159,7 @@ func canceledWrite(err error) bool {
 }
 
 func (w *Writer) writeBatchWithResolver(
-	ctx context.Context, batch []PendingWrite, forceReplace bool, resolveWorktreeProject WorktreeProjectResolver,
+	ctx context.Context, batch []PendingWrite, forceReplace bool, resolveWorktreeProject WorktreeProjectResolver, dropUnresolvedCopilotPostWork bool,
 ) BatchOutcome {
 	outcome := BatchOutcome{
 		Written:           make([]bool, len(batch)),
@@ -173,6 +180,7 @@ func (w *Writer) writeBatchWithResolver(
 	postLinks := make([][]pendingToolCallSubagentLink, 0, len(batch))
 	postCovers := make([][]pendingCopilotShutdownCover, 0, len(batch))
 	postChildCosts := make([][]pendingCopilotChildReportedCost, 0, len(batch))
+	postLaunchRepairs := make([][]pendingCopilotLaunchRepair, 0, len(batch))
 	pendingByID := make(map[string]PendingWrite, len(batch))
 	var touchObserver batchTouchObserver
 	batchBytesLimit := w.RetentionBudget().writeBatchBytesLimit()
@@ -182,14 +190,20 @@ func (w *Writer) writeBatchWithResolver(
 		links []pendingToolCallSubagentLink,
 		covers []pendingCopilotShutdownCover,
 		childCosts []pendingCopilotChildReportedCost,
+		launchRepairs []pendingCopilotLaunchRepair,
 	) error {
 		for _, link := range links {
 			if err := w.recordToolCallSubagentLink(ctx, link.sessionID, link.toolUseID, link.subagentSessionID); err != nil {
 				return err
 			}
 		}
+		for _, repair := range launchRepairs {
+			if err := w.repairCopilotLaunchLink(ctx, repair); err != nil {
+				return err
+			}
+		}
 		for _, cover := range covers {
-			if err := w.coverArchivedCopilotChildrenAtShutdown(ctx, cover.parentID, cover.maxShutdownAt); err != nil {
+			if err := w.coverArchivedCopilotChildrenAtShutdown(ctx, cover); err != nil {
 				return err
 			}
 		}
@@ -234,6 +248,8 @@ func (w *Writer) writeBatchWithResolver(
 			postCovers = postCovers[:0]
 			clear(postChildCosts)
 			postChildCosts = postChildCosts[:0]
+			clear(postLaunchRepairs)
+			postLaunchRepairs = postLaunchRepairs[:0]
 			clear(pendingByID)
 			assembledBytes = 0
 			return false
@@ -241,7 +257,7 @@ func (w *Writer) writeBatchWithResolver(
 		for _, writtenIndex := range result.WrittenIndexes {
 			if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
 				pendingIndex := pendingIndexes[writtenIndex]
-				if err := applyCopilotPostWrite(postLinks[writtenIndex], postCovers[writtenIndex], postChildCosts[writtenIndex]); err != nil {
+				if err := applyCopilotPostWrite(postLinks[writtenIndex], postCovers[writtenIndex], postChildCosts[writtenIndex], postLaunchRepairs[writtenIndex]); err != nil {
 					outcome.Err = errors.Join(outcome.Err, err)
 					if canceledWrite(err) {
 						return false
@@ -289,6 +305,8 @@ func (w *Writer) writeBatchWithResolver(
 		postCovers = postCovers[:0]
 		clear(postChildCosts)
 		postChildCosts = postChildCosts[:0]
+		clear(postLaunchRepairs)
+		postLaunchRepairs = postLaunchRepairs[:0]
 		clear(pendingByID)
 		assembledBytes = 0
 		return true
@@ -319,6 +337,7 @@ func (w *Writer) writeBatchWithResolver(
 		prepNanos := int64(time.Since(tPrep))
 		if verdict != OK {
 			return preparedBatchItem{
+				prepared:  prepared,
 				verdict:   verdict,
 				prepNanos: prepNanos,
 			}
@@ -562,6 +581,20 @@ func (w *Writer) writeBatchWithResolver(
 				case sessionWritePreservedFromArchive:
 					outcome.Preserved[pendingIndex] = true
 				case sessionWritePreservedResolved:
+					if err := applyCopilotPostWrite(item.prepared.copilotSubagentLinks, item.prepared.copilotShutdownCovers, item.prepared.copilotChildReportedCosts, item.prepared.copilotLaunchRepairs); err != nil {
+						outcome.Err = errors.Join(outcome.Err, err)
+						if canceledWrite(err) {
+							return outcome
+						}
+						outcome.FailedSessions++
+						if !flushWrites() {
+							return outcome
+						}
+						continue
+					}
+					if item.prepared.copilotRebuildPromotionID != "" {
+						w.recordCopilotRebuildPromotion(item.prepared.copilotRebuildPromotionID)
+					}
 					if w.ArchiveStore == nil && !pw.PromoteSourceOnComplete {
 						id := ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID)
 						if w.DB.GetSessionDataVersion(ctx, id) < db.CurrentDataVersion() {
@@ -628,7 +661,7 @@ func (w *Writer) writeBatchWithResolver(
 					outcome.FailedSessions++
 					continue
 				}
-				if err := applyCopilotPostWrite(item.prepared.copilotSubagentLinks, item.prepared.copilotShutdownCovers, item.prepared.copilotChildReportedCosts); err != nil {
+				if err := applyCopilotPostWrite(item.prepared.copilotSubagentLinks, item.prepared.copilotShutdownCovers, item.prepared.copilotChildReportedCosts, item.prepared.copilotLaunchRepairs); err != nil {
 					outcome.Err = errors.Join(outcome.Err, err)
 					if canceledWrite(err) {
 						return outcome
@@ -655,6 +688,7 @@ func (w *Writer) writeBatchWithResolver(
 			postLinks = append(postLinks, item.prepared.copilotSubagentLinks)
 			postCovers = append(postCovers, item.prepared.copilotShutdownCovers)
 			postChildCosts = append(postChildCosts, item.prepared.copilotChildReportedCosts)
+			postLaunchRepairs = append(postLaunchRepairs, item.prepared.copilotLaunchRepairs)
 			pendingByID[item.write.Session.ID] = pw
 			sources = append(sources, batchSourceFile{
 				path:        pw.Sess.File.Path,
@@ -671,5 +705,8 @@ func (w *Writer) writeBatchWithResolver(
 		chunkStart = chunkEnd
 	}
 	flushWrites()
+	if err := w.flushPendingCopilotBatchPostWork(ctx, dropUnresolvedCopilotPostWork); err != nil {
+		outcome.Err = errors.Join(outcome.Err, err)
+	}
 	return outcome
 }

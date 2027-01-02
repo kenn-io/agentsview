@@ -1797,14 +1797,29 @@ type CodexMessageOrigin struct {
 
 // CopilotChildRequestCost records a single per-request receipt or store entry
 // attributed to a Copilot subagent in the current parse (including zero-charge
-// entries so parent reconciliation shares child receipt and store provenance).
+// entries and token counts so parent and child reconciliation apply identical
+// 1-to-1 request matching).
 type CopilotChildRequestCost struct {
-	SessionID  string
-	Source     string
-	Model      string
-	DedupKey   string
-	OccurredAt string
-	NanoAIU    int64
+	SessionID                string
+	Source                   string
+	Model                    string
+	DedupKey                 string
+	OccurredAt               string
+	NanoAIU                  int64
+	InputTokens              int
+	OutputTokens             int
+	CacheCreationInputTokens int
+	CacheReadInputTokens     int
+	ReasoningTokens          int
+}
+
+// CopilotLaunchLink records a launch-only subagent.started link whose subagent
+// had no messages or usage in the current parse, allowing reconciliation to
+// repair parent_session_id and tool_calls.subagent_session_id on already-
+// archived subagents without creating empty subagent sessions on first import.
+type CopilotLaunchLink struct {
+	SubagentSessionID string
+	LaunchCallID      string
 }
 
 // ParsedSession holds session metadata extracted from a JSONL file.
@@ -1870,6 +1885,10 @@ type ParsedSession struct {
 	// the launching tool call lived in a missing rotated predecessor, allowing
 	// reconciliation to link the subagent to its archived parent call.
 	SubagentLaunchCallID string
+	// CopilotLaunchLinks records launch-only subagent.started links carried on
+	// the root session when the launched subagent had no messages or usage in
+	// the current parse.
+	CopilotLaunchLinks []CopilotLaunchLink
 	// CopilotChildRequestCosts lists per-request reported charges (nanoAIU)
 	// attributed to subagents in the current parse alongside their session ID
 	// and timestamp, so truncated root shutdown reconciliation subtracts both

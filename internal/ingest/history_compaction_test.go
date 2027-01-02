@@ -434,6 +434,58 @@ func TestReconcileCompactionKiroUsageOnlyCountsUntimestampedPostCompactionPrompt
 	require.Equal(t, 5, repeat.Candidate.Session.MessageCount)
 }
 
+func TestKiroUsageOnlyPromptSpanningCompactionBoundary(t *testing.T) {
+	t.Parallel()
+	// Archive two turns plus a compaction summary at 10:02:30 with empty
+	// post-compaction history, then receive a new turn whose prompt was
+	// submitted at 10:02:20 and whose reply arrived at 10:02:45.
+	priorStart := "2026-06-01T10:00:00Z"
+	priorEnd := "2026-06-01T10:02:30Z"
+	r1 := compactionRow("assistant", "", 0)
+	r1.Timestamp = "2026-06-01T10:00:05Z"
+	r2 := compactionRow("assistant", "", 0)
+	r2.Timestamp = "2026-06-01T10:01:05Z"
+	summary := compactionSummary("Compacted summary", 0)
+	summary.Timestamp = "2026-06-01T10:02:30Z"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:               "kiro:usage-only-spanning-prompt",
+			Agent:            string(parser.AgentKiro),
+			MessageCount:     5,
+			UserMessageCount: 2,
+			StartedAt:        &priorStart,
+			EndedAt:          &priorEnd,
+		},
+		Messages: []db.Message{r1, r2, summary},
+	}
+
+	newPrompt := compactionRow("user", "Submitted before summary", 0)
+	newPrompt.Timestamp = "2026-06-01T10:02:20Z"
+	newReply := compactionRow("assistant", "Arrived after summary", 0)
+	newReply.Timestamp = "2026-06-01T10:02:45Z"
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage}
+	cand := ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-only-spanning-prompt", Agent: string(parser.AgentKiro), MessageCount: 3, UserMessageCount: 1},
+		Messages: []db.Message{summary, newPrompt, newReply},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}
+	res, err := ingest.ReconcileProviderHistory(t.Context(), cand, prior, opts)
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, res.Action)
+	require.Equal(t, 3, res.Candidate.Session.UserMessageCount)
+	require.Equal(t, 7, res.Candidate.Session.MessageCount)
+
+	// Repeat sync must stay idempotent.
+	nextPrior := &ingest.PriorSession{
+		Session:  res.Candidate.Session,
+		Messages: []db.Message{r1, r2, summary, newReply},
+	}
+	repeat, err := ingest.ReconcileProviderHistory(t.Context(), cand, nextPrior, opts)
+	require.NoError(t, err)
+	require.Equal(t, 3, repeat.Candidate.Session.UserMessageCount)
+	require.Equal(t, 7, repeat.Candidate.Session.MessageCount)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {
