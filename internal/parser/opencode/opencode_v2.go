@@ -218,8 +218,9 @@ const (
 	// SourceVersionV1 marks a session parsed from OpenCode v1 SQLite tables.
 	SourceVersionV1 = "opencode-v1"
 	// SourceVersionV1Mixed marks a pre-session_v2 OpenCode 1.18.25 session
-	// combining legacy message/part rows with direct /api/session projections
-	// in session_message (which OpenCode's loose_psylocke migration drops).
+	// whose session row lives in the legacy session table and has direct
+	// /api/session projections in session_message (with or without legacy
+	// message/part rows), which OpenCode's loose_psylocke migration drops.
 	SourceVersionV1Mixed = "opencode-v1+api"
 	// SourceVersionV2 marks a session parsed solely from OpenCode v2
 	// session_message tables (no legacy v1 rows contributed).

@@ -1926,6 +1926,14 @@ type ParsedSession struct {
 	// session row, so an advance past the archived session timestamp indicates
 	// pre-migration edits (such as CLI undos or API reverts) before migration.
 	OpenCodeLegacySessionUpdatedAt time.Time `json:"-"`
+	// OpenCodeHasLegacySessionMeta, OpenCodeLegacySessionTitle, and
+	// OpenCodeLegacySessionDirectory record the normalized title and directory
+	// from the retained legacy v1 session row (which OpenCode's v2 migration
+	// never modifies), so post-migration renames in session_v2 are never
+	// confused with pre-migration metadata changes.
+	OpenCodeHasLegacySessionMeta   bool   `json:"-"`
+	OpenCodeLegacySessionTitle     string `json:"-"`
+	OpenCodeLegacySessionDirectory string `json:"-"`
 	// OpenCodeLegacyMessageIDs records non-reverted message IDs still present
 	// in the retained legacy message table for a session_v2 session, so
 	// matching-ID part-degradation protection can preserve messages whose

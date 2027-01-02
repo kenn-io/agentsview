@@ -1396,6 +1396,9 @@ func buildOpenCodeSessionContext(
 	rawLegacyCount := 0
 	var maxLegacyAt time.Time
 	var legacySessionUpdatedAt time.Time
+	var hasLegacySessionMeta bool
+	var legacySessionTitle string
+	var legacySessionDirectory string
 	var legacyMessageIDs map[string]struct{}
 	var legacyPartTimesMs []int64
 	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) []int64 {
@@ -1425,6 +1428,9 @@ func buildOpenCodeSessionContext(
 		if s.timeUpdated > 0 {
 			legacySessionUpdatedAt = parser.MillisToTime(s.timeUpdated)
 		}
+		hasLegacySessionMeta = true
+		legacySessionTitle = normalizeOpenCodeSessionTitle(s.title)
+		legacySessionDirectory = cwd
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
@@ -1479,11 +1485,14 @@ func buildOpenCodeSessionContext(
 		}
 		if hasLegacy {
 			if slices.Contains(tables, "session") {
-				var legacyUpdated sql.NullInt64
-				if err := db.QueryRowContext(
-					ctx, "SELECT time_updated FROM session WHERE id = ?", s.id,
-				).Scan(&legacyUpdated); err == nil && legacyUpdated.Valid && legacyUpdated.Int64 > 0 {
-					legacySessionUpdatedAt = parser.MillisToTime(legacyUpdated.Int64)
+				hasLegacyDir, _ := openCodeTableHasColumn(ctx, db, "session", "directory")
+				if legacyRow, rowErr := loadOneOpenCodeSession(ctx, db, "session", s.id, hasLegacyDir); rowErr == nil {
+					if legacyRow.timeUpdated > 0 {
+						legacySessionUpdatedAt = parser.MillisToTime(legacyRow.timeUpdated)
+					}
+					hasLegacySessionMeta = true
+					legacySessionTitle = normalizeOpenCodeSessionTitle(legacyRow.title)
+					legacySessionDirectory = legacyRow.directory
 				}
 			}
 			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
@@ -1568,6 +1577,9 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt
+	sess.OpenCodeHasLegacySessionMeta = hasLegacySessionMeta
+	sess.OpenCodeLegacySessionTitle = legacySessionTitle
+	sess.OpenCodeLegacySessionDirectory = legacySessionDirectory
 	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
 	sess.OpenCodeLegacyPartTimesMs = legacyPartTimesMs
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
@@ -1592,12 +1604,8 @@ func buildOpenCodeSessionContext(
 			sess.SourceVersion = SourceVersionV2
 		}
 	default:
-		if (len(msgs) > 0 || len(parts) > 0) && len(projected) > 0 {
+		if len(projected) > 0 {
 			sess.SourceVersion = SourceVersionV1Mixed
-		} else if len(msgs) > 0 {
-			sess.SourceVersion = SourceVersionV1
-		} else if len(projected) > 0 {
-			sess.SourceVersion = SourceVersionV2
 		} else {
 			sess.SourceVersion = SourceVersionV1
 		}
@@ -1765,6 +1773,14 @@ func decodeOpenCodeMessageRowsWithSubtasks(
 	return parsed, hasUserOrAst, malformed, subtaskPromptIDs
 }
 
+func normalizeOpenCodeSessionTitle(title string) string {
+	name := strings.TrimSpace(title)
+	if isOpenCodeDefaultTitle(name) {
+		return ""
+	}
+	return name
+}
+
 func finishOpenCodeSessionContext(
 	ctx context.Context,
 	s openCodeSessionRow, cwd, projectWorktree, filePath string,
@@ -1775,10 +1791,7 @@ func finishOpenCodeSessionContext(
 	}
 	// session.title holds both /rename names and generated titles; the
 	// placeholder OpenCode assigns before generating one is not a title.
-	sessionName := strings.TrimSpace(s.title)
-	if isOpenCodeDefaultTitle(sessionName) {
-		sessionName = ""
-	}
+	sessionName := normalizeOpenCodeSessionTitle(s.title)
 	firstMsg := ""
 	for _, m := range parsed {
 		if m.Role == parser.RoleUser && !m.IsSystem {
