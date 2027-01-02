@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1065,9 +1066,7 @@ func reconcileMergedPrimeChildAttribution(
 		allOrds = append(allOrds, ord)
 	}
 	allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd)+len(newlyMatched))
-	for ord, u := range priorPerOrd {
-		allPerOrd[ord] = u
-	}
+	maps.Copy(allPerOrd, priorPerOrd)
 	totalSuppressed := priorUsage
 	for i := range merged.Messages {
 		ord := merged.Messages[i].Ordinal
