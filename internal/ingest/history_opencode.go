@@ -104,7 +104,7 @@ func reconcileOpenCodeFormatArchive(
 				return returnCandidate()
 			default:
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
-				if isChildDigest && !hasLegacyParts {
+				if strings.HasPrefix(storedHash, "opencode-v2:") || (isChildDigest && !hasLegacyParts) {
 					return returnCandidate()
 				}
 			}
@@ -118,7 +118,7 @@ func reconcileOpenCodeFormatArchive(
 				// tracking on session_v2 with retained legacy tables.
 			case prior.Session.SourceVersion == "":
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
-				if isChildDigest && !hasLegacyParts {
+				if strings.HasPrefix(storedHash, "opencode-v2:") || (isChildDigest && !hasLegacyParts) {
 					return returnCandidate()
 				}
 			default:
@@ -136,11 +136,10 @@ func reconcileOpenCodeFormatArchive(
 				if !candidate.Parsed.Session.OpenCodeHasV2Projection {
 					return result, ctx.Err()
 				}
-				// Require a pure subset only when neither session_v2 nor the
-				// stored child digest proves loose_psylocke / mixed CLI+API
-				// history, so pre-295 CLI-only undos do not resurrect history.
-				if !candidate.Parsed.Session.OpenCodeHasSessionV2Table &&
-					!opencode.OpenCodeChildDigestHasMoreMessagesThanParts(storedHash) {
+				// Require a pure subset until session_v2 exists so pre-295
+				// CLI-only undos (including sessions with missing parts) do
+				// not lock :rescued: and resurrect undone turns.
+				if !candidate.Parsed.Session.OpenCodeHasSessionV2Table {
 					requireSubsetForPre295V1 = true
 				}
 			default:
@@ -725,7 +724,9 @@ func reconcileOpenCodeCutoverRescue(
 		}
 		crossingV1ToV2 := (currentSV == opencode.SourceVersionV2 || currentSV == opencode.SourceVersionV2V1) &&
 			priorBase != opencode.SourceVersionV2 && priorBase != opencode.SourceVersionV2V1
+		pre295Prior := prior.Session.SourceVersion == "" && !hasStoredRescue && !hasStoredLegacy
 		migrationNotices := candidate.Parsed.Session.OpenCodeMigrationNoticeIDs
+		subtaskPrompts := candidate.Parsed.Session.OpenCodeSubtaskPromptIDs
 		prefixTotal, prefixUsers := 0, 0
 		rawPrefixTotal := 0
 		savedPrefixTotal, savedPrefixUsers := 0, 0
@@ -749,6 +750,11 @@ func reconcileOpenCodeCutoverRescue(
 			rawPrefixTotal++
 			if crossingV1ToV2 && cm.SourceUUID != "" {
 				if _, isNotice := migrationNotices[cm.SourceUUID]; isNotice {
+					continue
+				}
+			}
+			if pre295Prior && cm.SourceUUID != "" {
+				if _, isSubtask := subtaskPrompts[cm.SourceUUID]; isSubtask {
 					continue
 				}
 			}
@@ -815,9 +821,9 @@ func reconcileOpenCodeCutoverRescue(
 					})
 				case rescuedTotal > 0:
 					nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
-						projPrior, candidate.Messages, netNewPriorIdx, nil, 0,
+						projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0,
 						rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
-						crossingV1ToV2, migrationNotices,
+						crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 					)
 				}
 			}
@@ -828,8 +834,14 @@ func reconcileOpenCodeCutoverRescue(
 				basePriorTotal = storedLegacyTotal
 				basePriorUsers = storedLegacyUsers
 			}
-			rescuedTotal = max(basePriorTotal-prefixTotal-candidate.Parsed.Session.OpenCodeRevertedMessages, 0)
-			rescuedUsers = max(basePriorUsers-prefixUsers-candidate.Parsed.Session.OpenCodeRevertedUsers, 0)
+			revertedMsgs := candidate.Parsed.Session.OpenCodeRevertedMessages
+			revertedUsers := candidate.Parsed.Session.OpenCodeRevertedUsers
+			if pre295Prior {
+				revertedMsgs = max(revertedMsgs-candidate.Parsed.Session.OpenCodeRevertedSubtaskMsgs, 0)
+				revertedUsers = max(revertedUsers-candidate.Parsed.Session.OpenCodeRevertedSubtaskUsers, 0)
+			}
+			rescuedTotal = max(basePriorTotal-prefixTotal-revertedMsgs, 0)
+			rescuedUsers = max(basePriorUsers-prefixUsers-revertedUsers, 0)
 			netNewRescued := max(len(rescuedPrior)-replacedCount, 0)
 			if rescuedTotal < netNewRescued {
 				rescuedTotal = netNewRescued
@@ -844,11 +856,15 @@ func reconcileOpenCodeCutoverRescue(
 					allMissing = append(allMissing, netNewPriorIdx...)
 					allMissing = append(allMissing, droppedPostCutoffPriorIdx...)
 					slices.Sort(allMissing)
+					var revertAtMs int64
+					if !candidate.Parsed.Session.OpenCodeRevertAt.IsZero() {
+						revertAtMs = candidate.Parsed.Session.OpenCodeRevertAt.UnixMilli()
+					}
 					allBuckets := buildOpenCodeRescuedBucketsWithAnchors(
 						projPrior, candidate.Messages, allMissing,
-						revertedIDs, candidate.Parsed.Session.OpenCodeRevertedMessages,
+						revertedIDs, revertedMsgs, revertAtMs,
 						rescuedTotal, rescuedUsers, priorStartMs, cutoffMs,
-						crossingV1ToV2, migrationNotices,
+						crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 					)
 					rescuedTotal = 0
 					rescuedUsers = 0
@@ -865,9 +881,9 @@ func reconcileOpenCodeCutoverRescue(
 				}
 			} else if rescuedTotal > 0 {
 				nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
-					projPrior, candidate.Messages, netNewPriorIdx, nil, 0,
+					projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0,
 					rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
-					crossingV1ToV2, migrationNotices,
+					crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 				)
 			}
 		}
@@ -1046,10 +1062,13 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 	netNewPriorIdx []int,
 	revertedIDs map[string]struct{},
 	revertedMsgs int,
+	revertAtMs int64,
 	rescuedTotal, rescuedUsers int,
 	startMs, fallbackCutoffMs int64,
 	crossingV1ToV2 bool,
 	migrationNotices map[string]struct{},
+	pre295Prior bool,
+	subtaskPrompts map[string]struct{},
 ) []openCodeRescuedBucket {
 	if rescuedTotal <= 0 && rescuedUsers <= 0 {
 		return nil
@@ -1101,6 +1120,11 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 		buckets[i].users += addUsr
 		remUsers -= addUsr
 	}
+	prevCandOrd := -1
+	prevTsMs := startMs
+	if prevTsMs == 0 {
+		prevTsMs = fallbackCutoffMs
+	}
 	if remTotal > 0 && len(projPrior) > 0 {
 		candOrdByUUID := make(map[string]int, len(candidateMsgs))
 		candOrd := 0
@@ -1110,17 +1134,17 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 					continue
 				}
 			}
+			if pre295Prior && cm.SourceUUID != "" {
+				if _, isSubtask := subtaskPrompts[cm.SourceUUID]; isSubtask {
+					continue
+				}
+			}
 			if cm.SourceUUID != "" {
 				candOrdByUUID[cm.SourceUUID] = candOrd
 			}
 			candOrd++
 		}
 		prevPriorOrd := -1
-		prevCandOrd := -1
-		prevTsMs := startMs
-		if prevTsMs == 0 {
-			prevTsMs = fallbackCutoffMs
-		}
 		alreadyBucketed := 0
 		lastRevertedPriorOrd := -1
 		for i, pm := range projPrior {
@@ -1181,7 +1205,38 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 		}
 	}
 	if remTotal > 0 || remUsers > 0 {
-		buckets = append(buckets, openCodeRescuedBucket{tsMs: fallbackCutoffMs, total: remTotal, users: remUsers})
+		tsMs := fallbackCutoffMs
+		if remTotal > 0 && fallbackCutoffMs > 0 {
+			// If a trailing pre-cutoff candidate message (such as an unanswered
+			// CLI prompt) or an unanswered reverted CLI prompt sits at
+			// fallbackCutoffMs, the remaining rescued unanswered prompt(s)
+			// preceded it and must survive reverting that trailing CLI prompt.
+			var maxPreCutoffTrailTsMs int64
+			candIdx := 0
+			for _, cm := range candidateMsgs {
+				if crossingV1ToV2 && cm.SourceUUID != "" {
+					if _, isNotice := migrationNotices[cm.SourceUUID]; isNotice {
+						continue
+					}
+				}
+				if pre295Prior && cm.SourceUUID != "" {
+					if _, isSubtask := subtaskPrompts[cm.SourceUUID]; isSubtask {
+						continue
+					}
+				}
+				if candIdx > prevCandOrd {
+					if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms <= fallbackCutoffMs && ms > maxPreCutoffTrailTsMs {
+						maxPreCutoffTrailTsMs = ms
+					}
+				}
+				candIdx++
+			}
+			if maxPreCutoffTrailTsMs >= fallbackCutoffMs ||
+				(revertedMsgs > 0 && revertAtMs > 0 && revertAtMs >= fallbackCutoffMs) {
+				tsMs = fallbackCutoffMs - 1
+			}
+		}
+		buckets = append(buckets, openCodeRescuedBucket{tsMs: tsMs, total: remTotal, users: remUsers})
 	}
 	return buckets
 }
@@ -1224,7 +1279,6 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 
 	suppressedCandUUID := make(map[string]struct{})
 	suppressedCandOrdRole := make(map[openCodeMessageIdentity]struct{})
-	suppressedBoundaryText := make(map[string]struct{})
 	keptPriorSystemByTS := make(map[string][]string)
 	var keptPrior []db.Message
 	for _, sm := range preCutoffPrior {
@@ -1235,11 +1289,15 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 				if sm.SourceUUID != "" {
 					suppressedCandUUID[sm.SourceUUID] = struct{}{}
 				}
-				if txt := strings.TrimSpace(sm.Content); txt != "" {
-					suppressedBoundaryText[txt] = struct{}{}
-					for _, pb := range parsedBoundaries {
-						if strings.Contains(pb.Content, txt) && pb.SourceUUID != "" {
+				for _, pb := range parsedBoundaries {
+					if !openCodeBoundaryMatchesStored(pb, sm, parsedByUUID) {
+						continue
+					}
+					if pb.SourceUUID == sm.SourceUUID || !openCodeBoundaryHasUsage(pb, parsedByUUID) {
+						if pb.SourceUUID != "" {
 							suppressedCandUUID[pb.SourceUUID] = struct{}{}
+						} else {
+							suppressedCandOrdRole[openCodeMessageIdentity{ordinal: pb.Ordinal, role: pb.Role}] = struct{}{}
 						}
 					}
 				}
@@ -1312,11 +1370,6 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 			}
 		} else if _, drop := suppressedCandOrdRole[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}]; drop {
 			continue
-		}
-		if cm.IsCompactBoundary {
-			if _, drop := suppressedBoundaryText[strings.TrimSpace(cm.Content)]; drop {
-				continue
-			}
 		}
 		if cm.Role == string(parser.RoleUser) &&
 			cm.IsSystem &&
@@ -1391,10 +1444,12 @@ func hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior []db.Message) bool 
 }
 
 func openCodeFullCandidateHasNewOrEnriched(parsed, stored []db.Message) bool {
+	parsedByUUID := make(map[string][]db.Message, len(parsed))
 	parsedByBase := make(map[string][]db.Message, len(parsed))
 	parsedSystemByTS := make(map[string][]db.Message)
 	for _, m := range parsed {
 		if m.SourceUUID != "" {
+			parsedByUUID[m.SourceUUID] = append(parsedByUUID[m.SourceUUID], m)
 			base := openCodeMessageBaseID(m.SourceUUID)
 			parsedByBase[base] = append(parsedByBase[base], m)
 		}
@@ -1458,11 +1513,8 @@ func openCodeFullCandidateHasNewOrEnriched(parsed, stored []db.Message) bool {
 	for _, cm := range parsed {
 		if cm.IsCompactBoundary {
 			matched := false
-			cmText := strings.TrimSpace(cm.Content)
 			for _, sb := range storedBoundaries {
-				if (cm.SourceUUID != "" && cm.SourceUUID == sb.SourceUUID) ||
-					(cmText != "" && cmText == strings.TrimSpace(sb.Content)) ||
-					(cmText == "" && cm.Timestamp != "" && cm.Timestamp == sb.Timestamp) {
+				if openCodeBoundaryMatchesStored(cm, sb, parsedByUUID) {
 					matched = true
 					break
 				}
@@ -1692,32 +1744,84 @@ func openCodeMessageBaseID(sourceUUID string) string {
 	return sourceUUID
 }
 
+func openCodeMessageHasUsage(m db.Message) bool {
+	if m.HasOutputTokens && m.OutputTokens > 0 {
+		return true
+	}
+	if len(m.TokenUsage) == 0 {
+		return false
+	}
+	u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+	return u.InputTokens > 0 || u.OutputTokens > 0 || u.ReasoningTokens > 0 ||
+		u.CacheReadTokens > 0 || u.CacheCreationTokens > 0 ||
+		(u.RecordedCostMicrodollars != nil && *u.RecordedCostMicrodollars > 0)
+}
+
+func openCodeBoundaryHasUsage(b db.Message, parsedByUUID map[string][]db.Message) bool {
+	if openCodeMessageHasUsage(b) {
+		return true
+	}
+	if b.SourceUUID != "" && parsedByUUID != nil {
+		for _, row := range parsedByUUID[b.SourceUUID] {
+			if openCodeMessageHasUsage(row) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// openCodeBoundaryMatchesStored reports whether parsed compaction boundary b
+// represents the same compaction event as stored boundary stored. Matching
+// requires either the same SourceUUID or exact trimmed summary text for a
+// zero-usage v1-migrated boundary created at or before stored (never substring
+// containment or a distinct native v2 compaction carrying its own usage).
+func openCodeBoundaryMatchesStored(
+	b, stored db.Message,
+	parsedByUUID map[string][]db.Message,
+) bool {
+	if stored.SourceUUID != "" && b.SourceUUID == stored.SourceUUID {
+		return true
+	}
+	storedText := strings.TrimSpace(stored.Content)
+	bText := strings.TrimSpace(b.Content)
+	if storedText != "" {
+		if bText != storedText {
+			return false
+		}
+	} else if bText != "" {
+		return false
+	}
+	if openCodeBoundaryHasUsage(b, parsedByUUID) {
+		return stored.SourceUUID == "" && stored.Timestamp != "" && b.Timestamp == stored.Timestamp
+	}
+	if stored.Timestamp != "" && b.Timestamp != "" && !openCodeTimestampNotAfter(b.Timestamp, stored.Timestamp) {
+		return false
+	}
+	return true
+}
+
 func openCodeStoredBoundaryLost(
 	stored db.Message,
 	parsedBoundaries []db.Message,
 	parsedByUUID map[string][]db.Message,
 ) bool {
-	storedHasUsage := stored.HasOutputTokens && stored.OutputTokens > 0
-	if len(stored.TokenUsage) > 0 {
-		u := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
-		if u.InputTokens > 0 || u.OutputTokens > 0 || u.ReasoningTokens > 0 ||
-			u.CacheReadTokens > 0 || u.CacheCreationTokens > 0 ||
-			(u.RecordedCostMicrodollars != nil && *u.RecordedCostMicrodollars > 0) {
-			storedHasUsage = true
-		}
-	}
-	storedText := strings.TrimSpace(stored.Content)
+	storedHasUsage := openCodeMessageHasUsage(stored)
 	for _, b := range parsedBoundaries {
-		if storedText != "" && !strings.Contains(b.Content, storedText) {
+		if !openCodeBoundaryMatchesStored(b, stored, parsedByUUID) {
 			continue
 		}
 		if !storedHasUsage {
 			return false
 		}
-		for _, row := range parsedByUUID[b.SourceUUID] {
-			if !openCodeUsageLooksIncomplete(row, stored, true) {
-				return false
+		if b.SourceUUID != "" {
+			for _, row := range parsedByUUID[b.SourceUUID] {
+				if !openCodeUsageLooksIncomplete(row, stored, true) {
+					return false
+				}
 			}
+		} else if !openCodeUsageLooksIncomplete(b, stored, true) {
+			return false
 		}
 	}
 	return true

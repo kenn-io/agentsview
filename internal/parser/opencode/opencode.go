@@ -576,31 +576,6 @@ func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest boo
 	return parts > 0, true
 }
 
-// OpenCodeChildDigestHasMoreMessagesThanParts reports whether a stored
-// opencode-child:v1 digest recorded more message+projection rows than legacy
-// part rows (parts > 0 && messages+projections > parts). Because every emitted
-// legacy CLI message carries at least one part row while /api/session rows in
-// session_message carry zero part rows, this identifies a pre-295 mixed
-// CLI+API archive even before session_v2 is created.
-func OpenCodeChildDigestHasMoreMessagesThanParts(hash string) bool {
-	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
-	if !ok {
-		return false
-	}
-	fields := strings.Split(rest, ":")
-	if len(fields) != 6 {
-		return false
-	}
-	for _, field := range fields[:5] {
-		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
-			return false
-		}
-	}
-	totalMsgs, _ := strconv.ParseInt(fields[3], 10, 64)
-	parts, _ := strconv.ParseInt(fields[4], 10, 64)
-	return parts > 0 && totalMsgs > parts
-}
-
 // parseOpenCodeDBSession parses a single session by ID from the
 // OpenCode SQLite database. The OpenCode-format provider owns this
 // path; Kilo and MiMoCode reuse it and relabel the result.
@@ -1409,7 +1384,9 @@ func buildOpenCodeSessionContext(
 	var maxLegacyAt time.Time
 	var revertAt time.Time
 	var revertedMsgs, revertedUsers int
+	var revertedSubtaskMsgs, revertedSubtaskUsers int
 	var revertedIDs map[string]struct{}
+	var subtaskPromptIDs map[string]struct{}
 	switch table {
 	case "session":
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
@@ -1421,7 +1398,7 @@ func buildOpenCodeSessionContext(
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
 		var legacy []parser.ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1471,17 +1448,24 @@ func buildOpenCodeSessionContext(
 					for _, tm := range trimmed {
 						revertedIDs[tm.id] = struct{}{}
 					}
-					trimmedDecoded, _, _ := decodeOpenCodeMessageRowsContext(ctx, cwd, trimmed, parts)
+					trimmedDecoded, _, _, trimmedSubtasks := decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, trimmed, parts)
 					revertedMsgs = len(trimmedDecoded)
 					for _, tm := range trimmedDecoded {
+						_, isSubtask := trimmedSubtasks[tm.SourceUUID]
+						if isSubtask {
+							revertedSubtaskMsgs++
+						}
 						if tm.Role == parser.RoleUser && !tm.IsSystem && tm.SourceSubtype != parser.SourceSubtypeToolResult {
 							revertedUsers++
+							if isSubtask {
+								revertedSubtaskUsers++
+							}
 						}
 					}
 				}
 				if len(msgs) > 0 {
 					var legacy []parser.ParsedMessage
-					legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+					legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
 					for _, lm := range legacy {
 						if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
 							maxLegacyAt = lm.Timestamp
@@ -1511,6 +1495,9 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
+	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
+	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
+	sess.OpenCodeRevertedSubtaskUsers = revertedSubtaskUsers
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	switch table {
@@ -1628,6 +1615,16 @@ func decodeOpenCodeMessageRowsContext(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int) {
+	parsed, hasUserOrAst, malformed, _ = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+	return parsed, hasUserOrAst, malformed
+}
+
+func decodeOpenCodeMessageRowsWithSubtasks(
+	ctx context.Context,
+	cwd string,
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int, subtaskPromptIDs map[string]struct{}) {
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
@@ -1657,7 +1654,7 @@ func decodeOpenCodeMessageRowsContext(
 			}
 		}
 
-		pm, attached := buildOpenCodeMessage(
+		pm, attached, subtaskOnly := buildOpenCodeMessage(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
@@ -1674,12 +1671,18 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		parsed = append(parsed, pm)
+		if subtaskOnly && pm.SourceUUID != "" {
+			if subtaskPromptIDs == nil {
+				subtaskPromptIDs = make(map[string]struct{})
+			}
+			subtaskPromptIDs[pm.SourceUUID] = struct{}{}
+		}
 		if attached != "" {
 			parsed = append(parsed, parser.AttachedText(pm, attached))
 		}
 		ordinal = len(parsed)
 	}
-	return parsed, hasUserOrAst, malformed
+	return parsed, hasUserOrAst, malformed, subtaskPromptIDs
 }
 
 func finishOpenCodeSessionContext(
@@ -2017,19 +2020,21 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-) (parser.ParsedMessage, string) {
+) (parser.ParsedMessage, string, bool) {
 	type inlineTextFile struct {
 		label string
 		body  string
 	}
 	var (
-		inlineFiles []inlineTextFile
-		synthetic   []string
-		texts       []string
-		thinking    []string
-		toolCalls   []parser.ParsedToolCall
-		hasThinking bool
-		hasToolUse  bool
+		inlineFiles     []inlineTextFile
+		synthetic       []string
+		texts           []string
+		thinking        []string
+		toolCalls       []parser.ParsedToolCall
+		hasThinking     bool
+		hasToolUse      bool
+		hasSubtaskText  bool
+		hasNonSubtaskTx bool
 	)
 
 	for _, p := range parts {
@@ -2047,12 +2052,14 @@ func buildOpenCodeMessage(
 				continue
 			}
 			texts = append(texts, attachment)
+			hasNonSubtaskTx = true
 		case "subtask":
 			if role != parser.RoleUser {
 				continue
 			}
 			if text := formatOpenCodeSubtask(p.data); text != "" {
 				texts = append(texts, text)
+				hasSubtaskText = true
 			}
 		case "text":
 			d := decodeOpenCodeText(p.data)
@@ -2063,6 +2070,7 @@ func buildOpenCodeMessage(
 			}
 			if text != "" {
 				texts = append(texts, text)
+				hasNonSubtaskTx = true
 			}
 		case "tool":
 			hasToolUse = true
@@ -2077,6 +2085,7 @@ func buildOpenCodeMessage(
 				thinking = append(thinking, text)
 				texts = append(texts,
 					"[Thinking]\n"+text+"\n[/Thinking]")
+				hasNonSubtaskTx = true
 			}
 		}
 		// skip step-start, step-finish, patch, etc.
@@ -2100,6 +2109,7 @@ func buildOpenCodeMessage(
 		}
 		if dupInSynthetic {
 			texts = append(texts, f.label)
+			hasNonSubtaskTx = true
 			continue
 		}
 		attachedFiles = append(attachedFiles, f.label+"\n"+f.body)
@@ -2109,6 +2119,7 @@ func buildOpenCodeMessage(
 	attachedParts := make([]string, 0, len(attachedFiles)+len(synthetic))
 	attachedParts = append(attachedParts, attachedFiles...)
 	attachedParts = append(attachedParts, synthetic...)
+	subtaskOnly := role == parser.RoleUser && hasSubtaskText && !hasNonSubtaskTx && !hasToolUse && len(attachedFiles) == 0
 	hidden := false
 	if len(attachedFiles) > 0 && strings.TrimSpace(content) == "" {
 		labels := make([]string, len(attachedFiles))
@@ -2137,7 +2148,7 @@ func buildOpenCodeMessage(
 		HasToolUse:    hasToolUse,
 		ContentLength: len(content),
 		ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
-	}, strings.Join(attachedParts, "\n")
+	}, strings.Join(attachedParts, "\n"), subtaskOnly
 }
 
 // openCodePartTypeData extracts just the type from a part's

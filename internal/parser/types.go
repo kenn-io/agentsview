@@ -1924,6 +1924,13 @@ type ParsedSession struct {
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.
 	OpenCodeMigrationNoticeIDs map[string]struct{} `json:"-"`
+	// OpenCodeSubtaskPromptIDs records SourceUUIDs of legacy v1 user rows
+	// (and any attached rows) whose content came exclusively from subtask
+	// parts. Pre-295 archives skipped subtask parts, so those rows were absent
+	// from pre-295 MessageCount / UserMessageCount totals.
+	OpenCodeSubtaskPromptIDs     map[string]struct{} `json:"-"`
+	OpenCodeRevertedSubtaskMsgs  int                 `json:"-"`
+	OpenCodeRevertedSubtaskUsers int                 `json:"-"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

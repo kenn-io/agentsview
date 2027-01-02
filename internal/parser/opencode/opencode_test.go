@@ -2814,7 +2814,7 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
 	assert.Equal(t, 1, s.Session.UserMessageCount)
 	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)
-	msg, _ := buildOpenCodeMessage(t.Context(), 0, "file", parser.RoleUser, 0, []openCodePartRow{
+	msg, _, _ := buildOpenCodeMessage(t.Context(), 0, "file", parser.RoleUser, 0, []openCodePartRow{
 		{data: `{"type":"file","mime":"application/pdf","filename":"report.pdf"}`},
 		{data: `{"type":"file","mime":"text/plain"}`},
 	}, "")
