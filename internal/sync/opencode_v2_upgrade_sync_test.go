@@ -4606,7 +4606,7 @@ func TestOpenCodePre295ConsecutiveUnansweredPromptsRevertPreservesEarlierAPIProm
 						// timestamp distinguishing API-before-CLI from
 						// CLI-before-API, so reconciliation keeps the rescued
 						// prompt at the session cutoff without a timing heuristic.
-						if apiBeforeCLI && !(policy == config.ArchiveContentUsage && sessionOffsetMs > 0) {
+						if apiBeforeCLI && (policy != config.ArchiveContentUsage || sessionOffsetMs <= 0) {
 							assert.Equal(t, 5, after.MessageCount)
 							assert.Equal(t, 3, after.UserMessageCount)
 						} else {
