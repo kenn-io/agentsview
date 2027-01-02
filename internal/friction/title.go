@@ -39,8 +39,13 @@ func titleCut(s string) string {
 	return utf8string.NewString(s).Slice(0, min(titleContextRunes, utf8.RuneCountInString(s)))
 }
 
-// Fingerprint is the full SHA-256 hash of the deterministic title.
+// Fingerprint is the full SHA-256 hash of the deterministic title. When
+// StoredFingerprint is set (for signals whose text or label was masked),
+// it preserves the original unmasked pattern identity.
 func (s Signal) Fingerprint() string {
+	if s.StoredFingerprint != "" {
+		return s.StoredFingerprint
+	}
 	return FingerprintTitle(s.Title())
 }
 

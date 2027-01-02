@@ -145,7 +145,7 @@ END;
 const messagesAUTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
-WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
+WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content)) BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
         VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
     INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
@@ -3698,7 +3698,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	db.Mu.setStep("restore_claude_fast_pricing")
-	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
+	if err := db.prepareClaudeFastPricingLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 	db.Mu.setStep("scope_legacy_pi_source_uuids")
@@ -5018,13 +5018,13 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 0)
 		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
 		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
 		OR EXISTS (SELECT 1 FROM conversation_messages) AND NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key = ?)
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
-		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
@@ -5032,27 +5032,20 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT `+ToolCallFilesReady+`
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output') OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
-		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
+		ClaudeFastStatsKey, dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	if needed {
 		return true, nil
 	}
-	wide, err := IndexHasColumns(ctx, w, "idx_messages_velocity", MessageVelocityIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
+	for _, spec := range widenedArchiveIndexSpecs {
+		wide, err := IndexHasColumns(ctx, w, spec.name, spec.columns)
+		if err != nil || !wide {
+			return !wide, err
+		}
 	}
-	wide, err = IndexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
-	}
-	wide, err = IndexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
-	}
-	wide, err = IndexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
-	return !wide, err
+	return false, nil
 }
 
 func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
@@ -5776,7 +5769,7 @@ func (db *DB) RebuildFTS(ctx context.Context) error {
 		db.Mu.Lock()
 		defer db.Mu.Unlock()
 		w := db.Writer()
-		if err := rebuildMessageFTS(ctx, w, nil, false); err != nil {
+		if err := rebuildMessageFTS(ctx, w, nil); err != nil {
 			return false, err
 		}
 		db.MessageFTSRepairPending.Store(false)
@@ -6087,7 +6080,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 					return err
 				}
 				db.MessageFTSRepairPending.Store(true)
-			} else if err := rebuildMessageFTS(ctx, w, progress, false); err != nil {
+			} else if err := rebuildMessageFTS(ctx, w, progress); err != nil {
 				return err
 			}
 		}

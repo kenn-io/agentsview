@@ -53,6 +53,11 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	if f.Kata.Status(ctx, false).State != kata.StateReady {
 		return rep, nil
 	}
+	if reconciler, ok := f.Store.(interface{ ReconcileFriction(context.Context) error }); ok {
+		if err := reconciler.ReconcileFriction(ctx); err != nil {
+			return rep, err
+		}
+	}
 	// Read every candidate before filing any: filing takes a pattern out of
 	// the retry state, which would shift the offset-based pages.
 	seen := map[string]bool{}

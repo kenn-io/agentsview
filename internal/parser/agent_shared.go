@@ -200,9 +200,13 @@ func RooLegacyInput(ts int64, protocol string, total, cache int) bool {
 	return total < cache || (protocol == "anthropic" && ts > 0 && ts < change)
 }
 
+func IsClaudeFastUsage(usage gjson.Result) bool {
+	return usage.Get("speed").String() == "fast"
+}
+
 func ExtractClaudeUsage(msg *ParsedMessage, usageResult gjson.Result) {
 	if usageResult.Exists() {
-		if usageResult.Get("speed").String() == "fast" {
+		if IsClaudeFastUsage(usageResult) {
 			msg.ProviderID = pricing.AnthropicFastProviderID
 		}
 		msg.TokenUsage = jsontext.Value(usageResult.Raw)

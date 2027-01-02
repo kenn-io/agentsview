@@ -38,6 +38,15 @@ func seedFileableDigest(t *testing.T, d *archivedb.DB) string {
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
 	sig := fileableCorrection
+	_, err = d.Writer().Exec(t.Context(), `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		sig.SubjectID, string(sig.Kind), sig.Detector, sig.Ordinal, sig.ToolName, sig.Label, sig.Text, sig.Evidence, sig.Title(), sig.Fingerprint(), friction.RulesVersion)
+	require.NoError(t, err)
+	_, err = d.Writer().Exec(t.Context(),
+		`UPDATE sessions SET friction_count = 1, friction_rules_version = ? WHERE id = ?`,
+		friction.RulesVersion, sig.SubjectID)
+	require.NoError(t, err)
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,

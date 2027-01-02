@@ -561,11 +561,19 @@ func splitTrimmedNonEmpty(s string) []string {
 	return out
 }
 
+type sessionToolCallsInput struct {
+	ID     string `path:"id" required:"true" doc:"Session ID"`
+	Reveal bool   `query:"reveal" doc:"Return unredacted tool input JSON for localhost callers"`
+}
+
 func (s *Server) humaToolCalls(
 	ctx context.Context,
-	in *idPathInput,
+	in *sessionToolCallsInput,
 ) (*jsonOutput[*service.ToolCallList], error) {
-	list, err := s.sessions.ToolCalls(ctx, in.ID)
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
+	list, err := s.sessions.ToolCalls(ctx, in.ID, service.ToolCallsFilter{Reveal: in.Reveal})
 	if err != nil {
 		return nil, serverError(err)
 	}

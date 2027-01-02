@@ -26,7 +26,9 @@ timeout = "10s"
 ```
 
 - Leave `endpoint` empty to use `kata daemon locate --json`, Kata's own
-  discovery command. That command may start a stopped local daemon.
+  discovery command. AgentsView runs it from a neutral directory so a
+  repository's `.kata.local.toml` cannot redirect filing to another team's
+  Kata. That command may start a stopped local daemon.
 - For HTTPS endpoints, set either `token_env` or `token_file`, not both.
   `token_file` points to a private file holding the token; see
   [Read secrets from files](/docs/configuration/#read-secrets-from-files). Use

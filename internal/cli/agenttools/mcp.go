@@ -513,10 +513,10 @@ func (s *mcpDaemonService) Messages(
 }
 
 func (s *mcpDaemonService) ToolCalls(
-	ctx context.Context, id string,
+	ctx context.Context, id string, f service.ToolCallsFilter,
 ) (*service.ToolCallList, error) {
 	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*service.ToolCallList, error) {
-		return svc.ToolCalls(ctx, id)
+		return svc.ToolCalls(ctx, id, f)
 	})
 }
 

@@ -252,6 +252,42 @@ func ApplyToolFilters(f *db.ContentSearchFilter) error {
 	return nil
 }
 
+// sqlitePatchInputDedupSQL skips duplicate expanded multi-file patch rows
+// within the same message when searching tool inputs without a file-operation
+// filter. File-operation searches narrow each row to its own patch section via
+// search_operation.go, so they keep all rows.
+const sqlitePatchInputDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.message_id = tc.message_id
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.input_json, '') = COALESCE(tc.input_json, '')
+	  AND prev.id < tc.id
+))`
+
+const sqlitePatchResultDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.message_id = tc.message_id
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.result_content, '') = COALESCE(tc.result_content, '')
+	  AND prev.id < tc.id
+))`
+
+const sqlitePatchEventDedupSQL = ` AND NOT (COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_result_events prev
+	JOIN tool_calls ptc ON ptc.message_id = m.id
+	  AND ptc.session_id = prev.session_id
+	  AND COALESCE(ptc.call_index, 0) = prev.call_index
+	WHERE prev.session_id = tre.session_id
+	  AND prev.tool_call_message_ordinal = tre.tool_call_message_ordinal
+	  AND prev.event_index = tre.event_index
+	  AND ptc.tool_name = tc.tool_name
+	  AND COALESCE(ptc.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND prev.content = tre.content
+	  AND prev.id < tre.id
+))`
+
 // toolCallFilterSQL narrows tool_calls rows aliased tc.
 func toolCallFilterSQL(f db.ContentSearchFilter) (string, []any) {
 	sql := ""
@@ -409,6 +445,10 @@ func substringUnion(
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
 		b.AddArgs(scopeArgs...)
 		b.AddArgs(candidates.ToolInput.Args...)
+		patchDedup := ""
+		if f.Operation == "" {
+			patchDedup = sqlitePatchInputDedupSQL
+		}
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -420,8 +460,8 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND %s%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("agentsview_search_text(tc.input_json)"), callSQL))
+			WHERE tc.%s%s AND %s%s%s`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("agentsview_search_text(tc.input_json)"), callSQL, patchDedup))
 		b.AddArgs(callArgs...)
 	}
 	if db.HasSource(f, "tool_result") {
@@ -440,7 +480,7 @@ func substringUnion(
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s
-			  AND `+db.NoToolResultEventsSQL+`%s`,
+			  AND `+db.NoToolResultEventsSQL+`%s`+sqlitePatchResultDedupSQL,
 				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolResult.SQL, contains("agentsview_search_text(tc.result_content)"), callSQL))
 			b.AddArgs(callArgs...)
 		}
@@ -459,7 +499,7 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.%s%s AND %s%s`,
+			WHERE tre.%s%s AND %s%s`+sqlitePatchEventDedupSQL,
 				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), candidates.ToolEvent.SQL, contains("agentsview_search_text(tre.content)"), eventSQL))
 			b.AddArgs(eventArgs...)
 		}
@@ -1157,6 +1197,10 @@ func regexCandidateRows(
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
 		w := prefilterClause("agentsview_search_text(tc.input_json)") + candidates.ToolInput.SQL
 		args = append(args, candidates.ToolInput.Args...)
+		patchDedup := ""
+		if f.Operation == "" {
+			patchDedup = sqlitePatchInputDedupSQL
+		}
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
@@ -1169,7 +1213,7 @@ func regexCandidateRows(
 				1 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND tc.%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
+			WHERE %s AND tc.%s%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL, patchDedup))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
@@ -1188,7 +1232,7 @@ func regexCandidateRows(
 				2 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND `+db.NoToolResultEventsSQL+` AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
+			WHERE %s AND `+db.NoToolResultEventsSQL+` AND tc.%s%s`+sqlitePatchResultDedupSQL, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
@@ -1208,7 +1252,7 @@ func regexCandidateRows(
 				3 AS src, tre.id AS row_id, 0 AS legacy_thinking
 			FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE %s AND tre.%s%s`, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), eventSQL))
+			WHERE %s AND tre.%s%s`+sqlitePatchEventDedupSQL, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), eventSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, eventArgs...)
 	}

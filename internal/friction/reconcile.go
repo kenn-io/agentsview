@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // DigestRevisionFromProvenance extracts source_versions.friction_digest_revision
@@ -88,6 +90,8 @@ type signalWire struct {
 	ToolName    string `json:"tool_name"`
 	Label       string `json:"label"`
 	Evidence    string `json:"evidence"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
 	Ordinal     *int   `json:"ordinal"`
 	CallIndex   *int   `json:"call_index"`
 	OccurredAt  string `json:"occurred_at"`
@@ -108,7 +112,9 @@ func EncodeStoredSnapshot(s StoredSnapshot) ([]byte, error) {
 			Agent: sig.Dims.Agent, Machine: sig.Dims.Machine, Persona: sig.Dims.Persona,
 			Channel: sig.Dims.Channel, Detector: sig.Detector, Text: sig.Text,
 			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
-			Ordinal: sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
+			Fingerprint: sig.StoredFingerprint,
+			Truncated:   sig.Truncated,
+			Ordinal:     sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
 		}
 		if !sig.OccurredAt.IsZero() {
 			sw.OccurredAt = sig.OccurredAt.UTC().Format(time.RFC3339Nano)
@@ -142,7 +148,8 @@ func DecodeStoredSnapshot(b []byte) (StoredSnapshot, error) {
 			Kind: Kind(sw.Kind), SubjectID: sw.SubjectID, SubjectKind: sw.SubjectKind,
 			Dims:     Dims{Seat: sw.Seat, Agent: sw.Agent, Machine: sw.Machine, Persona: sw.Persona, Channel: sw.Channel},
 			Detector: sw.Detector, Text: sw.Text, ToolName: sw.ToolName, Label: sw.Label,
-			Evidence: sw.Evidence, Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
+			Evidence: sw.Evidence, StoredFingerprint: sw.Fingerprint, Truncated: sw.Truncated,
+			Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
 		}
 		if sw.OccurredAt != "" {
 			ts, err := time.Parse(time.RFC3339Nano, sw.OccurredAt)
@@ -1095,13 +1102,23 @@ type FindingSignature struct {
 	Evidence       string
 }
 
+// NormalizeFindingSignature redacts secrets in text/label/evidence so
+// pre-v12 unmasked rows and v12 masked digest signals compare identically.
+func NormalizeFindingSignature(sig FindingSignature) FindingSignature {
+	kind := Kind(sig.Kind)
+	sig.Label = secrets.Redact(sig.Label)
+	sig.Text = RedactText(kind, sig.Text)
+	sig.Evidence = RedactText(kind, sig.Evidence)
+	return sig
+}
+
 // FindingSignatureFromSignal builds a FindingSignature from a digest signal.
 func FindingSignatureFromSignal(sig Signal) FindingSignature {
 	ord := -1
 	if sig.Ordinal != nil {
 		ord = *sig.Ordinal
 	}
-	return FindingSignature{
+	return NormalizeFindingSignature(FindingSignature{
 		Kind:           string(sig.Kind),
 		Detector:       sig.Detector,
 		MessageOrdinal: ord,
@@ -1109,7 +1126,7 @@ func FindingSignatureFromSignal(sig Signal) FindingSignature {
 		Label:          sig.Label,
 		Text:           sig.Text,
 		Evidence:       sig.Evidence,
-	}
+	})
 }
 
 // AccumulateDigestSignalSignatures folds one saved digest's session signal

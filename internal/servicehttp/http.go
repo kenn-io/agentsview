@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -650,13 +651,19 @@ func (b *httpBackend) Messages(
 }
 
 func (b *httpBackend) ToolCalls(
-	ctx context.Context, id string,
+	ctx context.Context, id string, f service.ToolCallsFilter,
 ) (*service.ToolCallList, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
 	}
-	response, err := api.GetAPIV1SessionsIDToolCallsWithResponse(ctx, &apiclient.GetAPIV1SessionsIDToolCallsRequestOptions{PathParams: &apiclient.GetAPIV1SessionsIDToolCallsPath{ID: url.PathEscape(id)}})
+	opts := &apiclient.GetAPIV1SessionsIDToolCallsRequestOptions{
+		PathParams: &apiclient.GetAPIV1SessionsIDToolCallsPath{ID: url.PathEscape(id)},
+	}
+	if f.Reveal {
+		opts.Query = &apiclient.GetAPIV1SessionsIDToolCallsQuery{Reveal: new(true)}
+	}
+	response, err := api.GetAPIV1SessionsIDToolCallsWithResponse(ctx, opts)
 	if response == nil {
 		return nil, err
 	}
@@ -664,6 +671,15 @@ func (b *httpBackend) ToolCalls(
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)
 	if err != nil {
 		return nil, err
+	}
+	// Mask locally when !f.Reveal so older daemons that did not redact
+	// tool-calls responses still do not expose detected secrets.
+	if out != nil && !f.Reveal {
+		for i := range out.ToolCalls {
+			if out.ToolCalls[i].InputJSON != "" {
+				out.ToolCalls[i].InputJSON = secrets.RedactJSON(out.ToolCalls[i].InputJSON)
+			}
+		}
 	}
 	return out, nil
 }

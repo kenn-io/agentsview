@@ -693,7 +693,107 @@ func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath str
 			return err
 		}
 	}
+	if err := copyUnchangedFrictionFindingsOnConn(ctx, conn); err != nil {
+		return err
+	}
 	return nil
+}
+
+// copyUnchangedFrictionFindingsOnConn preserves friction_findings and session
+// friction summary columns across a full resync for sessions whose transcript
+// did not change (matching transcript_revision established by
+// CopySessionMetadataFrom). Sessions whose transcript changed on disk keep an
+// empty rules version and zero findings so post-copy reconciliation scrubs any
+// stale digest signals from the previous transcript.
+func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) error {
+	var hasFindings int
+	if err := conn.QueryRowContext(ctx,
+		`SELECT count(*) FROM old_db.sqlite_master WHERE type = 'table' AND name = 'friction_findings'`,
+	).Scan(&hasFindings); err != nil {
+		return fmt.Errorf("probing source friction_findings: %w", err)
+	}
+	if hasFindings == 0 {
+		return nil
+	}
+	hasCol := func(table, col string) (bool, error) {
+		var n int
+		err := conn.QueryRowContext(ctx,
+			`SELECT count(*) FROM old_db.pragma_table_info(?) WHERE name = ?`,
+			table, col,
+		).Scan(&n)
+		return n > 0, err
+	}
+	for _, col := range []string{"transcript_revision", "friction_count", "friction_rules_version", "friction_hash"} {
+		ok, err := hasCol("sessions", col)
+		if err != nil {
+			return fmt.Errorf("probing source sessions.%s: %w", col, err)
+		}
+		if !ok {
+			return nil
+		}
+	}
+	hasErrGroupKey, err := hasCol("friction_findings", "error_group_key")
+	if err != nil {
+		return fmt.Errorf("probing source friction_findings.error_group_key: %w", err)
+	}
+	errGroupExpr := "NULL"
+	if hasErrGroupKey {
+		errGroupExpr = "f.error_group_key"
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning friction findings copy tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO main.friction_findings (
+			session_id, kind, detector, message_ordinal, call_index,
+			tool_name, label, text, evidence, title, fingerprint,
+			error_group_key, occurred_at, seq, rules_version, created_at
+		)
+		SELECT f.session_id, f.kind, f.detector, f.message_ordinal, f.call_index,
+			f.tool_name, f.label, f.text, f.evidence, f.title, f.fingerprint,
+			`+errGroupExpr+`, f.occurred_at, f.seq, f.rules_version, f.created_at
+		FROM old_db.friction_findings f
+		JOIN old_db.sessions old_s ON old_s.id = f.session_id
+		JOIN main.sessions cur_s ON cur_s.id = f.session_id
+		WHERE cur_s.deleted_at IS NULL
+		  AND old_s.deleted_at IS NULL
+		  AND cur_s.friction_rules_version = ''
+		  AND old_s.friction_rules_version <> ''
+		  AND cur_s.transcript_revision = old_s.transcript_revision
+		  AND NOT EXISTS (
+			SELECT 1 FROM main.friction_findings existing
+			WHERE existing.session_id = f.session_id
+		  )`); err != nil {
+		return fmt.Errorf("copying unchanged friction_findings: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE main.sessions
+		SET friction_count = (
+				SELECT old_s.friction_count FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			),
+			friction_rules_version = (
+				SELECT old_s.friction_rules_version FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			),
+			friction_hash = (
+				SELECT old_s.friction_hash FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			)
+		WHERE main.sessions.deleted_at IS NULL
+		  AND main.sessions.friction_rules_version = ''
+		  AND EXISTS (
+			SELECT 1 FROM old_db.sessions old_s
+			WHERE old_s.id = main.sessions.id
+			  AND old_s.deleted_at IS NULL
+			  AND old_s.friction_rules_version <> ''
+			  AND old_s.transcript_revision = main.sessions.transcript_revision
+		  )`); err != nil {
+		return fmt.Errorf("copying unchanged session friction metadata: %w", err)
+	}
+	return tx.Commit()
 }
 
 // FrictionDigestDates lists stored dates without loading their snapshots.

@@ -524,24 +524,39 @@ func (s *Store) GetFrictionDigest(ctx context.Context, date string) (*frictiondb
 	d.BuiltAt = d.BuiltAt.UTC()
 	d.SnapshotJSON, d.SummaryJSON, d.Markdown = []byte(snapshot), []byte(summary), []byte(md)
 	if !s.FrictionAvailable() {
-		if err := s.sanitizeDigestForReadOnly(ctx, &d); err != nil {
+		ok, err := s.sanitizeDigestForReadOnly(ctx, &d)
+		if err != nil {
 			return nil, err
+		}
+		if !ok {
+			return nil, nil
 		}
 	}
 	return &d, nil
 }
 
-// sanitizeDigestForReadOnly strips pre-upgrade trashed or permanently deleted
-// sessions from a stored digest in memory when this role cannot run the
-// writable startup scrub.
-func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.FrictionDigest) error {
+// sanitizeDigestForReadOnly strips pre-upgrade trashed, permanently deleted,
+// or stale-signal sessions from a stored digest in memory when this role
+// cannot run the writable startup scrub. It returns ok=false (fail closed)
+// when friction_findings exists but this role lacks SELECT on it.
+func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.FrictionDigest) (bool, error) {
+	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, s.pg)
+	if err != nil {
+		if isInsufficientPrivilege(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if hasFindings && !canReadFindings {
+		return false, nil
+	}
 	raw := strings.TrimSpace(string(d.SnapshotJSON))
 	if raw == "" || raw == "{}" {
-		return nil
+		return true, nil
 	}
 	snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
 	if err != nil {
-		return fmt.Errorf("decoding friction snapshot for %s: %w", d.Date, err)
+		return false, fmt.Errorf("decoding friction snapshot for %s: %w", d.Date, err)
 	}
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT ds.subject_id,
@@ -551,7 +566,10 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 		LEFT JOIN sessions s ON s.id = ds.subject_id
 		WHERE ds.date = $1 AND ds.subject_kind = 'session'`, d.Date)
 	if err != nil {
-		return fmt.Errorf("checking live friction digest members for %s: %w", d.Date, err)
+		if isInsufficientPrivilege(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking live friction digest members for %s: %w", d.Date, err)
 	}
 	defer rows.Close()
 	liveMembers := map[string]bool{}
@@ -563,7 +581,7 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 			live, isSubAg bool
 		)
 		if err := rows.Scan(&id, &live, &isSubAg); err != nil {
-			return err
+			return false, err
 		}
 		if live {
 			liveMembers[id] = true
@@ -573,10 +591,10 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 
 	extraCheck := map[string]bool{}
@@ -598,10 +616,33 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 			`SELECT id FROM sessions WHERE deleted_at IS NULL AND id = ANY($1)`,
 			slices.Sorted(maps.Keys(extraCheck)))
 		if err != nil {
-			return fmt.Errorf("checking live friction sessions for %s: %w", d.Date, err)
+			if isInsufficientPrivilege(err) {
+				return false, nil
+			}
+			return false, fmt.Errorf("checking live friction sessions for %s: %w", d.Date, err)
 		}
 		for _, id := range ids {
 			extraLive[id] = true
+		}
+	}
+	if hasFindings {
+		digestSigs := map[string]map[friction.FindingSignature]int{}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return liveMembers[sid] || extraLive[sid]
+		})
+		if len(digestSigs) > 0 {
+			currentSigs, err := loadPGFindingSignatures(ctx, s.pg, slices.Sorted(maps.Keys(digestSigs)))
+			if err != nil {
+				if isInsufficientPrivilege(err) {
+					return false, nil
+				}
+				return false, err
+			}
+			for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
+				delete(liveMembers, staleID)
+				delete(extraLive, staleID)
+				dirty = true
+			}
 		}
 	}
 	rebuilt, rebuiltDirty := friction.SanitizeSnapshotForReadOnly(
@@ -610,11 +651,11 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 		func(id string) bool { return subAgent[id] },
 	)
 	if !rebuiltDirty {
-		return nil
+		return true, nil
 	}
 	snapJSON, err := friction.EncodeStoredSnapshot(rebuilt)
 	if err != nil {
-		return err
+		return false, err
 	}
 	md := friction.RenderMarkdown(rebuilt.DigestSnapshot)
 	summary := friction.RenderSummaryJSON(rebuilt.DigestSnapshot)
@@ -624,7 +665,7 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 	d.SummaryJSON = summary
 	d.Markdown = md
 	d.MarkdownSHA256 = hex.EncodeToString(sum[:])
-	return nil
+	return true, nil
 }
 
 // isFrictionReviewInsightStaleReadOnly reports whether a cached friction_review
@@ -668,6 +709,16 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 	}
 	wantRev, hasRev := annotationdb.FrictionDigestRevisionFromProvenance(insight.ProvenanceJSON)
 	if hasRev && rev != wantRev {
+		return true, nil
+	}
+	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, s.pg)
+	if err != nil {
+		if isInsufficientPrivilege(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	if hasFindings && !canReadFindings {
 		return true, nil
 	}
 
@@ -746,7 +797,26 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 		}
 		return false, fmt.Errorf("checking live sessions for friction insight %s: %w", insight.DateFrom, err)
 	}
-	return len(liveIDs) < len(checkIDs), nil
+	if len(liveIDs) < len(checkIDs) {
+		return true, nil
+	}
+	if hasFindings {
+		digestSigs := map[string]map[friction.FindingSignature]int{}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, nil)
+		if len(digestSigs) > 0 {
+			currentSigs, err := loadPGFindingSignatures(ctx, s.pg, slices.Sorted(maps.Keys(digestSigs)))
+			if err != nil {
+				if isInsufficientPrivilege(err) {
+					return true, nil
+				}
+				return false, err
+			}
+			if len(friction.StaleSignalSessionIDs(digestSigs, currentSigs)) > 0 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (s *Store) LatestFrictionDigestDate(ctx context.Context) (string, error) {
@@ -939,6 +1009,23 @@ func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQue
 	return nil
 }
 
+// ReconcileFriction scrubs orphan, trashed, and stale-signal sessions from
+// saved friction digests before filing. If this role loses a required cleanup
+// privilege, it downgrades FrictionAvailable so read-time filtering stays active.
+func (s *Store) ReconcileFriction(ctx context.Context) error {
+	if !s.FrictionAvailable() {
+		return nil
+	}
+	if err := s.reconcilePGOrphanAndTrashedFrictionSessions(ctx); err != nil {
+		if IsReadOnlyError(err) {
+			s.runtimeState().frictionAvailable.Store(false)
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // reconcilePGOrphanAndTrashedFrictionSessions scrubs pre-upgrade permanently
 // deleted sessions (missing from sessions) and pre-upgrade trashed sessions
 // from saved digests, patterns, and cached friction_review summaries on serve
@@ -947,14 +1034,41 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	if !s.FrictionAvailable() {
 		return nil
 	}
-	// Verify full cleanup privileges unconditionally at startup — even when no
-	// orphan or trashed sessions exist yet — so a role lacking filing-state or
-	// insight delete grants downgrades FrictionAvailable and keeps read-time
-	// filtering active if another writer later trashes or deletes a session.
-	if err := checkPGFrictionReconcilePrivileges(ctx, s.pg, true, true); err != nil {
-		return err
+	return reconcilePGFrictionOnDB(ctx, s.pg, s.beginTx, s.frictionSeatPatternsSlice(), true)
+}
+
+func reconcilePGFrictionOnDB(
+	ctx context.Context,
+	pg hostedQuerier,
+	beginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+	seatPatterns []friction.SeatPattern,
+	requireUnconditionalGrants bool,
+) error {
+	if requireUnconditionalGrants {
+		// Verify full cleanup privileges unconditionally at startup — even when no
+		// orphan or trashed sessions exist yet — so a role lacking filing-state or
+		// insight delete grants downgrades FrictionAvailable and keeps read-time
+		// filtering active if another writer later trashes or deletes a session.
+		if err := checkPGFrictionReconcilePrivileges(ctx, pg, true, true); err != nil {
+			return err
+		}
+	} else {
+		var hasDigests bool
+		if err := pg.QueryRowContext(ctx, `
+			SELECT to_regclass('friction_digests') IS NOT NULL
+			   AND to_regclass('friction_digest_sessions') IS NOT NULL
+			   AND to_regclass('friction_digest_skipped_sessions') IS NOT NULL
+			   AND to_regclass('friction_patterns') IS NOT NULL`).Scan(&hasDigests); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("checking friction review tables: %w", err)
+		}
+		if !hasDigests {
+			return nil
+		}
 	}
-	rows, err := s.pg.QueryContext(ctx, `
+	rows, err := pg.QueryContext(ctx, `
 		SELECT subject_id, BOOL_OR(is_orphan) AS is_orphan FROM (
 			SELECT ds.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
 			FROM friction_digest_sessions ds
@@ -1005,39 +1119,42 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 
 	var staleInsightIDs []int64
 	var hasInsights bool
-	if err := s.pg.QueryRowContext(ctx, `SELECT to_regclass('insights') IS NOT NULL`).Scan(&hasInsights); err != nil {
+	if err := pg.QueryRowContext(ctx, `SELECT to_regclass('insights') IS NOT NULL`).Scan(&hasInsights); err != nil {
 		return fmt.Errorf("checking insights table for startup cleanup: %w", err)
 	}
 	if hasInsights {
-		insRows, err := s.pg.QueryContext(ctx, `
+		insRows, err := pg.QueryContext(ctx, `
 			SELECT i.id, COALESCE(i.provenance_json, ''), d.revision
 			FROM insights i
 			LEFT JOIN friction_digests d ON d.date = i.date_from
 			WHERE i.type = 'llm_canned' AND i.kind = 'friction_review'
 			  AND i.date_from <> '' AND i.date_from = i.date_to`)
 		if err != nil {
-			return fmt.Errorf("finding stale friction review insights: %w", err)
-		}
-		defer insRows.Close()
-		for insRows.Next() {
-			var (
-				id   int64
-				prov string
-				dRev sql.NullInt64
-			)
-			if err := insRows.Scan(&id, &prov, &dRev); err != nil {
-				return fmt.Errorf("scanning stale friction review insight: %w", err)
+			if requireUnconditionalGrants || !isInsufficientPrivilege(err) {
+				return fmt.Errorf("finding stale friction review insights: %w", err)
 			}
-			if !dRev.Valid {
-				staleInsightIDs = append(staleInsightIDs, id)
-				continue
+		} else {
+			defer insRows.Close()
+			for insRows.Next() {
+				var (
+					id   int64
+					prov string
+					dRev sql.NullInt64
+				)
+				if err := insRows.Scan(&id, &prov, &dRev); err != nil {
+					return fmt.Errorf("scanning stale friction review insight: %w", err)
+				}
+				if !dRev.Valid {
+					staleInsightIDs = append(staleInsightIDs, id)
+					continue
+				}
+				if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != int(dRev.Int64) {
+					staleInsightIDs = append(staleInsightIDs, id)
+				}
 			}
-			if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != int(dRev.Int64) {
-				staleInsightIDs = append(staleInsightIDs, id)
+			if err := insRows.Err(); err != nil {
+				return fmt.Errorf("finding stale friction review insights: %w", err)
 			}
-		}
-		if err := insRows.Err(); err != nil {
-			return fmt.Errorf("finding stale friction review insights: %w", err)
 		}
 	}
 
@@ -1050,12 +1167,12 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	for _, id := range trashed {
 		exclude[id] = true
 	}
-	staleSignals, err := stalePGDigestSignalSessionIDs(ctx, s.pg, exclude)
+	staleSignals, err := stalePGDigestSignalSessionIDs(ctx, pg, exclude)
 	if err != nil {
 		return err
 	}
 	if len(orphans) == 0 && len(trashed) == 0 && len(staleSignals) == 0 && len(staleInsightIDs) == 0 {
-		toDelete, toUpsert, _, err := driftedPGFrictionPatterns(ctx, s.pg)
+		toDelete, toUpsert, _, err := driftedPGFrictionPatterns(ctx, pg)
 		if err != nil {
 			return err
 		}
@@ -1063,23 +1180,23 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 			return nil
 		}
 	}
-	tx, err := s.beginTx(ctx, nil)
+	tx, err := beginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning startup friction reconcile tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if len(orphans) > 0 {
-		if err := reconcilePGFrictionForSessionsTx(ctx, tx, orphans, true); err != nil {
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, orphans, true, seatPatterns); err != nil {
 			return err
 		}
 	}
 	if len(trashed) > 0 {
-		if err := reconcilePGFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, trashed, false, seatPatterns); err != nil {
 			return err
 		}
 	}
 	if len(staleSignals) > 0 {
-		if err := reconcilePGReplacedFrictionForSessionsTx(ctx, tx, staleSignals, nil); err != nil {
+		if err := reconcilePGReplacedFrictionForSessionsTx(ctx, tx, staleSignals, seatPatterns); err != nil {
 			return err
 		}
 	}
@@ -1318,16 +1435,29 @@ func stalePGDigestSignalSessionIDs(
 		return nil, nil
 	}
 	liveIDs := slices.Sorted(maps.Keys(digestSigs))
+	currentSigs, err := loadPGFindingSignatures(ctx, q, liveIDs)
+	if err != nil {
+		return nil, err
+	}
+	return friction.StaleSignalSessionIDs(digestSigs, currentSigs), nil
+}
+
+func loadPGFindingSignatures(
+	ctx context.Context, q pgSessionQueryer, sessionIDs []string,
+) (map[string]map[friction.FindingSignature]int, error) {
+	if len(sessionIDs) == 0 {
+		return nil, nil
+	}
 	fRows, err := q.QueryContext(ctx, `
 		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
 		       tool_name, label, text, evidence
 		FROM friction_findings
-		WHERE session_id = ANY($1)`, liveIDs)
+		WHERE session_id = ANY($1)`, sessionIDs)
 	if err != nil {
 		return nil, fmt.Errorf("loading friction findings for stale signal check: %w", err)
 	}
 	defer fRows.Close()
-	currentSigs := make(map[string]map[friction.FindingSignature]int, len(liveIDs))
+	currentSigs := make(map[string]map[friction.FindingSignature]int, len(sessionIDs))
 	for fRows.Next() {
 		var (
 			sid string
@@ -1337,6 +1467,7 @@ func stalePGDigestSignalSessionIDs(
 			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 			return nil, err
 		}
+		sig = friction.NormalizeFindingSignature(sig)
 		if currentSigs[sid] == nil {
 			currentSigs[sid] = map[friction.FindingSignature]int{}
 		}
@@ -1345,7 +1476,7 @@ func stalePGDigestSignalSessionIDs(
 	if err := fRows.Err(); err != nil {
 		return nil, err
 	}
-	return friction.StaleSignalSessionIDs(digestSigs, currentSigs), nil
+	return currentSigs, nil
 }
 
 // reconcilePGFrictionForSessionsTx mirrors SQLite's reconcileFrictionForSessionsTx

@@ -757,11 +757,37 @@ func TestHTTPBackend_ToolCalls_Empty(t *testing.T) {
 		dbtest.WithMessageCount(1))
 
 	svc := env.Backend("", false)
-	list, err := svc.ToolCalls(t.Context(), sid)
+	list, err := svc.ToolCalls(t.Context(), sid, service.ToolCallsFilter{})
 	require.NoError(t, err)
 	require.NotNil(t, list)
 	assert.Equal(t, 0, list.Count)
 	assert.Empty(t, list.ToolCalls)
+}
+
+func TestHTTPBackend_ToolCalls_MasksUnlessRevealed(t *testing.T) {
+	t.Parallel()
+	env := newHTTPBackendEnv(t)
+	const sid = "tc-secret"
+	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	dbtest.SeedSessionWithMessages(t, env.DB, sid, "p1", []db.Message{{
+		SessionID: sid, Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "tc-1", ToolName: "Bash", Category: "Bash",
+			InputJSON: `{"command":"export AWS_KEY=` + awsKey + `"}`,
+		}},
+	}}, dbtest.WithMessageCount(1))
+
+	svc := env.Backend("", false)
+	masked, err := svc.ToolCalls(t.Context(), sid, service.ToolCallsFilter{})
+	require.NoError(t, err)
+	require.Len(t, masked.ToolCalls, 1)
+	assert.NotContains(t, masked.ToolCalls[0].InputJSON, awsKey)
+	assert.Contains(t, masked.ToolCalls[0].InputJSON, "AKIA…PLJM")
+
+	revealed, err := svc.ToolCalls(t.Context(), sid, service.ToolCallsFilter{Reveal: true})
+	require.NoError(t, err)
+	require.Len(t, revealed.ToolCalls, 1)
+	assert.Contains(t, revealed.ToolCalls[0].InputJSON, awsKey)
 }
 
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {

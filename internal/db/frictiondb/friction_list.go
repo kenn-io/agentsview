@@ -48,6 +48,25 @@ type FrictionPattern struct {
 	Issue *FrictionIssueLink `json:"issue,omitempty"`
 	// Filing is why automatic filing has not linked the pattern, or nil.
 	Filing *FrictionFilingState `json:"filing,omitempty"`
+	// SourceFinding holds the latest matching finding when available so
+	// Masked() can redact pre-v12 pattern titles before the 80-rune cut.
+	SourceFinding *db.FrictionFinding `json:"-"`
+}
+
+// Masked returns the pattern with detected secrets in its title masked. When
+// SourceFinding is populated, masking runs on the finding's full text before
+// the 80-rune title cut so a secret straddling that boundary in a pre-v12
+// pattern row is not leaked.
+func (p FrictionPattern) Masked() FrictionPattern {
+	if p.SourceFinding != nil {
+		f := *p.SourceFinding
+		if f.Text != "" || f.Label != "" {
+			p.Title = f.Masked().Title
+			return p
+		}
+	}
+	p.Title = friction.RedactTitle(p.Title)
+	return p
 }
 
 // FrictionFindingFilter narrows ListFrictionFindings. Date selects the
@@ -441,10 +460,103 @@ func (store *Friction) ListFrictionPatterns(
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
 	}
+	nextCursor := ""
 	if len(out) > limit {
-		return out[:limit], EncodeFrictionCursor(offset + limit), nil
+		out = out[:limit]
+		nextCursor = EncodeFrictionCursor(offset + limit)
 	}
-	return out, "", nil
+	if err := store.attachPatternSources(ctx, out); err != nil {
+		return nil, "", err
+	}
+	return out, nextCursor, nil
+}
+
+// attachPatternSources loads one matching finding's full text/label per
+// pattern from friction_findings (indexed by session_id via last_subject_id)
+// so Masked() can redact pre-v12 titles whose secret straddles the 80-rune cut.
+func (store *Friction) attachPatternSources(ctx context.Context, patterns []FrictionPattern) error {
+	if len(patterns) == 0 {
+		return nil
+	}
+	sessionIDs, byFP := PatternSourceLookup(patterns)
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	for chunk := range slices.Chunk(sessionIDs, MaxFrictionFingerprints) {
+		if err := store.attachPatternSourceChunk(ctx, chunk, patterns, byFP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PatternSourceLookup builds the session list and fingerprint index used by
+// SQLite and PostgreSQL to attach source findings to friction patterns.
+func PatternSourceLookup(patterns []FrictionPattern) (sessionIDs []string, byFP map[string][]int) {
+	sessionIDs = make([]string, 0, len(patterns))
+	seenSess := make(map[string]bool, len(patterns))
+	byFP = make(map[string][]int, len(patterns))
+	for i, p := range patterns {
+		if p.LastSubjectID == "" {
+			continue
+		}
+		byFP[p.Fingerprint] = append(byFP[p.Fingerprint], i)
+		if !seenSess[p.LastSubjectID] {
+			seenSess[p.LastSubjectID] = true
+			sessionIDs = append(sessionIDs, p.LastSubjectID)
+		}
+	}
+	return sessionIDs, byFP
+}
+
+// AttachPatternSources pairs each pattern with the latest finding from its
+// last_subject_id that shares its exact fingerprint. Fingerprints always hash
+// the unmasked title, so pre-v12 and v12 findings match directly without
+// prefix guessing or cross-pattern substitution.
+func AttachPatternSources(patterns []FrictionPattern, findings []db.FrictionFinding, byFP map[string][]int) {
+	for i := range findings {
+		f := &findings[i]
+		for _, idx := range byFP[f.Fingerprint] {
+			if patterns[idx].SourceFinding == nil && patterns[idx].LastSubjectID == f.SessionID {
+				copied := *f
+				patterns[idx].SourceFinding = &copied
+			}
+		}
+	}
+}
+
+func (store *Friction) attachPatternSourceChunk(
+	ctx context.Context,
+	sessionIDs []string,
+	patterns []FrictionPattern,
+	byFP map[string][]int,
+) error {
+	args := make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		args[i] = id
+	}
+	rows, err := store.Reader().QueryContext(ctx, `
+		SELECT session_id, kind, tool_name, label, text, title, fingerprint
+		FROM friction_findings
+		WHERE session_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",")+`)
+		ORDER BY id DESC`, args...)
+	if err != nil {
+		return fmt.Errorf("loading friction pattern sources: %w", err)
+	}
+	defer rows.Close()
+	var findings []db.FrictionFinding
+	for rows.Next() {
+		var f db.FrictionFinding
+		if err := rows.Scan(&f.SessionID, &f.Kind, &f.ToolName, &f.Label, &f.Text, &f.Title, &f.Fingerprint); err != nil {
+			return fmt.Errorf("scanning friction pattern source: %w", err)
+		}
+		findings = append(findings, f)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	AttachPatternSources(patterns, findings, byFP)
+	return nil
 }
 
 func (store *Friction) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (bool, error) {

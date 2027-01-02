@@ -42,12 +42,46 @@ type FrictionFinding struct {
 	Retry *FrictionRetry
 }
 
+// CanonicalTitle returns the canonical Signal.Title() built from f's current
+// fields without masking.
+func (f FrictionFinding) CanonicalTitle() string {
+	return (friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     f.Label,
+		Text:      f.Text,
+	}).Title()
+}
+
+// MaskedCanonicalTitle builds the canonical Signal.Title() after masking the
+// finding's full text and label, so a secret straddling the 80-rune title cut
+// or a multiline private key is masked before truncation.
+func (f FrictionFinding) MaskedCanonicalTitle() string {
+	sig := friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     secrets.Redact(f.Label),
+		Text:      friction.RedactText(friction.Kind(f.Kind), f.Text),
+	}
+	return friction.RedactTitle(sig.Title())
+}
+
 // Masked returns the finding with detected secrets in its text masked, for
 // display. The stored text stays as it is, because fingerprints come from it.
+// Masking runs before reconstructing a canonical title so a secret cut short
+// at the 80-rune title limit or a multiline private key is masked first.
 func (f FrictionFinding) Masked() FrictionFinding {
-	f.Text = secrets.Redact(f.Text)
-	f.Evidence = secrets.Redact(f.Evidence)
-	f.Title = secrets.Redact(f.Title)
+	canonicalTitle := f.Title == f.CanonicalTitle()
+	f.Text = friction.RedactText(friction.Kind(f.Kind), f.Text)
+	f.Evidence = friction.RedactText(friction.Kind(f.Kind), f.Evidence)
+	f.Label = secrets.Redact(f.Label)
+	if canonicalTitle {
+		f.Title = f.MaskedCanonicalTitle()
+	} else {
+		f.Title = friction.RedactTitle(f.Title)
+	}
 	return f
 }
 
@@ -441,11 +475,12 @@ func (db *DB) staleFrictionReviewInsightIDs(ctx context.Context) ([]int64, error
 }
 
 // ReconcileOrphanAndTrashedFrictionSessions scrubs permanently deleted sessions
-// (no row in sessions), trashed sessions, and stale-revision friction_review
-// summaries from saved friction digests, patterns, and insights. Used during
-// full resync before friction_findings are recomputed for surviving sessions.
+// (no row in sessions), trashed sessions, live sessions whose saved digest
+// signals no longer match current friction_findings, and stale-revision
+// friction_review summaries from saved friction digests, patterns, and
+// insights.
 func (db *DB) ReconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
-	return db.reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx, false)
+	return db.reconcileOrphanAndTrashedFrictionSessions(ctx)
 }
 
 // reconcileOrphanAndTrashedFrictionSessions scrubs pre-upgrade permanently
@@ -455,10 +490,6 @@ func (db *DB) ReconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 // patterns, and insights. Already-scrubbed archives produce no writes on later
 // starts.
 func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
-	return db.reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx, true)
-}
-
-func (db *DB) reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx context.Context, checkStaleSignals bool) error {
 	if db.ReadOnly() {
 		return nil
 	}
@@ -466,19 +497,16 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessionsWithOptions(ctx context.C
 	if err != nil {
 		return err
 	}
-	var staleSignals []string
-	if checkStaleSignals {
-		exclude := make(map[string]bool, len(orphans)+len(trashed))
-		for _, id := range orphans {
-			exclude[id] = true
-		}
-		for _, id := range trashed {
-			exclude[id] = true
-		}
-		staleSignals, err = staleSQLiteDigestSignalSessionIDs(ctx, db.Reader(), exclude)
-		if err != nil {
-			return err
-		}
+	exclude := make(map[string]bool, len(orphans)+len(trashed))
+	for _, id := range orphans {
+		exclude[id] = true
+	}
+	for _, id := range trashed {
+		exclude[id] = true
+	}
+	staleSignals, err := staleSQLiteDigestSignalSessionIDs(ctx, db.Reader(), exclude)
+	if err != nil {
+		return err
 	}
 	staleInsightIDs, err := db.staleFrictionReviewInsightIDs(ctx)
 	if err != nil {
@@ -736,6 +764,7 @@ func staleSQLiteDigestSignalSessionIDs(
 				&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 				return err
 			}
+			sig = friction.NormalizeFindingSignature(sig)
 			if currentSigs[sid] == nil {
 				currentSigs[sid] = map[friction.FindingSignature]int{}
 			}
@@ -773,6 +802,74 @@ func reconcileFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []strin
 
 func reconcileReplacedFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return friction.ReconcileSessionsWithOptions(ctx, &sqliteFrictionReconcileStore{tx: tx}, ids, true, true)
+}
+
+// ReconcileStaleDigestSignalsForSessionTx scrubs saved friction digests and
+// patterns for sessionID when its newly computed findings no longer satisfy
+// signals previously recorded for it. Sessions not present in any saved digest
+// return immediately.
+func ReconcileStaleDigestSignalsForSessionTx(
+	ctx context.Context, tx *sql.Tx, sessionID string, findings []FrictionFinding,
+) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT d.date, d.snapshot_json
+		FROM friction_digest_sessions ds
+		JOIN friction_digests d ON d.date = ds.date
+		WHERE ds.subject_kind = 'session' AND ds.subject_id = ?`, sessionID)
+	if err != nil {
+		return fmt.Errorf("checking saved friction digests for %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
+		if err != nil {
+			return fmt.Errorf("decoding friction digest %s for %s: %w", date, sessionID, err)
+		}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return sid == sessionID
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(digestSigs) == 0 {
+		return nil
+	}
+	currentSigs := map[string]map[friction.FindingSignature]int{
+		sessionID: make(map[friction.FindingSignature]int, len(findings)),
+	}
+	for _, f := range findings {
+		ord := -1
+		if f.MessageOrdinal != nil {
+			ord = *f.MessageOrdinal
+		}
+		sig := friction.NormalizeFindingSignature(friction.FindingSignature{
+			Kind:           f.Kind,
+			Detector:       f.Detector,
+			MessageOrdinal: ord,
+			ToolName:       f.ToolName,
+			Label:          f.Label,
+			Text:           f.Text,
+			Evidence:       f.Evidence,
+		})
+		currentSigs[sessionID][sig]++
+	}
+	if len(friction.StaleSignalSessionIDs(digestSigs, currentSigs)) == 0 {
+		return nil
+	}
+	return reconcileReplacedFrictionForSessionsTx(ctx, tx, []string{sessionID})
 }
 
 func reconcileFrictionForSessionsWithSeatsTx(

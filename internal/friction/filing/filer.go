@@ -114,6 +114,11 @@ func (f *Filer) now() time.Time {
 // Preview returns the create request File would send, without contacting
 // Kata. A pattern that is already linked still previews.
 func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIssue, error) {
+	if reconciler, ok := f.Store.(interface{ ReconcileFriction(context.Context) error }); ok {
+		if err := reconciler.ReconcileFriction(ctx); err != nil {
+			return kata.CreateIssue{}, err
+		}
+	}
 	p, err := f.pattern(ctx, fingerprint)
 	if err != nil {
 		return kata.CreateIssue{}, err
@@ -130,6 +135,11 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 // link, and so does one a person links while File waits on Kata: File only
 // adds a link, never replaces one.
 func (f *Filer) File(ctx context.Context, fingerprint string) (Result, error) {
+	if reconciler, ok := f.Store.(interface{ ReconcileFriction(context.Context) error }); ok {
+		if err := reconciler.ReconcileFriction(ctx); err != nil {
+			return Result{}, err
+		}
+	}
 	return f.file(ctx, fingerprint, false, nil, nil)
 }
 

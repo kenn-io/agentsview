@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/listingdb"
@@ -914,9 +915,15 @@ func TestPGReconcileCountedCleanupAdvancesRevisionAgainstConcurrentRebuild(t *te
 		{"s-pg-d3", "2026-09-16", sig3},
 	} {
 		_, err = pg.ExecContext(ctx, `
-			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
-			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version)
+			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, 1, $4)`,
 			day.sid, day.date+"T10:00:00Z", day.date+"T11:00:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+			VALUES ($1, $2, $3, $4, $5, '', $6, '', $7, $8, $9, 0, $10)`,
+			day.sid, string(day.sig.Kind), day.sig.Detector, *day.sig.Ordinal, day.sig.ToolName,
+			day.sig.Text, day.sig.Title(), fp, day.sig.OccurredAt.Format(time.RFC3339), friction.RulesVersion)
 		require.NoError(t, err)
 		snap := friction.StoredSnapshot{
 			Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -1701,6 +1708,7 @@ func TestPGUpgradeRepairAndFullPushScrubPreUpgradeReplacedTranscriptAndPreventFi
 		{name: "startup_before_backfill", schema: "agentsview_friction_pg_upg_startup_prebf", repairVia: "startup", beforeBackfill: true},
 		{name: "full_push", schema: "agentsview_friction_pg_upg_fullpush", repairVia: "full_push", beforeBackfill: true},
 		{name: "incremental_push_after_preupgrade_before_backfill", schema: "agentsview_friction_pg_upg_incpush", repairVia: "incremental_push", beforeBackfill: true},
+		{name: "incremental_push_unrelated_session_before_backfill", schema: "agentsview_friction_pg_upg_unrelated", repairVia: "incremental_unrelated", beforeBackfill: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -1818,6 +1826,51 @@ func TestPGUpgradeRepairAndFullPushScrubPreUpgradeReplacedTranscriptAndPreventFi
 				pushed, err = syncer.Push(ctx, false, nil)
 				require.NoError(t, err)
 				require.Zero(t, pushed.Errors)
+			case "incremental_unrelated":
+				// Push the replacement first as if pre-upgrade PG already held
+				// it, then re-seed the stale digest and push only one unrelated
+				// session incrementally.
+				pushed, err = syncer.Push(ctx, false, nil)
+				require.NoError(t, err)
+				require.Zero(t, pushed.Errors)
+				_, err = syncer.pg.ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = 'chatgpt:upg-1'`)
+				require.NoError(t, err)
+				_, err = syncer.pg.ExecContext(ctx, `UPDATE sessions SET friction_count = 0, friction_rules_version = '', friction_hash = '' WHERE id = 'chatgpt:upg-1'`)
+				require.NoError(t, err)
+				// Restore the pre-upgrade stale digest and pattern count=2.
+				prevDigest, err := store.GetFrictionDigest(ctx, "2026-09-14")
+				require.NoError(t, err)
+				require.NotNil(t, prevDigest)
+				snap1 := friction.StoredSnapshot{
+					Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					SessionsScanned: 1, Signals: []friction.Signal{sig1},
+					Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "chatgpt:upg-1"}},
+				}
+				snap1JSON, err := friction.EncodeStoredSnapshot(snap1)
+				require.NoError(t, err)
+				require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+					Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: prevDigest.Revision + 1, SessionsScanned: 1,
+					SnapshotJSON: snap1JSON, SummaryJSON: friction.RenderSummaryJSON(snap1.DigestSnapshot),
+					Markdown: friction.RenderMarkdown(snap1.DigestSnapshot), MarkdownSHA256: "sha-stale-1", RunID: "run-stale-1",
+				}, []frictiondb.FrictionDigestSubject{
+					{SubjectID: "chatgpt:upg-1", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+				}, []frictiondb.FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: sig1.Title(),
+					Date: "2026-09-14", SubjectID: "chatgpt:upg-1", Ordinal: sig1.Ordinal, Occurrences: 1,
+				}}))
+				require.NoError(t, local.UpsertSession(ctx, db.Session{
+					ID: "chatgpt:unrelated-1", Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+					StartedAt: new("2026-09-16T10:00:00Z"), EndedAt: new("2026-09-16T11:00:00Z"),
+					MessageCount: 2,
+				}))
+				require.NoError(t, local.InsertMessages(ctx, []db.Message{
+					{SessionID: "chatgpt:unrelated-1", Ordinal: 0, Role: "user", Content: "unrelated", Timestamp: "2026-09-16T10:00:00Z"},
+					{SessionID: "chatgpt:unrelated-1", Ordinal: 1, Role: "assistant", Content: "ok", Timestamp: "2026-09-16T10:01:00Z"},
+				}))
+				pushed, err = syncer.Push(ctx, false, nil)
+				require.NoError(t, err)
+				require.Zero(t, pushed.Errors)
 			}
 
 			d1, err := store.GetFrictionDigest(ctx, "2026-09-14")
@@ -1920,6 +1973,58 @@ func TestPGReviewWriterWithoutFindingsSelectCannotFileDeletedText(t *testing.T) 
 		}}))
 	}
 
+	// Also seed a cached friction_review insight referencing Day 1's revision
+	// and containing the deleted marker so restricted readers must suppress it.
+	insightID, err := adminStore.InsertInsight(ctx, annotationdb.Insight{
+		Type:            "llm_canned",
+		DateFrom:        "2026-09-14",
+		DateTo:          "2026-09-14",
+		Agent:           "claude",
+		Model:           new("m"),
+		Content:         "cached summary containing " + secretErr,
+		Kind:            "friction_review",
+		SchemaVersion:   "1",
+		TemplateID:      "tpl",
+		TemplateVersion: "1",
+		AggregateHash:   "h",
+		CacheKey:        "cache-nof-d1",
+		CacheStatus:     "hit",
+		ProvenanceJSON:  `{"source_versions":{"friction_digest_revision":"1"}}`,
+		StructuredJSON:  `{}`,
+	})
+	require.NoError(t, err)
+
+	// Also seed a sole-session pattern belonging ONLY to stale session
+	// s-nof-sole so direct manual filing via Filer.File must fail closed for
+	// restricted roles too.
+	_, err = admin.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+		VALUES ('s-nof-sole', 'proj', 'm1', 'claude', '2026-09-13T10:00:00Z', '2026-09-13T11:00:00Z', 0, '', '')`)
+	require.NoError(t, err)
+	soleSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-nof-sole", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "SOLE-DELETED-MARKER", Evidence: "ev-sole", Ordinal: new(1),
+	}
+	soleFP := soleSig.Fingerprint()
+	soleSnap := friction.StoredSnapshot{
+		Date: "2026-09-13", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{soleSig},
+		Counted: []friction.PatternSubject{{Fingerprint: soleFP, SubjectID: "s-nof-sole"}},
+	}
+	soleSnapJSON, err := friction.EncodeStoredSnapshot(soleSnap)
+	require.NoError(t, err)
+	require.NoError(t, adminStore.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-13", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: soleSnapJSON, SummaryJSON: friction.RenderSummaryJSON(soleSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(soleSnap.DigestSnapshot), MarkdownSHA256: "sha-sole", RunID: "run-sole",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "s-nof-sole", Date: "2026-09-13", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: soleFP, Kind: "error", Title: soleSig.Title(),
+		Date: "2026-09-13", SubjectID: "s-nof-sole", Ordinal: soleSig.Ordinal, Occurrences: 1,
+	}}))
+
 	_, _ = admin.ExecContext(ctx, "DROP OWNED BY "+role)
 	_, _ = admin.ExecContext(ctx, "DROP ROLE IF EXISTS "+role)
 	_, err = admin.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN PASSWORD '"+password+"'")
@@ -1954,8 +2059,22 @@ func TestPGReviewWriterWithoutFindingsSelectCannotFileDeletedText(t *testing.T) 
 	assert.True(t, IsReadOnlyError(err), "missing friction_findings SELECT must fail closed as insufficient privilege, got %v", err)
 	roleStore.runtimeState().frictionAvailable.Store(false)
 
-	// Read-only pattern listing and direct filing must also fail closed so
-	// deleted text cannot reach Kata.
+	// Digests (JSON + Markdown), cached summaries, pattern listing, and filing
+	// must all fail closed so deleted text is never exposed or filed.
+	d1, err := roleStore.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	assert.Nil(t, d1, "role lacking friction_findings SELECT must fail closed on GetFrictionDigest")
+
+	ins, err := roleStore.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	assert.Nil(t, ins, "role lacking friction_findings SELECT must hide cached friction_review insight")
+	cached, err := roleStore.GetCachedInsight(ctx, "cache-nof-d1")
+	require.NoError(t, err)
+	assert.Nil(t, cached)
+	listedIns, err := roleStore.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	assert.Empty(t, listedIns)
+
 	patterns, _, err := roleStore.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
 	require.NoError(t, err)
 	assert.Empty(t, patterns, "role lacking friction_findings SELECT must fail closed on ListFrictionPatterns")
@@ -1967,9 +2086,85 @@ func TestPGReviewWriterWithoutFindingsSelectCannotFileDeletedText(t *testing.T) 
 		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
 	}
 	rep, err := filer.Reconcile(ctx, filing.Policy{
-		Kinds: friction.FileableKinds, Since: "2026-09-14", MinSessions: 2,
+		Kinds: friction.FileableKinds, Since: "2026-09-13", MinSessions: 2,
 	})
 	require.NoError(t, err)
 	assert.Zero(t, rep)
+	_, err = filer.File(ctx, soleFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
 	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+
+	// Separate role: has SELECT on friction_findings and write grants on review
+	// tables, but lacks DELETE on insights. Startup reconciliation downgrades
+	// FrictionAvailable, so read-time filtering must strip deleted text from
+	// digests, cached summaries, patterns, and both auto and manual filing.
+	const (
+		roleNoInsDel = "av_review_writer_no_ins_del"
+		passNoInsDel = "av-review-writer-no-ins-del"
+	)
+	_, _ = admin.ExecContext(ctx, "DROP OWNED BY "+roleNoInsDel)
+	_, _ = admin.ExecContext(ctx, "DROP ROLE IF EXISTS "+roleNoInsDel)
+	_, err = admin.ExecContext(ctx, "CREATE ROLE "+roleNoInsDel+" LOGIN PASSWORD '"+passNoInsDel+"'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), "DROP OWNED BY "+roleNoInsDel)
+		_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleNoInsDel)
+	})
+	_, err = admin.ExecContext(ctx, `
+		GRANT USAGE ON SCHEMA `+schema+` TO `+roleNoInsDel+`;
+		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA `+schema+` TO `+roleNoInsDel+`;
+		GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA `+schema+` TO `+roleNoInsDel+`;
+		REVOKE DELETE ON `+schema+`.insights FROM `+roleNoInsDel+`;`)
+	require.NoError(t, err)
+
+	role2URL, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	role2URL.User = url.UserPassword(roleNoInsDel, passNoInsDel)
+	role2PG, err := Open(ctx, role2URL.String(), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, role2PG.Close()) })
+
+	role2Store := &Store{pg: role2PG, ownedDB: role2PG}
+	role2Store.DetectFrictionAvailability(ctx)
+	require.True(t, role2Store.FrictionAvailable())
+	err = role2Store.reconcilePGOrphanAndTrashedFrictionSessions(ctx)
+	require.Error(t, err)
+	require.True(t, IsReadOnlyError(err))
+	role2Store.runtimeState().frictionAvailable.Store(false)
+
+	d1Sanitized, err := role2Store.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	require.NotNil(t, d1Sanitized)
+	assert.Zero(t, d1Sanitized.SessionsScanned)
+	assert.NotContains(t, string(d1Sanitized.SnapshotJSON), secretErr)
+	assert.NotContains(t, string(d1Sanitized.Markdown), secretErr)
+
+	ins2, err := role2Store.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	assert.Nil(t, ins2, "role lacking insights DELETE must hide stale cached summary")
+
+	pats2, _, err := role2Store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	require.Len(t, pats2, 1)
+	assert.Equal(t, 1, pats2[0].SessionCount)
+	assert.Equal(t, "s-nof-2", pats2[0].LastSubjectID)
+
+	solePats2, _, err := role2Store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{soleFP}})
+	require.NoError(t, err)
+	assert.Empty(t, solePats2, "sole replaced-session pattern must disappear under read-only filtering")
+
+	ks2 := katatest.New(t)
+	conn2 := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks2.Endpoint(), Project: katatest.DefaultProjectName})
+	filer2 := &filing.Filer{
+		Kata: conn2, Store: role2Store, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	rep2, err := filer2.Reconcile(ctx, filing.Policy{
+		Kinds: friction.FileableKinds, Since: "2026-09-13", MinSessions: 2,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, rep2)
+	_, err = filer2.File(ctx, soleFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks2.RequestsMatching(http.MethodPost, "/issues"))
 }

@@ -1133,6 +1133,32 @@ func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
 	}
 }
 
+func TestRunPushStreamReportsDataVersionTooNew(t *testing.T) {
+	tooNew := &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+			request.Header.Set("Accept", accept)
+			runPushStream(humago.NewContext(&huma.Operation{}, request, recorder),
+				func(_, _ func(storage.PushProgress)) (storage.PushResult, error) {
+					return storage.PushResult{}, storage.PushNotStartedError{Err: tooNew}
+				})
+			payload := recorder.Body.String()
+			if accept == "text/event-stream" {
+				require.Contains(t, payload, "event: error\n")
+				_, payload, _ = strings.Cut(payload, "data: ")
+			}
+			var body pushErrorResponse
+			require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(payload)), &body))
+			assert.False(t, body.PushStarted)
+			require.NotNil(t, body.DataVersionTooNew)
+			assert.Equal(t, 240, body.DataVersionTooNew.DatabaseVersion)
+			assert.Equal(t, 228, body.DataVersionTooNew.BinaryVersion)
+		})
+	}
+}
+
 // stubReplica is a PostgreSQL replica whose pusher the test supplies.
 type stubReplica struct {
 	postgres.Backend

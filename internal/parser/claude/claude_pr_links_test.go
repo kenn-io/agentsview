@@ -55,7 +55,7 @@ func TestClaudePRLinksDeduplicateWithoutCappingDistinctLinks(t *testing.T) {
 	}
 }
 
-func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
+func TestClaudeIncrementalReportsOnlyNewPRLinks(t *testing.T) {
 	stored := map[string]struct{}{
 		"https://github.com/owner/repo/pull/123": {},
 	}
@@ -70,19 +70,19 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 		name       string
 		stored     map[string]struct{}
 		appended   string
-		wantStatus parser.IncrementalStatus
+		wantNumber int
 	}{
 		{
 			name: "repeated link stays incremental", stored: stored,
-			appended: record(123, "2026-10-05T03:40:00Z"), wantStatus: parser.IncrementalApplied,
+			appended: record(123, "2026-10-05T03:40:00Z"),
 		},
 		{
-			name: "new link needs full parse", stored: stored,
-			appended: record(124, "2026-10-05T03:41:00Z"), wantStatus: parser.IncrementalNeedsFullParse,
+			name: "new link reaches the writer", stored: stored,
+			appended: record(124, "2026-10-05T03:41:00Z"), wantNumber: 124,
 		},
 		{
 			name: "untimed repeat stays incremental", stored: stored,
-			appended: record(123, ""), wantStatus: parser.IncrementalApplied,
+			appended: record(123, ""),
 		},
 	}
 	for _, tt := range tests {
@@ -112,10 +112,12 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 				StoredPRLinks: tt.stored,
 			})
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantStatus, status)
-			if tt.wantStatus == parser.IncrementalNeedsFullParse {
-				assert.True(t, outcome.ForceReplace)
-				assert.Equal(t, "new PR link", outcome.FullParseReason)
+			assert.Equal(t, parser.IncrementalApplied, status)
+			if tt.wantNumber == 0 {
+				assert.Empty(t, outcome.PRLinks)
+			} else {
+				require.Len(t, outcome.PRLinks, 1)
+				assert.Equal(t, tt.wantNumber, outcome.PRLinks[0].Number)
 			}
 		})
 	}

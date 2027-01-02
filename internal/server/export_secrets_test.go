@@ -23,6 +23,13 @@ func seedSecretSession(t *testing.T, te *testEnv) {
 	te.seedMessages(t, "leaky", 2, func(i int, m *db.Message) {
 		if i == 0 {
 			m.Content = "deploy with " + exportFakeAWSKey + " please"
+			m.HasToolUse = true
+			m.ToolCalls = []db.ToolCall{{
+				ToolUseID: "tc-leaky",
+				ToolName:  "Bash",
+				Category:  "Bash",
+				InputJSON: `{"command":"curl -H 'X-Key: ` + exportFakeAWSKey + `' https://example.com"}`,
+			}}
 		}
 	})
 }
@@ -34,6 +41,7 @@ func TestSessionExportsMaskSecretsUnlessRevealed(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/sessions/leaky/export",
 		"/api/v1/sessions/leaky/md",
+		"/api/v1/sessions/leaky/tool-calls",
 	} {
 		t.Run(path, func(t *testing.T) {
 			w := te.get(t, path)
@@ -68,6 +76,21 @@ func TestMarkdownExportMasksSecretsInToolArguments(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "creds.txt", "unmasked arguments are kept")
 }
 
+func TestMarkdownExportMasksANSIColoredSecret(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.seedSession(t, "ansi-leak", "my-app", 1)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "ansi-leak", Role: "assistant",
+		Content: "printed \x1b[31m" + exportFakeAWSKey + "\x1b[0m in color",
+	}}))
+
+	w := te.get(t, "/api/v1/sessions/ansi-leak/md")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
+	assert.Contains(t, w.Body.String(), exportMaskedAWSKey)
+}
+
 func TestRevealRequiresDirectLoopback(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -79,6 +102,7 @@ func TestRevealRequiresDirectLoopback(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/sessions/leaky/export?reveal=true"},
 		{http.MethodGet, "/api/v1/sessions/leaky/md?reveal=true"},
+		{http.MethodGet, "/api/v1/sessions/leaky/tool-calls?reveal=true"},
 		{http.MethodGet, "/api/v1/search/content?pattern=deploy&reveal=true"},
 		{http.MethodGet, "/api/v1/secrets?reveal=true"},
 	} {

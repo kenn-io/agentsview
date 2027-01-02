@@ -93,6 +93,9 @@ func (store *Friction) ReplaceSessionFrictionAtRevision(
 	if err := db.ReplaceSessionFrictionTx(tx, expected.ID, u); err != nil {
 		return false, err
 	}
+	if err := db.ReconcileStaleDigestSignalsForSessionTx(ctx, tx, expected.ID, u.Findings); err != nil {
+		return false, err
+	}
 	return true, tx.Commit()
 }
 

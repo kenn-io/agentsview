@@ -956,6 +956,9 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	identityRefreshSessionIDs = append(identityRefreshSessionIDs, excludedIDs...)
+	if err := s.reconcilePGFrictionOnPush(ctx); err != nil {
+		return result, err
+	}
 	// Write the push marker only after the push and local finalization
 	// succeed. A reset-recovery push that fails before this point leaves
 	// the marker absent, so the next push re-detects the reset and retries
@@ -3176,6 +3179,7 @@ func loadPGFindingSignaturesTx(
 			&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
 			return nil, err
 		}
+		sig = friction.NormalizeFindingSignature(sig)
 		if out[sid] == nil {
 			out[sid] = map[friction.FindingSignature]int{}
 		}
@@ -3185,6 +3189,22 @@ func loadPGFindingSignaturesTx(
 		return nil, err
 	}
 	return out, nil
+}
+
+// reconcilePGFrictionOnPush scrubs pre-upgrade orphan, trashed, or replaced
+// sessions still lingering in PostgreSQL friction digests even when an
+// incremental push only touched unrelated sessions. Push roles that lack
+// review-table privileges skip cleanly so ingest-only pushes keep working.
+func (s *Sync) reconcilePGFrictionOnPush(ctx context.Context) error {
+	var seatPatterns []friction.SeatPattern
+	if s.local != nil {
+		seatPatterns = s.local.FrictionSeatPatterns()
+	}
+	err := reconcilePGFrictionOnDB(ctx, s.pg, s.pg.BeginTx, seatPatterns, false)
+	if err != nil && (IsReadOnlyError(err) || isInsufficientPrivilege(err)) {
+		return nil
+	}
+	return err
 }
 
 // reconcilePushedSessionReplacedFrictionTx scrubs saved Friction Log digests

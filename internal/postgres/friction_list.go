@@ -314,10 +314,50 @@ func (s *Store) ListFrictionPatterns(
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
 	}
+	nextCursor := ""
 	if len(out) > limit {
-		return out[:limit], frictiondb.EncodeFrictionCursor(offset + limit), nil
+		out = out[:limit]
+		nextCursor = frictiondb.EncodeFrictionCursor(offset + limit)
 	}
-	return out, "", nil
+	if err := s.attachPatternSources(ctx, out); err != nil {
+		return nil, "", err
+	}
+	return out, nextCursor, nil
+}
+
+func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.FrictionPattern) error {
+	if len(patterns) == 0 {
+		return nil
+	}
+	if !s.frictionTablePresent(ctx, &s.runtimeState().frictionFindingsPresent, "friction_findings") {
+		return nil
+	}
+	sessionIDs, byFP := frictiondb.PatternSourceLookup(patterns)
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	rows, err := s.pg.QueryContext(ctx, `
+		SELECT session_id, kind, tool_name, label, text, title, fingerprint
+		FROM friction_findings
+		WHERE session_id = ANY($1)
+		ORDER BY id DESC`, sessionIDs)
+	if err != nil {
+		return fmt.Errorf("loading friction pattern sources: %w", err)
+	}
+	defer rows.Close()
+	var findings []db.FrictionFinding
+	for rows.Next() {
+		var f db.FrictionFinding
+		if err := rows.Scan(&f.SessionID, &f.Kind, &f.ToolName, &f.Label, &f.Text, &f.Title, &f.Fingerprint); err != nil {
+			return fmt.Errorf("scanning friction pattern source: %w", err)
+		}
+		findings = append(findings, f)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	frictiondb.AttachPatternSources(patterns, findings, byFP)
+	return nil
 }
 
 func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, failClosed bool, err error) {
@@ -369,7 +409,17 @@ func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, fa
 		}
 		return false, false, fmt.Errorf("checking dirty friction patterns: %w", err)
 	}
-	return dirty, false, nil
+	if dirty {
+		return true, false, nil
+	}
+	stale, err := stalePGDigestSignalSessionIDs(ctx, s.pg, nil)
+	if err != nil {
+		if IsReadOnlyError(err) || isInsufficientPrivilege(err) {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	return len(stale) > 0, false, nil
 }
 
 func (s *Store) listFrictionPatternsReadOnly(
@@ -487,7 +537,42 @@ func (s *Store) listFrictionPatternsReadOnly(
 			liveSessions[id] = true
 		}
 	}
+	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, s.pg)
+	if err != nil {
+		if isInsufficientPrivilege(err) {
+			return []frictiondb.FrictionPattern{}, "", nil
+		}
+		return nil, "", err
+	}
+	if hasFindings && !canReadFindings {
+		return []frictiondb.FrictionPattern{}, "", nil
+	}
+	if hasFindings && len(liveSessions) > 0 {
+		digestSigs := map[string]map[friction.FindingSignature]int{}
+		for _, snap := range snapshots {
+			friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+				return liveSessions[sid]
+			})
+		}
+		if len(digestSigs) > 0 {
+			currentSigs, err := loadPGFindingSignatures(ctx, s.pg, slices.Sorted(maps.Keys(digestSigs)))
+			if err != nil {
+				if isInsufficientPrivilege(err) {
+					return []frictiondb.FrictionPattern{}, "", nil
+				}
+				return nil, "", err
+			}
+			for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
+				delete(liveSessions, staleID)
+			}
+		}
+	}
 	paged, nextCursor := frictiondb.FilterRecomputedPatterns(candidates, snapshots, liveSessions, f, offset, limit)
+	if err := s.attachPatternSources(ctx, paged); err != nil {
+		if !isInsufficientPrivilege(err) {
+			return nil, "", err
+		}
+	}
 	return paged, nextCursor, nil
 }
 

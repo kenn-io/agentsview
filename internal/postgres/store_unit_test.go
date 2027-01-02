@@ -960,6 +960,13 @@ func TestReadOnlyPG_SanitizesPreUpgradeDeletedSessionsAndInsights(t *testing.T) 
 				cols: []string{"id"},
 				rows: [][]driver.Value{{"live-1"}, {"live-skip"}},
 			}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL"):
+			return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
+		case strings.Contains(query, "FROM friction_findings"):
+			return &staticDriverRows{
+				cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
+				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), "Bash", "", "live failure", ""}},
+			}, nil
 		case strings.Contains(query, "FROM friction_digests") && strings.Contains(query, "ORDER BY date DESC"):
 			return &staticDriverRows{
 				cols: []string{"date", "tz", "rv", "ba", "rev", "sc", "sha", "run"},
@@ -1078,6 +1085,8 @@ func TestReadOnlyPG_FailsClosedOnInsufficientPrivilege(t *testing.T) {
 					return &staticDriverRows{cols: []string{"snap", "rev", "sc"}, rows: [][]driver.Value{{"{}", int64(1), int64(1)}}}, nil
 				case strings.Contains(query, "COUNT(*) FILTER (WHERE s.id IS NULL)"):
 					return nil, denied
+				case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL"):
+					return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
 				case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM friction_digests)"):
 					return nil, denied
 				default:
@@ -1145,6 +1154,13 @@ func TestReadOnlyPG_PreservesCleanRevisionMatchedSummaryAfterTrash(t *testing.T)
 			}, nil
 		case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL AND id = ANY($1)"):
 			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"live-1"}}}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL"):
+			return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
+		case strings.Contains(query, "FROM friction_findings"):
+			return &staticDriverRows{
+				cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
+				rows: [][]driver.Value{{"live-1", "error", "error", int64(-1), "Bash", "", "live failure", ""}},
+			}, nil
 		default:
 			return nil, errors.New("unexpected query: " + query)
 		}
@@ -1222,6 +1238,17 @@ func TestReadOnlyPG_RecomputesPatternsWhenOlderOrNewerSessionTrashed(t *testing.
 					}, nil
 				case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL AND id = ANY($1)"):
 					return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{tc.liveID}}}, nil
+				case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL"):
+					return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
+				case strings.Contains(query, "FROM friction_findings"):
+					ord := int64(2)
+					if tc.liveID == "s-old" {
+						ord = 1
+					}
+					return &staticDriverRows{
+						cols: []string{"sid", "kind", "det", "ord", "tool", "lbl", "txt", "ev"},
+						rows: [][]driver.Value{{tc.liveID, "error", "error", ord, "Bash", "", "shared failure", ""}},
+					}, nil
 				default:
 					return nil, errors.New("unexpected query: " + query)
 				}
@@ -1487,6 +1514,8 @@ func TestReadOnlyPG_GetFrictionDigestPreservesCleanStoredCountAndMarkdown(t *tes
 				cols: []string{"id", "live", "sub"},
 				rows: [][]driver.Value{{"a", true, false}},
 			}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL"):
+			return &staticDriverRows{cols: []string{"has", "can"}, rows: [][]driver.Value{{true, true}}}, nil
 		default:
 			return nil, errors.New("unexpected query: " + query)
 		}

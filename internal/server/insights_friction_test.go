@@ -250,10 +250,12 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 	}
 
 	// A finding stored after the digest was built is not part of that digest.
-	late := frictionTestSignals()[:1]
-	late[0].Text = "a later failure"
+	base := frictionTestSignals()
+	extra := base[0]
+	extra.Text = "a later failure"
+	extra.Seq = 10
 	require.NoError(t, replaceTestSessionFriction(t.Context(), te.db, "fr-1",
-		frictionTestFindings("fr-1", late), "hash-fr-1-late"))
+		frictionTestFindings("fr-1", append(base, extra)), "hash-fr-1-late"))
 
 	// Backfilling an earlier day moves a pattern's first-seen date without
 	// changing this digest's revision.

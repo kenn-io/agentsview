@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -119,10 +120,25 @@ func sortSubjects(subjects []frictiondb.FrictionSubject) {
 
 func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) friction.Signal {
 	dims := friction.Dims{Agent: s.Agent, Machine: s.Machine}
+	kind := friction.Kind(f.Kind)
+	mf := f.Masked()
 	sig := friction.Signal{
-		Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
-		Detector: f.Detector, Text: f.Text, ToolName: f.ToolName, Label: f.Label,
-		Evidence: f.Evidence, Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
+		Kind: kind, SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
+		Detector: f.Detector, Text: mf.Text, ToolName: f.ToolName, Label: mf.Label,
+		Evidence: mf.Evidence,
+		Truncated: (friction.TextTruncated(kind, f.Text) && !friction.TextTruncated(kind, mf.Text)) ||
+			(friction.TextTruncated(kind, f.Evidence) && !friction.TextTruncated(kind, mf.Evidence)),
+		Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
+	}
+	fp := f.Fingerprint
+	if fp == "" {
+		fp = (friction.Signal{
+			Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind,
+			ToolName: f.ToolName, Label: f.Label, Text: f.Text,
+		}).Fingerprint()
+	}
+	if fp != "" && fp != sig.Fingerprint() {
+		sig.StoredFingerprint = fp
 	}
 	if f.OccurredAt != nil {
 		sig.OccurredAt = *f.OccurredAt
@@ -147,8 +163,11 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 		if !ok {
 			i = len(out)
 			idx[k] = i
+			ms := s
+			ms.Label = secrets.Redact(ms.Label)
+			ms.Text = friction.RedactText(ms.Kind, ms.Text)
 			out = append(out, frictiondb.FrictionPatternUpdate{
-				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: friction.RedactTitle(ms.Title()), Date: date,
 			})
 		}
 		if !counted[k] {
