@@ -29,12 +29,14 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 	opts := serveOptions{RestartArgs: serveRestartArgs(cmd.Flags()), ReloadConfig: func() (config.Config, error) { return config.LoadPFlags(cmd.Flags()) }}
 	previousArgs := os.Args
 	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
-	entered, unblock := make(chan struct{}), make(chan struct{})
+	entered, unblock := make(chan string, 1), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	var writes atomic.Int32
 	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		if writes.Add(1) == 2 {
-			close(entered)
+			// Automatic ports may change on restart; report the listener before
+			// blocking publication so the request reaches the replacement.
+			entered <- fmt.Sprintf("http://%s:%d", host, port)
 			<-unblock
 		}
 		return original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
@@ -57,7 +59,7 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 	restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
 	select {
-	case <-entered:
+	case base = <-entered:
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "replacement did not reach runtime publication")
 	}
