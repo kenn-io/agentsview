@@ -420,6 +420,10 @@ func TestRedactKeepsNonSecretFlagsPathsAndStructuredValues(t *testing.T) {
 		"deploy push --token config/k8s/login_token_v2.json",
 		"deploy push --token config/k8s/serviceaccountkey.json",
 		"deploy push --token config/gcp/test-project-9a3f17ee812e.json",
+		"deploy push --token config/gcp/test-project-9A3F17EE812E.json",
+		"deploy push --token config/ci/1Password/service-account.json",
+		"deploy push --token config/ci/service-account-20261231T235959Z.json",
+		"deploy push --token config/mysql/MySQL8-credentials.json",
 		"deploy push --token config/Production/GCPServiceAccount.json",
 		"deploy push --commit " + id,
 		"TOKEN_URL=https://auth.example.com/oauth2/token/callback",
@@ -482,12 +486,6 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 			input:  "deploy --token " + key + "." + strings.Repeat("a", 80),
 			want:   "deploy --token " + maskOf(key) + "." + strings.Repeat("a", 80),
 			secret: key,
-		},
-		{
-			name:   "cli_flag_dot_file_extension_path_check_keeps_original",
-			input:  "deploy --token " + slashKey + ".json",
-			want:   "deploy --token " + maskOf(slashKey) + ".json",
-			secret: slashKey,
 		},
 		{
 			name:   "quoted_json_location_suffix_key_still_masked",

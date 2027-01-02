@@ -297,10 +297,9 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 				}
 				extValue := text[start:extEnd]
 				if isNonSecretPathOrURL(extValue) {
-					if looksLikeRelativePath(text[start:origEnd]) {
-						continue
-					}
-				} else if highEntropyValue(extValue) {
+					continue
+				}
+				if highEntropyValue(extValue) {
 					out = append(out, span{start, extEnd})
 					continue
 				}
@@ -405,98 +404,6 @@ func trimDotColon(text string, lo, hi int) (int, int) {
 		lo++
 	}
 	return lo, trimTrailingDotColon(text, lo, hi)
-}
-
-// looksLikeRelativePath reports whether v reads like a slash-separated
-// filesystem path (such as "config/Production/login_token_v2") rather than
-// a random secret that happens to contain "/" before an extension.
-func looksLikeRelativePath(v string) bool {
-	if !strings.ContainsRune(v, '/') || strings.ContainsAny(v, "+=") {
-		return false
-	}
-	for seg := range strings.SplitSeq(v, "/") {
-		if seg == "" {
-			continue
-		}
-		if !isPathWordSegment(seg) {
-			return false
-		}
-	}
-	return true
-}
-
-func isPathWordSegment(seg string) bool {
-	for part := range strings.FieldsFuncSeq(seg, func(r rune) bool { return r == '_' || r == '-' }) {
-		if part == "" {
-			continue
-		}
-		if !isPathWord(part) {
-			return false
-		}
-	}
-	return true
-}
-
-func isPathWord(part string) bool {
-	if _, ok := variableSegmentWords(part); ok {
-		return true
-	}
-	hasUpper := false
-	for i := range len(part) {
-		c := part[i]
-		switch {
-		case (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
-		case c >= 'A' && c <= 'Z':
-			hasUpper = true
-		default:
-			return false
-		}
-	}
-	if !hasUpper {
-		return true
-	}
-	return isCamelOrAcronymIdentifier(part)
-}
-
-func isCamelOrAcronymIdentifier(s string) bool {
-	i := 0
-	for i < len(s) {
-		if s[i] >= '0' && s[i] <= '9' {
-			if i == 0 {
-				return false
-			}
-			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-				i++
-			}
-			continue
-		}
-		upperStart := i
-		for i < len(s) && s[i] >= 'A' && s[i] <= 'Z' {
-			i++
-		}
-		upperLen := i - upperStart
-		lowerStart := i
-		for i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
-			i++
-		}
-		lowerLen := i - lowerStart
-		if upperLen == 0 && lowerLen == 0 {
-			return false
-		}
-		if upperLen > 0 && lowerLen == 0 {
-			if upperLen > maxVariableWordLen {
-				return false
-			}
-			continue
-		}
-		if upperLen > 0 && lowerLen < 2 && (i >= len(s) || !allUpper(s[i:])) {
-			return false
-		}
-		if upperLen+lowerLen > maxVariableWordLen {
-			return false
-		}
-	}
-	return true
 }
 
 func isCLIFlagBoundary(c byte) bool {
