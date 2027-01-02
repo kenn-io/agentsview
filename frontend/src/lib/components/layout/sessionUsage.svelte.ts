@@ -245,7 +245,6 @@ export class SessionUsage {
       this.resetBreakdown();
       this.costFetchKey = null;
       this.costSessionId = null;
-      this.costRefreshQueued = false;
       return;
     }
     // Track retry ticks so a scheduled 503 data_preparing retry reruns this effect.
@@ -307,7 +306,7 @@ export class SessionUsage {
       })
       .finally(() => {
         if (!this.costRead.finish(signal)) return;
-        if (this.costRefreshQueued && this.costRetryTimer === null) this.costRetryNonce += 1;
+        if (this.costRefreshQueued) this.costRetryNonce += 1;
       });
   }
 

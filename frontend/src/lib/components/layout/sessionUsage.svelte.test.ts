@@ -53,16 +53,6 @@ function makeSession(id: string): Session {
   } as Session;
 }
 
-function deferredUsage() {
-  let resolve!: (value: unknown) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 function usageSignal(call: number): AbortSignal {
   const options: unknown = sessionsService.getApiV1SessionsByIdUsage.mock.calls[call]![2];
   return (options as { signal: AbortSignal }).signal;
@@ -179,7 +169,7 @@ describe("SessionUsage", () => {
   });
 
   it("finishes the pending read across new messages, then reads once more", async () => {
-    const first = deferredUsage();
+    const first = Promise.withResolvers<unknown>();
     sessionsService.getApiV1SessionsByIdUsage
       .mockReturnValueOnce(first.promise)
       .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
@@ -216,7 +206,7 @@ describe("SessionUsage", () => {
   });
 
   it("aborts the pending read on a session switch and ignores its answer", async () => {
-    const first = deferredUsage();
+    const first = Promise.withResolvers<unknown>();
     sessionsService.getApiV1SessionsByIdUsage
       .mockReturnValueOnce(first.promise)
       .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
@@ -243,8 +233,32 @@ describe("SessionUsage", () => {
     }
   });
 
+  it("reads once more after a failed read when a message arrived meanwhile", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      active = { ...makeSession("sess-1"), message_count: 3 };
+      await flushAsync(0);
+      first.reject(new Error("boom"));
+      await flushAsync(0);
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
   it("holds queued and new messages until the 503 retry delay ends", async () => {
-    const first = deferredUsage();
+    const first = Promise.withResolvers<unknown>();
     sessionsService.getApiV1SessionsByIdUsage
       .mockReturnValueOnce(first.promise)
       .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
