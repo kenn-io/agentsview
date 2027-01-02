@@ -720,6 +720,33 @@ func TestSessionToolCallsVariants(t *testing.T) {
 				"human output should contain %q, got: %q", token, out)
 		}
 	})
+
+	t.Run("masks secrets unless --reveal", func(t *testing.T) {
+		secDataDir := clitest.NewAgentDataDir(t)
+		daemontest.SeedSession(t, secDataDir, "s-tc-secret", "proj")
+		d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(secDataDir, "sessions.db")))
+		require.NoError(t, err)
+		t.Cleanup(func() { d.Close() })
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
+			SessionID: "s-tc-secret", Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "tc-1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"curl -H 'X-Key: ` + clitest.ExportFakeAWSKey + `' https://example.com"}`,
+			}},
+		}}))
+		require.NoError(t, d.Close())
+
+		out, err := clitest.ExecuteCommand(newRootCommand(),
+			"session", "tool-calls", "s-tc-secret", "--json")
+		require.NoError(t, err)
+		assert.NotContains(t, out, clitest.ExportFakeAWSKey)
+		assert.Contains(t, out, "AKIA…PLJM")
+
+		out, err = clitest.ExecuteCommand(newRootCommand(),
+			"session", "tool-calls", "s-tc-secret", "--json", "--reveal")
+		require.NoError(t, err)
+		assert.Contains(t, out, clitest.ExportFakeAWSKey)
+	})
 }
 
 func TestSessionExport_StreamsFromDisk(t *testing.T) {
@@ -749,6 +776,7 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 	// it from a scan of the serialized line.
 	body := "{\"type\":\"user\",\"content\":\"use " + clitest.ExportFakeAWSKey + " now\"}\n" +
 		"{\"type\":\"tool_result\",\"content\":\"creds:\\n" + clitest.ExportFakeAWSKey + "\"}\n" +
+		"{\"type\":\"tool_result\",\"content\":\"color \\u001b[31m" + clitest.ExportFakeAWSKey + "\\u001b[0m\"}\n" +
 		"{\"type\":\"assistant\",\"content\":\"done\"}\n"
 	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
 	daemontest.SeedSessionWithOpts(t, dataDir, "s-secret", "proj",
@@ -756,11 +784,8 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret")
 	require.NoError(t, err)
-	assert.Equal(t,
-		"{\"type\":\"user\",\"content\":\"use AKIA…PLJM now\"}\n"+
-			"{\"type\":\"tool_result\",\"content\":\"creds:\\nAKIA…PLJM\"}\n"+
-			"{\"type\":\"assistant\",\"content\":\"done\"}\n",
-		out)
+	assert.NotContains(t, out, clitest.ExportFakeAWSKey)
+	assert.Equal(t, 3, strings.Count(out, "AKIA…PLJM"))
 
 	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret", "--reveal")
 	require.NoError(t, err)

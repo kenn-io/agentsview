@@ -6,6 +6,7 @@ package query
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"strconv"
 
@@ -16,10 +17,12 @@ import (
 )
 
 func newSessionToolCallsCommand() *cobra.Command {
-	return &cobra.Command{
+	var reveal bool
+	cmd := &cobra.Command{
 		Use:   "tool-calls <id>",
 		Short: "List tool calls made during a session",
 		Long: "List the tool calls recorded in one session with their transcript ordinal, timestamp, tool name, and category. " +
+			"Detected secrets in tool inputs are masked by default; pass --reveal to show full values. " +
 			"Use messages at the corresponding ordinal to inspect the surrounding conversation.",
 		Example:      "  agentsview session tool-calls <id> --json",
 		Args:         cobra.ExactArgs(1),
@@ -35,9 +38,14 @@ func newSessionToolCallsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			list, err := svc.ToolCalls(cmd.Context(), id)
+			list, err := svc.ToolCalls(cmd.Context(), id, service.ToolCallsFilter{Reveal: reveal})
 			if err != nil {
 				return err
+			}
+			if reveal {
+				fmt.Fprintln(cmd.ErrOrStderr(),
+					"WARNING: --reveal prints full secret values; "+
+						"this terminal/session may itself be recorded.")
 			}
 			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
@@ -45,6 +53,8 @@ func newSessionToolCallsCommand() *cobra.Command {
 			return PrintToolCallsHuman(cmd.OutOrStdout(), list)
 		},
 	}
+	cmd.Flags().BoolVar(&reveal, "reveal", false, "Show full secret values in tool inputs (unredacted)")
+	return cmd
 }
 
 // PrintToolCallsHuman writes an aligned table. Timestamp

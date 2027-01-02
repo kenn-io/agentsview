@@ -96,6 +96,19 @@ func scanMaskable(text string) []Match {
 }
 
 func scanMaskOnly(text string) []Match {
+	if firstANSIOffset(text) < 0 {
+		return scanMaskOnlyPlain(text)
+	}
+	blanked := blankANSI(text)
+	out := scanMaskOnlyPlain(blanked)
+	stripped, origPos := stripANSI(text)
+	if len(stripped) < len(text) {
+		out = appendMappedMatches(out, scanMaskOnlyPlain(stripped), origPos)
+	}
+	return out
+}
+
+func scanMaskOnlyPlain(text string) []Match {
 	var raw []Match
 	for i := range maskOnlyRules {
 		r := &maskOnlyRules[i]
@@ -108,9 +121,6 @@ func scanMaskOnly(text string) []Match {
 		raw = appendRuleMatches(raw, text, r)
 	}
 	sortMatches(raw)
-	if len(raw) == 0 {
-		return nil
-	}
 	kept := raw[:0]
 	for _, m := range raw {
 		switch m.Rule {
@@ -127,6 +137,21 @@ func scanMaskOnly(text string) []Match {
 			}
 		}
 		kept = append(kept, m)
+	}
+	if strings.Contains(text, "-----BEGIN ") {
+		for _, sp := range findPrefixedOpenPrivateKeys(text) {
+			kept = append(kept, Match{
+				Rule:       "private-key-open",
+				Confidence: ConfidenceCandidate,
+				Start:      sp.start,
+				End:        sp.end,
+				Redacted:   "[redacted private key block]",
+			})
+		}
+		sortMatches(kept)
+	}
+	if len(kept) == 0 {
+		return nil
 	}
 	return kept
 }
@@ -279,4 +304,312 @@ func opaqueTokenValue(s string) bool {
 		hasLower = hasLower || body[i] >= 'a' && body[i] <= 'z'
 	}
 	return (hasDigit && (hasUpper || hasLower) || hasUpper && hasLower) && highEntropyValue(body)
+}
+
+var (
+	prefixedPEMBeginRe = regexp.MustCompile(`-----BEGIN ` + pemLabelTail)
+	prefixedPEMEndRe   = regexp.MustCompile(`-----END ` + pemLabelTail)
+)
+
+// findPrefixedOpenPrivateKeys scans text in a single linear pass over lines to
+// find truncated private keys (no END line) and OpenPGP private key blocks
+// whose lines carry a non-whitespace prefix (such as "web-1  | " or advancing
+// timestamps). Advancing line by line guarantees O(n) worst-case runtime even
+// on inputs with repeated or consecutive BEGIN markers.
+func findPrefixedOpenPrivateKeys(text string) []span {
+	var out []span
+	for lineStart := 0; lineStart < len(text); {
+		nextNL := strings.IndexByte(text[lineStart:], '\n')
+		var lineEnd, nextLine int
+		if nextNL < 0 {
+			lineEnd = len(text)
+			nextLine = len(text)
+		} else {
+			lineEnd = lineStart + nextNL
+			nextLine = lineEnd + 1
+		}
+		rawFirst := strings.TrimSuffix(text[lineStart:lineEnd], "\r")
+		if !strings.Contains(rawFirst, "-----BEGIN ") {
+			lineStart = nextLine
+			continue
+		}
+		trimmedFirst := strings.TrimRight(rawFirst, " \t")
+		loc := prefixedPEMBeginRe.FindStringIndex(trimmedFirst)
+		if loc == nil || loc[1] != len(trimmedFirst) {
+			lineStart = nextLine
+			continue
+		}
+		beginPrefix := trimmedFirst[:loc[0]]
+		trimmedBeginPrefix := strings.TrimSpace(beginPrefix)
+		if trimmedBeginPrefix == "" || strings.HasSuffix(trimmedBeginPrefix, `"`) || strings.HasSuffix(trimmedBeginPrefix, "'") {
+			lineStart = nextLine
+			continue
+		}
+
+		beginStart := lineStart + loc[0]
+		beginEnd := lineStart + loc[1]
+		exactTrimmed := strings.TrimRight(beginPrefix, " \t")
+		inBody, closed, seenShortTail := false, false, false
+		var pendingTail string
+		var payload strings.Builder
+		maxLine := 0
+		lastMatchEnd := beginEnd
+
+		pos := nextLine
+		for pos < len(text) {
+			nl := strings.IndexByte(text[pos:], '\n')
+			var curEnd, curNext int
+			if nl < 0 {
+				curEnd = len(text)
+				curNext = len(text)
+			} else {
+				curEnd = pos + nl
+				curNext = curEnd + 1
+			}
+			rawLine := strings.TrimSuffix(text[pos:curEnd], "\r")
+			trimmedRight := strings.TrimRight(rawLine, " \t")
+
+			// Check for a prefixed END marker.
+			if endLoc := prefixedPEMEndRe.FindStringIndex(trimmedRight); endLoc != nil {
+				afterEnd := trimmedRight[endLoc[1]:]
+				if afterEnd == "" || isTrailingJSONClose(afterEnd) {
+					endPre := trimmedRight[:endLoc[0]]
+					if strings.TrimSpace(endPre) != "" && !strings.ContainsAny(endPre, "\"'`") {
+						if pendingTail != "" {
+							payload.WriteString(pendingTail)
+							pendingTail = ""
+						}
+						lastMatchEnd = pos + endLoc[1]
+						closed = true
+						pos = curNext
+						break
+					}
+				}
+			}
+
+			lineBody, hadJSONClose := trimTrailingJSONClose(trimmedRight)
+
+			// Exact prefix match first (handles headers, blank lines, PGP checksums, and ellipsis tails).
+			if strings.HasPrefix(rawLine, beginPrefix) && len(lineBody) >= len(beginPrefix) {
+				rest := strings.TrimSpace(lineBody[len(beginPrefix):])
+				restNoEllipsis, hadEllipsis := trimTrailingEllipsis(rest)
+				if !inBody && !hadJSONClose && (rest == "" || looksLikePEMHeaderStart(rest)) {
+					pos = curNext
+					continue
+				}
+				if inBody && len(rest) == 5 && rest[0] == '=' && isPureBase64(rest[1:]) {
+					if pendingTail != "" {
+						payload.WriteString(pendingTail)
+						pendingTail = ""
+					}
+					lastMatchEnd = pos + len(lineBody)
+					seenShortTail = true
+					pos = curNext
+					if hadJSONClose {
+						break
+					}
+					continue
+				}
+				if seenShortTail {
+					break
+				}
+				if len(restNoEllipsis) >= 16 && validPrefixedBase64Line("", restNoEllipsis) {
+					if hadEllipsis && !inBody && len(restNoEllipsis) < 56 {
+						break
+					}
+					inBody = true
+					if len(restNoEllipsis) > maxLine {
+						maxLine = len(restNoEllipsis)
+					}
+					payload.WriteString(restNoEllipsis)
+					lastMatchEnd = pos + len(lineBody) - (len(rest) - len(restNoEllipsis))
+					pos = curNext
+					if hadEllipsis || hadJSONClose {
+						break
+					}
+					continue
+				}
+				if inBody && len(restNoEllipsis) > 0 && len(restNoEllipsis) < 16 && validPrefixedBase64Line("", restNoEllipsis) {
+					seenShortTail = true
+					if hasBase64TailSignal(restNoEllipsis) {
+						payload.WriteString(restNoEllipsis)
+						lastMatchEnd = pos + len(lineBody) - (len(rest) - len(restNoEllipsis))
+					} else if !hadEllipsis && !hadJSONClose {
+						// A lowercase-only final chunk (e.g. a 4-char PGP tail)
+						// is confirmed only if a checksum or END marker follows.
+						pendingTail = restNoEllipsis
+					} else {
+						break
+					}
+					pos = curNext
+					if hadEllipsis || hadJSONClose {
+						break
+					}
+					continue
+				}
+				break
+			}
+			if !inBody && !hadJSONClose && exactTrimmed != "" && trimmedRight == exactTrimmed {
+				pos = curNext
+				continue
+			}
+
+			// Varying prefix (e.g. advancing millisecond timestamps).
+			if !inBody && !hadJSONClose && isPrefixedPEMHeaderLine(trimmedRight) {
+				pos = curNext
+				continue
+			}
+			lineNoEllipsis, hadEllipsis := trimTrailingEllipsis(lineBody)
+			// OpenPGP CRC24 armor checksum line ("=AbC1") under varying prefix.
+			if inBody && !hadEllipsis && len(lineNoEllipsis) >= 6 {
+				if idx := len(lineNoEllipsis) - 5; lineNoEllipsis[idx] == '=' && isPureBase64(lineNoEllipsis[idx+1:]) &&
+					(lineNoEllipsis[idx-1] == ' ' || lineNoEllipsis[idx-1] == '\t' || lineNoEllipsis[idx-1] == '|' || lineNoEllipsis[idx-1] == ':') {
+					if pendingTail != "" {
+						payload.WriteString(pendingTail)
+						pendingTail = ""
+					}
+					lastMatchEnd = pos + len(lineBody)
+					seenShortTail = true
+					pos = curNext
+					if hadJSONClose {
+						break
+					}
+					continue
+				}
+			}
+			if seenShortTail {
+				break
+			}
+			tailStart := len(lineNoEllipsis)
+			for tailStart > 0 && isBase64Byte(rune(lineNoEllipsis[tailStart-1])) {
+				tailStart--
+			}
+			tail := lineNoEllipsis[tailStart:]
+			prefix := lineNoEllipsis[:tailStart]
+			if !inBody && !hadEllipsis && !hadJSONClose && isPrefixedBlankLine(trimmedRight, trimmedBeginPrefix, prefix, tail) {
+				pos = curNext
+				continue
+			}
+			if prefix == "" || !validPrefixedBase64Line(prefix, tail) {
+				break
+			}
+			if len(tail) >= 16 {
+				if hadEllipsis && !inBody && len(tail) < 56 {
+					break
+				}
+				inBody = true
+				if len(tail) > maxLine {
+					maxLine = len(tail)
+				}
+				payload.WriteString(tail)
+				lastMatchEnd = pos + len(lineNoEllipsis)
+				pos = curNext
+				if hadEllipsis || hadJSONClose {
+					break
+				}
+				continue
+			}
+			if inBody && len(tail) > 0 {
+				seenShortTail = true
+				if hasBase64TailSignal(tail) {
+					payload.WriteString(tail)
+					lastMatchEnd = pos + len(lineNoEllipsis)
+				} else if !hadEllipsis && !hadJSONClose {
+					pendingTail = tail
+				} else {
+					break
+				}
+				pos = curNext
+				if hadEllipsis || hadJSONClose {
+					break
+				}
+				continue
+			}
+			break
+		}
+
+		trimmedPayload := strings.TrimRight(payload.String(), "=")
+		if payload.Len() >= 48 && maxLine >= 32 && hasBase64KeyShape(trimmedPayload) && (closed || lastMatchEnd > beginEnd) {
+			out = append(out, span{beginStart, lastMatchEnd})
+			lineStart = pos
+		} else {
+			lineStart = max(pos, nextLine)
+		}
+	}
+	return out
+}
+
+func trimTrailingEllipsis(s string) (string, bool) {
+	if trimmed, ok := strings.CutSuffix(s, "..."); ok {
+		return trimmed, true
+	}
+	if trimmed, ok := strings.CutSuffix(s, "…"); ok {
+		return trimmed, true
+	}
+	return s, false
+}
+
+func isTrailingJSONClose(s string) bool {
+	i := 0
+	for i < len(s) && s[i] == '\\' {
+		i++
+	}
+	if i >= len(s) || s[i] != '"' {
+		return false
+	}
+	after := s[i+1:]
+	return after == "" || after[0] == '}' || after[0] == ']' || after[0] == ','
+}
+
+// trimTrailingJSONClose strips a closing JSON string quote (and any following
+// JSON structural punctuation or sibling fields on the same line) when an
+// unfinished prefixed key ends inside a serialized JSON string.
+func trimTrailingJSONClose(s string) (string, bool) {
+	for i := range len(s) {
+		if s[i] != '"' {
+			continue
+		}
+		after := s[i+1:]
+		if after != "" && after[0] != '}' && after[0] != ']' && after[0] != ',' {
+			continue
+		}
+		cut := i
+		for cut > 0 && s[cut-1] == '\\' {
+			cut--
+		}
+		if cut == 0 {
+			continue
+		}
+		head := s[:cut]
+		if !isBase64Byte(rune(head[len(head)-1])) && !strings.HasSuffix(head, "...") && !strings.HasSuffix(head, "…") {
+			continue
+		}
+		return head, true
+	}
+	return s, false
+}
+
+func isPureBase64(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if !isBase64DataByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasBase64TailSignal(tail string) bool {
+	if strings.ContainsRune(tail, '=') {
+		return true
+	}
+	for i := range len(tail) {
+		c := tail[i]
+		if (c >= '0' && c <= '9') || c == '+' || c == '/' || (i > 0 && c >= 'A' && c <= 'Z') {
+			return true
+		}
+	}
+	return false
 }

@@ -318,11 +318,15 @@ func (s *Server) frictionRunAllowed(ctx context.Context) bool {
 func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 	out := make([]frictionSignal, 0, len(sigs))
 	for _, sig := range sigs {
+		shown := sig
+		shown.Text = friction.RedactText(sig.Kind, sig.Text)
+		shown.Label = secrets.Redact(sig.Label)
+		shown.Evidence = friction.RedactText(sig.Kind, sig.Evidence)
 		item := frictionSignal{
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),
-			Title:       secrets.Redact(sig.Title()), Fingerprint: sig.Fingerprint(), Text: secrets.Redact(sig.Text),
-			ToolName: sig.ToolName, Label: secrets.Redact(sig.Label), Evidence: secrets.Redact(sig.Evidence),
+			Title:       friction.RedactTitle(shown.Title()), Fingerprint: sig.Fingerprint(), Text: shown.Text,
+			ToolName: sig.ToolName, Label: shown.Label, Evidence: shown.Evidence,
 			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex,
 			Seat: sig.Dims.Seat, Agent: sig.Dims.Agent, Machine: sig.Dims.Machine,
 			Persona: sig.Dims.Persona, Channel: sig.Dims.Channel,
@@ -418,8 +422,9 @@ func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*fricti
 func frictionPatternItems(rows []frictiondb.FrictionPattern) []frictionPatternItem {
 	out := make([]frictionPatternItem, 0, len(rows))
 	for _, p := range rows {
+		p = p.Masked()
 		out = append(out, frictionPatternItem{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,
@@ -504,14 +509,27 @@ func (s *Server) humaGetFrictionDigest(
 	if err != nil {
 		return nil, frictionStoreError("friction digest patterns", err)
 	}
+	signalItems := frictionSignalItems(snap.Signals, s.frictionPublicURL())
+	maskedTitles := make(map[string]string, len(signalItems))
+	for _, sig := range signalItems {
+		if _, ok := maskedTitles[sig.Fingerprint]; !ok {
+			maskedTitles[sig.Fingerprint] = sig.Title
+		}
+	}
+	patternItems := frictionPatternItems(patterns)
+	for i := range patternItems {
+		if title, ok := maskedTitles[patternItems[i].Fingerprint]; ok {
+			patternItems[i].Title = title
+		}
+	}
 	resp := frictionDigestResponse{
 		Date: d.Date, Timezone: d.Timezone, RulesVersion: d.RulesVersion,
 		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: d.SessionsScanned,
 		SessionsSkipped: snap.SessionsSkipped,
 		MarkdownSHA256:  fmt.Sprintf("%x", sha256.Sum256(maskedFrictionMarkdown(d))), Summary: summary,
-		Signals:     frictionSignalItems(snap.Signals, s.frictionPublicURL()),
+		Signals:     signalItems,
 		P0Alerts:    frictionP0AlertItems(snap.P0Alerts),
-		Patterns:    frictionPatternItems(patterns),
+		Patterns:    patternItems,
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
 	}
 	for i := range resp.Diagnostics {
@@ -531,7 +549,7 @@ func (s *Server) humaGetFrictionDigest(
 // maskedFrictionMarkdown is the digest text that readers get. Rendering masks
 // each text; this also covers digests saved before it did.
 func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
-	return []byte(secrets.Redact(string(d.Markdown)))
+	return review.RedactDigestMarkdown(d.SnapshotJSON, d.Markdown)
 }
 
 func (s *Server) humaFrictionDigestMarkdown(
@@ -609,7 +627,7 @@ func (s *Server) humaListFrictionErrorGroups(
 		return nil, frictionStoreError("list friction error groups", err)
 	}
 	for i := range groups {
-		groups[i].Title = secrets.Redact(groups[i].Title)
+		groups[i].Title = friction.RedactTitle(groups[i].Title)
 	}
 	return &jsonOutput[frictionErrorGroupsResponse]{Body: frictionErrorGroupsResponse{Groups: groups}}, nil
 }
