@@ -404,6 +404,24 @@ func (p *piProvider) sourceForHeaderSessionID(
 	return parser.SourceRef{}, false, nil
 }
 
+func (p *piProvider) ComputeMultiFileStatHash(path string) uint64 {
+	if p.Def.Type != parser.AgentOMO {
+		return 0
+	}
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return 0
+	}
+	paths := []string{path}
+	if stateDir, taskID, isChild := omoDelegatedTaskInfo(path); isChild {
+		recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+		if info, err := os.Lstat(recordPath); err == nil && !info.Mode().IsRegular() {
+			return 0
+		}
+		paths = append(paths, recordPath)
+	}
+	return parser.FileStatTupleDigest(0x4F, paths...)
+}
+
 func (p *piProvider) Fingerprint(
 	ctx context.Context,
 	source parser.SourceRef,
@@ -824,6 +842,9 @@ func piProviderCapabilities(agent parser.AgentType) parser.Capabilities {
 		// so freshness must compare the composite hash rather than relying on
 		// single-file stat metadata alone.
 		caps.Source.CompositeFingerprint = parser.CapabilitySupported
+		if agent == parser.AgentOMO {
+			caps.Source.MultiFileStatHash = parser.CapabilitySupported
+		}
 		caps.Sync.FingerprintHashRequiredForFreshness = true
 		return caps
 	}

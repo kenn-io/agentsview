@@ -81,6 +81,31 @@ func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.Source
 
 type vibeSourceSet struct{ sourceset.SingleFileSourceSet }
 
+func (s vibeSourceSet) ComputeMultiFileStatHash(path string) uint64 {
+	var paths []string
+	if vibeIsUnifiedAnchor(path) {
+		var err error
+		paths, err = vibeUnifiedParseInputs(filepath.Dir(path))
+		if err != nil || len(paths) == 0 {
+			return 0
+		}
+	} else {
+		metaPath := vibeMetaPath(path)
+		paths = []string{path, metaPath}
+		subDir := filepath.Dir(path)
+		if filepath.Base(filepath.Dir(subDir)) == "agents" {
+			parentMetaPath := filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
+			paths = append(paths, parentMetaPath)
+		}
+	}
+	for _, p := range paths {
+		if info, err := os.Lstat(p); err == nil && !info.Mode().IsRegular() {
+			return 0
+		}
+	}
+	return parser.FileStatTupleDigest(0x56, paths...)
+}
+
 func (s vibeSourceSet) SourcesForChangedPath(
 	ctx context.Context,
 	req parser.ChangedPathRequest,
@@ -544,6 +569,7 @@ func vibeProviderCapabilities() parser.Capabilities {
 			ChangedPathRelevance: parser.CapabilitySupported,
 			FindSource:           parser.CapabilitySupported,
 			CompositeFingerprint: parser.CapabilitySupported,
+			MultiFileStatHash:    parser.CapabilitySupported,
 			MultiSessionSource:   parser.CapabilityNotApplicable,
 			PerSessionErrors:     parser.CapabilityNotApplicable,
 			ExcludedSessions:     parser.CapabilitySupported,

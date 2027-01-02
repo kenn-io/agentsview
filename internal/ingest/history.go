@@ -1081,7 +1081,7 @@ func reconcilePrimeArchiveHistory(
 			}
 		}
 
-		priorOrds, priorUsage, _, priorHasChildAttr := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+		priorOrds, priorUsage, priorPerOrd, _, priorHasChildAttr := parser.ParsePrimeChildAttributionDetails(prior.Session.SourceVersion)
 		candOrds, _, candAll, candHasChildAttr := parser.ParsePrimeChildAttributionSourceVersion(candidate.Session.SourceVersion)
 		origByOrd := make(map[int]parser.PrimeChildOriginalMessageUsage, len(candidate.Parsed.Session.PrimeChildOriginalUsage))
 		for _, orig := range candidate.Parsed.Session.PrimeChildOriginalUsage {
@@ -1091,8 +1091,29 @@ func reconcilePrimeArchiveHistory(
 		for ord := range priorOrds {
 			allOrds = append(allOrds, ord)
 		}
+		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
+		for ord, u := range priorPerOrd {
+			allPerOrd[ord] = u
+		}
 		totalSuppressed := priorUsage
 		newSuppressed := false
+
+		if !isSubagent {
+			for ci, pi := range priorForCand {
+				if pi < 0 || merged.Messages[pi].Role != "assistant" {
+					continue
+				}
+				pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
+				cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+				if cmUsage.NonZero() && cmUsage.Covers(pmUsage) && cmUsage != pmUsage {
+					merged.Messages[pi].TokenUsage = slices.Clone(candidate.Messages[ci].TokenUsage)
+					merged.Messages[pi].OutputTokens = candidate.Messages[ci].OutputTokens
+					merged.Messages[pi].HasOutputTokens = candidate.Messages[ci].HasOutputTokens
+					merged.Messages[pi].ContextTokens = candidate.Messages[ci].ContextTokens
+					merged.Messages[pi].HasContextTokens = candidate.Messages[ci].HasContextTokens
+				}
+			}
+		}
 
 		for _, ci := range newCandIndexes {
 			cm := candidate.Messages[ci]
@@ -1102,7 +1123,11 @@ func reconcilePrimeArchiveHistory(
 			if isSubagent && candHasChildAttr && (candAll || candOrds[origOrd]) {
 				allOrds = append(allOrds, cm.Ordinal)
 				if orig, ok := origByOrd[origOrd]; ok {
-					totalSuppressed = totalSuppressed.Add(parser.ParsePrimeTokenUsageJSON(orig.TokenUsage))
+					origUsage := parser.ParsePrimeTokenUsageJSON(orig.TokenUsage)
+					totalSuppressed = totalSuppressed.Add(origUsage)
+					if origUsage.NonZero() {
+						allPerOrd[cm.Ordinal] = origUsage
+					}
 				}
 				newSuppressed = true
 			}
@@ -1112,31 +1137,60 @@ func reconcilePrimeArchiveHistory(
 		if isSubagent {
 			switch {
 			case newSuppressed:
-				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(allOrds, totalSuppressed)
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
 			case priorHasChildAttr:
 				merged.Session.SourceVersion = prior.Session.SourceVersion
 			}
 			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+		} else {
+			storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+			var diskAttr parser.PrimeParentAttribution
+			if candidate.Parsed.Session.PrimeAttribution != nil {
+				diskAttr = *candidate.Parsed.Session.PrimeAttribution
+			}
+			switch {
+			case hasStored && diskAttr.TotalDelta.NonZero():
+				mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+				merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			case diskAttr.TotalDelta.NonZero():
+				merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(diskAttr)
+				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+				attrCopy := diskAttr
+				merged.Parsed.Session.PrimeAttribution = &attrCopy
+			case hasStored:
+				merged.Session.SourceVersion = prior.Session.SourceVersion
+				merged.Parsed.Session.SourceVersion = prior.Session.SourceVersion
+				attrCopy := storedAttr
+				merged.Parsed.Session.PrimeAttribution = &attrCopy
+			}
 		}
 		if usageOnly {
 			addedTotal := len(newCandIndexes)
 			addedUsers := 0
-			lastMatchedCandOrd := -1
-			for ci, matched := range candMatched {
-				if matched && candidate.Messages[ci].Ordinal > lastMatchedCandOrd {
-					lastMatchedCandOrd = candidate.Messages[ci].Ordinal
-				}
-			}
+			candUsers := 0
 			for ci, cm := range candidate.Messages {
-				if !candMatched[ci] && cm.Role == "user" && cm.Ordinal > lastMatchedCandOrd {
-					addedTotal++
-					if !cm.IsSystem {
-						addedUsers++
+				if cm.Role == "user" && !cm.IsSystem {
+					candUsers++
+				}
+				if candMatched[ci] || cm.Role != "user" {
+					continue
+				}
+				if prior.Session.EndedAt != nil && cm.Timestamp != "" {
+					if !sessionTimeAfter(&cm.Timestamp, prior.Session.EndedAt) {
+						continue
 					}
+				} else if cm.Ordinal < prior.Session.NextOrdinal {
+					continue
+				}
+				addedTotal++
+				if !cm.IsSystem {
+					addedUsers++
 				}
 			}
 			merged.Session.MessageCount = max(prior.Session.MessageCount+addedTotal, len(merged.Messages))
-			merged.Session.UserMessageCount = prior.Session.UserMessageCount + addedUsers
+			merged.Session.UserMessageCount = max(prior.Session.UserMessageCount+addedUsers, candUsers)
 			merged.Parsed.Session.CountsAuthoritative = true
 		} else {
 			total, users := 0, 0
@@ -1168,7 +1222,9 @@ func reconcilePrimeArchiveHistory(
 			diskAttr = *candidate.Parsed.Session.PrimeAttribution
 		}
 		if hasStored && parser.PrimeParentAttributionRicher(storedAttr, diskAttr) {
-			if candidate.Session.MessageCount == prior.Session.MessageCount && len(newCandIndexes) == 0 {
+			if candidate.Session.MessageCount == prior.Session.MessageCount &&
+				len(newCandIndexes) == 0 &&
+				!parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
 				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
 			}
 			merged := candidate
@@ -1244,12 +1300,13 @@ func reconcileTruncatedPrimeArchive(
 		candidate.Parsed.Session.PrimeChildParentAttr != nil &&
 		candidate.Parsed.Session.PrimeChildParentAttr.TotalDelta.NonZero() {
 		attr := *candidate.Parsed.Session.PrimeChildParentAttr
-		priorOrds, priorUsage, priorAll, _ := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+		priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(prior.Session.SourceVersion)
 		self := parser.PrimeChildUsageSummary{
-			ID:                        merged.Session.ID,
-			AlreadyAttributed:         priorAll,
-			AlreadyAttributedOrdinals: priorOrds,
-			AlreadyAttributedUsage:    priorUsage,
+			ID:                            merged.Session.ID,
+			AlreadyAttributed:             priorAll,
+			AlreadyAttributedOrdinals:     priorOrds,
+			AlreadyAttributedUsage:        priorUsage,
+			AlreadyAttributedOrdinalUsage: priorPerOrd,
 		}
 		if merged.Session.FilePath != nil {
 			self.Path = *merged.Session.FilePath
@@ -1281,6 +1338,10 @@ func reconcileTruncatedPrimeArchive(
 			for ord := range priorOrds {
 				allOrds = append(allOrds, ord)
 			}
+			allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
+			for ord, u := range priorPerOrd {
+				allPerOrd[ord] = u
+			}
 			totalSuppressed := priorUsage
 			changed := false
 			for i := range merged.Messages {
@@ -1294,6 +1355,7 @@ func reconcileTruncatedPrimeArchive(
 				changed = true
 				allOrds = append(allOrds, merged.Messages[i].Ordinal)
 				totalSuppressed = totalSuppressed.Add(u)
+				allPerOrd[merged.Messages[i].Ordinal] = u
 				merged.Messages[i].TokenUsage = nil
 				merged.Messages[i].OutputTokens = 0
 				merged.Messages[i].HasOutputTokens = false
@@ -1301,7 +1363,7 @@ func reconcileTruncatedPrimeArchive(
 				merged.Messages[i].HasContextTokens = false
 			}
 			if changed {
-				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(allOrds, totalSuppressed)
+				merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
 				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
 				if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
 					return HistoryResult{}, err
@@ -1327,6 +1389,7 @@ func reconcilePrimeMissingParent(
 	}
 	var suppressedOrds []int
 	var suppressedUsage parser.PrimeTokenUsage
+	suppressedPerOrd := make(map[int]parser.PrimeTokenUsage)
 	for i := range candidate.Messages {
 		ord := candidate.Messages[i].Ordinal
 		match := ordinals[ord] || (allMessages && (prior.Session.NextOrdinal == 0 || ord < prior.Session.NextOrdinal))
@@ -1337,6 +1400,7 @@ func reconcilePrimeMissingParent(
 		if u.NonZero() {
 			suppressedOrds = append(suppressedOrds, ord)
 			suppressedUsage = suppressedUsage.Add(u)
+			suppressedPerOrd[ord] = u
 		}
 		candidate.Messages[i].TokenUsage = nil
 		candidate.Messages[i].OutputTokens = 0
@@ -1357,7 +1421,7 @@ func reconcilePrimeMissingParent(
 		candidate.Parsed.Messages[i].HasContextTokens = false
 	}
 	if len(suppressedOrds) > 0 {
-		candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrds, suppressedUsage)
+		candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(suppressedOrds, suppressedUsage, suppressedPerOrd)
 	} else {
 		candidate.Session.SourceVersion = prior.Session.SourceVersion
 	}

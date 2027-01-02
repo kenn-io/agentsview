@@ -71,6 +71,50 @@ func (p *openHandsProvider) FindSource(
 	return p.sources.FindSource(ctx, req)
 }
 
+func (p *openHandsProvider) ComputeMultiFileStatHash(path string) uint64 {
+	sessionDir, err := normalizeOpenHandsSessionPath(path)
+	if err != nil {
+		return 0
+	}
+	if info, err := os.Lstat(sessionDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return 0
+	}
+	eventsDir := filepath.Join(sessionDir, "events")
+	if info, err := os.Lstat(eventsDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return 0
+	}
+	eventEntries, err := os.ReadDir(eventsDir)
+	if err != nil {
+		return 0
+	}
+	paths := []string{
+		sessionDir,
+		filepath.Join(sessionDir, "base_state.json"),
+		filepath.Join(sessionDir, "TASKS.json"),
+		eventsDir,
+	}
+	for _, entry := range eventEntries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		paths = append(paths, filepath.Join(eventsDir, entry.Name()))
+	}
+	for cur := sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; {
+		parentDir := filepath.Dir(filepath.Dir(cur))
+		paths = append(paths, filepath.Join(parentDir, "base_state.json"))
+		cur = parentDir
+	}
+	for _, p := range paths {
+		if p == sessionDir || p == eventsDir {
+			continue
+		}
+		if info, err := os.Lstat(p); err == nil && !info.Mode().IsRegular() {
+			return 0
+		}
+	}
+	return parser.FileStatTupleDigest(0x48, paths...)
+}
+
 func (p *openHandsProvider) Fingerprint(
 	ctx context.Context,
 	source parser.SourceRef,
@@ -514,6 +558,7 @@ func openHandsProviderCapabilities() parser.Capabilities {
 			ClassifyChangedPath:  parser.CapabilitySupported,
 			FindSource:           parser.CapabilitySupported,
 			CompositeFingerprint: parser.CapabilitySupported,
+			MultiFileStatHash:    parser.CapabilitySupported,
 			MultiSessionSource:   parser.CapabilityNotApplicable,
 			PerSessionErrors:     parser.CapabilityNotApplicable,
 			ExcludedSessions:     parser.CapabilityNotApplicable,

@@ -533,6 +533,7 @@ func parsePiLikeSessionContext(
 				}
 				var suppressedOrdinals []int
 				var suppressedUsage parser.PrimeTokenUsage
+				suppressedPerOrd := make(map[int]parser.PrimeTokenUsage)
 				for i := range messages {
 					u := parser.ParsePrimeTokenUsageJSON(messages[i].TokenUsage)
 					if !u.NonZero() {
@@ -549,6 +550,7 @@ func parsePiLikeSessionContext(
 						})
 						suppressedOrdinals = append(suppressedOrdinals, messages[i].Ordinal)
 						suppressedUsage = suppressedUsage.Add(u)
+						suppressedPerOrd[messages[i].Ordinal] = u
 						messages[i].TokenUsage = nil
 						messages[i].OutputTokens = 0
 						messages[i].HasOutputTokens = false
@@ -557,7 +559,7 @@ func parsePiLikeSessionContext(
 					}
 				}
 				if len(suppressedOrdinals) > 0 {
-					sess.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrdinals, suppressedUsage)
+					sess.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(suppressedOrdinals, suppressedUsage, suppressedPerOrd)
 				}
 			case primeAttributionMissing:
 				sess.SourceVersion = "prime-parent-missing"

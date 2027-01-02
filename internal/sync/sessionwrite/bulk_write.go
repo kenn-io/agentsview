@@ -653,10 +653,11 @@ func ReconcilePrimeAttributedChildren(
 		return err
 	}
 	type childRecord struct {
-		session    db.Session
-		messages   []db.Message
-		priorOrds  map[int]bool
-		priorUsage parser.PrimeTokenUsage
+		session     db.Session
+		messages    []db.Message
+		priorOrds   map[int]bool
+		priorUsage  parser.PrimeTokenUsage
+		priorPerOrd map[int]parser.PrimeTokenUsage
 	}
 	var records []childRecord
 	var summaries []parser.PrimeChildUsageSummary
@@ -675,18 +676,20 @@ func ReconcilePrimeAttributedChildren(
 		if err != nil {
 			return err
 		}
-		priorOrds, priorUsage, priorAll, _ := parser.ParsePrimeChildAttributionSourceVersion(child.SourceVersion)
+		priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
 		records = append(records, childRecord{
-			session:    child,
-			messages:   msgs,
-			priorOrds:  priorOrds,
-			priorUsage: priorUsage,
+			session:     child,
+			messages:    msgs,
+			priorOrds:   priorOrds,
+			priorUsage:  priorUsage,
+			priorPerOrd: priorPerOrd,
 		})
 		summary := parser.PrimeChildUsageSummary{
-			ID:                        child.ID,
-			AlreadyAttributed:         priorAll,
-			AlreadyAttributedOrdinals: priorOrds,
-			AlreadyAttributedUsage:    priorUsage,
+			ID:                            child.ID,
+			AlreadyAttributed:             priorAll,
+			AlreadyAttributedOrdinals:     priorOrds,
+			AlreadyAttributedUsage:        priorUsage,
+			AlreadyAttributedOrdinalUsage: priorPerOrd,
 		}
 		if child.FilePath != nil {
 			summary.Path = *child.FilePath
@@ -734,12 +737,13 @@ func ReconcilePrimeAttributedChildren(
 			if err != nil {
 				return err
 			}
-			priorOrds, priorUsage, priorAll, _ := parser.ParsePrimeChildAttributionSourceVersion(child.SourceVersion)
+			priorOrds, priorUsage, priorPerOrd, priorAll, _ := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
 			summary := parser.PrimeChildUsageSummary{
-				ID:                        child.ID,
-				AlreadyAttributed:         priorAll,
-				AlreadyAttributedOrdinals: priorOrds,
-				AlreadyAttributedUsage:    priorUsage,
+				ID:                            child.ID,
+				AlreadyAttributed:             priorAll,
+				AlreadyAttributedOrdinals:     priorOrds,
+				AlreadyAttributedUsage:        priorUsage,
+				AlreadyAttributedOrdinalUsage: priorPerOrd,
 			}
 			if child.FilePath != nil {
 				summary.Path = *child.FilePath
@@ -792,6 +796,10 @@ func ReconcilePrimeAttributedChildren(
 		for ord := range rec.priorOrds {
 			allOrds = append(allOrds, ord)
 		}
+		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(rec.priorPerOrd))
+		for ord, u := range rec.priorPerOrd {
+			allPerOrd[ord] = u
+		}
 		totalSuppressed := rec.priorUsage
 		changed := 0
 		for i := range updatedMsgs {
@@ -805,6 +813,7 @@ func ReconcilePrimeAttributedChildren(
 			changed++
 			allOrds = append(allOrds, updatedMsgs[i].Ordinal)
 			totalSuppressed = totalSuppressed.Add(u)
+			allPerOrd[updatedMsgs[i].Ordinal] = u
 			updatedMsgs[i].TokenUsage = nil
 			updatedMsgs[i].OutputTokens = 0
 			updatedMsgs[i].HasOutputTokens = false
@@ -824,7 +833,7 @@ func ReconcilePrimeAttributedChildren(
 		if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, full, updatedMsgs); err != nil {
 			return err
 		}
-		full.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(allOrds, totalSuppressed)
+		full.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
 		keepImages := config.ToolResultImagesKeep
 		writes = append(writes, db.SessionBatchWrite{
 			Session:             *full,

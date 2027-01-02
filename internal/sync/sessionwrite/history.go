@@ -619,11 +619,12 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	parentID := *candidate.Session.ParentSessionID
 
 	type archivedSibling struct {
-		sess       db.Session
-		sourceDB   archivedb.Store
-		priorOrds  map[int]bool
-		priorUsage parser.PrimeTokenUsage
-		priorAll   bool
+		sess        db.Session
+		sourceDB    archivedb.Store
+		priorOrds   map[int]bool
+		priorUsage  parser.PrimeTokenUsage
+		priorPerOrd map[int]parser.PrimeTokenUsage
+		priorAll    bool
 	}
 	seenIDs := make(map[string]struct{})
 	var archived []archivedSibling
@@ -642,16 +643,17 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 				continue
 			}
 			seenIDs[child.ID] = struct{}{}
-			priorOrds, priorUsage, priorAll, hasAttr := parser.ParsePrimeChildAttributionSourceVersion(child.SourceVersion)
+			priorOrds, priorUsage, priorPerOrd, priorAll, hasAttr := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
 			if !hasAttr || (!priorAll && len(priorOrds) == 0 && !priorUsage.NonZero()) {
 				continue
 			}
 			archived = append(archived, archivedSibling{
-				sess:       child,
-				sourceDB:   src,
-				priorOrds:  priorOrds,
-				priorUsage: priorUsage,
-				priorAll:   priorAll,
+				sess:        child,
+				sourceDB:    src,
+				priorOrds:   priorOrds,
+				priorUsage:  priorUsage,
+				priorPerOrd: priorPerOrd,
+				priorAll:    priorAll,
 			})
 		}
 		return nil
@@ -695,10 +697,11 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 			return err
 		}
 		summary := parser.PrimeChildUsageSummary{
-			ID:                        a.sess.ID,
-			AlreadyAttributed:         a.priorAll,
-			AlreadyAttributedOrdinals: a.priorOrds,
-			AlreadyAttributedUsage:    a.priorUsage,
+			ID:                            a.sess.ID,
+			AlreadyAttributed:             a.priorAll,
+			AlreadyAttributedOrdinals:     a.priorOrds,
+			AlreadyAttributedUsage:        a.priorUsage,
+			AlreadyAttributedOrdinalUsage: a.priorPerOrd,
 		}
 		if a.sess.FilePath != nil {
 			summary.Path = *a.sess.FilePath
@@ -725,13 +728,15 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	// budget so a different newly appended reply with identical tokens cannot
 	// steal it.
 	if stored != nil {
-		priorOrds, priorUsage, priorAll, hasAttr := parser.ParsePrimeChildAttributionSourceVersion(stored.SourceVersion)
+		priorOrds, priorUsage, priorPerOrd, priorAll, hasAttr := parser.ParsePrimeChildAttributionDetails(stored.SourceVersion)
 		if hasAttr && (priorAll || len(priorOrds) > 0 || priorUsage.NonZero()) {
 			priorMsgs, err := w.historyStore().GetAllMessages(ctx, stored.ID)
 			if err != nil {
 				return err
 			}
 			var missingZeroed []parser.PrimeChildMessageUsage
+			missingPerOrd := make(map[int]parser.PrimeTokenUsage)
+			var missingUsage parser.PrimeTokenUsage
 			for _, pm := range priorMsgs {
 				if pm.Role != "assistant" {
 					continue
@@ -760,15 +765,23 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 						Ordinal:   pm.Ordinal,
 						Timestamp: parser.ParseTimestamp(pm.Timestamp),
 					})
+					if u, ok := priorPerOrd[pm.Ordinal]; ok && u.NonZero() {
+						missingPerOrd[pm.Ordinal] = u
+						missingUsage = missingUsage.Add(u)
+					}
 				}
 			}
 			if len(missingZeroed) > 0 {
 				resSummary := parser.PrimeChildUsageSummary{
-					ID:                stored.ID + "#archived-truncated",
-					AlreadyAttributed: true,
-					Messages:          missingZeroed,
+					ID:                            stored.ID + "#archived-truncated",
+					AlreadyAttributed:             true,
+					AlreadyAttributedOrdinalUsage: missingPerOrd,
+					Messages:                      missingZeroed,
 				}
-				if len(missingZeroed) == len(priorOrds) || priorAll {
+				switch {
+				case len(missingPerOrd) == len(missingZeroed) && missingUsage.NonZero():
+					resSummary.AlreadyAttributedUsage = missingUsage
+				case len(missingZeroed) == len(priorOrds) || priorAll:
 					resSummary.AlreadyAttributedUsage = priorUsage
 				}
 				extraSummaries = append(extraSummaries, resSummary)
@@ -832,6 +845,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 
 	var suppressedOrds []int
 	var suppressedUsage parser.PrimeTokenUsage
+	suppressedPerOrd := make(map[int]parser.PrimeTokenUsage)
 	for i := range candidate.Messages {
 		ord := candidate.Messages[i].Ordinal
 		if orig, ok := origByOrd[ord]; ok {
@@ -846,6 +860,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 			if u.NonZero() {
 				suppressedOrds = append(suppressedOrds, ord)
 				suppressedUsage = suppressedUsage.Add(u)
+				suppressedPerOrd[ord] = u
 			}
 			candidate.Messages[i].TokenUsage = nil
 			candidate.Messages[i].OutputTokens = 0
@@ -871,7 +886,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 			candidate.Parsed.Messages[i].HasContextTokens = false
 		}
 	}
-	candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrds, suppressedUsage)
+	candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(suppressedOrds, suppressedUsage, suppressedPerOrd)
 	candidate.Parsed.Session.SourceVersion = candidate.Session.SourceVersion
 	if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, candidate.Messages); err != nil {
 		return err

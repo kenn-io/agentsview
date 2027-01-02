@@ -105,6 +105,18 @@ const (
 // ordinals and aggregate token usage suppressed on a Prime Agent subagent child
 // because those turns were already rolled into its parent transcript.
 func FormatPrimeChildAttributionSourceVersion(ordinals []int, usage PrimeTokenUsage) string {
+	return FormatPrimeChildAttributionSourceVersionWithDetails(ordinals, usage, nil)
+}
+
+// FormatPrimeChildAttributionSourceVersionWithDetails encodes suppressed
+// ordinals, aggregate token usage, and (when multiple ordinals are suppressed)
+// per-ordinal usage tuples so archived multi-turn children reserve their own
+// parent attribution entries accurately even when siblings share the same sum.
+func FormatPrimeChildAttributionSourceVersionWithDetails(
+	ordinals []int,
+	usage PrimeTokenUsage,
+	perOrdinal map[int]PrimeTokenUsage,
+) string {
 	if len(ordinals) == 0 && !usage.NonZero() {
 		return ""
 	}
@@ -115,32 +127,57 @@ func FormatPrimeChildAttributionSourceVersion(ordinals []int, usage PrimeTokenUs
 	for i, ord := range sorted {
 		ordParts[i] = strconv.Itoa(ord)
 	}
-	return fmt.Sprintf("%s%s:%d:%d:%d:%d",
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "%s%s:%d:%d:%d:%d",
 		primeChildAttributedPrefix,
 		strings.Join(ordParts, ","),
 		usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite)
+	if len(sorted) >= 2 && len(perOrdinal) > 0 {
+		for _, ord := range sorted {
+			u, ok := perOrdinal[ord]
+			if !ok || !u.NonZero() {
+				continue
+			}
+			_, _ = fmt.Fprintf(&b, ";%d=%d,%d,%d,%d", ord, u.Input, u.Output, u.CacheRead, u.CacheWrite)
+		}
+	}
+	return b.String()
 }
 
 // ParsePrimeChildAttributionSourceVersion decodes a child SourceVersion written
 // by FormatPrimeChildAttributionSourceVersion (or the legacy all-messages
 // marker "prime-parent-attributed").
 func ParsePrimeChildAttributionSourceVersion(s string) (ordinals map[int]bool, usage PrimeTokenUsage, allMessages, ok bool) {
+	ordinals, usage, _, allMessages, ok = ParsePrimeChildAttributionDetails(s)
+	return ordinals, usage, allMessages, ok
+}
+
+// ParsePrimeChildAttributionDetails decodes a child SourceVersion including any
+// recorded per-ordinal suppressed token usage tuples.
+func ParsePrimeChildAttributionDetails(s string) (
+	ordinals map[int]bool,
+	usage PrimeTokenUsage,
+	perOrdinal map[int]PrimeTokenUsage,
+	allMessages bool,
+	ok bool,
+) {
 	if s == primeChildAttributedLegacy {
-		return nil, PrimeTokenUsage{}, true, true
+		return nil, PrimeTokenUsage{}, nil, true, true
 	}
 	rest, has := strings.CutPrefix(s, primeChildAttributedPrefix)
 	if !has {
-		return nil, PrimeTokenUsage{}, false, false
+		return nil, PrimeTokenUsage{}, nil, false, false
 	}
-	parts := strings.Split(rest, ":")
+	segments := strings.Split(rest, ";")
+	parts := strings.Split(segments[0], ":")
 	if len(parts) != 5 {
-		return nil, PrimeTokenUsage{}, false, false
+		return nil, PrimeTokenUsage{}, nil, false, false
 	}
 	vals := make([]int64, 4)
 	for i := range 4 {
 		v, err := strconv.ParseInt(parts[i+1], 10, 64)
 		if err != nil || v < 0 {
-			return nil, PrimeTokenUsage{}, false, false
+			return nil, PrimeTokenUsage{}, nil, false, false
 		}
 		vals[i] = v
 	}
@@ -151,18 +188,57 @@ func ParsePrimeChildAttributionSourceVersion(s string) (ordinals map[int]bool, u
 		CacheWrite: vals[3],
 	}
 	if parts[0] == "" {
-		return nil, usage, true, true
+		return nil, usage, nil, true, true
 	}
 	ordStrs := strings.Split(parts[0], ",")
 	ordinals = make(map[int]bool, len(ordStrs))
 	for _, os := range ordStrs {
 		ord, err := strconv.Atoi(os)
 		if err != nil || ord < 0 {
-			return nil, PrimeTokenUsage{}, false, false
+			return nil, PrimeTokenUsage{}, nil, false, false
 		}
 		ordinals[ord] = true
 	}
-	return ordinals, usage, false, true
+	if len(segments) > 1 {
+		perOrdinal = make(map[int]PrimeTokenUsage, len(segments)-1)
+		for _, seg := range segments[1:] {
+			if seg == "" {
+				continue
+			}
+			ordStr, tupleStr, hasEq := strings.Cut(seg, "=")
+			if !hasEq {
+				return nil, PrimeTokenUsage{}, nil, false, false
+			}
+			ord, err := strconv.Atoi(ordStr)
+			if err != nil || ord < 0 {
+				return nil, PrimeTokenUsage{}, nil, false, false
+			}
+			fields := strings.Split(tupleStr, ",")
+			if len(fields) != 4 {
+				return nil, PrimeTokenUsage{}, nil, false, false
+			}
+			var uv [4]int64
+			for i := range 4 {
+				v, err := strconv.ParseInt(fields[i], 10, 64)
+				if err != nil || v < 0 {
+					return nil, PrimeTokenUsage{}, nil, false, false
+				}
+				uv[i] = v
+			}
+			perOrdinal[ord] = PrimeTokenUsage{
+				Input:      uv[0],
+				Output:     uv[1],
+				CacheRead:  uv[2],
+				CacheWrite: uv[3],
+			}
+		}
+	} else if len(ordinals) == 1 && usage.NonZero() {
+		perOrdinal = make(map[int]PrimeTokenUsage, 1)
+		for ord := range ordinals {
+			perOrdinal[ord] = usage
+		}
+	}
+	return ordinals, usage, perOrdinal, false, true
 }
 
 // FormatPrimeParentAttributionSourceVersion encodes the parent's net attributed
@@ -331,7 +407,7 @@ func MergePrimeParentAttribution(stored, disk PrimeParentAttribution) PrimeParen
 
 // PrimeParentAttributionRicher reports whether a carries attribution budget or
 // entries that are missing from b (for example, when an archived parent retains
-// attributions truncated off a disk transcript).
+// attributions truncated off or replaced on a disk transcript).
 func PrimeParentAttributionRicher(a, b PrimeParentAttribution) bool {
 	if !a.TotalDelta.NonZero() {
 		return false
@@ -342,7 +418,29 @@ func PrimeParentAttributionRicher(a, b PrimeParentAttribution) bool {
 	if !b.TotalDelta.Covers(a.TotalDelta) {
 		return true
 	}
-	return len(a.Entries) > len(b.Entries)
+	if len(a.Entries) > len(b.Entries) {
+		return true
+	}
+	usedB := make([]bool, len(b.Entries))
+	for _, ae := range a.Entries {
+		matched := false
+		for bi, be := range b.Entries {
+			if usedB[bi] {
+				continue
+			}
+			if ae.Usage == be.Usage &&
+				ae.Timestamp.Equal(be.Timestamp) &&
+				ae.ExplicitChildUsage == be.ExplicitChildUsage {
+				usedB[bi] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return true
+		}
+	}
+	return false
 }
 
 // PrimeChildMessageUsage describes one assistant message in a Prime Agent
@@ -368,12 +466,13 @@ type PrimeChildOriginalMessageUsage struct {
 // PrimeChildUsageSummary describes one Prime Agent subagent child for
 // deterministic per-child attribution allocation.
 type PrimeChildUsageSummary struct {
-	ID                        string
-	Path                      string
-	AlreadyAttributed         bool
-	AlreadyAttributedOrdinals map[int]bool
-	AlreadyAttributedUsage    PrimeTokenUsage
-	Messages                  []PrimeChildMessageUsage
+	ID                            string
+	Path                          string
+	AlreadyAttributed             bool
+	AlreadyAttributedOrdinals     map[int]bool
+	AlreadyAttributedUsage        PrimeTokenUsage
+	AlreadyAttributedOrdinalUsage map[int]PrimeTokenUsage
+	Messages                      []PrimeChildMessageUsage
 }
 
 func (c PrimeChildUsageSummary) key() string {
@@ -447,6 +546,18 @@ func MatchPrimeChildAttributions(
 		msgMatched[ci] = make([]bool, len(child.Messages))
 	}
 
+	// Track live (non-zeroed) child message usage tuples so Pass 0 avoids
+	// stealing a live sibling's exact attribution entries when an archived
+	// child only knows its aggregate AlreadyAttributedUsage.
+	liveUsageCounts := make(map[PrimeTokenUsage]int)
+	for _, child := range sorted {
+		for _, m := range child.Messages {
+			if m.Usage.NonZero() {
+				liveUsageCounts[m.Usage]++
+			}
+		}
+	}
+
 	// Pass 0: already-suppressed archived children (or partially attributed
 	// children) have zeroed message tokens in SQLite for their already-counted
 	// turns. Reserve matching parent entries for those turns so their consumed
@@ -467,15 +578,54 @@ func MatchPrimeChildAttributions(
 			}
 			zeroedMsgs = append(zeroedMsgs, m)
 		}
-		if child.AlreadyAttributedUsage.NonZero() {
+		// Pass 0a: exact per-ordinal reservation when the archived child
+		// recorded its per-message suppressed usage tuples.
+		remainingUsage := child.AlreadyAttributedUsage
+		var unmatchedZeroed []PrimeChildMessageUsage
+		if len(child.AlreadyAttributedOrdinalUsage) > 0 {
+			for _, m := range zeroedMsgs {
+				want, ok := child.AlreadyAttributedOrdinalUsage[m.Ordinal]
+				if !ok || !want.NonZero() {
+					unmatchedZeroed = append(unmatchedZeroed, m)
+					continue
+				}
+				bestEI := -1
+				for ei, entry := range attr.Entries {
+					if entryUsed[ei] || entry.Usage != want || !remaining.Covers(entry.Usage) {
+						continue
+					}
+					if !primeTimeAtOrBefore(m.Timestamp, entry.Timestamp) {
+						continue
+					}
+					if bestEI == -1 || (liveUsageCounts[entry.Usage] == 0 && liveUsageCounts[attr.Entries[bestEI].Usage] > 0) {
+						bestEI = ei
+						if liveUsageCounts[entry.Usage] == 0 {
+							break
+						}
+					}
+				}
+				if bestEI >= 0 {
+					entryUsed[bestEI] = true
+					remaining = remaining.SubClamped(attr.Entries[bestEI].Usage)
+					remainingUsage = remainingUsage.SubClamped(attr.Entries[bestEI].Usage)
+				} else {
+					unmatchedZeroed = append(unmatchedZeroed, m)
+				}
+			}
+			if !remainingUsage.NonZero() && len(unmatchedZeroed) == 0 {
+				continue
+			}
+			zeroedMsgs = unmatchedZeroed
+		}
+		if remainingUsage.NonZero() {
 			chosen := findPrimeEntrySubset(
 				attr.Entries, entryUsed, remaining,
-				child.AlreadyAttributedUsage, zeroedMsgs, true,
+				remainingUsage, zeroedMsgs, liveUsageCounts, true,
 			)
 			if len(chosen) == 0 {
 				chosen = findPrimeEntrySubset(
 					attr.Entries, entryUsed, remaining,
-					child.AlreadyAttributedUsage, zeroedMsgs, false,
+					remainingUsage, zeroedMsgs, liveUsageCounts, false,
 				)
 			}
 			if len(chosen) > 0 {
@@ -496,11 +646,14 @@ func MatchPrimeChildAttributions(
 				if !primeTimeAtOrBefore(m.Timestamp, entry.Timestamp) {
 					continue
 				}
-				if child.AlreadyAttributedUsage.NonZero() && entry.Usage == child.AlreadyAttributedUsage {
-					bestEI = ei
-					break
+				if remainingUsage.NonZero() && entry.Usage == remainingUsage {
+					if bestEI == -1 || attr.Entries[bestEI].Usage != remainingUsage ||
+						(liveUsageCounts[entry.Usage] == 0 && liveUsageCounts[attr.Entries[bestEI].Usage] > 0) {
+						bestEI = ei
+					}
+					continue
 				}
-				if bestEI == -1 {
+				if bestEI == -1 || (liveUsageCounts[entry.Usage] == 0 && liveUsageCounts[attr.Entries[bestEI].Usage] > 0) {
 					bestEI = ei
 				}
 			}
@@ -510,7 +663,7 @@ func MatchPrimeChildAttributions(
 				reservedUsage = reservedUsage.Add(attr.Entries[bestEI].Usage)
 			}
 		}
-		if unreserved := child.AlreadyAttributedUsage.SubClamped(reservedUsage); unreserved.NonZero() {
+		if unreserved := remainingUsage.SubClamped(reservedUsage); unreserved.NonZero() {
 			for ei, entry := range attr.Entries {
 				if entryUsed[ei] || !entry.Usage.NonZero() || !remaining.Covers(entry.Usage) {
 					continue
@@ -663,13 +816,17 @@ func MatchPrimeChildAttributions(
 // to target within remaining. When matchCount is true and zeroedMsgs is
 // non-empty, it requires one entry per zeroed message matching each message's
 // timestamp; otherwise it accepts any subset whose entries are at or after the
-// earliest zeroed message timestamp.
+// earliest zeroed message timestamp. Entries that do not match any live child's
+// exact usage tuple are ordered ahead of entries matching live children so an
+// archived sibling does not steal a surviving sibling's entries when both sum
+// to the same aggregate.
 func findPrimeEntrySubset(
 	entries []PrimeAttributionEntry,
 	entryUsed []bool,
 	remaining PrimeTokenUsage,
 	target PrimeTokenUsage,
 	zeroedMsgs []PrimeChildMessageUsage,
+	liveUsageCounts map[PrimeTokenUsage]int,
 	matchCount bool,
 ) []int {
 	if !target.NonZero() || !remaining.Covers(target) {
@@ -700,6 +857,17 @@ func findPrimeEntrySubset(
 	if len(eligible) == 0 {
 		return nil
 	}
+	slices.SortStableFunc(eligible, func(a, b int) int {
+		la := liveUsageCounts[entries[a].Usage] > 0
+		lb := liveUsageCounts[entries[b].Usage] > 0
+		if la != lb {
+			if !la {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a, b)
+	})
 	const maxSteps = 4096
 	steps := 0
 	if matchCount {
