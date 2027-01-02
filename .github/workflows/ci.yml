@@ -351,7 +351,8 @@ jobs:
         run: |
           # apt has no time limit of its own, so a stalled mirror would use up the
           # whole job. Stop each attempt and try again.
-          kit-retry 3 5 sudo timeout 60 apt-get update
+          # A slow mirror needs over a minute for the package lists.
+          kit-retry 2 5 sudo timeout 180 apt-get update
           kit-retry 3 5 sudo timeout 60 apt-get install -y --no-install-recommends zsh fish
 
       - name: Run shell script tests
