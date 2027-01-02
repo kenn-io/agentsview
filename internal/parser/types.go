@@ -1931,6 +1931,10 @@ type ParsedSession struct {
 	OpenCodeSubtaskPromptIDs     map[string]struct{} `json:"-"`
 	OpenCodeRevertedSubtaskMsgs  int                 `json:"-"`
 	OpenCodeRevertedSubtaskUsers int                 `json:"-"`
+	// OpenCodeProjectedIDs records message IDs loaded from session_message on a
+	// pre-session_v2 mixed CLI/API session so usage-only archives preserve the
+	// exact timestamps of zero-token /api/session prompts across migration.
+	OpenCodeProjectedIDs map[string]struct{} `json:"-"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

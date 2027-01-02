@@ -1498,6 +1498,9 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
 	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
 	sess.OpenCodeRevertedSubtaskUsers = revertedSubtaskUsers
+	if table == "session" && len(projectedIDs) > 0 {
+		sess.OpenCodeProjectedIDs = projectedIDs
+	}
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	switch table {

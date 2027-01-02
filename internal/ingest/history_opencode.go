@@ -63,7 +63,6 @@ func reconcileOpenCodeFormatArchive(
 		currentSV = candidate.Session.SourceVersion
 	}
 	sqliteLegacyToV2 := IsOpenCodeFormatSQLiteVirtualPath(agent, path) && !storedIsStorageArchive
-	requireSubsetForPre295V1 := false
 	if sqliteLegacyToV2 {
 		// Protect archived v1/v1+api/v2+v1 transcripts across lossy OpenCode v2
 		// migrations:
@@ -71,17 +70,19 @@ func reconcileOpenCodeFormatArchive(
 		//      provenance -> V2).
 		//   2. OpenCode's loose_psylocke migration moving a 1.18.25 mixed CLI/API
 		//      session into session_v2 (V1Mixed or pre-295 -> V2V1), or deleting
-		//      /api/session rows from session_message before copying the session
-		//      row into session_v2 (V1Mixed or pre-295 -> V1 when session_message
-		//      exists).
+		//      /api/session rows from session_message after creating session_v2
+		//      but before copying the session row into session_v2.
 		// Pre-295 archives left SourceVersion empty: protect legacy pre-digest
 		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
-		// except pure OpenCode v1 databases (no session_message table) or CLI-only
-		// replacement undos so pre-295 CLI undos do not resurrect history.
+		// except before session_v2 exists (so pre-migration CLI undos and API
+		// reverts behave like normal edits and do not resurrect history).
 		priorBase, _, _, _, _, _, _, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
 		legacyBase, _, _, _, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
+		apiBase, _, hasStoredAPI := parseOpenCodeAPISourceVersion(prior.Session.SourceVersion)
 		if hasStoredLegacy {
 			priorBase = legacyBase
+		} else if hasStoredAPI {
+			priorBase = apiBase
 		} else if !hasStoredRescue {
 			priorBase = prior.Session.SourceVersion
 		}
@@ -111,11 +112,15 @@ func reconcileOpenCodeFormatArchive(
 		case opencode.SourceVersionV2V1:
 			switch {
 			case hasStoredRescue || hasStoredLegacy ||
-				priorBase == opencode.SourceVersionV1 ||
 				priorBase == opencode.SourceVersionV1Mixed ||
 				priorBase == opencode.SourceVersionV2V1:
-				// Explicit legacy/mixed provenance or active cutover/legacy
-				// tracking on session_v2 with retained legacy tables.
+				// Explicit mixed provenance or active cutover/legacy tracking
+				// on session_v2 with retained legacy tables.
+			case priorBase == opencode.SourceVersionV1:
+				// Pure CLI v1 sessions have no /api/session rows to lose and
+				// SourceVersionV2V1 still reads intact legacy message/part rows.
+				// Stamp legacy provenance without resurrecting undone CLI turns.
+				return returnCandidate()
 			case prior.Session.SourceVersion == "":
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
 				if strings.HasPrefix(storedHash, "opencode-v2:") || (isChildDigest && !hasLegacyParts) {
@@ -126,27 +131,30 @@ func reconcileOpenCodeFormatArchive(
 			}
 		case opencode.SourceVersionV1:
 			switch {
-			case prior.Session.SourceVersion == opencode.SourceVersionV1Mixed || hasStoredRescue || hasStoredLegacy:
-				// Explicit mixed provenance or active cutover/legacy tracking.
+			case hasStoredRescue || hasStoredLegacy:
+				// Active cutover/legacy tracking.
+			case priorBase == opencode.SourceVersionV1Mixed:
+				// Before session_v2 exists, loose_psylocke has not run, so
+				// removing /api/session rows is a normal pre-migration revert.
+				if !candidate.Parsed.Session.OpenCodeHasSessionV2Table {
+					return returnCandidate()
+				}
 			case prior.Session.SourceVersion == "":
+				if !candidate.Parsed.Session.OpenCodeHasSessionV2Table {
+					return returnCandidate()
+				}
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
 				if isChildDigest && !hasLegacyParts {
-					return result, ctx.Err()
+					return returnCandidate()
 				}
 				if !candidate.Parsed.Session.OpenCodeHasV2Projection {
-					return result, ctx.Err()
-				}
-				// Require a pure subset until session_v2 exists so pre-295
-				// CLI-only undos (including sessions with missing parts) do
-				// not lock :rescued: and resurrect undone turns.
-				if !candidate.Parsed.Session.OpenCodeHasSessionV2Table {
-					requireSubsetForPre295V1 = true
+					return returnCandidate()
 				}
 			default:
-				return result, ctx.Err()
+				return returnCandidate()
 			}
 		default:
-			return result, ctx.Err()
+			return returnCandidate()
 		}
 	}
 	if storedHasStorageFingerprint &&
@@ -188,23 +196,26 @@ func reconcileOpenCodeFormatArchive(
 		}
 		return result, ctx.Err()
 	}
-	if requireSubsetForPre295V1 {
-		// Preserve prior without locking :rescued: while a pre-295 v1 archive
-		// temporarily shrinks (e.g. OpenCode's cleanup-before-prompt CLI undo
-		// sequence synced between deletion and replacement), so the subsequent
-		// replacement prompt updates cleanly without resurrecting undone turns.
-		if openCodeCandidateIsPre295MidMigrationSubset(candidate, prior, options) {
-			return preservePrior()
-		}
-		return result, ctx.Err()
-	}
 	return reconcileOpenCodeCutoverRescue(ctx, candidate, prior, options, result, currentSV, preservePrior)
 }
 
 const (
 	openCodeRescuedMarker = ":rescued:"
 	openCodeLegacyMarker  = ":legacy:"
+	openCodeAPIMarker     = ":api:"
 )
+
+func parseOpenCodeAPISourceVersion(sv string) (base string, buckets []openCodeRescuedBucket, ok bool) {
+	prefix, rest, found := strings.Cut(sv, openCodeAPIMarker)
+	if !found || rest == "" {
+		return "", nil, false
+	}
+	parsed, valid := parseOpenCodeRescuedBuckets(rest)
+	if !valid {
+		return "", nil, false
+	}
+	return prefix, parsed, true
+}
 
 type openCodeRescuedBucket struct {
 	tsMs  int64
@@ -345,11 +356,57 @@ func stampOpenCodeLegacySourceVersion(candidate *Candidate) {
 	if currentSV == "" {
 		currentSV = candidate.Session.SourceVersion
 	}
+	if currentSV == opencode.SourceVersionV1Mixed && len(candidate.Parsed.Session.OpenCodeProjectedIDs) > 0 {
+		candidate.Session.SourceVersion = formatOpenCodeMixedAPISourceVersion(*candidate)
+		return
+	}
 	if (currentSV != opencode.SourceVersionV2V1 && currentSV != opencode.SourceVersionV2) ||
 		!candidate.Parsed.Session.OpenCodeHasLegacyRows {
 		return
 	}
 	candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(*candidate, currentSV)
+}
+
+func formatOpenCodeMixedAPISourceVersion(candidate Candidate) string {
+	projectedIDs := candidate.Parsed.Session.OpenCodeProjectedIDs
+	if len(projectedIDs) == 0 || len(candidate.Messages) == 0 {
+		return opencode.SourceVersionV1Mixed
+	}
+	usageKept := db.UsageOnlyMessages(candidate.Messages, candidate.Session.Agent, false)
+	keptOrd := make(map[int]struct{}, len(usageKept))
+	for _, km := range usageKept {
+		keptOrd[km.Ordinal] = struct{}{}
+	}
+	var buckets []openCodeRescuedBucket
+	for _, m := range candidate.Messages {
+		if _, kept := keptOrd[m.Ordinal]; kept {
+			continue
+		}
+		if m.SourceUUID == "" {
+			continue
+		}
+		if _, isAPI := projectedIDs[openCodeMessageBaseID(m.SourceUUID)]; !isAPI {
+			continue
+		}
+		tsMs, ok := openCodeParseTimestampMillis(m.Timestamp)
+		if !ok || tsMs <= 0 {
+			continue
+		}
+		usr := 0
+		if openCodeIsUserPrompt(m) {
+			usr = 1
+		}
+		if n := len(buckets); n > 0 && buckets[n-1].tsMs == tsMs {
+			buckets[n-1].total++
+			buckets[n-1].users += usr
+		} else {
+			buckets = append(buckets, openCodeRescuedBucket{tsMs: tsMs, total: 1, users: usr})
+		}
+	}
+	if len(buckets) == 0 {
+		return opencode.SourceVersionV1Mixed
+	}
+	return fmt.Sprintf("%s%s%s", opencode.SourceVersionV1Mixed, openCodeAPIMarker, formatOpenCodeRescuedBuckets(buckets))
 }
 
 func formatOpenCodeLosslessSourceVersion(candidate Candidate, currentSV string) string {
@@ -414,69 +471,6 @@ func countOpenCodeMessagesAtOrBefore(messages []db.Message, cutoff *string) (tot
 		}
 	}
 	return total, users
-}
-
-func openCodeCandidateIsPre295MidMigrationSubset(
-	candidate Candidate,
-	prior *PriorSession,
-	options ContentOptions,
-) bool {
-	if options.ArchiveContent.UsageOnly() {
-		_, projCandidate := db.ProjectSessionForStoragePolicy(
-			db.Session{}, candidate.Messages, options.ArchiveContent,
-		)
-		_, projPrior := db.ProjectSessionForStoragePolicy(
-			db.Session{}, prior.Messages, options.ArchiveContent,
-		)
-		candTotal := candidate.Session.MessageCount
-		if candTotal == 0 && len(candidate.Messages) > 0 {
-			candTotal, _ = countOpenCodeMessagesAtOrBefore(candidate.Messages, nil)
-		}
-		if candTotal >= prior.Session.MessageCount && len(projCandidate) >= len(projPrior) {
-			return false
-		}
-		// Reject candidates that contain any newly appended message (including
-		// a replacement user prompt synced before its reply) after prior's
-		// watermark so usage-only CLI undos match full storage.
-		if cutoffMs, hasCutoff := openCodeInitialCutoffMillis(prior); hasCutoff {
-			for _, cm := range candidate.Messages {
-				if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms > cutoffMs {
-					return false
-				}
-			}
-		}
-		priorUUIDs := make(map[string]struct{}, len(projPrior))
-		for _, pm := range projPrior {
-			if pm.SourceUUID != "" {
-				priorUUIDs[pm.SourceUUID] = struct{}{}
-			}
-		}
-		for _, cm := range projCandidate {
-			if cm.SourceUUID != "" {
-				if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
-					return false
-				}
-			}
-		}
-		return true
-	}
-	if len(candidate.Messages) >= len(prior.Messages) {
-		return false
-	}
-	priorUUIDs := make(map[string]struct{}, len(prior.Messages))
-	for _, pm := range prior.Messages {
-		if pm.SourceUUID != "" {
-			priorUUIDs[pm.SourceUUID] = struct{}{}
-		}
-	}
-	for _, cm := range candidate.Messages {
-		if cm.SourceUUID != "" {
-			if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func openCodeInitialCutoffMillis(prior *PriorSession) (int64, bool) {
@@ -550,8 +544,11 @@ func reconcileOpenCodeCutoverRescue(
 ) (HistoryResult, error) {
 	priorBase, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, storedPreTotal, storedPreUsers, storedBuckets, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
 	legacyBase, storedLegacyCutoffMs, storedLegacyTotal, storedLegacyUsers, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
+	apiBase, storedAPIBuckets, hasStoredAPI := parseOpenCodeAPISourceVersion(prior.Session.SourceVersion)
 	if hasStoredLegacy {
 		priorBase = legacyBase
+	} else if hasStoredAPI {
+		priorBase = apiBase
 	} else if !hasStoredRescue {
 		priorBase = prior.Session.SourceVersion
 	}
@@ -821,7 +818,7 @@ func reconcileOpenCodeCutoverRescue(
 					})
 				case rescuedTotal > 0:
 					nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
-						projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0,
+						projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0, nil,
 						rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
 						crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 					)
@@ -862,7 +859,7 @@ func reconcileOpenCodeCutoverRescue(
 					}
 					allBuckets := buildOpenCodeRescuedBucketsWithAnchors(
 						projPrior, candidate.Messages, allMissing,
-						revertedIDs, revertedMsgs, revertAtMs,
+						revertedIDs, revertedMsgs, revertAtMs, storedAPIBuckets,
 						rescuedTotal, rescuedUsers, priorStartMs, cutoffMs,
 						crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 					)
@@ -881,7 +878,7 @@ func reconcileOpenCodeCutoverRescue(
 				}
 			} else if rescuedTotal > 0 {
 				nextBuckets = buildOpenCodeRescuedBucketsWithAnchors(
-					projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0,
+					projPrior, candidate.Messages, netNewPriorIdx, nil, 0, 0, storedAPIBuckets,
 					rescuedTotal, rescuedUsers, priorStartMs, effectiveCutoffMs,
 					crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 				)
@@ -1063,6 +1060,7 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 	revertedIDs map[string]struct{},
 	revertedMsgs int,
 	revertAtMs int64,
+	storedAPIBuckets []openCodeRescuedBucket,
 	rescuedTotal, rescuedUsers int,
 	startMs, fallbackCutoffMs int64,
 	crossingV1ToV2 bool,
@@ -1073,7 +1071,7 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 	if rescuedTotal <= 0 && rescuedUsers <= 0 {
 		return nil
 	}
-	buckets := make([]openCodeRescuedBucket, 0, len(netNewPriorIdx)+2)
+	buckets := make([]openCodeRescuedBucket, 0, len(netNewPriorIdx)+len(storedAPIBuckets)+2)
 	gaps := make([]int, 0, len(netNewPriorIdx))
 	bucketedByPriorIdx := make(map[int]int, len(netNewPriorIdx))
 	for _, idx := range netNewPriorIdx {
@@ -1095,6 +1093,23 @@ func buildOpenCodeRescuedBucketsWithAnchors(
 	}
 	remTotal := max(rescuedTotal-len(buckets), 0)
 	remUsers := rescuedUsers
+	for _, ab := range storedAPIBuckets {
+		if remTotal <= 0 && remUsers <= 0 {
+			break
+		}
+		addTot := min(ab.total, remTotal)
+		addUsr := min(ab.users, addTot, remUsers)
+		if addTot == 0 && addUsr == 0 {
+			continue
+		}
+		buckets = append(buckets, openCodeRescuedBucket{
+			tsMs:  ab.tsMs,
+			total: addTot,
+			users: addUsr,
+		})
+		remTotal -= addTot
+		remUsers -= addUsr
+	}
 	for i, gap := range gaps {
 		if gap <= 0 || remTotal <= 0 {
 			continue
