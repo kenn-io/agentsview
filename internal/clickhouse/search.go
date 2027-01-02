@@ -602,19 +602,28 @@ func (s *Store) collectContentSubstringPass(
 					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
 		case "tool_input":
 			inputPred := addSearchArgs(chInputText)
-			branches = append(branches, `
+			inputQuery := `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_input' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal,
 					m.timestamp AS ts,
-					`+chInputText+` AS body,
+					` + chInputText + ` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					1 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, toInt64(0) AS event_index
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
-				`+toolCallMessageJoin+`
-				WHERE `+inputPred+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+				` + toolCallMessageJoin + `
+				WHERE ` + inputPred + `
+					AND tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callSQL
+			if f.Operation == "" {
+				inputQuery = `SELECT * FROM (` + inputQuery + `
+				ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index
+				LIMIT 1 BY tc.session_id, tc.message_id,
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_name, toString(tc.call_index)),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_use_id, ''),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.input_json, ''))`
+			}
+			branches = append(branches, inputQuery)
 			args = append(args, callArgs...)
 		case "tool_result":
 			if f.SearchToolOutput() {
@@ -625,7 +634,7 @@ func (s *Store) collectContentSubstringPass(
 			}
 			if !f.FailedOnly {
 				contentPred := addSearchArgs(chResultText)
-				branches = append(branches, `
+				branches = append(branches, `SELECT * FROM (
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal,
@@ -638,11 +647,16 @@ func (s *Store) collectContentSubstringPass(
 				`+toolCallMessageJoin+`
 				WHERE `+contentPred+`
 					AND `+toolCallWithoutEvents+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL+`
+				ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index
+				LIMIT 1 BY tc.session_id, tc.message_id,
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_name, toString(tc.call_index)),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_use_id, ''),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.result_content, ''))`)
 				args = append(args, callArgs...)
 			}
 			eventPred := addSearchArgs(chEventText)
-			branches = append(branches, `
+			branches = append(branches, `SELECT * FROM (
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal,
@@ -655,7 +669,12 @@ func (s *Store) collectContentSubstringPass(
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
 				WHERE `+eventPred+`
-					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL)
+					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL+`
+				ORDER BY tre.session_id, tre.tool_call_message_ordinal, tre.call_index, tre.event_index
+				LIMIT 1 BY tre.session_id, tre.tool_call_message_ordinal, tre.event_index,
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), COALESCE(tc.tool_name, ''), toString(tre.call_index)),
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), COALESCE(tc.tool_use_id, tre.tool_use_id, ''), ''),
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), tre.content, ''))`)
 			args = append(args, eventArgs...)
 			if chImageTextSearched(f) {
 				args = append(args, scopeArgs...)
@@ -859,6 +878,13 @@ func (s *Store) collectContentSource(
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`
+		if f.Operation == "" {
+			query += `
+			LIMIT 1 BY tc.session_id, tc.message_id,
+				if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_name, toString(tc.call_index)),
+				if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_use_id, ''),
+				if(tc.tool_name IN ('apply_patch', 'patch'), tc.input_json, '')`
+		}
 		args = append(args, callArgs...)
 	case "tool_result":
 		// Each branch repeats the scope, so its arguments restart from it.
@@ -876,7 +902,7 @@ func (s *Store) collectContentSource(
 			resultFilter := prefixFilter(chResultText)
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, callArgs...)
-			parts = append(parts, `
+			parts = append(parts, `SELECT * FROM (
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal, m.timestamp AS ts,
@@ -887,13 +913,18 @@ func (s *Store) collectContentSource(
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+`
-					AND `+toolCallWithoutEvents+resultFilter+callSQL)
+					AND `+toolCallWithoutEvents+resultFilter+callSQL+`
+				ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index
+				LIMIT 1 BY tc.session_id, tc.message_id,
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_name, toString(tc.call_index)),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.tool_use_id, ''),
+					if(tc.tool_name IN ('apply_patch', 'patch'), tc.result_content, ''))`)
 		}
 		args = append(args, scopeArgs...)
 		eventFilter := prefixFilter(chEventText)
 		eventSQL, eventArgs := chToolEventFilter(f)
 		args = append(args, eventArgs...)
-		parts = append(parts, `
+		parts = append(parts, `SELECT * FROM (
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
@@ -903,7 +934,12 @@ func (s *Store) collectContentSource(
 					tre.call_index AS call_index, tre.event_index AS event_index, false AS legacy_thinking
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
-				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
+				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL+`
+				ORDER BY tre.session_id, tre.tool_call_message_ordinal, tre.call_index, tre.event_index
+				LIMIT 1 BY tre.session_id, tre.tool_call_message_ordinal, tre.event_index,
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), COALESCE(tc.tool_name, ''), toString(tre.call_index)),
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), COALESCE(tc.tool_use_id, tre.tool_use_id, ''), ''),
+					if(COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch'), tre.content, ''))`)
 		if chImageTextSearched(f) {
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, scopeArgs...)
@@ -917,7 +953,8 @@ func (s *Store) collectContentSource(
 		query = `SELECT session_id, project, agent, location, role,
 			tool_name, ordinal, ts, body, sort_ts, src, row_id, call_index, event_index, legacy_thinking
 			FROM (` + strings.Join(parts, `
-				UNION ALL`) + `
+				UNION ALL
+				`) + `
 			) AS results
 			ORDER BY session_id, ordinal, src, row_id, call_index, event_index`
 	default:

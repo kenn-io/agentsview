@@ -224,6 +224,39 @@ func TestSearchContentRedactsStraddlingSecret(t *testing.T) {
 		"reveal snippet should show raw bytes")
 }
 
+// TestSearchContentRedactsANSISplitSecret pins that both substring and regex
+// search mask ANSI-split tokens (including JSON-escaped CSI codes adjacent to
+// escaped newlines).
+func TestSearchContentRedactsANSISplitSecret(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	tok := "ghp_Q7mR9pX2vK4nL8wZ3cF6hJ1sT5bY0dN2eW4x"
+	body := `{"output":"prefix\n\u001b[31m` + tok[:4] + `\u001b[0m` + tok[4:] + `\u001b[0m"}`
+	coretest.SeedSearchSession(t, d.DB, "s-ansi", "proj", [][2]string{
+		{"user", body},
+		{"assistant", "done"},
+	})
+	for _, tc := range []struct {
+		mode, pattern string
+	}{
+		{"substring", "prefix"},
+		{"regex", `prefix.*ghp_`},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
+			got, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: tc.pattern, Mode: tc.mode,
+				Sources: []string{"messages"}, Limit: 50,
+			})
+			require.NoError(t, err)
+			require.Len(t, got.Matches, 1)
+			assert.NotContains(t, got.Matches[0].Snippet, tok[4:],
+				"%s search leaked ANSI-split token body", tc.mode)
+			assert.Contains(t, got.Matches[0].Snippet, "ghp_…eW4x")
+		})
+	}
+}
+
 // TestFTSSnippetRangeRuneAligned pins the same guarantee for the shared
 // snippet-centering helper every backend calls (SQLite, the PostgreSQL keyword
 // and hybrid legs, ClickHouse).
@@ -1814,4 +1847,156 @@ func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	err = d.Reader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.True(t, found)
+}
+
+func TestSearchContentDeduplicatesMultiFilePatchRows(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const needle = "unique_patch_needle_987654"
+	const evNeedle = "unique_patch_event_needle_654321"
+	patchInput := `{"patchText":"*** Begin Patch\n*** Update File: file1.go\n+` + needle + `\n*** Update File: file2.go\n+plain\n*** Update File: file3.go\n+plain\n*** End Patch"}`
+	calls := []db.ToolCall{
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file1.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 0},
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file2.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 1},
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file3.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 2},
+	}
+	evCalls := []db.ToolCall{
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "a.go", InputJSON: patchInput, CallIndex: 0,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "b.go", InputJSON: patchInput, CallIndex: 1,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "c.go", InputJSON: patchInput, CallIndex: 2,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+	}
+	seedUnitSession(t, d, "patch-search", nil, []db.Message{
+		{Ordinal: 0, Role: "assistant", Content: "[Patch]", HasToolUse: true, ToolCalls: calls},
+		{Ordinal: 1, Role: "assistant", Content: "[Patch]", HasToolUse: true, ToolCalls: evCalls},
+	})
+
+	for _, mode := range []string{"substring", "literal", "regex"} {
+		t.Run("tool_input/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: needle, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			// One match per distinct patch message (ordinal 0 and ordinal 1), not 3 per message.
+			require.Len(t, page.Matches, 2, "expanded patch rows should return one match per patch call in %s mode", mode)
+		})
+		t.Run("tool_result_legacy/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: needle, Mode: mode, Sources: []string{"tool_result"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1, "expanded patch legacy results should return one match in %s mode", mode)
+		})
+		t.Run("tool_result_events/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: evNeedle, Mode: mode, Sources: []string{"tool_result"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1, "expanded patch result events should return one match in %s mode", mode)
+		})
+	}
+
+	// File-operation search still attributes the match to the exact touched file.
+	page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: needle, Mode: "substring", Operation: "write", Sources: []string{"tool_input"}, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "file1.go", page.Matches[0].FilePath)
+}
+
+func TestSearchContentMasksANSIColoredJSONCredentials(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const (
+		ghPat  = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+		apiVal = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+		cliTok = "tK9mN4pQ7xR2vL8sB5cW3yZ6aD1eF0gH"
+	)
+	inputJSON := `{"output":"\u001b[31m` + ghPat + `\u001b[0m","api_key":"\u001b[32m` + apiVal + `\u001b[0m","cmd":"deploy push --token \"` + cliTok + `\""}`
+	seedUnitSession(t, d, "ansi-json", nil, []db.Message{{
+		Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "ansi-call", ToolName: "Bash", Category: "Bash",
+			InputJSON: inputJSON, CallIndex: 0,
+		}},
+	}})
+
+	cases := []struct {
+		name      string
+		query     string
+		wantMask  string
+		forbidRaw string
+	}{
+		{
+			name:      "ansi_github_pat",
+			query:     ghPat[6:16],
+			wantMask:  "ghp_…v4Hg",
+			forbidRaw: ghPat[4:14],
+		},
+		{
+			name:      "ansi_json_api_key",
+			query:     apiVal[4:14],
+			wantMask:  "…" + apiVal[len(apiVal)-4:],
+			forbidRaw: apiVal[:10],
+		},
+		{
+			name:      "escaped_quoted_cli_token",
+			query:     cliTok[4:14],
+			wantMask:  "…" + cliTok[len(cliTok)-4:],
+			forbidRaw: cliTok[:10],
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mode := range []string{"substring", "literal", "regex"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+					Pattern: tc.query, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				snip := page.Matches[0].Snippet
+				assert.Contains(t, snip, tc.wantMask, "%s/%s snippet did not contain expected mask", tc.name, mode)
+				assert.NotContains(t, snip, tc.forbidRaw, "%s/%s snippet leaked raw credential fragment", tc.name, mode)
+			})
+		}
+	}
+
+	// Storage sanitization strips raw ESC (\x1b), leaving "[31m" in stored text.
+	// Verify every SQLite search mode still masks raw ANSI-colored credentials.
+	const rawAWS = "AKIA9X8W7V6U5T4S3R2Q"
+	sanitizedMsg := db.Message{
+		Ordinal: 0, Role: "user",
+		Content: "deploy marker_esc_sgr \x1b[31m" + rawAWS + "\x1b[0m failed",
+	}
+	db.SanitizeMessage(&sanitizedMsg)
+	require.Contains(t, sanitizedMsg.Content, "[31m"+rawAWS+"[0m")
+	seedUnitSession(t, d, "ansi-esc-stripped", nil, []db.Message{sanitizedMsg})
+
+	for _, mode := range []string{"substring", "literal", "regex", "terms", "fts"} {
+		t.Run("esc_stripped_sgr/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: "marker_esc_sgr", Mode: mode, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			snip := page.Matches[0].Snippet
+			assert.Contains(t, snip, "AKIA…3R2Q", "mode %s must mask ESC-stripped SGR credential", mode)
+			assert.NotContains(t, snip, rawAWS[4:16], "mode %s leaked ESC-stripped SGR credential", mode)
+		})
+	}
 }

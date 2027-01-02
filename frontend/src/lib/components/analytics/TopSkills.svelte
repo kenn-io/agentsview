@@ -106,6 +106,7 @@
   <PanelStatus
     hasData={analytics.skills !== null}
     pending={analytics.querying.skills}
+    since={analytics.queriedAt.skills}
     {error}
     onRetry={() => analytics.fetchSkills()}
   />

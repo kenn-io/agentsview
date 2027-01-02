@@ -329,6 +329,32 @@ describe("RefreshControl", () => {
     }
   });
 
+  it("says that a first load is running instead of that nothing was updated", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+    try {
+      const live = new LiveQuery();
+      const component = mount(RefreshControl, {
+        target: document.body,
+        props: { lastUpdatedAt: null, liveQuery: live, onRefresh: vi.fn() },
+      });
+      const text = () =>
+        document.querySelector(".kit-refresh-control__age > .kit-refresh-control__text")
+          ?.textContent;
+      live.begin(performance.now());
+      vi.advanceTimersByTime(23_000);
+      await tick();
+      expect(text()).toBe("Loading · 23 s");
+
+      live.end();
+      await tick();
+      expect(text()).toBe("Not updated");
+      void unmount(component);
+    } finally {
+      vi.useRealTimers();
+      document.body.innerHTML = "";
+    }
+  });
+
   it("starts running bars empty at the zero line when a query begins", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
     try {

@@ -11,6 +11,7 @@ node_modules/
 frontend/dist/
 frontend/src/lib/paraglide/
 frontend/.paraglide/
+frontend/project.inlang/cache/
 frontend/test-results/
 test-results/
 frontend/playwright-report/

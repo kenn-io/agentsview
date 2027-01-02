@@ -288,9 +288,15 @@ describe("i18n locale selection", () => {
   });
 
   it("sets the Paraglide runtime locale with its default reload behavior", () => {
-    const setParaglideLocale = vi.spyOn(runtime, "setLocale").mockImplementation(() => undefined);
+    const setParaglideLocale = vi.fn();
+    const original = runtime.setLocale;
+    runtime.overwriteSetLocale(setParaglideLocale);
 
-    setLocale("zh-CN");
+    try {
+      setLocale("zh-CN");
+    } finally {
+      runtime.overwriteSetLocale(original);
+    }
 
     expect(setParaglideLocale).toHaveBeenCalledWith("zh-CN");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-CN");

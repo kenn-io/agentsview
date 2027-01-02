@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -965,6 +968,181 @@ func TestCompareRawParityFrictionTitleAndFingerprint(t *testing.T) {
 				assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
 			})
 		}
+	})
+
+	t.Run("masked session-dependent finding with unmasked fingerprint passes parity across physical IDs", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		hosted.Session.ID = "raw-row-abc"
+		legacy.Session.ParentSessionID, legacy.Session.RelationshipType, legacy.RawLinks, legacy.PlanUsage = nil, "", nil, nil
+		hosted.Session.ParentSessionID, hosted.Session.RelationshipType, hosted.RawLinks, hosted.PlanUsage = nil, "", nil, nil
+
+		rawSecret := "AKIA9X8W7V6U5T4S3R2Q"
+		frustrationMsg := "wtf why is this still broken with " + rawSecret
+		msgs := []db.Message{{
+			Ordinal:   0,
+			Role:      "user",
+			Content:   frustrationMsg,
+			Timestamp: "2026-06-01T12:00:00Z",
+		}}
+		legacy.Messages = msgs
+		hosted.Messages = msgs
+
+		legacyU, err := ingest.ComputeSessionFriction(legacy.Session, legacy.Messages, legacy.Session.ContextPressureMax, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		hostedU, err := ingest.ComputeSessionFriction(hosted.Session, hosted.Messages, hosted.Session.ContextPressureMax, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		require.Len(t, legacyU.Findings, 1)
+		require.Len(t, hostedU.Findings, 1)
+		require.Equal(t, string(friction.KindFrustration), legacyU.Findings[0].Kind)
+
+		legacy.Session.FrictionRulesVersion = legacyU.RulesVersion
+		legacy.Session.FrictionCount = len(legacyU.Findings)
+		legacy.Friction = legacyU.Findings
+		hosted.Session.FrictionRulesVersion = hostedU.RulesVersion
+		hosted.Session.FrictionCount = len(hostedU.Findings)
+		hosted.Friction = hostedU.Findings
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+
+		// Replacing hosted fingerprint with 64 zeroes must fail parity.
+		hosted.Friction[0].Fingerprint = "fl1:" + strings.Repeat("0", 64)
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+
+		// Copying the legacy fingerprint across distinct physical session IDs must fail parity.
+		hosted.Friction[0].Fingerprint = legacy.Friction[0].Fingerprint
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+
+		// A malformed fingerprint on a masked finding must still fail parity.
+		hosted.Friction[0].Fingerprint = "fl1:0000"
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+
+		// Hashing the masked title on only one side must also fail parity.
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+	})
+
+	t.Run("ansi-split credential after rune 76 puts ellipsis outside title but still validates fingerprints", func(t *testing.T) {
+		for _, prefixLen := range []int{75, 76} {
+			t.Run(fmt.Sprintf("prefix_%d", prefixLen), func(t *testing.T) {
+				legacy := sampleRawParitySnapshot()
+				hosted := sampleRawParitySnapshot()
+				hosted.Session.ID = "raw-row-abc"
+				legacy.Session.ParentSessionID, legacy.Session.RelationshipType, legacy.RawLinks, legacy.PlanUsage = nil, "", nil, nil
+				hosted.Session.ParentSessionID, hosted.Session.RelationshipType, hosted.RawLinks, hosted.PlanUsage = nil, "", nil, nil
+
+				// Prefix starts with a frustration marker and ends with a space
+				// so the ANSI-split key matches on a word boundary; at 76 runes
+				// the masking ellipsis lands at rune 81 (outside the 80-rune title).
+				prefix := "wtf " + strings.Repeat("a", prefixLen-5) + " "
+				msgText := prefix + "AK[0mIA9X8W7V6U5T4S3R2Q"
+				msgs := []db.Message{{
+					Ordinal: 0, Role: "user", Content: msgText, Timestamp: "2026-06-01T12:00:00Z",
+				}}
+				legacy.Messages = msgs
+				hosted.Messages = msgs
+
+				legacyU, err := ingest.ComputeSessionFriction(legacy.Session, legacy.Messages, legacy.Session.ContextPressureMax, ingest.FrictionOptions{})
+				require.NoError(t, err)
+				hostedU, err := ingest.ComputeSessionFriction(hosted.Session, hosted.Messages, hosted.Session.ContextPressureMax, ingest.FrictionOptions{})
+				require.NoError(t, err)
+				require.Len(t, legacyU.Findings, 1)
+				require.Len(t, hostedU.Findings, 1)
+				require.NotEqual(t, legacyU.Findings[0].Fingerprint, friction.FingerprintTitle(legacyU.Findings[0].Title))
+				if prefixLen == 76 {
+					require.NotContains(t, legacyU.Findings[0].Title, "…")
+				} else {
+					require.Contains(t, legacyU.Findings[0].Title, "…")
+				}
+
+				legacy.Session.FrictionRulesVersion = legacyU.RulesVersion
+				legacy.Session.FrictionCount = len(legacyU.Findings)
+				legacy.Friction = legacyU.Findings
+				hosted.Session.FrictionRulesVersion = hostedU.RulesVersion
+				hosted.Session.FrictionCount = len(hostedU.Findings)
+				hosted.Friction = hostedU.Findings
+
+				diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Empty(t, diff.Differing, "authentic fingerprints must pass parity")
+
+				hosted.Friction[0].Fingerprint = legacy.Friction[0].Fingerprint
+				diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing, "copied legacy fingerprint must fail parity")
+			})
+		}
+	})
+
+	t.Run("duplicate fingerprint across two identical masked-title findings fails parity", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		hosted.Session.ID = "raw-row-abc"
+		legacy.Session.ParentSessionID, legacy.Session.RelationshipType, legacy.RawLinks, legacy.PlanUsage = nil, "", nil, nil
+		hosted.Session.ParentSessionID, hosted.Session.RelationshipType, hosted.RawLinks, hosted.PlanUsage = nil, "", nil, nil
+
+		// Two edit-churn findings starting on the same message ordinal whose
+		// masked titles match (same prefix and same 4-char suffix after
+		// redaction) must keep their own distinct fingerprints.
+		secretA := "AKIA1111222233339999"
+		secretB := "AKIA4444555566669999"
+		pathA := "/tmp/cfg-" + secretA + ".env"
+		pathB := "/tmp/cfg-" + secretB + ".env"
+		var msgs []db.Message
+		for i := range 6 {
+			msgs = append(msgs, db.Message{
+				Ordinal: i, Role: "assistant", Content: "[Edit]", HasToolUse: true,
+				Timestamp: fmt.Sprintf("2026-06-01T12:00:%02dZ", i),
+				ToolCalls: []db.ToolCall{
+					{
+						ToolUseID: fmt.Sprintf("a-%d", i), ToolName: "Edit", Category: "Edit",
+						FilePath: pathA, InputJSON: fmt.Sprintf(`{"file_path":%q,"old_string":"a%d"}`, pathA, i), CallIndex: 0,
+					},
+					{
+						ToolUseID: fmt.Sprintf("b-%d", i), ToolName: "Edit", Category: "Edit",
+						FilePath: pathB, InputJSON: fmt.Sprintf(`{"file_path":%q,"old_string":"b%d"}`, pathB, i), CallIndex: 1,
+					},
+				},
+			})
+		}
+		legacy.Messages = msgs
+		hosted.Messages = msgs
+
+		legacyU, err := ingest.ComputeSessionFriction(legacy.Session, legacy.Messages, legacy.Session.ContextPressureMax, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		hostedU, err := ingest.ComputeSessionFriction(hosted.Session, hosted.Messages, hosted.Session.ContextPressureMax, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		require.Len(t, legacyU.Findings, 2)
+		require.Len(t, hostedU.Findings, 2)
+		require.Equal(t, hostedU.Findings[0].MessageOrdinal, hostedU.Findings[1].MessageOrdinal)
+		require.Equal(t, hostedU.Findings[0].Title, hostedU.Findings[1].Title)
+		require.NotEqual(t, hostedU.Findings[0].Fingerprint, hostedU.Findings[1].Fingerprint)
+
+		legacy.Session.FrictionRulesVersion = legacyU.RulesVersion
+		legacy.Session.FrictionCount = len(legacyU.Findings)
+		legacy.Friction = legacyU.Findings
+		hosted.Session.FrictionRulesVersion = hostedU.RulesVersion
+		hosted.Session.FrictionCount = len(hostedU.Findings)
+		hosted.Friction = hostedU.Findings
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+
+		hosted.Friction[1].Fingerprint = hosted.Friction[0].Fingerprint
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
 	})
 }
 

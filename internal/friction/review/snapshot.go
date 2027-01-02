@@ -48,6 +48,8 @@ type signalWire struct {
 	ToolName    string `json:"tool_name"`
 	Label       string `json:"label"`
 	Evidence    string `json:"evidence"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
 	Ordinal     *int   `json:"ordinal"`
 	CallIndex   *int   `json:"call_index"`
 	OccurredAt  string `json:"occurred_at"`
@@ -67,7 +69,9 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 			Agent: sig.Dims.Agent, Machine: sig.Dims.Machine, Persona: sig.Dims.Persona,
 			Channel: sig.Dims.Channel, Detector: sig.Detector, Text: sig.Text,
 			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
-			Ordinal: sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
+			Fingerprint: sig.StoredFingerprint,
+			Truncated:   sig.Truncated,
+			Ordinal:     sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
 		}
 		if !sig.OccurredAt.IsZero() {
 			sw.OccurredAt = sig.OccurredAt.UTC().Format(time.RFC3339Nano)
@@ -94,7 +98,8 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 			Kind: friction.Kind(sw.Kind), SubjectID: sw.SubjectID, SubjectKind: sw.SubjectKind,
 			Dims:     friction.Dims{Seat: sw.Seat, Agent: sw.Agent, Machine: sw.Machine, Persona: sw.Persona, Channel: sw.Channel},
 			Detector: sw.Detector, Text: sw.Text, ToolName: sw.ToolName, Label: sw.Label,
-			Evidence: sw.Evidence, Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
+			Evidence: sw.Evidence, StoredFingerprint: sw.Fingerprint, Truncated: sw.Truncated,
+			Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
 		}
 		if sw.OccurredAt != "" {
 			ts, err := time.Parse(time.RFC3339Nano, sw.OccurredAt)
@@ -106,4 +111,33 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 		s.Signals = append(s.Signals, sig)
 	}
 	return s, nil
+}
+
+// RedactDigestMarkdown returns the redacted Markdown for a stored digest while
+// keeping storedMarkdown as the source of truth. When snapshotJSON decodes a
+// snapshot with signals, matching signal code spans are masked from their
+// original snapshot text so flattened multiline private keys and shortened
+// 200-rune entries are redacted without altering surrounding lines or dropping
+// content when a snapshot is empty or from an older format.
+//
+// Snapshots written under current or newer rules already store session signals
+// and their rendered Markdown masked, so only diagnostic signals (whose text is
+// stored unmasked in the snapshot) still need snapshot-assisted matching.
+func RedactDigestMarkdown(snapshotJSON, storedMarkdown []byte) []byte {
+	if snap, err := DecodeSnapshot(snapshotJSON); err == nil && len(snap.Signals) > 0 {
+		sigs := snap.Signals
+		if friction.RulesVersionCurrent(snap.RulesVersion) {
+			var diags []friction.Signal
+			for _, s := range snap.Signals {
+				if s.Kind == friction.KindDiagnostic {
+					diags = append(diags, s)
+				}
+			}
+			sigs = diags
+		}
+		if len(sigs) > 0 {
+			return []byte(friction.RedactMarkdownWithSignals(string(storedMarkdown), sigs))
+		}
+	}
+	return []byte(friction.RedactMarkdown(string(storedMarkdown)))
 }

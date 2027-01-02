@@ -307,6 +307,7 @@
   <PanelStatus
     hasData={analytics.hourOfWeek !== null}
     pending={analytics.querying.hourOfWeek}
+    since={analytics.queriedAt.hourOfWeek}
     error={analytics.errors.hourOfWeek}
     onRetry={() => analytics.fetchHourOfWeek()}
     skeleton={{

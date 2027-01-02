@@ -55,6 +55,36 @@ it.each(["summary", "velocity", "tools"] as const)(
   },
 );
 
+it("counts from the start again when a filter change replaces its reads", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+  try {
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsVelocity").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockReturnValue(new Promise(() => {}));
+    const read = () => {
+      void analytics.fetchSummary();
+      void analytics.fetchVelocity();
+      void analytics.fetchTools();
+    };
+    const text = () => document.querySelector(".load-wait")?.textContent?.trim();
+    read();
+    component = mount(AgentComparison, { target: document.body });
+    await tick();
+    vi.advanceTimersByTime(8000);
+    await tick();
+    expect(text()).toBe("Loading · 8 s");
+
+    read();
+    await tick();
+    expect(text()).toBeUndefined();
+    vi.advanceTimersByTime(4000);
+    await tick();
+    expect(text()).toBe("Loading · 4 s");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("opens an agent's sessions from its row button while cells keep their headers", async () => {
   const nav = vi.spyOn(router, "navigateToSessions").mockReturnValue(true);
   const summary = {

@@ -392,6 +392,40 @@ func pgTrigramText(text string) bool {
 }
 
 // pgToolInputBranch builds the tool_input source branch SQL.
+const pgPatchInputDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.session_id = tc.session_id
+	  AND prev.message_ordinal = tc.message_ordinal
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.input_json, '') = COALESCE(tc.input_json, '')
+	  AND prev.id < tc.id
+))`
+
+const pgPatchResultDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.session_id = tc.session_id
+	  AND prev.message_ordinal = tc.message_ordinal
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.result_content, '') = COALESCE(tc.result_content, '')
+	  AND prev.id < tc.id
+))`
+
+const pgPatchEventDedupSQL = ` AND NOT (COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_result_events prev
+	JOIN tool_calls ptc ON ptc.session_id = prev.session_id
+	  AND ptc.message_ordinal = prev.tool_call_message_ordinal
+	  AND ptc.call_index = prev.call_index
+	WHERE prev.session_id = tre.session_id
+	  AND prev.tool_call_message_ordinal = tre.tool_call_message_ordinal
+	  AND prev.event_index = tre.event_index
+	  AND ptc.tool_name = tc.tool_name
+	  AND COALESCE(ptc.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND prev.content = tre.content
+	  AND prev.id < tre.id
+))`
+
 func pgToolInputBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
@@ -402,6 +436,10 @@ func pgToolInputBranch(
 	if !pgToolInputScoped(f) && pgTrigramText(f.Pattern) {
 		from = "(SELECT * FROM tool_calls tc WHERE " + where + " OFFSET 0) tc"
 		where = "TRUE"
+	}
+	patchDedup := ""
+	if f.Operation == "" {
+		patchDedup = pgPatchInputDedupSQL
 	}
 
 	return fmt.Sprintf(`
@@ -417,7 +455,7 @@ func pgToolInputBranch(
 		JOIN scoped sc ON sc.id = tc.session_id
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
-		WHERE %s AND %s`, from, where, searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
+		WHERE %s AND %s%s`, from, where, searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()), patchDedup)
 }
 
 // A tool_use_id can identify more than one call in a session.
@@ -451,7 +489,7 @@ func pgToolResultContentBranch(
 			AND m.ordinal = tc.message_ordinal
 		WHERE `+pgResultText+` ILIKE '%%'||%s||'%%' ESCAPE E'\\'
 		  AND `+pgToolCallWithoutEvents,
-		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()) + pgPatchResultDedupSQL
 }
 
 // pgToolResultEventsBranch matches tool_result_events.content.
@@ -476,7 +514,7 @@ func pgToolResultEventsBranch(
 		JOIN scoped sc ON sc.id = tre.session_id
 		`+eventAnchorJoin+`
 		WHERE %[1]s ILIKE '%%'||%[2]s||'%%' ESCAPE E'\\'`,
-		pgEventText, ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		pgEventText, ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()) + pgPatchEventDedupSQL
 }
 
 // scanPGContentMatches runs query and assembles a ContentSearchPage. The
@@ -778,10 +816,12 @@ func pgToolInputCandidateBranch(
 	}
 
 	body := pgInputText
+	patchDedup := pgPatchInputDedupSQL
 	if f.Operation != "" {
 		body = "json_build_object('input', " + pgInputText + ", 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))::text"
+		patchDedup = ""
 	}
-	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\t" + body + " AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
+	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\t" + body + " AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where + patchDedup
 }
 
 // pgToolResultContentCandidateBranch: candidate result_content rows (no events).
@@ -805,7 +845,7 @@ func pgToolResultContentCandidateBranch(
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE %s
-		  AND `+pgToolCallWithoutEvents,
+		  AND `+pgToolCallWithoutEvents+pgPatchResultDedupSQL,
 		prefilter)
 }
 
@@ -828,7 +868,7 @@ func pgToolResultEventsCandidateBranch(
 		JOIN sessions s ON s.id = tre.session_id
 		JOIN scoped sc ON sc.id = tre.session_id
 		` + eventAnchorJoin + `
-		WHERE ` + prefilter
+		WHERE ` + prefilter + pgPatchEventDedupSQL
 }
 
 // pgImageTextBranches search extracted image text as more tool_result content,

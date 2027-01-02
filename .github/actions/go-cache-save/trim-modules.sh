@@ -8,7 +8,14 @@ keep="$(mktemp)"
 trap 'rm -f "$keep"' EXIT
 for file in go.mod tools/go.mod; do
   go list -modfile="$file" -m -f '{{.Dir}}' all
-done > "$keep"
+done | sed '/^$/d' > "$keep"
+# Go prints Windows paths with backslashes and find prints slashes. Without the
+# same form on both sides, no path matches and every module is deleted.
+if [ "${RUNNER_OS:-}" = 'Windows' ]; then
+  modules="$(cygpath -u "$modules")"
+  cygpath -u -f "$keep" > "$keep.unix"
+  mv "$keep.unix" "$keep"
+fi
 
 # A module directory is named path@version. The cache directory holds downloads.
 find "$modules" -path "$modules/cache" -prune -o -type d -name '*@*' -prune -print |

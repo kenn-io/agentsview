@@ -193,7 +193,8 @@ func build(ctx context.Context, o options, work string, stderr io.Writer) ([]*te
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w", err)
 	}
-	args := append([]string{"test", "-c", "-o", work + string(filepath.Separator)}, flags...)
+	// go test leaves debug data out of the binaries it runs, but not with -c.
+	args := append([]string{"test", "-c", "-ldflags=-s -w", "-o", work + string(filepath.Separator)}, flags...)
 	compile := consolewindow.CommandContext(ctx, "go", append(args, o.packages...)...)
 	compile.Stdout, compile.Stderr = stderr, stderr
 	if err := compile.Run(); err != nil {

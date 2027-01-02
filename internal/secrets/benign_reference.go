@@ -147,6 +147,9 @@ func assignmentKeySpan(text string, valueStart int) (int, string) {
 	i := valueStart
 	if i > 0 && (text[i-1] == '"' || text[i-1] == '\'') {
 		i--
+		for i > 0 && text[i-1] == '\\' {
+			i--
+		}
 	}
 	for i > 0 && isAssignmentSpaceByte(text[i-1]) {
 		i--
@@ -160,6 +163,9 @@ func assignmentKeySpan(text string, valueStart int) (int, string) {
 	}
 	if i > 0 && (text[i-1] == '"' || text[i-1] == '\'') {
 		i--
+		for i > 0 && text[i-1] == '\\' {
+			i--
+		}
 	}
 	end := i
 	for i > 0 && isAssignmentKeyByte(text[i-1]) {

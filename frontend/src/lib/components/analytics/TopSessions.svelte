@@ -117,6 +117,7 @@
   <PanelStatus
     hasData={analytics.topSessions !== null}
     pending={analytics.querying.topSessions}
+    since={analytics.queriedAt.topSessions}
     error={analytics.errors.topSessions}
     onRetry={() => analytics.fetchTopSessions()}
     height={404}

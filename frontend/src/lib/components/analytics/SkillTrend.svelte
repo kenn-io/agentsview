@@ -263,6 +263,7 @@
   <PanelStatus
     hasData={skills !== null}
     pending={analytics.querying.skills}
+    since={analytics.queriedAt.skills}
     error={analytics.errors.skills}
     onRetry={() => analytics.fetchSkills()}
     loadingLabel={m.analytics_skill_trend_loading()}

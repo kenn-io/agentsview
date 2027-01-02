@@ -212,7 +212,9 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
+	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
+	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -237,6 +239,8 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
+	// Only a call saved without its input can change.
+	296: "EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.session_id = sessions.id AND COALESCE(tool_calls.input_json, '') = '')",
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

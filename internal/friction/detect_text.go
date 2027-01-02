@@ -116,7 +116,7 @@ func detectWorkarounds(msgs []Message, folded []string, subjectID string) []Sign
 		if !ok {
 			continue
 		}
-		out = append(out, Signal{
+		sig := Signal{
 			Kind:        KindWorkaround,
 			SubjectID:   subjectID,
 			SubjectKind: SubjectSession,
@@ -126,7 +126,13 @@ func detectWorkarounds(msgs []Message, folded []string, subjectID string) []Sign
 			Evidence:    workaroundEvidence(m.Text, match),
 			Ordinal:     new(m.Ordinal),
 			OccurredAt:  m.Timestamp,
-		})
+		}
+		fp := sig.Fingerprint()
+		sig.Text = TruncateWithMarker(secrets.Redact(m.Text), workaroundContextRunes)
+		if fp != sig.Fingerprint() {
+			sig.StoredFingerprint = fp
+		}
+		out = append(out, sig)
 	}
 	return out
 }

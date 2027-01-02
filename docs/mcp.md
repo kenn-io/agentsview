@@ -139,10 +139,10 @@ their session ID and ordinal. With `active_since`, you can narrow the results:
 - Set `latest_only` to `true` for the newest valid summary per session.
 - The default JSON budget is 12,000 bytes. Set `max_bytes` to change it or use
   `0` for no limit. The tool returns whole sessions in order and sets
-  `truncated` if the page exceeds the budget. It always keeps the first session
-  with summaries, even if that takes the result over budget. Sessions with only
-  ambiguous labels use the remaining space. Dropping their labels sets
-  `truncated` but does not add their IDs to `omitted_sessions`.
+  `truncated` if the page exceeds the budget. It always keeps the first
+  session with summaries, even if that takes the result over budget. Sessions
+  with only ambiguous labels use the remaining space. Dropping their labels
+  sets `truncated` but does not add their IDs to `omitted_sessions`.
 
 `limit` counts sessions before label exclusions (0 uses the default 20, max
 100). `next_cursor` advances past the entire page, including `omitted_sessions`.
@@ -467,13 +467,13 @@ request. Counts report `more than N` when a bounded probe finds more results, or
 candidate limits prevent an exact count. Failed probes add no hint, and the
 default scope already includes child sessions.
 
-`search_content`, `get_messages`, and `get_tool_calls` use a 12,000-byte response
-budget. Searches keep the first match even if it exceeds the budget. Searches
-with `concepts` ignore the budget and return every match up to `limit`.
-`omitted` tells you how many items were held back to fit the response.
-Pageable searches report `total` up to 500, along with `total_capped` when
-more matches exist, while message pages report `message_count`. Ranked searches
-have no cursor; if results are omitted, reduce `limit`.
+`search_content`, `get_messages`, and `get_tool_calls` use a 12,000-byte
+response budget. Searches keep the first match even if it exceeds the budget.
+Searches with `concepts` ignore the budget and return every match up to `limit`.
+`omitted` tells you how many items were held back to fit the response. Pageable
+searches report `total` up to 500, along with `total_capped` when more matches
+exist, while message pages report `message_count`. Ranked searches have no
+cursor; if results are omitted, reduce `limit`.
 
 When another page is available, the response includes `next_cursor`. To continue
 a `search_content` listing, pass `next_cursor` as the numeric `cursor` and echo
@@ -498,16 +498,17 @@ Pass a match's revision as `expected_revision` to `get_messages`. If the
 transcript changed in the meantime, `get_messages` returns `source_changed`, so
 repeat the search and use the updated citation.
 
-`get_messages` returns archived message text by default (`text_mode: "stored"`).
-Set `text_mode: "visible"` to read conversation text without inline thinking or
-tool renderings. Messages with a known empty projection, such as tool-only
-turns, count toward `filtered`. If the visible text is unavailable, the message
-includes the archived text and `gap: "visible_text_unavailable"`. Skip messages
-with this gap if you need dialogue only. Visible text is available through the
-local daemon, `--server` with API version 72 or later, and `--pg`. Older servers
-return archived text with the gap on every message. If the byte limit cuts a
-visible `around` window before the anchor, continue with `next_from` as `from`
-and omit `around`, `before`, and `after`.
+`get_messages` returns archived message text by default (`text_mode: "stored"`),
+with detected secrets masked. Set `text_mode: "visible"` to read conversation
+text without inline thinking or tool renderings. Messages with a known empty
+projection, such as tool-only turns, count toward `filtered`. If the visible
+text is unavailable, the message includes the archived text and
+`gap: "visible_text_unavailable"`. Skip messages with this gap if you need
+dialogue only. Visible text is available through the local daemon, `--server`
+with API version 72 or later, and `--pg`. Older servers return archived text
+with the gap on every message. If the byte limit cuts a visible `around` window
+before the anchor, continue with `next_from` as `from` and omit `around`,
+`before`, and `after`.
 
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep
@@ -617,7 +618,8 @@ first page. A row larger than the limit comes back alone, over the limit.
 - In `get_tool_usage`, `cursor` pages through `by_tool`, `by_agent`, then
   `trend`.
 - `get_skill_usage` returns skills, then the trend.
-- `get_quality_signals` returns example sessions, the trend, agents, and projects, in that order.
+- `get_quality_signals` returns example sessions, the trend, agents, and
+  projects, in that order.
 - `get_term_trends` returns the same dates for every term on each page.
 - `get_activity_report` has the same size limit. Pass `sessions_next_cursor`
   back as `sessions_cursor`.
@@ -638,19 +640,18 @@ account-level billing rows, appears in the totals but under no branch.
 Every `get_usage_summary` page repeats the numeric totals for the whole date
 range, so don't add them up across pages. Pages list `modelTotals`,
 `agentTotals`, `daily`, `projectTotals`, `branchTotals`, `machineTotals`, then
-`unpricedModels`. The counts in `sessionCounts.byProject` cover
-only the projects on that page.
+`unpricedModels`. The counts in `sessionCounts.byProject` cover only the
+projects on that page.
 
 Each `daily` row shows the date, token counts, and cost. If any model lacks a
 price, the row includes `unpriced: true` and `totalCost` covers only priced
 usage. To see one day's models, agents, projects, machines, and unpriced models,
 set `from` and `to` to that date and page through the lists above. Add
-`by_branch: true` for branches.
-To compare days for one model, project, agent, or machine, filter the range with
-`model`, `project`, `agent`, or `machine`. A
-[model alias](/docs/token-usage/#model-aliases) group name in `model` includes all
-its members, even when it is also a recorded model name. `modelTotals` lists the
-members separately.
+`by_branch: true` for branches. To compare days for one model, project, agent,
+or machine, filter the range with `model`, `project`, `agent`, or `machine`. A
+[model alias](/docs/token-usage/#model-aliases) group name in `model` includes
+all its members, even when it is also a recorded model name. `modelTotals` lists
+the members separately.
 
 In place of the `pricing` block, `cost_source` says whether costs were
 `computed` from token counts, `reported` by the source, or `mixed`. The
@@ -690,9 +691,9 @@ and `to`. `date` picks the day, week, or month and defaults to today in
 [`timezone`](#time-zones). Each page has up to 20 sessions by default (maximum
 100), ordered longest first or most expensive first when you set
 `sessions_sort: "cost"`. Pages show models, agents, and projects before
-sessions. `sessions_limit` applies only to sessions. Pass
-`sessions_next_cursor` back as `sessions_cursor` until the response has no next
-cursor, even if a page has no sessions.
+sessions. `sessions_limit` applies only to sessions. Pass `sessions_next_cursor`
+back as `sessions_cursor` until the response has no next cursor, even if a page
+has no sessions.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to

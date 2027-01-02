@@ -15,13 +15,17 @@
 </script>
 
 <script lang="ts">
+  import LoadWait from "./LoadWait.svelte";
+
   interface Props {
     label: string;
     shape: SkeletonShape;
     height: number;
+    /** When the running read began, on the `performance.now()` clock. */
+    since?: number;
   }
 
-  let { label, shape, height }: Props = $props();
+  let { label, shape, height, since }: Props = $props();
 
   const BAR_HEIGHTS = [35, 50, 42, 65, 55, 78, 60, 88, 70, 52, 66, 45];
   const ROW_WIDTHS = [82, 64, 73, 51, 60, 44];
@@ -30,6 +34,7 @@
 
 <div class="loading-state skeleton {shape.kind}" role="status" style:height="{height}px">
   <span class="kit-sr-only">{label}</span>
+  <div class="wait"><LoadWait {since} /></div>
   {#if shape.kind === "bars"}
     {#each { length: 24 } as _, i (i)}
       <span class="block" style:height="{BAR_HEIGHTS[i % BAR_HEIGHTS.length]}%"></span>
@@ -55,8 +60,16 @@
 <style>
   /* Holds the loaded panel's height, so its shape must never add to it. */
   .skeleton {
+    position: relative;
     box-sizing: border-box;
     overflow: hidden;
+  }
+
+  .wait {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
   }
 
   .block {

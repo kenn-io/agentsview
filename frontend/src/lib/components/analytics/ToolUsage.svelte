@@ -288,6 +288,7 @@
   <PanelStatus
     hasData={analytics.tools !== null}
     pending={analytics.querying.tools}
+    since={analytics.queriedAt.tools}
     error={analytics.errors.tools}
     onRetry={() => analytics.fetchTools()}
     loadingLabel={m.analytics_tool_usage_loading()}
