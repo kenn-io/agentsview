@@ -507,7 +507,8 @@ func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, da
 	}
 	rows, err := s.tx.QueryContext(ctx, `
 		SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
-		       CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END
+		       CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END,
+		       COALESCE(s.friction_rules_version, '')
 		FROM friction_digest_sessions ds
 		JOIN sessions s ON s.id = ds.subject_id
 		WHERE ds.date = ? AND ds.subject_kind = 'session' AND s.deleted_at IS NULL`, date)
@@ -518,14 +519,16 @@ func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, da
 	out := map[string]friction.DigestMember{}
 	for rows.Next() {
 		var (
-			m       friction.DigestMember
-			machine string
-			sub     int
+			m            friction.DigestMember
+			machine      string
+			sub          int
+			rulesVersion string
 		)
-		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &sub); err != nil {
+		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &sub, &rulesVersion); err != nil {
 			return nil, err
 		}
 		m.IsSubAgent = sub != 0
+		m.IsSkipped = rulesVersion == friction.SkippedRulesVersion || strings.HasSuffix(rulesVersion, ":skipped")
 		m.Machine = machine
 		if label := labels[machine]; label != "" {
 			m.Machine = label

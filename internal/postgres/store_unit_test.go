@@ -1394,6 +1394,55 @@ func TestPrepareServeStore_DowngradesOnIncompleteCleanupPrivilegeCheck(t *testin
 	assert.False(t, store.FrictionAvailable())
 }
 
+func TestPrepareServeStore_DowngradesOnMissingFilingStatePrivilegeWithNoPendingCleanup(t *testing.T) {
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "MAX(data_version)"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{int64(db.CurrentDataVersion())}}}, nil
+		case strings.Contains(query, "CREATE SCHEMA") || strings.Contains(query, "CREATE TABLE"):
+			return nil, &pgconn.PgError{Code: "42501", Message: "permission denied for schema"}
+		case strings.Contains(query, "SELECT value FROM sync_state WHERE key = 'data_version'"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{""}}}, nil
+		case strings.Contains(query, "model_pricing") && strings.Contains(query, "updated_at_typed"):
+			return &staticDriverRows{
+				cols: []string{"table_name", "column_name", "data_type"},
+				rows: [][]driver.Value{
+					{"model_pricing", "updated_at", "timestamp with time zone"},
+					{"model_pricing_bands", "updated_at", "timestamp with time zone"},
+					{"genai_pricing", "updated_at", "timestamp with time zone"},
+				},
+			}, nil
+		case strings.Contains(query, "pg_tables") || strings.Contains(query, "information_schema.tables"):
+			return &staticDriverRows{cols: []string{"n"}, rows: [][]driver.Value{{int64(1)}}}, nil
+		case strings.Contains(query, "SELECT value FROM sync_state"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{"done"}}}, nil
+		case strings.Contains(query, "SELECT EXISTS") && strings.Contains(query, "total_output_tokens"):
+			return &staticDriverRows{cols: []string{"p"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "SHOW transaction_read_only"):
+			return &staticDriverRows{cols: []string{"ro"}, rows: [][]driver.Value{{"off"}}}, nil
+		case strings.Contains(query, "INSERT INTO insights"):
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{int64(1)}}}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "GROUP BY subject_id"):
+			// Zero pending orphans or trashed sessions at startup.
+			return &staticDriverRows{cols: []string{"id", "is_orphan"}}, nil
+		case strings.Contains(query, "sessions_skipped"):
+			return &staticDriverRows{cols: []string{"snap"}}, nil
+		case strings.Contains(query, "has_table_privilege(to_regclass('friction_filing_state')"):
+			// Missing friction_filing_state privilege even though startup has no
+			// pending cleanup rows.
+			return &staticDriverRows{cols: []string{"can_write"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		default:
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		}
+	})
+	store := &Store{pg: pg, ownedDB: pg}
+	err := prepareServeStore(t.Context(), store, "public")
+	require.NoError(t, err)
+	assert.False(t, store.FrictionAvailable(), "missing cleanup grant must downgrade FrictionAvailable even when no cleanup is pending at startup")
+}
+
 func TestReadOnlyPG_GetFrictionDigestPreservesCleanStoredCountAndMarkdown(t *testing.T) {
 	builtAt := time.Date(2026, 9, 22, 1, 0, 0, 0, time.UTC)
 	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {

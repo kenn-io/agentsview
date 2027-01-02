@@ -805,8 +805,8 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"k", "v"}}, nil
 		case strings.Contains(query, "FROM friction_digest_sessions ds"):
 			return &staticDriverRows{
-				cols: []string{"id", "m", "fp", "ag", "sub"},
-				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false}},
+				cols: []string{"id", "m", "fp", "ag", "sub", "rv"},
+				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false, friction.RulesVersion}},
 			}, nil
 		case strings.Contains(query, "FROM friction_findings"):
 			return &staticDriverRows{

@@ -1052,3 +1052,129 @@ func TestReconcileMultiDayTrashPrunesStaleCountedOnAffectedDate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, decoded.Counted, "stale (fp, s-a) pair on affected Day 1 must be pruned during multi-day trash")
 }
+
+func TestReconcileRestoreOverBudgetSessionPreservesSkippedCount(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	seedFrictionFindingSession(t, fdb.DB, "s-scan", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-overbudget", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", nil)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-overbudget", nil, friction.SkippedRulesVersion, "h-skip"))
+
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 1, SessionsSkipped: []string{"s-overbudget"},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-scan", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-overbudget", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-overbudget"})
+	require.NoError(t, err)
+
+	dTrashed, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, dTrashed)
+	assert.Equal(t, 1, dTrashed.SessionsScanned)
+	trashedSnap, err := friction.DecodeStoredSnapshot(dTrashed.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Empty(t, trashedSnap.SessionsSkipped)
+
+	_, err = fdb.RestoreSessionIDs(ctx, "s-overbudget")
+	require.NoError(t, err)
+
+	dRestored, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, dRestored)
+	assert.Equal(t, 1, dRestored.SessionsScanned, "restoring an over-budget session must not inflate SessionsScanned")
+	restoredSnap, err := friction.DecodeStoredSnapshot(dRestored.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s-overbudget"}, restoredSnap.SessionsSkipped)
+
+	listed, err := fdb.ListFrictionDigests(ctx, "2026-09-15", "2026-09-15")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, 1, listed[0].SessionsScanned)
+}
+
+func TestReconcileCountedOnlyCleanupPreservesCleanInsightAndRevision(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	adb := annotationdb.New(fdb.DB)
+	path := fdb.Path()
+
+	liveF := makeFinding("s-live", friction.KindError, "Bash", "live failure", 0)
+	trashedF := makeFinding("s-trashed", friction.KindError, "Bash", "old trashed failure", 0)
+	seedFrictionFindingSession(t, fdb.DB, "s-live", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{liveF})
+	seedFrictionFindingSession(t, fdb.DB, "s-trashed", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", []db.FrictionFinding{trashedF})
+
+	// Revision 1 already excludes s-trashed from visible signals and counts,
+	// leaving only historical Counted bookkeeping referencing s-trashed.
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		Signals: []friction.Signal{signalFromTestFinding(liveF)}, SessionsScanned: 1,
+		Counted: []friction.PatternSubject{
+			{Fingerprint: liveF.Fingerprint, SubjectID: "s-live"},
+			{Fingerprint: trashedF.Fingerprint, SubjectID: "s-trashed"},
+		},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-live", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-trashed", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []FrictionPatternUpdate{
+		{Fingerprint: liveF.Fingerprint, Kind: "error", Title: liveF.Title, Date: "2026-09-15", SubjectID: "s-live", Ordinal: liveF.MessageOrdinal, Occurrences: 1},
+	}))
+
+	insightID, err := adb.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review", DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "clean post-trash summary", CacheKey: "k-clean-post-trash",
+		ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"1"}}`,
+	})
+	require.NoError(t, err)
+
+	// Mark s-trashed deleted directly (pre-upgrade state) and reopen so startup
+	// cleanup reconciles the Counted bookkeeping without changing visible digest content.
+	_, err = fdb.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-16T01:00:00Z' WHERE id = 's-trashed'`)
+	require.NoError(t, err)
+	require.NoError(t, fdb.Close())
+
+	reopened, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	rfdb := New(reopened)
+	radb := annotationdb.New(reopened)
+
+	d, err := rfdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Equal(t, 1, d.Revision, "Counted-only cleanup must not bump digest revision")
+	cleanedSnap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, []friction.PatternSubject{{Fingerprint: liveF.Fingerprint, SubjectID: "s-live"}}, cleanedSnap.Counted)
+
+	got, err := radb.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	require.NotNil(t, got, "Counted-only cleanup must preserve clean post-trash friction_review insight")
+	cached, err := radb.GetCachedInsight(ctx, "k-clean-post-trash")
+	require.NoError(t, err)
+	require.NotNil(t, cached)
+}

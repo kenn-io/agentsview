@@ -39,14 +39,15 @@ type ReconcileReport struct {
 	Created, Linked, Retry, NeedsPerson int
 }
 
-// Reconcile retries patterns waiting to retry, whatever their age, so a
-// retry ends in a link or in needs_person, then files recent unlinked
-// patterns the policy covers, most frequent first. It skips patterns a
-// person paused or must settle and those not yet due, and records why a
-// pattern stays unlinked. While Kata is not ready it does nothing, so an
-// outage costs no attempts. Because each pass looks at the stored patterns
-// afresh, a restart, an outage, or turning automatic filing on later needs
-// no catch-up of its own.
+// Reconcile retries eligible patterns waiting to retry, whatever their age, so
+// a retry ends in a link or in needs_person, then files recent unlinked
+// patterns the policy covers, most frequent first. Retries ignore Since and
+// MaxNew, while still honoring MinSessions so trashing a session below the
+// threshold pauses automatic filing. It skips patterns a person paused or must
+// settle and those not yet due, and records why a pattern stays unlinked. While
+// Kata is not ready it does nothing, so an outage costs no attempts. Because
+// each pass looks at the stored patterns afresh, a restart, an outage, or
+// turning automatic filing on later needs no catch-up of its own.
 func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error) {
 	var rep ReconcileReport
 	if f.Kata.Status(ctx, false).State != kata.StateReady {
@@ -55,7 +56,10 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	// Read every candidate before filing any: filing takes a pattern out of
 	// the retry state, which would shift the offset-based pages.
 	seen := map[string]bool{}
-	retries, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{FilingState: frictiondb.FrictionFilingRetry}, seen)
+	retries, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{
+		FilingState: frictiondb.FrictionFilingRetry,
+		MinSessions: p.MinSessions,
+	}, seen)
 	if err != nil {
 		return rep, err
 	}
@@ -74,7 +78,12 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 			return rep, err
 		}
 		var pol *Policy
-		if i >= retryCount {
+		if i < retryCount {
+			if p.MinSessions > 0 {
+				retryPol := Policy{MinSessions: p.MinSessions}
+				pol = &retryPol
+			}
+		} else {
 			if p.MaxNew > 0 && newAttempted >= p.MaxNew {
 				break
 			}

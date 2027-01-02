@@ -134,6 +134,7 @@ type DigestMember struct {
 	FilePath   string
 	Agent      string
 	IsSubAgent bool
+	IsSkipped  bool
 }
 
 // RecomputedPattern holds the pattern recurrence fields derived strictly from
@@ -274,7 +275,7 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 			return err
 		}
 
-		rebuilt, changed, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet)
+		rebuilt, changed, visibleChanged, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet)
 		if err != nil {
 			return fmt.Errorf("rebuilding friction digest %s: %w", date, err)
 		}
@@ -291,14 +292,20 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		md := RenderMarkdown(rebuilt.DigestSnapshot)
 		summary := RenderSummaryJSON(rebuilt.DigestSnapshot)
 		sum := sha256.Sum256(md)
+		nextRevision := revision
+		if visibleChanged {
+			nextRevision = revision + 1
+		}
 		if err := store.SaveReconciledDigest(
 			ctx, date, rebuilt.SessionsScanned, newSnapJSON, summary, md,
-			hex.EncodeToString(sum[:]), revision+1,
+			hex.EncodeToString(sum[:]), nextRevision,
 		); err != nil {
 			return err
 		}
-		if err := store.DeleteFrictionReviewInsights(ctx, date); err != nil {
-			return err
+		if visibleChanged {
+			if err := store.DeleteFrictionReviewInsights(ctx, date); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -438,7 +445,7 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		sum := sha256.Sum256(md)
 		if err := store.SaveReconciledDigest(
 			ctx, date, lockedSnap.SessionsScanned, newSnapJSON, summary, md,
-			hex.EncodeToString(sum[:]), revision+1,
+			hex.EncodeToString(sum[:]), revision,
 		); err != nil {
 			return err
 		}
@@ -452,7 +459,7 @@ func rebuildSnapshot(
 	prior StoredSnapshot,
 	liveMembers map[string]DigestMember,
 	changedSet map[string]bool,
-) (StoredSnapshot, bool, map[string]bool, error) {
+) (StoredSnapshot, bool, bool, map[string]bool, error) {
 	// Collect any non-member session IDs referenced by prior (e.g. skipped
 	// sessions or fixtures with partial membership) so we only drop sessions
 	// that are actually trashed or deleted.
@@ -483,7 +490,7 @@ func rebuildSnapshot(
 		var err error
 		extraLive, err = store.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(extraCheckSet)))
 		if err != nil {
-			return StoredSnapshot{}, false, nil, err
+			return StoredSnapshot{}, false, false, nil, err
 		}
 	}
 	isLive := func(id string) bool {
@@ -516,11 +523,12 @@ func rebuildSnapshot(
 		}
 	}
 
-	// Restored sessions are live members in changedSet not already present in
-	// prior.Signals. Load their findings from friction_findings and merge them.
+	// Restored sessions are live non-skipped members in changedSet not already
+	// present in prior.Signals. Load their findings from friction_findings and
+	// merge them.
 	var restoredIDs []string
 	for id := range changedSet {
-		if _, ok := liveMembers[id]; ok && !presentInPrior[id] {
+		if m, ok := liveMembers[id]; ok && !presentInPrior[id] && !m.IsSkipped {
 			restoredIDs = append(restoredIDs, id)
 		}
 	}
@@ -528,7 +536,7 @@ func rebuildSnapshot(
 	if len(restoredIDs) > 0 {
 		restoredSignals, err := store.LoadRestoredSignals(ctx, liveMembers, restoredIDs)
 		if err != nil {
-			return StoredSnapshot{}, false, nil, err
+			return StoredSnapshot{}, false, false, nil, err
 		}
 		if len(restoredSignals) > 0 {
 			for _, sig := range restoredSignals {
@@ -553,11 +561,24 @@ func rebuildSnapshot(
 		return liveMembers[id].IsSubAgent
 	})
 
+	skippedSet := map[string]bool{}
 	var keptSkipped []string
 	for _, id := range prior.SessionsSkipped {
-		if isLive(id) {
+		if isLive(id) && !skippedSet[id] {
+			skippedSet[id] = true
 			keptSkipped = append(keptSkipped, id)
 		}
+	}
+	addedSkipped := false
+	for id := range changedSet {
+		if m, ok := liveMembers[id]; ok && m.IsSkipped && !skippedSet[id] {
+			skippedSet[id] = true
+			keptSkipped = append(keptSkipped, id)
+			addedSkipped = true
+		}
+	}
+	if addedSkipped {
+		slices.Sort(keptSkipped)
 	}
 
 	countedSet := map[PatternSubject]bool{}
@@ -579,13 +600,9 @@ func rebuildSnapshot(
 		})
 	}
 
-	skippedSet := make(map[string]bool, len(keptSkipped))
-	for _, id := range keptSkipped {
-		skippedSet[id] = true
-	}
 	liveScanned := 0
-	for id := range liveMembers {
-		if !skippedSet[id] {
+	for id, m := range liveMembers {
+		if !skippedSet[id] && !m.IsSkipped {
 			liveScanned++
 		}
 	}
@@ -611,14 +628,30 @@ func rebuildSnapshot(
 	}
 	priorCanon, err := EncodeStoredSnapshot(priorNormalized)
 	if err != nil {
-		return StoredSnapshot{}, false, nil, err
+		return StoredSnapshot{}, false, false, nil, err
 	}
 	rebuiltCanon, err := EncodeStoredSnapshot(rebuilt)
 	if err != nil {
-		return StoredSnapshot{}, false, nil, err
+		return StoredSnapshot{}, false, false, nil, err
 	}
 	changed := !bytes.Equal(priorCanon, rebuiltCanon)
-	return rebuilt, changed, touchedFPs, nil
+	visibleChanged := false
+	if changed {
+		priorVis := priorNormalized
+		priorVis.Counted = nil
+		rebuiltVis := rebuilt
+		rebuiltVis.Counted = nil
+		priorVisCanon, err := EncodeStoredSnapshot(priorVis)
+		if err != nil {
+			return StoredSnapshot{}, false, false, nil, err
+		}
+		rebuiltVisCanon, err := EncodeStoredSnapshot(rebuiltVis)
+		if err != nil {
+			return StoredSnapshot{}, false, false, nil, err
+		}
+		visibleChanged = !bytes.Equal(priorVisCanon, rebuiltVisCanon)
+	}
+	return rebuilt, changed, visibleChanged, touchedFPs, nil
 }
 
 func sortSessionSignals(signals []Signal, members map[string]DigestMember) {

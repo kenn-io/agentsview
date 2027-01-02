@@ -442,7 +442,7 @@ func TestReconcileUsesRebuiltDigest(t *testing.T) {
 }
 
 func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
-	// Three recurring errors seen in 3, 2 and 2 sessions, and a correction
+	// Three recurring errors seen in 3, 2 and 2 sessions, and a recurring error
 	// already waiting to retry.
 	var sigs []friction.Signal
 	for i, sessions := range []int{3, 2, 2} {
@@ -450,13 +450,14 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 			sigs = append(sigs, toolError(fmt.Sprintf("failure %d", i), fmt.Sprintf("claude:s%d", j)))
 		}
 	}
-	sigs = append(sigs, correction)
+	retrying := toolError("retrying failure", "claude:r0")
+	sigs = append(sigs, retrying, toolError("retrying failure", "claude:r1"))
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, sigs...)
 	now := f.Now()
 	next := now.Add(-time.Minute)
 	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
-		Fingerprint: correction.Fingerprint(), State: frictiondb.FrictionFilingRetry, Attempts: 1,
+		Fingerprint: retrying.Fingerprint(), State: frictiondb.FrictionFilingRetry, Attempts: 1,
 		FirstFailedAt: &next, NextAttemptAt: &next, UpdatedAt: next,
 	}))
 
@@ -465,7 +466,7 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Created: 2}, rep, "the retry plus one new pattern")
-	assert.NotNil(t, patternRow(t, d, correction.Fingerprint()).Issue, "a retry does not count against the cap")
+	assert.NotNil(t, patternRow(t, d, retrying.Fingerprint()).Issue, "a retry does not count against the cap")
 	assert.NotNil(t, patternRow(t, d, toolError("failure 0", "claude:s0").Fingerprint()).Issue, "the most frequent goes first")
 	assert.Nil(t, patternRow(t, d, toolError("failure 1", "claude:s0").Fingerprint()).Issue)
 

@@ -945,3 +945,103 @@ func TestReconcileAmbiguousLookupAfterConcurrentTrashDoesNotMarkNeedsPerson(t *t
 	assert.Nil(t, row.Filing, "ineligible pattern must not be marked needs_person on ambiguous lookup")
 	assert.Equal(t, 1, row.SessionCount)
 }
+
+func TestReconcileRetryRespectsMinSessionsOnConcurrentTrash(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		existingKata int
+	}{
+		{"single_match", 1},
+		{"ambiguous_matches", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := katatest.New(t)
+			d := dbtest.OpenTestDB(t)
+			dbtest.SeedSession(t, d, "claude:s1", "proj")
+			dbtest.SeedSession(t, d, "claude:s2", "proj")
+
+			sig1 := friction.Signal{
+				Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+				Detector: "error", ToolName: "Bash", Text: "retry failure", Ordinal: new(1),
+				Evidence: "LIVE-S1",
+			}
+			sig2 := friction.Signal{
+				Kind: friction.KindError, SubjectID: "claude:s2", SubjectKind: friction.SubjectSession,
+				Detector: "error", ToolName: "Bash", Text: "retry failure", Ordinal: new(2),
+				Evidence: "TRASHED-S2",
+			}
+			fp := sig1.Fingerprint()
+			snap, err := review.EncodeSnapshot(review.Snapshot{
+				Date: "2026-09-01", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+				Signals: []friction.Signal{sig1, sig2}, SessionsScanned: 2,
+			})
+			require.NoError(t, err)
+			require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+				Date: "2026-09-01", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+				BuiltAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+				SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+				MarkdownSHA256: "sha", RunID: "run-1",
+			}, []frictiondb.FrictionDigestSubject{
+				{SubjectID: "claude:s1", Date: "2026-09-01", SubjectKind: friction.SubjectSession},
+				{SubjectID: "claude:s2", Date: "2026-09-01", SubjectKind: friction.SubjectSession},
+			}, []frictiondb.FrictionPatternUpdate{
+				{Fingerprint: fp, Kind: "error", Title: sig1.Title(), Date: "2026-09-01", SubjectID: "claude:s1", Ordinal: sig1.Ordinal, Occurrences: 1},
+				{Fingerprint: fp, Kind: "error", Title: sig2.Title(), Date: "2026-09-01", SubjectID: "claude:s2", Ordinal: sig2.Ordinal, Occurrences: 1},
+			}))
+
+			now := time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
+			firstFailed := now.Add(-2 * time.Hour)
+			nextRetry := now.Add(-time.Minute)
+			require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+				Fingerprint:   fp,
+				State:         frictiondb.FrictionFilingRetry,
+				Attempts:      1,
+				FirstFailedAt: &firstFailed,
+				NextAttemptAt: &nextRetry,
+				LastError:     "transient kata error",
+				UpdatedAt:     firstFailed,
+			}))
+
+			conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+			for i := 1; i <= tc.existingKata; i++ {
+				_, err := conn.CreateIssue(t.Context(), fmt.Sprintf("pre-retry-%d", i), kata.CreateIssue{
+					Title:    fmt.Sprintf("existing %d", i),
+					Body:     "body",
+					Metadata: map[string]any{filing.MetadataFingerprint: fp},
+				})
+				require.NoError(t, err)
+			}
+
+			// Trash s2 while FindByMetadata runs on the retry candidate: live
+			// sessions drop from 2 to 1 (below MinSessions=2), so Reconcile
+			// must neither link a single match nor mark ambiguous matches
+			// needs_person.
+			trashed := false
+			f := &filing.Filer{
+				Kata: &hookLookupKata{
+					Conn: conn,
+					onFind: func() {
+						if !trashed {
+							trashed = true
+							_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s2"})
+							require.NoError(t, err)
+						}
+					},
+				},
+				Store: d,
+				Now:   func() time.Time { return now },
+			}
+
+			rep, err := f.Reconcile(t.Context(), filing.Policy{
+				Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-15",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, filing.ReconcileReport{}, rep)
+			row := patternRow(t, d, fp)
+			assert.Nil(t, row.Issue, "retry dropped below MinSessions must not link a Kata issue")
+			require.NotNil(t, row.Filing)
+			assert.Equal(t, frictiondb.FrictionFilingRetry, row.Filing.State, "retry dropped below MinSessions must not transition to needs_person")
+			assert.Equal(t, 1, row.SessionCount)
+		})
+	}
+}
