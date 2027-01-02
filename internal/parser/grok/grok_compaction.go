@@ -143,7 +143,7 @@ func parseGrokCompactedSegments(
 	}
 	cuts := make([]int, 0, len(checkpoints))
 	reducer := newGrokSegmentReducer(ctx)
-	_, err := parser.ReadJSONLFrom(ctx, path, 0, func(line string) {
+	err := parser.ReadJSONLFull(ctx, path, func(line string) {
 		if !gjson.Valid(line) {
 			return
 		}

@@ -1,6 +1,8 @@
 package copilot
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,4 +78,74 @@ func TestCopilotStoreFingerprintWorkScalesWithChangedUsage(t *testing.T) {
 			assert.Equal(t, int64(2), cache.usageRows-rowsBefore, "only the changed session's two usage rows are read")
 		})
 	}
+}
+
+func TestCopilotStoreFreshnessPreservesIdentityAndRefreshesV4Fingerprint(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store := createCopilotUsageStore(t, root)
+	_, err := store.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('renamed');
+		INSERT INTO assistant_usage_events(session_id,model,input_tokens,output_tokens,created_at)
+		VALUES ('renamed', 'gpt-5.4', 100, 3, '2026-09-04T17:00:02Z')`)
+	require.NoError(t, err)
+
+	path := filepath.Join(root, copilotStateDir, "renamed.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	rawTranscript := []byte(
+		`{"type":"session.start","timestamp":"2026-09-04T17:00:00Z","data":{"sessionId":"real"}}{"type":"user.message","timestamp":"2026-09-04T17:00:01Z","data":{"content":"Hello"}}` + "\n",
+	)
+	require.NoError(t, os.WriteFile(path, rawTranscript, 0o644))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	stat := parser.FileStatTupleDigest(0xC3, path)
+	require.NotZero(t, stat)
+	sum := sha256.Sum256(rawTranscript)
+	size, mtime := CopilotCompositeFileStat(path, info)
+	stalePayload, err := (copilotTranscriptFingerprint{
+		Stat:      stat,
+		Size:      size,
+		Mtime:     mtime,
+		Hash:      hex.EncodeToString(sum[:]),
+		SessionID: "renamed",
+		UsesStore: false,
+	}).encode()
+	require.NoError(t, err)
+
+	// Stale v4 and v5 fingerprints with matching stat/size/mtime/hash but
+	// UsesStore=false from before trailing-record recovery must not be reused.
+	for _, staleVersion := range []string{"v4", "v5"} {
+		provider := newCopilotTestProvider(t, root)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+
+		staleFP := fmt.Sprintf("copilot-session:%s:%s:", staleVersion, stalePayload)
+		fpBefore, err := provider.FingerprintWithStored(t.Context(), sources[0], func(string) (string, bool) {
+			return staleFP, true
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "renamed", provider.sources.cache.transcripts[path].SessionID, staleVersion)
+		assert.True(t, provider.sources.cache.transcripts[path].UsesStore, staleVersion)
+		assert.True(t, strings.HasPrefix(fpBefore.Hash, "copilot-session:v6:"), staleVersion)
+	}
+
+	provider := newCopilotTestProvider(t, root)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	fpBefore, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+
+	// Parser and freshness must agree on session identity ("copilot:renamed").
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "copilot:renamed", outcome.Results[0].Result.Session.ID)
+
+	_, err = store.ExecContext(t.Context(), `INSERT INTO assistant_usage_events(session_id,model,input_tokens,output_tokens,created_at)
+		VALUES ('renamed', 'gpt-5.4', 100, 9, '2026-09-04T17:00:05Z')`)
+	require.NoError(t, err)
+	fpAfter, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, fpBefore.Hash, fpAfter.Hash, "usage-store change must refresh fingerprint")
 }

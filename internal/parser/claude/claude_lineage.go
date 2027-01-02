@@ -268,30 +268,35 @@ func claudeSniffHeadLines(
 			}
 			return claudeHeadSniff{forkParentID: forkParentID}, lr.BytesRead, nil
 		}
-		if !gjson.ValidBytes(lineBytes) {
-			continue
+		var lineBatch [][]byte
+		if gjson.ValidBytes(lineBytes) {
+			lineBatch = [][]byte{lineBytes}
+		} else {
+			lineBatch = parser.RecoverTrailingJSONObjectsBytes(lineBytes)
 		}
-		uuid := gjson.GetBytes(lineBytes, "uuid").Str
-		if uuid == "" {
-			if gjson.GetBytes(lineBytes, "type").Str == "derived-from" {
-				if id := claudeDerivedFromForkParent(lineBytes); id != "" {
-					forkParentID = id
+		for _, rec := range lineBatch {
+			uuid := gjson.GetBytes(rec, "uuid").Str
+			if uuid == "" {
+				if gjson.GetBytes(rec, "type").Str == "derived-from" {
+					if id := claudeDerivedFromForkParent(rec); id != "" {
+						forkParentID = id
+					}
 				}
+				continue
 			}
-			continue
+			// The first chain entry of a well-formed transcript (or of a
+			// replayed copy, which starts at the conversation root) has no
+			// parentUuid. Any other head shape is unexpected: fail open.
+			if gjson.GetBytes(rec, "parentUuid").Str != "" {
+				return claudeHeadSniff{forkParentID: forkParentID}, lr.BytesRead, nil
+			}
+			return claudeHeadSniff{
+				rootUUID:     uuid,
+				rootIsBG:     gjson.GetBytes(rec, "sessionKind").Str == "bg",
+				ok:           true,
+				forkParentID: forkParentID,
+			}, lr.BytesRead, nil
 		}
-		// The first chain entry of a well-formed transcript (or of a
-		// replayed copy, which starts at the conversation root) has no
-		// parentUuid. Any other head shape is unexpected: fail open.
-		if gjson.GetBytes(lineBytes, "parentUuid").Str != "" {
-			return claudeHeadSniff{forkParentID: forkParentID}, lr.BytesRead, nil
-		}
-		return claudeHeadSniff{
-			rootUUID:     uuid,
-			rootIsBG:     gjson.GetBytes(lineBytes, "sessionKind").Str == "bg",
-			ok:           true,
-			forkParentID: forkParentID,
-		}, lr.BytesRead, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return claudeHeadSniff{}, lr.BytesRead, err
@@ -369,19 +374,24 @@ func claudeScanUUIDs(
 		if !ok {
 			break
 		}
-		if !gjson.ValidBytes(lineBytes) {
-			continue
+		var lineBatch [][]byte
+		if gjson.ValidBytes(lineBytes) {
+			lineBatch = [][]byte{lineBytes}
+		} else {
+			lineBatch = parser.RecoverTrailingJSONObjectsBytes(lineBytes)
 		}
-		uuid := gjson.GetBytes(lineBytes, "uuid").Str
-		if uuid == "" {
-			continue
+		for _, rec := range lineBatch {
+			uuid := gjson.GetBytes(rec, "uuid").Str
+			if uuid == "" {
+				continue
+			}
+			entryType := gjson.GetBytes(rec, "type").Str
+			visit(claudeForkLine{
+				uuid:       uuid,
+				parentUUID: gjson.GetBytes(rec, "parentUuid").Str,
+				chainEntry: entryType == "user" || entryType == "assistant",
+			})
 		}
-		entryType := gjson.GetBytes(lineBytes, "type").Str
-		visit(claudeForkLine{
-			uuid:       uuid,
-			parentUUID: gjson.GetBytes(lineBytes, "parentUuid").Str,
-			chainEntry: entryType == "user" || entryType == "assistant",
-		})
 	}
 	return lr.Err() == nil, nil
 }
@@ -679,16 +689,29 @@ func claudeResolveMarkedForkLineage(
 		if !ok {
 			break
 		}
-		if !gjson.ValidBytes(line) || gjson.GetBytes(line, "uuid").Str == "" {
-			continue
+		var lineBatch [][]byte
+		if gjson.ValidBytes(line) {
+			lineBatch = [][]byte{line}
+		} else {
+			lineBatch = parser.RecoverTrailingJSONObjectsBytes(line)
 		}
-		uuidLines++
-		marker := gjson.GetBytes(line, "forkedFrom.sessionId").Str
-		if marker == "" {
+		done := false
+		for _, rec := range lineBatch {
+			if gjson.GetBytes(rec, "uuid").Str == "" {
+				continue
+			}
+			uuidLines++
+			marker := gjson.GetBytes(rec, "forkedFrom.sessionId").Str
+			if marker == "" {
+				done = true
+				break
+			}
+			markedThrough, parent = uuidLines, strings.Clone(marker)
+			parentRowID = gjson.GetBytes(rec, "sessionId").Str
+		}
+		if done {
 			break
 		}
-		markedThrough, parent = uuidLines, strings.Clone(marker)
-		parentRowID = gjson.GetBytes(line, "sessionId").Str
 	}
 	// A marker naming the transcript's own session marks no copy. The
 	// session is the one its rows state; the file name stands in only for

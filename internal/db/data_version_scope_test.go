@@ -779,3 +779,65 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestTranscriptMayContainDamagedJSONL(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cleanPath := filepath.Join(dir, "clean.jsonl")
+	require.NoError(t, os.WriteFile(cleanPath, []byte(
+		"{\"type\":\"user\",\"content\":\"hello\"}\n\n{\"type\":\"assistant\",\"content\":\"world\"}\n",
+	), 0o644))
+	damagedPath := filepath.Join(dir, "damaged.jsonl")
+	require.NoError(t, os.WriteFile(damagedPath, []byte(
+		"{\"type\":\"user\",\"content\":\"hello\"}\n{\"type\":\"assistant\",\"content\":\"cut{\"type\":\"user\",\"content\":\"recovered\"}\n",
+	), 0o644))
+	unterminatedPath := filepath.Join(dir, "unterminated.jsonl")
+	require.NoError(t, os.WriteFile(unterminatedPath, []byte(
+		"{\"type\":\"user\",\"content\":\"hello\"}\n{\"type\":\"assistant\",\"content\":\"still writing",
+	), 0o644))
+	forkedPath := filepath.Join(dir, "forked.jsonl")
+	require.NoError(t, os.WriteFile(forkedPath, []byte(
+		"{\"type\":\"session_meta\",\"payload\":{\"forked_from_id\":\"parent-1\"}}\n",
+	), 0o644))
+	ompParentPath := filepath.Join(dir, "omp-parent.jsonl")
+	require.NoError(t, os.WriteFile(ompParentPath, []byte(
+		"{\"type\":\"session\",\"id\":\"parent-1\"}\n",
+	), 0o644))
+	ompChildDir := filepath.Join(dir, "omp-parent")
+	require.NoError(t, os.MkdirAll(ompChildDir, 0o755))
+	ompChildPath := filepath.Join(ompChildDir, "Scout.jsonl")
+	require.NoError(t, os.WriteFile(ompChildPath, []byte(
+		"{\"type\":\"session\",\"id\":\"child-1\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n",
+	), 0o644))
+
+	ctx := t.Context()
+	d := coretest.Open(t)
+	cases := []struct {
+		name  string
+		agent string
+		path  string
+		want  bool
+	}{
+		{"clean_claude", "claude", cleanPath, false},
+		{"damaged_claude", "claude", damagedPath, true},
+		{"unterminated_claude", "claude", unterminatedPath, true},
+		{"forked_codex_dependency_marker", "codex", forkedPath, true},
+		{"omp_standalone_clean", "omp", cleanPath, false},
+		{"omp_subagent_with_sibling_parent", "omp", ompChildPath, true},
+		{"missing_file", "claude", filepath.Join(dir, "missing.jsonl"), true},
+		{"non_plain_provider", "copilot", cleanPath, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got bool
+			err := d.Reader().QueryRow(
+				ctx,
+				"SELECT agentsview_transcript_may_contain_damaged_jsonl(?, ?)",
+				tc.agent, tc.path,
+			).Scan(&got)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

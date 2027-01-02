@@ -214,6 +214,14 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	},
 	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
 	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {}, // Empty retry marker for version 298 selective damaged-JSONL checks.
+	298: {
+		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
+		parser.AgentCopilot,
+		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI,
+		parser.AgentGrok,
+	},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -240,6 +248,14 @@ var DataVersionSessionScopes = map[int]string{
 	292: TranscriptContains("CommandExecution"),
 	// Only a call saved without its input can change.
 	296: "EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.session_id = sessions.id AND COALESCE(tool_calls.input_json, '') = '')",
+	298: TranscriptMayContainDamagedJSONL(),
+}
+
+// DataVersionInvalidatesSkipCache forces skipped_files invalidation for the
+// version's providers even when DataVersionSessionScopes narrows existing rows.
+// Use when a parser change can recover files that earlier versions skipped.
+var DataVersionInvalidatesSkipCache = map[int]bool{
+	298: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -268,6 +284,79 @@ func TranscriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
 
+// TranscriptMayContainDamagedJSONL matches plain JSONL transcripts that contain
+// any non-empty line failing JSON validation (or any dependency marker /
+// supplementary input), while stamping clean single-file JSONL sessions current
+// without reparsing.
+func TranscriptMayContainDamagedJSONL() string {
+	return "agentsview_transcript_may_contain_damaged_jsonl(COALESCE(agent, ''), COALESCE(file_path, ''))"
+}
+
+func transcriptMayContainDamagedJSONL(agent, path string) bool {
+	agentType := parser.AgentType(agent)
+	if !isPlainTranscript(agentType, path) {
+		return true
+	}
+	if transcriptHasExternalInputs(agentType, path) {
+		return true
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	markers := transcriptDependencyMarkers[agentType]
+	lr := parser.NewLineReader(f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !parser.ValidJSONText(trimmed) {
+			return true
+		}
+		if len(markers) > 0 {
+			decoded := decodeASCIIUnicodeEscapes([]byte(trimmed))
+			for _, marker := range markers {
+				if bytes.Contains(decoded, marker) {
+					return true
+				}
+			}
+		}
+	}
+	return lr.SkippedLines() > 0 || lr.Err() != nil
+}
+
+func transcriptHasExternalInputs(agentType parser.AgentType, path string) bool {
+	switch agentType {
+	case parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter:
+		return !codexSupplementaryInputsAbsent(path)
+	case parser.AgentPi, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI:
+		return filepath.Base(path) == "session.jsonl"
+	case parser.AgentOMP:
+		if filepath.Base(path) == "session.jsonl" {
+			return true
+		}
+		info, err := os.Stat(filepath.Dir(path) + ".jsonl")
+		if err != nil {
+			return !os.IsNotExist(err)
+		}
+		return info != nil && info.Mode().IsRegular()
+	case parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
+		return strings.HasPrefix(filepath.Base(path), "agent-")
+	default:
+		return false
+	}
+}
+
 func isPlainTranscript(agent parser.AgentType, path string) bool {
 	return slices.Contains(plainTranscripts[agent], filepath.Ext(path))
 }
@@ -278,14 +367,7 @@ func transcriptMayContain(agent, path, text string) bool {
 	if !isPlainTranscript(agentType, path) {
 		return true
 	}
-	// Codex titles and run labels can come from sidecars outside the transcript.
-	// Keep the session eligible whenever those path-derived inputs are present.
-	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
-		return true
-	}
-	// Pi subagent runs and Claude subagents may draw from other transcripts.
-	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
-		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+	if transcriptHasExternalInputs(agentType, path) {
 		return true
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
@@ -355,16 +437,45 @@ func decodeASCIIUnicodeEscapes(data []byte) []byte {
 	return decoded
 }
 
+var (
+	codexDependencyMarkers  = [][]byte{[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)}
+	piDependencyMarkers     = [][]byte{[]byte(`"parentSession"`), []byte(`"branchedFrom"`)}
+	claudeDependencyMarkers = [][]byte{[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)}
+)
+
 var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
-	parser.AgentCodex:  {[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)},
-	parser.AgentPi:     {[]byte(`"parentSession"`), []byte(`"branchedFrom"`)},
-	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
+	parser.AgentCodex:       codexDependencyMarkers,
+	parser.AgentTraeX:       codexDependencyMarkers,
+	parser.AgentAugureCode:  codexDependencyMarkers,
+	parser.AgentInterpreter: codexDependencyMarkers,
+	parser.AgentPi:          piDependencyMarkers,
+	parser.AgentOMP:         piDependencyMarkers,
+	parser.AgentOMO:         piDependencyMarkers,
+	parser.AgentPrimeAgent:  piDependencyMarkers,
+	parser.AgentStepCode:    piDependencyMarkers,
+	parser.AgentDirectAPI:   piDependencyMarkers,
+	parser.AgentClaude:      claudeDependencyMarkers,
+	parser.AgentOpenClaude:  claudeDependencyMarkers,
+	parser.AgentCowork:      claudeDependencyMarkers,
+	parser.AgentQoder:       claudeDependencyMarkers,
+	parser.AgentIcodemate:   claudeDependencyMarkers,
 }
 
 var plainTranscripts = map[parser.AgentType][]string{
 	parser.AgentCodex:       {".jsonl"},
+	parser.AgentTraeX:       {".jsonl"},
+	parser.AgentAugureCode:  {".jsonl"},
+	parser.AgentInterpreter: {".jsonl"},
 	parser.AgentPi:          {".jsonl"},
+	parser.AgentOMP:         {".jsonl"},
+	parser.AgentOMO:         {".jsonl"},
+	parser.AgentPrimeAgent:  {".jsonl"},
+	parser.AgentStepCode:    {".jsonl"},
+	parser.AgentDirectAPI:   {".jsonl"},
 	parser.AgentClaude:      {".jsonl"},
+	parser.AgentOpenClaude:  {".jsonl"},
+	parser.AgentCowork:      {".jsonl"},
+	parser.AgentQoder:       {".jsonl"},
 	parser.AgentIcodemate:   {".jsonl"},
 	parser.AgentPoolside:    {".ndjson"},
 	parser.AgentGemini:      {".json", ".jsonl"},
@@ -571,7 +682,7 @@ func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			for _, provider := range versionProviders {
 				agents := parser.ProviderStoredAgents(provider)
 				allAgents = append(allAgents, agents...)
-				if !hasCondition {
+				if !hasCondition || DataVersionInvalidatesSkipCache[version] {
 					cacheAgents = append(cacheAgents, agents...)
 				}
 			}
@@ -768,6 +879,22 @@ func stampSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, from, below,
 	return n > 0, int(corrected), err
 }
 
+// allVersionsConditionedAfter reports whether every data version above after
+// that includes agent has a session condition in DataVersionSessionScopes.
+func allVersionsConditionedAfter(agent parser.AgentType, after int) bool {
+	for version := after + 1; version <= DataVersion; version++ {
+		if _, conditioned := DataVersionSessionScopes[version]; conditioned {
+			continue
+		}
+		for _, provider := range DataVersionScopes[version] {
+			if slices.Contains(parser.ProviderStoredAgents(provider), agent) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // CorrectClaudeOutputTotals fixes totals even when the transcript is gone.
 // Keep older parser work on the retry marker so a returning file gets reparsed
 // without subtracting the same snapshots again.
@@ -785,11 +912,23 @@ func (db *DB) CorrectClaudeOutputTotals(ctx context.Context) (int, error) {
 				return corrected, err
 			}
 			onlyTotals := from > 0 && from <= 289 && AgentDataVersion(agent) == 291
+			// When every later version affecting agent is conditioned, stamp
+			// [from, 290) to 291 (not the retry marker DataVersion-1) so
+			// SettleUnaffectedSource still checks present transcripts without
+			// forcing a full reparse of every session in the archive.
+			conditionedAfter291 := !onlyTotals && from > 0 && from <= 289 &&
+				DataVersion-1 > 291 && allVersionsConditionedAfter(agent, 291)
 			for batch := range slices.Chunk(ids, 100) {
 				var count int
 				err := db.Update(ctx, func(tx *sql.Tx) error {
 					if onlyTotals {
 						_, n, err := stampSessionsTx(ctx, tx, batch, 289, ClaudeSplitResponseDataVersion, DataVersion)
+						if err != nil {
+							return err
+						}
+						count = n
+					} else if conditionedAfter291 {
+						_, n, err := stampSessionsTx(ctx, tx, batch, int(from), ClaudeSplitResponseDataVersion, 291)
 						if err != nil {
 							return err
 						}

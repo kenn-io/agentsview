@@ -168,6 +168,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
+	if err := conn.RegisterFunc("agentsview_transcript_may_contain_damaged_jsonl", transcriptMayContainDamagedJSONL, false); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_local_date", func(message, session, zone string) string {
 		_, date, _ := (AnalyticsFilter{Timezone: zone}).ResolveSkillRowTime(message, session)
 		return date

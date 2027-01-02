@@ -649,13 +649,14 @@ func CollectIDs(sessions []db.Session) []string {
 // InstallDataVersionScopesForTest replaces every version's scope until the
 // returned function runs.
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
-	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders
+	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders, previousInvalidatesSkip := db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders, db.DataVersionInvalidatesSkipCache
 	db.DataVersionScopes = scopes
 	db.DataVersionSessionScopes = nil
 	db.DataVersionUsageOnlyScopes = nil
 	db.DataVersionUsageOnlyProviders = nil
+	db.DataVersionInvalidatesSkipCache = nil
 	return func() {
-		db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
+		db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders, db.DataVersionInvalidatesSkipCache = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders, previousInvalidatesSkip
 	}
 }
 
