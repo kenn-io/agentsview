@@ -74,4 +74,15 @@ func TestStrictStringAndSanitizeRawJSON(t *testing.T) {
 	assert.Equal(t, `{"path": "foo.go"}`, SanitizeRawJSON(jsontext.Value(` {"path": "foo.go"} `)))
 	// Damaged bytes and lone surrogates are replaced with U+FFFD.
 	assert.Equal(t, `{"a":"x`+"\ufffd"+`y","b":"`+"\ufffd"+`"}`, SanitizeRawJSON(jsontext.Value(`{"a":"x`+"\xff"+`y","b":"\ud83d"}`)))
+
+	// Distinct damaged object keys that collapse to U+FFFD must still produce
+	// valid JSON instead of returning the original invalid input unchanged.
+	for _, raw := range []string{
+		`{"\ud83d":1,"\ud83e":2}`,
+		`{"outer":{"\ud83d":1,"\ud83e":2}}`,
+	} {
+		sanitized := SanitizeRawJSON(jsontext.Value(raw))
+		assert.True(t, jsontext.Value(sanitized).IsValid(), "expected valid JSON for %s, got %s", raw, sanitized)
+		assert.Contains(t, sanitized, "\ufffd")
+	}
 }

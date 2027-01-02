@@ -370,8 +370,10 @@ func ClaudeParseFile(
 		// wrote. Other attachment types (e.g. task_reminder) are
 		// intentionally dropped.
 		if entryType == "attachment" {
-			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-				attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
+			if uuid, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "uuid")); ok && uuid != "" {
+				if parentUUID, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "parentUuid")); ok {
+					attachmentParents[strings.Clone(uuid)] = strings.Clone(parentUUID)
+				}
 			}
 			if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
 				qc.Prompt = strings.Clone(qc.Prompt)
@@ -409,8 +411,10 @@ func ClaudeParseFile(
 		// display name; last rename wins (empty arg clears it).
 		if entryType == "system" {
 			if gjson.GetBytes(lineBytes, "subtype").Str == "stop_hook_summary" {
-				if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-					attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
+				if uuid, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "uuid")); ok && uuid != "" {
+					if parentUUID, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "parentUuid")); ok {
+						attachmentParents[strings.Clone(uuid)] = strings.Clone(parentUUID)
+					}
 				}
 				if hook, ok := extractClaudeHookAttachment(string(lineBytes), true); ok {
 					attachments = append(attachments, hook)
@@ -2734,9 +2738,33 @@ func claudeBlockExistsInContext(
 	return false, ctx.Err()
 }
 
+func claudeStrictJSONFieldsValid(fields map[string]jsontext.Value, keys ...string) bool {
+	for _, k := range keys {
+		raw, ok := fields[k]
+		if !ok || len(raw) == 0 || raw.Kind() == 'n' {
+			continue
+		}
+		if raw.Kind() == '"' && !raw.IsValid() {
+			return false
+		}
+	}
+	return true
+}
+
+func claudeBlockIDsValid(rawBlock jsontext.Value) bool {
+	var block map[string]jsontext.Value
+	if err := jsonutil.Unmarshal(rawBlock, &block); err != nil || block == nil {
+		return true
+	}
+	return claudeStrictJSONFieldsValid(block, "id", "tool_use_id")
+}
+
 func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 	var top map[string]jsontext.Value
 	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
+		return line
+	}
+	if !claudeStrictJSONFieldsValid(top, "uuid", "parentUuid", "sessionId") {
 		return line
 	}
 	messageData, ok := top["message"]
@@ -2752,7 +2780,11 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		if block.Raw == "" {
 			continue
 		}
-		content = append(content, jsontext.Value(block.Raw))
+		rawBlock := jsontext.Value(block.Raw)
+		if !claudeBlockIDsValid(rawBlock) {
+			return line
+		}
+		content = append(content, rawBlock)
 	}
 	contentData, err := jsonutil.Marshal(content)
 	if err != nil {
@@ -2811,6 +2843,9 @@ func resolveClaudePersistedToolResultsWithReader(
 	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
+	if !claudeStrictJSONFieldsValid(top, "uuid", "parentUuid", "sessionId") {
+		return line, nil
+	}
 
 	var msg map[string]jsontext.Value
 	if err := jsonutil.Unmarshal(top["message"], &msg); err != nil || msg == nil {
@@ -2819,6 +2854,11 @@ func resolveClaudePersistedToolResultsWithReader(
 	var blocks []jsontext.Value
 	if err := jsonutil.Unmarshal(msg["content"], &blocks); err != nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+	}
+	for _, rawBlock := range blocks {
+		if !claudeBlockIDsValid(rawBlock) {
+			return line, nil
+		}
 	}
 
 	persistedPath := ""

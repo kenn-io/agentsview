@@ -794,7 +794,10 @@ func parsePositAssistantConversation(
 				malformed++
 				continue
 			}
-			msg, ok := positAssistantMessageFromLM(lm, nodeTime, len(messages))
+			msg, ok, err := positAssistantMessageFromLM(lm, nodeTime, len(messages))
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("parse %s: %w", src.Path, err)
+			}
 			if !ok {
 				continue
 			}
@@ -968,9 +971,13 @@ func readPositAssistantUsageEvents(
 			malformed++
 			continue
 		}
-		events = append(events, positAssistantUsageEvent(
+		event, err := positAssistantUsageEvent(
 			parsed, kind, sessionID, lineNo, nodeOrdinals, fallbackTime,
-		))
+		)
+		if err != nil {
+			return nil, 0, fmt.Errorf("parse %s: %w", path, err)
+		}
+		events = append(events, event)
 	}
 	if err := lr.Err(); err != nil {
 		return nil, 0, fmt.Errorf("read %s: %w", path, err)
@@ -983,13 +990,24 @@ func readPositAssistantUsageEvents(
 // usage. Sidecar lines carry no identifiers, and the file is re-read whole on
 // each parse, so the dedup key is synthesized from the session, the line's
 // position in the append-only file, and its billing fields.
+func positAssistantStrictString(res gjson.Result) (string, error) {
+	if !res.Exists() || res.Type == gjson.Null || res.Type != gjson.String {
+		return "", nil
+	}
+	var strict jsonutil.StrictString
+	if err := jsonutil.Unmarshal([]byte(res.Raw), &strict); err != nil {
+		return "", err
+	}
+	return string(strict), nil
+}
+
 func positAssistantUsageEvent(
 	parsed gjson.Result,
 	kind, sessionID string,
 	lineNo int,
 	nodeOrdinals map[string]int,
 	fallbackTime time.Time,
-) parser.ParsedUsageEvent {
+) (parser.ParsedUsageEvent, error) {
 	model := parsed.Get("modelId").Str
 	input := int(parsed.Get("inputTokens").Int())
 	output := int(parsed.Get("outputTokens").Int())
@@ -1025,10 +1043,14 @@ func positAssistantUsageEvent(
 			"provider_id=" + parsed.Get("providerId").Str,
 		}, "|"),
 	}
-	if ordinal, ok := nodeOrdinals[parsed.Get("anchorMessageId").Str]; ok {
+	anchorID, err := positAssistantStrictString(parsed.Get("anchorMessageId"))
+	if err != nil {
+		return parser.ParsedUsageEvent{}, err
+	}
+	if ordinal, ok := nodeOrdinals[anchorID]; ok {
 		event.MessageOrdinal = &ordinal
 	}
-	return event
+	return event, nil
 }
 
 // positAssistantMessageFromLM converts one Vercel AI SDK ModelMessage into a
@@ -1037,7 +1059,7 @@ func positAssistantMessageFromLM(
 	message gjson.Result,
 	nodeTime time.Time,
 	ordinal int,
-) (parser.ParsedMessage, bool) {
+) (parser.ParsedMessage, bool, error) {
 	role := message.Get("role").Str
 	content := message.Get("content")
 	positai := message.Get("providerOptions.providerMetadata.positai")
@@ -1061,18 +1083,24 @@ func positAssistantMessageFromLM(
 		msg.Content = positAssistantTextContent(content)
 	case "assistant":
 		msg.Role = parser.RoleAssistant
-		positAssistantFillAssistant(&msg, content, positai)
+		if err := positAssistantFillAssistant(&msg, content, positai); err != nil {
+			return parser.ParsedMessage{}, false, err
+		}
 	case "tool":
 		msg.Role = parser.RoleTool
-		msg.ToolResults = positAssistantToolResults(content)
+		toolResults, err := positAssistantToolResults(content)
+		if err != nil {
+			return parser.ParsedMessage{}, false, err
+		}
+		msg.ToolResults = toolResults
 		if len(msg.ToolResults) == 0 {
-			return parser.ParsedMessage{}, false
+			return parser.ParsedMessage{}, false, nil
 		}
 	default:
-		return parser.ParsedMessage{}, false
+		return parser.ParsedMessage{}, false, nil
 	}
 	msg.ContentLength = len(msg.Content)
-	return msg, true
+	return msg, true, nil
 }
 
 // positAssistantTextContent extracts display text from a ModelMessage content
@@ -1095,7 +1123,7 @@ func positAssistantTextContent(content gjson.Result) string {
 func positAssistantFillAssistant(
 	msg *parser.ParsedMessage,
 	content, positai gjson.Result,
-) {
+) error {
 	var textParts, thinkingParts []string
 	if content.Type == gjson.String {
 		textParts = append(textParts, content.Str)
@@ -1111,7 +1139,11 @@ func positAssistantFillAssistant(
 				thinkingParts = append(thinkingParts, text)
 			}
 		case "tool-call":
-			if tc, ok := positAssistantToolCall(part); ok {
+			tc, ok, err := positAssistantToolCall(part)
+			if err != nil {
+				return err
+			}
+			if ok {
 				msg.ToolCalls = append(msg.ToolCalls, tc)
 			}
 		}
@@ -1130,17 +1162,22 @@ func positAssistantFillAssistant(
 	// assistant message. Keep the value as written, including "off".
 	msg.ReasoningEffort = positai.Get("thinkingEffort").Str
 	positAssistantFillTokenUsage(msg, positai.Get("usage"))
+	return nil
 }
 
-func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool) {
+func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool, error) {
 	name := part.Get("toolName").Str
 	if name == "" {
-		return parser.ParsedToolCall{}, false
+		return parser.ParsedToolCall{}, false, nil
+	}
+	toolCallID, err := positAssistantStrictString(part.Get("toolCallId"))
+	if err != nil {
+		return parser.ParsedToolCall{}, false, err
 	}
 	input := part.Get("input")
 	inputJSON := jsonutil.SanitizeRawJSON(jsontext.Value(input.Raw))
 	tc := parser.ParsedToolCall{
-		ToolUseID: part.Get("toolCallId").Str,
+		ToolUseID: toolCallID,
 		ToolName:  name,
 		Category:  parser.NormalizeToolCategory(name),
 		InputJSON: inputJSON,
@@ -1154,23 +1191,27 @@ func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool) {
 			input.Get("skill").Str, input.Get("name").Str,
 		)
 	}
-	return tc, true
+	return tc, true, nil
 }
 
-func positAssistantToolResults(content gjson.Result) []parser.ParsedToolResult {
+func positAssistantToolResults(content gjson.Result) ([]parser.ParsedToolResult, error) {
 	var results []parser.ParsedToolResult
 	for _, part := range content.Array() {
 		if part.Get("type").Str != "tool-result" {
 			continue
 		}
+		toolCallID, err := positAssistantStrictString(part.Get("toolCallId"))
+		if err != nil {
+			return nil, err
+		}
 		output := part.Get("output")
 		results = append(results, parser.ParsedToolResult{
-			ToolUseID:     part.Get("toolCallId").Str,
+			ToolUseID:     toolCallID,
 			ContentLength: len(output.Get("value").Str),
 			ContentRaw:    jsonutil.SanitizeRawJSON(jsontext.Value(output.Raw)),
 		})
 	}
-	return results
+	return results, nil
 }
 
 // positAssistantFoldsCacheWriteIntoInput reports whether Posit Assistant's

@@ -1739,8 +1739,8 @@ func buildKiloLegacyMCPInputJSON(toolData map[string]any) string {
 		case string:
 			if strings.TrimSpace(v) != "" {
 				var probe any
-				if err := jsonutil.Unmarshal([]byte(v), &probe); err == nil {
-					return v
+				if err := jsonutil.Unmarshal([]byte(v), &probe, jsontext.AllowDuplicateNames(true)); err == nil {
+					return jsonutil.SanitizeRawJSON(jsontext.Value(v))
 				}
 			}
 		case map[string]any, []any:

@@ -19,7 +19,7 @@ import (
 // kiroIDEChat is the top-level structure of a .chat file.
 type kiroIDEChat struct {
 	ExecutionID jsonutil.StrictString `json:"executionId"`
-	ActionID    string                `json:"actionId"`
+	ActionID    jsonutil.StrictString `json:"actionId"`
 	Chat        []kiroIDEMessage      `json:"chat"`
 	Metadata    kiroIDEMeta           `json:"metadata"`
 }
@@ -57,7 +57,7 @@ type kiroIDENewSession struct {
 type kiroIDEHistoryEntry struct {
 	Message     kiroIDEHistoryMessage `json:"message"`
 	PromptLogs  []kiroIDEPromptLog    `json:"promptLogs"`
-	ExecutionID string                `json:"executionId"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
 }
 
 type kiroIDEPromptLog struct {
@@ -72,10 +72,10 @@ type kiroIDEHistoryMessage struct {
 
 // kiroIDEExecAction represents an action in an execution log.
 type kiroIDEExecAction struct {
-	ActionID   string              `json:"actionId"`
-	ActionType string              `json:"actionType"`
-	Input      kiroIDEActionInput  `json:"input"`
-	Output     kiroIDEActionOutput `json:"output"`
+	ActionID   jsonutil.StrictString `json:"actionId"`
+	ActionType string                `json:"actionType"`
+	Input      kiroIDEActionInput    `json:"input"`
+	Output     kiroIDEActionOutput   `json:"output"`
 }
 
 type kiroIDEActionInput struct {
@@ -174,9 +174,12 @@ func parseKiroIDENewFormat(
 
 		case "assistant":
 			// Resolve model output from execution log.
-			resolved, toolCalls := kiroIDEResolveAssistant(
+			resolved, toolCalls, err := kiroIDEResolveAssistant(
 				h, execIndex,
 			)
+			if err != nil {
+				return nil, nil, err
+			}
 			if resolved == "" {
 				resolved = content
 			}
@@ -526,25 +529,28 @@ func kiroIDEBuildExecIndex(dir string) map[string]string {
 // assistant history entry.
 func kiroIDEResolveAssistant(
 	h kiroIDEHistoryEntry, execIndex map[string]string,
-) (string, []parser.ParsedToolCall) {
-	execID := h.ExecutionID
+) (string, []parser.ParsedToolCall, error) {
+	execID := string(h.ExecutionID)
 	if execID == "" || execIndex == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	path, ok := execIndex[execID]
 	if !ok {
-		return "", nil
+		return "", nil, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 
 	var exec struct {
 		Actions []kiroIDEExecAction `json:"actions"`
 	}
 	if err := jsonutil.Unmarshal(data, &exec); err != nil {
-		return "", nil
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return "", nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return "", nil, nil
 	}
 
 	var textParts []string
@@ -559,7 +565,7 @@ func kiroIDEResolveAssistant(
 			if a.Input.File != "" {
 				diff := kiroIDEComputeDiff(a.Input)
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "Edit",
 					Category:  "Edit",
 					InputJSON: diff,
@@ -574,7 +580,7 @@ func kiroIDEResolveAssistant(
 				}
 				members = append(members, [2]string{"file", a.Input.File})
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "Write",
 					Category:  "Write",
 					InputJSON: stringutil.JSONObject(members...),
@@ -584,7 +590,7 @@ func kiroIDEResolveAssistant(
 		case "readCode":
 			if a.Input.File != "" {
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "readCode",
 					Category:  "Read",
 					InputJSON: stringutil.JSONObject(
@@ -596,7 +602,7 @@ func kiroIDEResolveAssistant(
 			}
 		}
 	}
-	return strings.Join(textParts, "\n\n"), toolCalls
+	return strings.Join(textParts, "\n\n"), toolCalls, nil
 }
 
 // kiroIDEComputeDiff produces a JSON object with "file" and

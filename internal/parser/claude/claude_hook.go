@@ -36,6 +36,22 @@ type claudeStopHookSummary struct {
 	PreventedContinuation *bool                 `json:"preventedContinuation"`
 	StopReason            string                `json:"stopReason"`
 	ToolUseID             jsonutil.StrictString `json:"toolUseID"`
+	UUID                  jsonutil.StrictString `json:"uuid"`
+	ParentUUID            jsonutil.StrictString `json:"parentUuid"`
+}
+
+func claudeStrictGJSONString(res gjson.Result) (string, bool) {
+	if !res.Exists() || res.Type == gjson.Null {
+		return "", true
+	}
+	if res.Type != gjson.String {
+		return "", true
+	}
+	var strict jsonutil.StrictString
+	if err := jsonutil.Unmarshal([]byte(res.Raw), &strict); err != nil {
+		return "", false
+	}
+	return string(strict), true
 }
 
 // extractClaudeHookSuccess decodes the hook output payload of one
@@ -103,6 +119,14 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 		if value.Type != gjson.String {
 			return claudeHookSuccess{}, false
 		}
+		if member.key == "toolUseID" {
+			strictID, ok := claudeStrictGJSONString(value)
+			if !ok {
+				return claudeHookSuccess{}, false
+			}
+			*member.target = strictID
+			continue
+		}
 		*member.target = value.Str
 	}
 	if payload.subtype == "hook_additional_context" {
@@ -150,11 +174,19 @@ func extractClaudeHookAttachment(line string, stopSummary bool) (ClaudeAttachmen
 	payload.content = strings.Clone(payload.content)
 	payload.stdout = strings.Clone(payload.stdout)
 	payload.stderr = strings.Clone(payload.stderr)
+	sourceUUID, ok := claudeStrictGJSONString(gjson.Get(line, "uuid"))
+	if !ok {
+		return ClaudeAttachment{}, false
+	}
+	sourceParentUUID, ok := claudeStrictGJSONString(gjson.Get(line, "parentUuid"))
+	if !ok {
+		return ClaudeAttachment{}, false
+	}
 	return ClaudeAttachment{
 		Timestamp:        ExtractTimestamp(line),
 		hook:             &payload,
-		sourceUUID:       strings.Clone(gjson.Get(line, "uuid").Str),
-		sourceParentUUID: strings.Clone(gjson.Get(line, "parentUuid").Str),
+		sourceUUID:       strings.Clone(sourceUUID),
+		sourceParentUUID: strings.Clone(sourceParentUUID),
 		isSidechain:      gjson.Get(line, "isSidechain").Bool(),
 		promptSource:     strings.Clone(gjson.Get(line, "promptSource").Str),
 	}, true

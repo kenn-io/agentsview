@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -92,6 +93,13 @@ func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 				return err
 			}
 			a.Value.StringValue = string(strict)
+		case "gen_ai.input.messages", "gen_ai.output.messages":
+			if err := validateVSCopilotChatMessagesString(raw.Value.StringValue); err != nil {
+				return err
+			}
+			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
+				return err
+			}
 		default:
 			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
 				return err
@@ -99,6 +107,114 @@ func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		}
 	}
 	return nil
+}
+
+// validateVSCopilotChatMessagesString checks embedded chat message arrays for
+// damaged tool-call identifiers before outer JSON string decoding replaces
+// lone UTF-16 surrogates or invalid UTF-8 bytes with U+FFFD.
+func validateVSCopilotChatMessagesString(raw jsontext.Value) error {
+	var inner string
+	if raw.IsValid() {
+		if err := jsonutil.Unmarshal(raw, &inner); err != nil {
+			return err
+		}
+	} else {
+		var ok bool
+		inner, ok = unescapeJSONStringPreservingInvalid(raw)
+		if !ok {
+			return nil
+		}
+	}
+	var messages []vsCopilotChatMessage
+	if err := jsonutil.Unmarshal([]byte(inner), &messages); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return err
+	}
+	return nil
+}
+
+// unescapeJSONStringPreservingInvalid decodes a JSON string token like
+// encoding/json except lone \uXXXX surrogates remain escaped and raw invalid
+// UTF-8 bytes remain intact so inner jsonutil.StrictString checks still fail.
+func unescapeJSONStringPreservingInvalid(raw jsontext.Value) (string, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	s := raw[1 : len(raw)-1]
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) {
+			return "", false
+		}
+		switch s[i+1] {
+		case '"', '\\', '/':
+			out.WriteByte(s[i+1])
+			i += 2
+		case 'b':
+			out.WriteByte('\b')
+			i += 2
+		case 'f':
+			out.WriteByte('\f')
+			i += 2
+		case 'n':
+			out.WriteByte('\n')
+			i += 2
+		case 'r':
+			out.WriteByte('\r')
+			i += 2
+		case 't':
+			out.WriteByte('\t')
+			i += 2
+		case 'u':
+			if i+6 > len(s) {
+				return "", false
+			}
+			r1, ok := parseHex4(s[i+2 : i+6])
+			if !ok {
+				return "", false
+			}
+			if utf16.IsSurrogate(r1) {
+				if r1 >= 0xD800 && r1 <= 0xDBFF && i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
+					if r2, ok := parseHex4(s[i+8 : i+12]); ok && r2 >= 0xDC00 && r2 <= 0xDFFF {
+						out.WriteRune(utf16.DecodeRune(r1, r2))
+						i += 12
+						continue
+					}
+				}
+				out.Write(s[i : i+6])
+				i += 6
+				continue
+			}
+			out.WriteRune(r1)
+			i += 6
+		default:
+			return "", false
+		}
+	}
+	return out.String(), true
+}
+
+func parseHex4(b []byte) (rune, bool) {
+	var v rune
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= rune(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			v |= rune(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
 
 type vsCopilotTraceValue struct {

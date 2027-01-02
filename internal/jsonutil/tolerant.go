@@ -57,6 +57,15 @@ func SanitizeRawJSON(raw jsontext.Value) string {
 	if sanitized, err := Marshal(raw); err == nil {
 		return strings.TrimSpace(string(sanitized))
 	}
+	// Distinct damaged object keys (e.g. {"\ud83d":1,"\ud83e":2}) collide on
+	// U+FFFD during direct jsontext re-encoding; decode with duplicate names
+	// allowed and re-encode deterministically so the result is valid JSON.
+	var decoded any
+	if err := Unmarshal(raw, &decoded, jsontext.AllowDuplicateNames(true)); err == nil {
+		if sanitized, err := Marshal(decoded, json.Deterministic(true)); err == nil {
+			return strings.TrimSpace(string(sanitized))
+		}
+	}
 	return strings.TrimSpace(string(raw))
 }
 
