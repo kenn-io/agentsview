@@ -1,0 +1,5 @@
+{"type": "session", "version": 3, "id": "019a0000-0000-7000-8000-000000000001", "timestamp": "2026-08-17T20:53:20+00:00", "cwd": "/workspace/example"}
+{"type": "message", "id": "fixture-1", "timestamp": "2026-08-17T20:53:21+00:00", "message": {"role": "user", "content": [{"type": "text", "text": "fixture prompt α"}]}}
+{"type": "message", "id": "fixture-2", "timestamp": "2026-08-17T20:53:22+00:00", "message": {"role": "assistant", "content": [{"type": "text", "text": "fixture answer β"}], "model": "gpt-5.5", "provider": "openai", "usage": {"input": 9, "output": 3}}}
+{"type": "message", "id": "tool-6", "timestamp": "2026-08-17T20:53:26+00:00", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "compat-call", "name": "Read", "arguments": {}}]}}
+{"type": "message", "id": "tool-7", "timestamp": "2026-08-17T20:53:27+00:00", "message": {"role": "toolResult", "toolCallId": "compat-call", "toolName": "Read", "isError": false, "content": [{"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}, {"type": "text", "text": "inline tool image"}]}}

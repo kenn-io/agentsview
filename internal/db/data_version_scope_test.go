@@ -157,6 +157,10 @@ func TestCompactionUpgradeScope(t *testing.T) {
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {
+	assert.ElementsMatch(t, []parser.AgentType{
+		parser.AgentGoose, parser.AgentTau, parser.AgentPi, parser.AgentPiRoam, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentOpenClaw, parser.AgentQClaw,
+	}, db.ScopedDataVersionProviders(294, 295))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, db.ScopedDataVersionProviders(263, 264))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), db.ScopedDataVersionProviders(265, 266))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), db.ScopedDataVersionProviders(269, 270))

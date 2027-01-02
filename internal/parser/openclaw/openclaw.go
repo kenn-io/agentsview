@@ -339,8 +339,10 @@ func applyOpenClawAssistantUsage(
 	}
 }
 
-// extractToolResultText extracts plain text from an OpenClaw
-// tool result content field (which is an array of blocks).
+// extractToolResultText returns the content used to measure an OpenClaw
+// tool result. Image-bearing arrays normalize through the shared decoder so
+// their measured length matches the decoded result; text-only bodies keep
+// their newline-joined blocks.
 func extractToolResultText(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.Str
@@ -348,7 +350,13 @@ func extractToolResultText(content gjson.Result) string {
 	if !content.IsArray() {
 		return ""
 	}
+	if normalized, ok := parser.DecodeImageBearingContentArray(content); ok {
+		return normalized
+	}
+	return openClawToolResultCaption(content)
+}
 
+func openClawToolResultCaption(content gjson.Result) string {
 	var parts []string
 	content.ForEach(func(_, block gjson.Result) bool {
 		// OpenClaw tool-result content blocks (type "toolResult") carry
@@ -364,6 +372,27 @@ func extractToolResultText(content gjson.Result) string {
 		return true
 	})
 	return strings.Join(parts, "\n")
+}
+
+// LegacyImageResult reconstructs the body and measured length for an
+// image-bearing result archived before native image blocks were recognized.
+func LegacyImageResult(raw string) (body string, measuredLength int, ok bool) {
+	content := gjson.Parse(raw)
+	if !content.IsArray() {
+		return "", 0, false
+	}
+	if _, ok := parser.DecodeImageBearingContentArray(content); !ok {
+		return "", 0, false
+	}
+	var blocks []string
+	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").Str != "image" || block.Get("source").Exists() {
+			blocks = append(blocks, block.Raw)
+		}
+		return true
+	})
+	legacy := gjson.Parse("[" + strings.Join(blocks, ",") + "]")
+	return parser.DecodeContentValue(legacy), len(openClawToolResultCaption(content)), true
 }
 
 // IsOpenClawSessionFile reports whether a filename is an OpenClaw

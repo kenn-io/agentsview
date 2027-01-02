@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 const gooseTestSchema = `
@@ -698,6 +700,22 @@ func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
 	assert.Empty(t, result.UsageEvents)
 	require.Len(t, result.Messages, 1)
 	assert.Equal(t, "Old schema prompt.", result.Messages[0].Content)
+}
+
+func TestGooseToolResponseImage(t *testing.T) {
+	t.Parallel()
+	toolImagePNG := testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
+	fixture := newGooseTestFixture(t)
+	fixture.insertSession(t, "session", "Screenshot", "user", "")
+	fixture.insertMessage(t, "session", "user", `[{"type":"toolResponse","id":"call-1","toolResult":{"status":"success","value":{"content":[{"type":"image","mimeType":"image/png","data":"`+toolImagePNG+`"}]}}}]`, 1_700_000_001)
+	result, err := parseGooseSession(t.Context(), fixture.dbPath, "session", "devbox", false)
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	require.Len(t, result.Messages[0].ToolResults, 1)
+	tool := result.Messages[0].ToolResults[0]
+	want := `[{"image_url":"data:image/png;base64,` + toolImagePNG + `","type":"input_image"}]`
+	assert.Equal(t, want, tool.DecodedContent())
+	assert.Equal(t, len(want), tool.ContentLength)
 }
 
 func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {

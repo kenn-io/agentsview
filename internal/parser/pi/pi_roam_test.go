@@ -103,6 +103,22 @@ func TestPiRoamRecordedStore(t *testing.T) {
 	}
 }
 
+func TestPiRoamNativeToolResultImage(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	_, store := newPiRoamStore(t, root, "screenshot")
+	piroamfixture.InsertEntry(t, store, 7, 1, `{"kind":"pi.harness.input","data":{"author":{"kind":"person"}},"model":[{"role":"user","content":"Show a screenshot"}]}`)
+	piroamfixture.InsertEntry(t, store, 8, 1, `{"kind":"pi.tool.result","model":[{"role":"toolResult","toolCallId":"read","toolName":"read","content":[{"type":"image","mimeType":"image/png","data":"AAEC"}]}]}`)
+	parsed := parsePiRoamRoot(t, root)
+	require.Len(t, parsed, 1)
+	require.Len(t, parsed[0].Messages, 2)
+	require.Len(t, parsed[0].Messages[1].ToolResults, 1)
+	result := parsed[0].Messages[1].ToolResults[0]
+	const want = `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`
+	assert.Equal(t, want, result.DecodedContent())
+	assert.Equal(t, len(want), result.ContentLength)
+}
+
 func TestPiRoamInputs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

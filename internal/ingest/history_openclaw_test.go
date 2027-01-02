@@ -209,6 +209,126 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 	}
 }
 
+func TestReconcileProviderHistoryOpenClawSQLiteCoversUnblockedWithheldResult(t *testing.T) {
+	t.Parallel()
+	tCall := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))
+	// The raw result mixes a native image block with captions.
+	raw := `[{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"aGVsbG8="},{"type":"text","text":"workspace"}]`
+	// The current parser normalizes the image.
+	cur := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,aGVsbG8=","type":"input_image"},{"text":"workspace","type":"text"}]`
+	// An older build with the category blocked withheld the body and stored
+	// the caption length it measured then.
+	const withheldLength = len("Screenshot: workspace")
+
+	prior := &ingest.PriorSession{
+		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+		Messages: []db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "read", Category: "Read",
+				ResultContent: "", ResultContentLength: withheldLength,
+			}},
+		}},
+	}
+	candidate := ingest.Candidate{
+		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+		Messages: []db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "read", Category: "Read",
+				ResultContent: cur, ResultContentLength: len(cur),
+			}},
+		}},
+		Parsed: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID: "openclaw:main:s1", Agent: parser.AgentOpenClaw,
+				File:                          parser.FileInfo{Path: "/synthetic/main/agent/openclaw-agent.sqlite#main:s1"},
+				HasOpenClawStrippedNavigation: true,
+			},
+			Messages: []parser.ParsedMessage{{
+				ToolResults: []parser.ParsedToolResult{{
+					ToolUseID:  "call_1",
+					ContentRaw: raw,
+				}},
+			}},
+		},
+	}
+
+	got, err := ingest.ReconcileProviderHistory(
+		t.Context(), candidate, prior, ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, got.Action)
+	assert.False(t, got.PriorContributed)
+	require.Len(t, got.Candidate.Messages, 1)
+	require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
+	assert.Equal(t, cur, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
+
+	// A resumed session reuses the ID. Only the later call has a screenshot.
+	later := candidate.Messages[0]
+	later.Ordinal = 1
+	later.Timestamp = timeutil.Format(time.Date(2026, 9, 22, 10, 1, 0, 0, time.UTC))
+	candidate.Messages = []db.Message{{
+		Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "call_1", ToolName: "read", Category: "Read"}},
+	}, later}
+	got, err = ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryPreserve, got.Action)
+}
+
+func TestReconcileProviderHistoryOpenClawSQLiteCoversLegacyImages(t *testing.T) {
+	t.Parallel()
+
+	const nested = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}`
+	const native = `{"type":"image","mimeType":"image/png","data":"AAEC"}`
+	const caption = `{"type":"text","text":"before"}`
+	const legacy = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"text":"before","type":"text"}]`
+	const changed = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"text":"changed","type":"text"}]`
+	const recovered = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"image_url":"data:image/png;base64,AAEC","type":"input_image"},{"text":"before","type":"text"}]`
+
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		current string
+		stored  string
+		length  int
+		want    ingest.HistoryAction
+	}{
+		{"mixed archived image", "[" + nested + "," + native + "," + caption + "]", recovered, legacy, len(legacy), ingest.HistoryReplace},
+		{"mixed changed archive caption", "[" + nested + "," + native + "," + caption + "]", recovered, changed, len(changed), ingest.HistoryPreserve},
+		{"withheld nested image", "[" + nested + "," + caption + "]", legacy, "", len("before"), ingest.HistoryReplace},
+		{"missing native result", "", "", legacy, len(legacy), ingest.HistoryPreserve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := openClawSQLiteCandidate([]db.Message{
+				{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolUseID: "read", ToolName: "read", ResultContent: tc.current, ResultContentLength: len(tc.current),
+				}}},
+				{Ordinal: 1, Role: "user", Content: "additional turn"},
+			}, true)
+			candidate.Parsed.Messages = []parser.ParsedMessage{{ToolResults: []parser.ParsedToolResult{{
+				ToolUseID: "read", ContentRaw: tc.raw,
+			}}}}
+			stored := &ingest.PriorSession{
+				Session: candidate.Session,
+				Messages: []db.Message{{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolUseID: "read", ToolName: "read", ResultContent: tc.stored, ResultContentLength: tc.length,
+				}}}},
+			}
+
+			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, stored, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Action)
+			if tc.want == ingest.HistoryReplace {
+				require.Len(t, got.Candidate.Messages, 2)
+				assert.Equal(t, "additional turn", got.Candidate.Messages[1].Content)
+			}
+		})
+	}
+}
+
 func TestReconcileProviderHistoryOpenClawSQLitePreservesUsageMetadata(t *testing.T) {
 	t.Parallel()
 	t2 := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))

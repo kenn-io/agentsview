@@ -1,6 +1,7 @@
 package openclaw
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // writeOpenClawTestFile creates a test JSONL file inside an
@@ -194,6 +196,60 @@ func TestParseOpenClawSession_RealToolCallFormat(t *testing.T) {
 	require.Len(t, argsOnly.ToolCalls, 1, "expected 1 parsed tool call")
 	assert.Equal(t, "read", argsOnly.ToolCalls[0].ToolName)
 	assert.Contains(t, argsOnly.ToolCalls[0].InputJSON, "/etc/hosts")
+}
+
+func TestLegacyImageResult(t *testing.T) {
+	t.Parallel()
+	caption, blocked, ok := LegacyImageResult(`[{"type":"text","text":"a\u0000"},{"type":"image","mimeType":"image/png","data":"AQID"},{"type":"toolResult","text":"b"}]`)
+	require.True(t, ok)
+	assert.Equal(t, "a\x00b", caption)
+	assert.Equal(t, 4, blocked)
+}
+
+func TestOpenClawToolResultContentLengthConsistency(t *testing.T) {
+	var (
+		png       = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
+		wantImage = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"caption","type":"text"}]`
+	)
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"string content", `"plain output"`, "plain output"},
+		{"text block", `[{"type":"text","text":"file1\nfile2"}]`, "file1\nfile2"},
+		{"legacy toolResult block", `[{"type":"toolResult","toolCallId":"call_1","text":"legacy output"}]`, "legacy output"},
+		{
+			"object is not an image array",
+			`{"value":{"type":"image","data":"` + png + `","mimeType":"image/png"}}`,
+			"",
+		},
+		{
+			"nested image and text",
+			`[{"type":"image","source":{"type":"base64","data":"` + png + `","media_type":"image/png"}},{"type":"text","text":"caption"}]`,
+			wantImage,
+		},
+		{
+			"native image and text",
+			`[{"type":"image","data":"` + png + `","mimeType":"image/png"},{"type":"text","text":"caption"}]`,
+			wantImage,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, _ := writeOpenClawTestFile(t, "main",
+				`{"type":"session","version":3,"id":"length-variants","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
+				`{"type":"message","id":"m1","timestamp":"2026-02-25T10:00:01Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","isError":false,"content":`+tt.content+`,"timestamp":"2026-02-25T10:00:01Z"}}`,
+			)
+			_, messages, err := parseOpenClawSessionForTest(t, path, "", "test")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			require.Len(t, messages[0].ToolResults, 1)
+			result := messages[0].ToolResults[0]
+			assert.Equal(t, tt.want, result.DecodedContent())
+			assert.Equal(t, len(tt.want), result.ContentLength)
+		})
+	}
 }
 
 func TestParseOpenClawSession_OrphanToolResult(t *testing.T) {

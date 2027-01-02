@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"image/color"
 	"runtime"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestGetProjectName(t *testing.T) {
@@ -233,6 +235,8 @@ func TestDecodeContent(t *testing.T) {
 	}
 }
 
+var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
+
 func TestDecodeContent_ToolResultImages(t *testing.T) {
 	tests := []struct {
 		name string
@@ -243,6 +247,51 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 			name: "anthropic base64 image only",
 			raw:  `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`,
 			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "pi and openclaw native base64 image only",
+			raw:  `[{"type":"image","data":"AAEC","mimeType":"image/png"}]`,
+			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "pi and openclaw native image preserves order, text, and exact bytes",
+			raw:  `[{"type":"image","mimeType":"image/png","data":"` + toolImagePNG + `"},{"type":"text","text":"native tool image caption"}]`,
+			want: `[{"image_url":"data:image/png;base64,` + toolImagePNG + `","type":"input_image"},{"text":"native tool image caption","type":"text"}]`,
+		},
+		{
+			name: "native image trims mime type parameters and data padding",
+			raw:  `[{"type":"image","mimeType":" Image/PNG; charset=binary ","data":" AAEC "}]`,
+			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "native image rejects non-string mime type",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":42,"data":"AAEC"}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects non-string data",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":["AAEC"]}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects non-image mime type",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"text/plain","data":"AAEC"}]`,
+			want: "caption",
+		},
+		{
+			name: "unpadded payload cannot bypass drop or offload",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":"aGVsbG8"}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects empty data",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":"   "}]`,
+			want: "caption",
+		},
+		{
+			name: "invalid nested source does not fall back to native fields",
+			raw:  `[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"},"mimeType":"image/png","data":"AAEC"}]`,
+			want: "",
 		},
 		{
 			name: "anthropic text and base64 image preserve block order",
@@ -273,6 +322,7 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, DecodeContent(tt.raw))
+			assert.Equal(t, len(tt.want), ToolResultContentLength(gjson.Parse(tt.raw)))
 		})
 	}
 }

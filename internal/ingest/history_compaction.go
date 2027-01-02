@@ -510,7 +510,7 @@ func restoreCopiedToolCalls(archived, copies []db.Message) {
 		fresh := copies[positions[len(positions)-1]]
 		byID[id] = positions[:len(positions)-1]
 		if !m.ToolPayloadStripped() || m.Role != fresh.Role || !holdsArchived(m, fresh) ||
-			len(m.ToolCalls) != len(fresh.ToolCalls) || !openClawToolCallsCoverStored(fresh.ToolCalls, m.ToolCalls) {
+			len(m.ToolCalls) != len(fresh.ToolCalls) || !openClawToolCallsCoverStored(fresh.ToolCalls, m.ToolCalls, nil) {
 			continue
 		}
 		if db.SanitizeUTF8(fresh.Content) == m.Content {

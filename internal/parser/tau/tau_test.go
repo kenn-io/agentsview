@@ -95,6 +95,19 @@ func TestTauParsesActiveLeafAndCanonicalFields(t *testing.T) {
 	assert.NotContains(t, result.Messages[3].Content, "abandoned")
 }
 
+func TestTauNativeToolResultImage(t *testing.T) {
+	t.Parallel()
+	entries := tauBaseEntries()
+	entries[len(entries)-1] = `{"id":"tr1","parent_id":"a1","type":"message","timestamp":1700000003.3,"message":{"role":"toolResult","toolCallId":"tool-1","toolName":"read","content":[{"type":"image","mimeType":"image/png","data":"AAEC"}]}}`
+	result := parseTauTestSource(t, "image.jsonl", tauLines(entries...))
+	require.Len(t, result.Messages, 3)
+	require.Len(t, result.Messages[2].ToolResults, 1)
+	tool := result.Messages[2].ToolResults[0]
+	const want = `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`
+	assert.Equal(t, want, tool.DecodedContent())
+	assert.Equal(t, len(want), tool.ContentLength)
+}
+
 func TestTauSourceDerivedReplayAndMetadata(t *testing.T) {
 	tests := []struct {
 		name      string
