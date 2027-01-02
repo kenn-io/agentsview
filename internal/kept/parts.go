@@ -1,5 +1,7 @@
 package kept
 
+import "errors"
+
 // PartsOption controls how a parts file is reused.
 type PartsOption int
 
@@ -48,7 +50,7 @@ func SaveParts[T any](disk *Disk, slot, version string, rows []Part[T], size fun
 		return int64(len(part.ID)+len(part.Fingerprint)+len(part.Group)) + size(part.Value)
 	})
 	if err != nil {
-		return err == errSelectionTooLarge
+		return errors.Is(err, errSelectionTooLarge)
 	}
 	_, tooLarge = disk.put(slot, version, data, options)
 	return tooLarge

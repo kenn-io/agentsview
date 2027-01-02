@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -398,7 +399,7 @@ func TestToolsPartsRememberSessionsOutsideWindow(t *testing.T) {
 	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", To: "2025-03-31"}
 	checkToolsRead(t, d, f, "current")
 	require.Equal(t, 1, checkToolsRead(t, d, f, "later").TotalCalls)
-	toolsPartsAfterSessionsObserver = func() { t.Fatal("rechecked an unchanged session") }
+	toolsPartsAfterSessionsObserver = func() { assert.Fail(t, "rechecked an unchanged session") }
 	t.Cleanup(func() { toolsPartsAfterSessionsObserver = nil })
 	f.To = "2025-06-30"
 	require.Equal(t, 2, checkToolsRead(t, d, f).TotalCalls)
@@ -455,7 +456,7 @@ func TestToolsChunkOrderWithBusyReaders(t *testing.T) {
 	ids := make([]string, 2*db.MaxSQLVars+1)
 	sessions := map[string]toolSessionInfo{}
 	for i := range ids {
-		id := fmt.Sprint(i)
+		id := strconv.Itoa(i)
 		ids[i] = id
 		if i%db.MaxSQLVars != 0 {
 			continue
