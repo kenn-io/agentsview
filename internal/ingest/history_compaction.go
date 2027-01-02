@@ -105,7 +105,7 @@ func reconcileCompactedArchive(
 				liveDerived := db.PrepareUsageTurnIdentities(live, candidate.Session.ID, options.ArchiveSalt)
 				retainedStart := last + 1 - start
 				di := 0
-				for li := retainedStart; li < len(live) && di < len(dropped); li++ {
+				for li := retainedStart; li < len(live) && li < len(liveDerived) && di < len(dropped); li++ {
 					if usageOnly && live[li].Role != "assistant" {
 						continue
 					}
