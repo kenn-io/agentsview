@@ -3,10 +3,10 @@
 package analyticsdb
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -118,10 +118,14 @@ func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
 	var reads [][]string
 	reset := setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
 	defer reset()
-	rows, err := d.analyticsToolRows(ctx, f)
-	require.NoError(t, err)
-	d.Mu.Lock()
-	for range 2 {
+	for i := range 2 {
+		if i == 1 {
+			_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET tool_name='Grep' WHERE session_id='a'`)
+			require.NoError(t, err)
+		}
+		rows, err := d.analyticsToolRows(ctx, f)
+		require.NoError(t, err)
+		d.Mu.Lock()
 		done := make(chan error, 1)
 		go func() {
 			got, handled, err := d.toolsFromParts(ctx, identity, f)
@@ -141,9 +145,9 @@ func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
 			<-done
 			require.FailNow(t, "tools parts waited for the writer")
 		}
+		d.Mu.Unlock()
 		reads = nil
 	}
-	d.Mu.Unlock()
 }
 
 func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
@@ -161,7 +165,7 @@ func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 			f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 			_, err = d.analyticsTools(ctx, f)
 			require.NoError(t, err)
-			sessions, err := d.toolSessions(ctx, f, true)
+			sessions, err := d.toolSessions(ctx, f, false, true)
 			require.NoError(t, err)
 			rows, err := d.analyticsToolRows(ctx, f)
 			require.NoError(t, err)
@@ -169,10 +173,10 @@ func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 			rows[0].ToolEffectivenessCounts = ToolEffectivenessCounts{AnalyzedCalls: 1, KnownOutcomeCalls: 1, EmptyCalls: 1}
 			identity, err := d.GetDatabaseID(ctx)
 			require.NoError(t, err)
-			key, err := json.Marshal(f, json.Deterministic(true))
+			slot, err := toolsPartsSlot(f)
 			require.NoError(t, err)
-			slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
-			kept.SaveParts(&d.TrendsDisk, slot, identity+"|"+version, []kept.Part[[]ToolAnalyticsRow]{{ID: "a", Fingerprint: sessions["a"].fingerprint, Value: rows}}, func([]ToolAnalyticsRow) int64 { return 1 })
+
+			kept.SaveParts(&d.TrendsDisk, slot, identity+"|"+version, []kept.Part[[]ToolAnalyticsRow]{{ID: "a", Fingerprint: sessions["a"].fingerprint, Value: rows}}, func([]ToolAnalyticsRow) int64 { return 1 }, kept.AcrossBuilds)
 			got, err := d.GetAnalyticsTools(ctx, f)
 			require.NoError(t, err)
 			require.Equal(t, 1, got.TotalCalls)
@@ -204,14 +208,16 @@ func TestToolsPartsOmitUnusedFields(t *testing.T) {
 	require.Equal(t, BuildToolsAnalytics(rows), got)
 	identity, err := d.GetDatabaseID(ctx)
 	require.NoError(t, err)
-	key, err := json.Marshal(f, json.Deterministic(true))
+	slot, err := toolsPartsSlot(f)
 	require.NoError(t, err)
-	slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
-	parts := kept.LoadParts[[]ToolAnalyticsRow](&d.TrendsDisk, slot, fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, db.CurrentQualitySignalVersion))
+
+	parts := kept.LoadParts[[]ToolAnalyticsRow](&d.TrendsDisk, slot, fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, db.CurrentQualitySignalVersion), kept.AcrossBuilds)
 	require.Contains(t, parts, "a")
 	require.Len(t, parts["a"].Value, 1)
 	assert.Empty(t, parts["a"].Value[0].Project)
 	assert.Nil(t, parts["a"].Value[0].Ordinal)
+	assert.Empty(t, parts["a"].Value[0].Agent)
+	assert.Empty(t, parts["a"].Value[0].SessionID)
 }
 
 func TestToolsPartsDirtyOncePerRefresh(t *testing.T) {
@@ -290,6 +296,11 @@ func TestToolsPartsFiltersAndChanges(t *testing.T) {
 		{Timezone: "UTC", ToolCategory: "Read", ToolMetric: "tool_empty_rate"},
 		{Timezone: "UTC", Project: "project"},
 	}
+	for _, f := range []db.AnalyticsFilter{
+		{Timezone: "UTC"}, {Timezone: "UTC", Model: "model-a"}, {Timezone: "UTC", ToolCategory: "Read"}, {Timezone: "UTC", ToolMetric: "tool_empty_rate"}, {Timezone: "UTC", Hour: new(12)},
+	} {
+		checkToolsRead(t, d, f, "a", "b", "c")
+	}
 	for _, f := range filters {
 		_, err = d.analyticsTools(ctx, f)
 		require.NoError(t, err)
@@ -308,7 +319,7 @@ func TestToolsPartsFiltersAndChanges(t *testing.T) {
 	require.Zero(t, got.TotalCalls)
 }
 
-func TestToolsPartsConcurrentChangeFallsBackWithoutSaving(t *testing.T) {
+func TestToolsPartsConcurrentChangeRefreshesOnlyEditedSession(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	ctx := t.Context()
@@ -332,35 +343,150 @@ func TestToolsPartsConcurrentChangeFallsBackWithoutSaving(t *testing.T) {
 	require.NoError(t, writeErr)
 	require.NoError(t, err)
 	require.Equal(t, 2, got.TotalCalls)
-	require.Len(t, got.ByTool, 1)
-	var reads [][]string
-	reset = setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
+	require.Len(t, got.ByTool, 2)
+	require.ElementsMatch(t, []string{"Read", "Write"}, []string{got.ByTool[0].ToolName, got.ByTool[1].ToolName})
+	checkToolsRead(t, d, f, "b")
+}
+
+func checkToolsRead(t *testing.T, d *Analytics, f db.AnalyticsFilter, want ...string) ToolsAnalyticsResponse {
+	t.Helper()
+	var read []string
+	reset := setToolsPartsReadObserver(func(ids []string) { read = append(read, ids...) })
 	defer reset()
-	_, err = d.analyticsTools(ctx, f)
+	got, err := d.analyticsTools(t.Context(), f)
 	require.NoError(t, err)
-	require.Equal(t, [][]string{{"a", "b"}}, reads)
-	reset()
-	reads = nil
-	reset = setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
-	defer reset()
-	toolsPartsBeforeValidationObserver = func() {
-		_, writeErr = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET tool_name='Grep' WHERE session_id='a'`)
+	require.Equal(t, want, read, "%+v", f)
+	rows, err := d.analyticsToolRows(t.Context(), f)
+	require.NoError(t, err)
+	require.Equal(t, BuildToolsAnalytics(rows), got, "%+v", f)
+	return got
+}
+
+func TestToolsPartsShareDatesAndProjects(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	for _, id := range []string{"a", "b"} {
+		coretest.InsertSession(t, d.DB, id, id)
+		for i, date := range []string{"2025-02-28", "2025-03-01", "2025-03-30", "2025-03-31"} {
+			msg := coretest.AsstMsgAt(id, i, "call", date+"T12:00:00Z")
+			if id == "a" {
+				msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+			}
+			coretest.InsertMessages(t, d.DB, msg)
+		}
 	}
-	t.Cleanup(func() { toolsPartsBeforeValidationObserver = nil })
-	got, err = d.analyticsTools(ctx, f)
-	toolsPartsBeforeValidationObserver = nil
-	require.NoError(t, writeErr)
+	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", To: "2025-03-30"}
+	require.Equal(t, 2, checkToolsRead(t, d, f, "a", "b").TotalCalls)
+	f.From, f.To = "2025-03-02", "2025-03-31"
+	require.Equal(t, 2, checkToolsRead(t, d, f).TotalCalls)
+	f.From = "2025-03-31"
+	require.Equal(t, 1, checkToolsRead(t, d, f).TotalCalls)
+	f.Project = "b"
+	require.Zero(t, checkToolsRead(t, d, f).TotalCalls)
+	f.Project, f.From = "", "2024-04-01"
+	require.Equal(t, 4, checkToolsRead(t, d, f, "a", "b").TotalCalls)
+}
+
+func TestToolsPartsReadOnlySessionsInWindow(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	for id, ts := range map[string]string{"old": "2023-01-01T12:00:00Z", "current": "2025-03-10T12:00:00Z", "later": "2025-06-01T12:00:00Z"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.StartedAt = &ts })
+		msg := coretest.AsstMsgAt(id, 0, "call", ts)
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+	}
+	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", To: "2025-03-31"}
+	require.Equal(t, 1, checkToolsRead(t, d, f, "current").TotalCalls)
+	require.Equal(t, 1, checkToolsRead(t, d, f).TotalCalls)
+	f.To = "2025-06-30"
+	require.Equal(t, 2, checkToolsRead(t, d, f, "later").TotalCalls)
+	require.Equal(t, 2, checkToolsRead(t, d, f).TotalCalls)
+	f.From = "2023-01-01"
+	require.Equal(t, 3, checkToolsRead(t, d, f, "current", "later", "old").TotalCalls)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at='2025-08-01T12:00:00Z' WHERE id='later';
+		UPDATE messages SET timestamp='2025-08-01T12:00:00Z' WHERE session_id='later'`)
+	require.NoError(t, err)
+	f.From = ""
+	require.Equal(t, 2, checkToolsRead(t, d, f, "current", "old").TotalCalls)
+	f.To = "2025-08-31"
+	require.Equal(t, 3, checkToolsRead(t, d, f, "later").TotalCalls)
+}
+
+func TestToolsPartsOverlappingFillsKeepWiderRange(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	for _, id := range []string{"a", "b", "c"} {
+		coretest.InsertSession(t, d.DB, id, id)
+		msg := coretest.AsstMsgAt(id, 0, "call", "2025-03-10T12:00:00Z")
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+	}
+	wide := db.AnalyticsFilter{Timezone: "UTC", From: "2025-01-01", ExcludeProject: "c"}
+	narrow := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", ExcludeProject: "a"}
+	reset := setToolsPartsReadObserver(func(ids []string) {
+		require.Equal(t, []string{"b", "c"}, ids)
+		checkToolsRead(t, d, wide, "a", "b")
+	})
+	defer reset()
+	got, err := d.analyticsTools(t.Context(), narrow)
 	require.NoError(t, err)
 	require.Equal(t, 2, got.TotalCalls)
-	require.Len(t, got.ByTool, 2)
-	rows, err := d.analyticsToolRows(ctx, f)
+	checkToolsRead(t, d, wide)
+	narrow.ExcludeProject = ""
+	checkToolsRead(t, d, narrow)
+}
+
+func TestToolsPartsStampUsesCurrentStart(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	coretest.InsertSession(t, d.DB, "a", "project", func(s *db.Session) { s.StartedAt = new("2025-03-01T12:00:00Z") })
+	msg := coretest.AsstMsgAt("a", 0, "call", "")
+	msg.ToolCalls = []db.ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
+	coretest.InsertMessages(t, d.DB, msg)
+	toolsPartsAfterSessionsObserver = func() {
+		_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at='2025-03-10T12:00:00Z' WHERE id='a'`)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() { toolsPartsAfterSessionsObserver = nil })
+	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", Hour: new(12)}
+	require.Equal(t, 1, checkToolsRead(t, d, f, "a").TotalCalls)
+	toolsPartsAfterSessionsObserver = nil
+	checkToolsRead(t, d, f)
+}
+
+func TestToolsChunkOrderWithBusyReaders(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ids := make([]string, 2*db.MaxSQLVars+1)
+	sessions := map[string]toolSessionInfo{}
+	for i := range ids {
+		id := strconv.Itoa(i)
+		ids[i] = id
+		if i%db.MaxSQLVars != 0 {
+			continue
+		}
+		coretest.InsertSession(t, d.DB, id, "project")
+		msg := coretest.AsstMsgAt(id, 0, "call", "2025-03-10T12:00:00Z")
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+		sessions[id] = toolSessionInfo{}
+	}
+	f := db.AnalyticsFilter{Timezone: "UTC"}
+	release, err := d.AcquireBulkRead(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, BuildToolsAnalytics(rows), got)
-	require.Empty(t, reads)
-	got, err = d.analyticsTools(ctx, f)
+	defer release()
+	parallel, err := d.toolRowsFor(t.Context(), f, sessions, ids)
 	require.NoError(t, err)
-	require.Equal(t, [][]string{{"a"}}, reads)
-	require.Equal(t, BuildToolsAnalytics(rows), got)
+	require.Len(t, parallel, 3)
+	for range db.BulkReadSlots - 1 {
+		release, ok := d.TryAcquireBulkRead()
+		require.True(t, ok)
+		defer release()
+	}
+	serial, err := d.toolRowsFor(t.Context(), f, sessions, ids)
+	require.NoError(t, err)
+	require.Equal(t, serial, parallel)
 }
 
 func TestToolsPartsAppendAndProjectMove(t *testing.T) {
@@ -684,4 +810,26 @@ func TestToolsPatchAttempts(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 6.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
+}
+
+func TestToolsPartsPruneDeletedOnOverflow(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	d.TrendsPartsDisk()
+	require.NoError(t, d.TrendsDisk.Open("test-tools", "prune", 4096, 0))
+	add := func(id string) {
+		coretest.InsertSession(t, d.DB, id, id)
+		msg := coretest.AsstMsgAt(id, 0, "call", "2025-03-10T12:00:00Z")
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: fmt.Sprintf("%02000s", id), Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+	}
+	add("old")
+	coretest.InsertSession(t, d.DB, "other", "other")
+	f := db.AnalyticsFilter{Timezone: "UTC"}
+	checkToolsRead(t, d, f, "old", "other")
+	checkToolsRead(t, d, f)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "old"))
+	add("new")
+	checkToolsRead(t, d, db.AnalyticsFilter{Timezone: "UTC", Project: "new"}, "new")
+	checkToolsRead(t, d, f)
 }

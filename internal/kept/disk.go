@@ -56,9 +56,16 @@ func (d *Disk) Sweep(now time.Time) {
 }
 
 func (d *Disk) Get(selection, version string) ([]byte, bool) {
+	return d.get(selection, version, nil)
+}
+
+func (d *Disk) get(selection, version string, options []PartsOption) ([]byte, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	disk := d.reports.disk
+	if slices.Contains(options, AcrossBuilds) {
+		disk.build = ""
+	}
 	if disk.dir == "" {
 		return nil, false
 	}
@@ -138,17 +145,26 @@ func (d *Disk) Keep(selection, version string, encode func() ([]byte, error)) {
 
 // Put reports whether the file was written within the per-file limit.
 func (d *Disk) Put(selection, version string, payload []byte) bool {
+	saved, _ := d.put(selection, version, payload, nil)
+	return saved
+}
+
+func (d *Disk) put(selection, version string, payload []byte, options []PartsOption) (saved, tooLarge bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	disk := d.reports.disk
+	if slices.Contains(options, AcrossBuilds) {
+		disk.build = ""
+	}
 	if disk.dir == "" {
-		return false
+		return false, false
 	}
-	if saved, _ := disk.save(selection, version, payload, d.maxFile); saved {
+	saved, err := disk.save(selection, version, payload, d.maxFile)
+	if saved {
 		_ = d.trim()
-		return true
 	}
-	return false
+	// save declines an oversized payload without an I/O error.
+	return saved, !saved && err == nil
 }
 
 func (d *Disk) trim() error {

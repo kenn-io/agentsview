@@ -178,3 +178,20 @@ func TestDiskOpenWhileInUse(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskPartsAcrossBuilds(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	var disk Disk
+	require.NoError(t, disk.Open("test-tools", "archive", 1024, 0))
+	part := Part[int]{ID: "a", Value: 3}
+	size := func(int) int64 { return 8 }
+	SaveParts(&disk, "tools", "v1", []Part[int]{part}, size, AcrossBuilds)
+	SaveParts(&disk, "other", "v1", []Part[int]{part}, size)
+	require.True(t, disk.Put("result", "v1", []byte("done")))
+	disk.reports.disk.build = "updated"
+	require.Equal(t, part, LoadParts[int](&disk, "tools", "v1", AcrossBuilds)["a"])
+	require.Empty(t, LoadParts[int](&disk, "tools", "v2", AcrossBuilds))
+	require.Empty(t, LoadParts[int](&disk, "other", "v1"))
+	_, ok := disk.Get("result", "v1")
+	require.False(t, ok)
+}

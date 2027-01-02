@@ -188,3 +188,17 @@ func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.NotContains(t, observed(), "INDEXED BY")
 }
+
+func TestSQLiteToolsDateKeyOpenEnd(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	f := db.AnalyticsFilter{From: "2025-03-01", Timezone: "America/New_York"}
+	key := sqliteToolsDateKey(f)
+	require.Contains(t, key, "strftime")
+	for _, ts := range []string{"2025-03-09T04:30:00Z", "2025-03-09T07:30:00Z", "2025-03-10T04:30:00Z", "2199-03-12T04:30:00Z"} {
+		var got string
+		err := d.Reader().QueryRowContext(t.Context(), "SELECT "+key+" FROM (SELECT ? AS timestamp) m CROSS JOIN (SELECT '' AS started_at, '' AS created_at) s", f.Timezone, ts).Scan(&got)
+		require.NoError(t, err)
+		assert.Equal(t, db.LocalDate(ts, f.Location()), got, ts)
+	}
+}

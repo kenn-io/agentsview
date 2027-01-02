@@ -172,6 +172,32 @@ func checkRewoundCalls(t *testing.T, d *archivedb.DB, id string, rows []db.Messa
 	}
 }
 
+func TestGeminiRewindWithoutAppendRefreshesTools(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	const chat = `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"Review the changes"}
+{"id":"second","type":"user","content":"Read the notes"}
+{"id":"reply","type":"gemini","toolCalls":[{"id":"read","name":"read_file","args":{"file_path":"notes.md"}}]}
+`
+	d := dbtest.OpenTestDB(t)
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
+	t.Cleanup(e.Close)
+	syncTools := func(data string) int {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+		tools, err := d.GetAnalyticsTools(ctx, db.AnalyticsFilter{})
+		require.NoError(t, err)
+		return tools.TotalCalls
+	}
+	require.Equal(t, 1, syncTools(chat))
+	require.Zero(t, syncTools(chat+`{"$rewindTo":"second"}`+"\n"))
+}
+
 func TestSyncRewoundToolFailures(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

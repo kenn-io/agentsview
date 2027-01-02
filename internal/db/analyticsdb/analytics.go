@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/mattn/go-sqlite3"
+	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -2524,6 +2525,9 @@ func sqliteToolsDateKey(f db.AnalyticsFilter) string {
 		// SQLite counts characters; Go's invalid-date fallback takes ten bytes.
 		return `(CASE WHEN substr(` + ts + `, -1) = 'Z' AND length(CAST(substr(` + ts + `, 1, 10) AS BLOB)) = 10 THEN substr(` + ts + `, 1, 10) ELSE ` + fallback + ` END)`
 	}
+	if f.To == "" {
+		f.To = time.Now().In(loc).AddDate(0, 0, 1).Format(time.DateOnly)
+	}
 	periods := ToolsDatePeriods(f)
 	if len(periods) == 0 {
 		return fallback
@@ -2627,13 +2631,12 @@ func (store *Analytics) analyticsToolsWithIdentity(ctx context.Context, f db.Ana
 
 type toolSessionInfo struct {
 	ts, agent, project, fingerprint string
-	toolsGeneration                 *string
 }
 
 func (store *Analytics) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]ToolAnalyticsRow, error) {
-	sessions, err := store.toolSessions(ctx, f, false)
+	sessions, err := store.toolSessions(ctx, f, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2645,24 +2648,28 @@ func (store *Analytics) analyticsToolRows(
 	return store.toolRowsFor(ctx, f, sessions, ids)
 }
 
-const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
+const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(trends_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
 
-func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, withFingerprint bool) (map[string]toolSessionInfo, error) {
-	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
+const toolSessionDateSQL = "COALESCE(NULLIF(started_at, ''), created_at)"
+
+func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, cold, withFingerprint bool) (map[string]toolSessionInfo, error) {
 	where, args := f.BuildWhereWithoutDate()
-	if pred, windowArgs := f.ToolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
+	source := "sessions"
+	// With no bound session filters, message_count > 0 selects nearly every
+	// row. Walking its index reads the table in random order on a cold disk.
+	broad := withFingerprint && len(args) == 0
+	if broad {
+		source += " NOT INDEXED"
+	}
+	if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", cold && broad); pred != "" {
 		where += " AND " + pred
 		args = append(args, windowArgs...)
 	}
-
-	// Fetch filtered session IDs and their metadata.
-	fingerprint, generation := `''`, `NULL`
+	fingerprint := "''"
 	if withFingerprint {
-		fingerprint = toolsSessionFingerprintSQL
-		generation = `tools_generation`
+		fingerprint = "CASE WHEN tools_generation IS NULL THEN '' ELSE " + toolsSessionFingerprintSQL + " END"
 	}
-	sessQ := `SELECT id, ` + dateCol + `, agent, project, ` + fingerprint + `, ` + generation + ` FROM sessions WHERE ` + where
-
+	sessQ := "SELECT id, " + toolSessionDateSQL + ", agent, project, " + fingerprint + " FROM " + source + " WHERE " + where
 	sessRows, err := store.Reader().QueryContext(ctx, sessQ, args...)
 	if err != nil {
 		return nil,
@@ -2674,12 +2681,11 @@ func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, 
 
 	for sessRows.Next() {
 		var id, ts, agent, project, fingerprint string
-		var generation *string
-		if err := sessRows.Scan(&id, &ts, &agent, &project, &fingerprint, &generation); err != nil {
+		if err := sessRows.Scan(&id, &ts, &agent, &project, &fingerprint); err != nil {
 			return nil,
 				fmt.Errorf("scanning tool session: %w", err)
 		}
-		sessionMap[id] = toolSessionInfo{ts: ts, agent: agent, project: project, fingerprint: fingerprint, toolsGeneration: generation}
+		sessionMap[id] = toolSessionInfo{ts: ts, agent: agent, project: project, fingerprint: toolsFingerprint(fingerprint)}
 	}
 	if err := sessRows.Err(); err != nil {
 		return nil,
@@ -2701,9 +2707,11 @@ func (store *Analytics) toolRowsFor(ctx context.Context, f db.AnalyticsFilter, s
 		return nil, err
 	}
 
-	var toolRows []ToolAnalyticsRow
-	err = db.QueryChunked(sessionIDs,
-		func(chunk []string) error {
+	group, ctx := errgroup.WithContext(ctx)
+	chunks := slices.Collect(slices.Chunk(sessionIDs, db.MaxSQLVars))
+	batches := make([][]ToolAnalyticsRow, len(chunks))
+	for i, chunk := range chunks {
+		read := func() error {
 			ph, chunkArgs := db.InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 				"m.model", f.Model,
@@ -2754,7 +2762,7 @@ func (store *Analytics) toolRowsFor(ctx context.Context, f db.AnalyticsFilter, s
 				if !keep {
 					continue
 				}
-				toolRows = append(toolRows, ToolAnalyticsRow{
+				batches[i] = append(batches[i], ToolAnalyticsRow{
 					ToolEffectivenessCounts: facts, Ordinal: ordinal, Project: info.project,
 					SessionID: sid,
 					Category:  cat,
@@ -2765,16 +2773,30 @@ func (store *Analytics) toolRowsFor(ctx context.Context, f db.AnalyticsFilter, s
 				})
 			}
 			return rows.Err()
-		})
-	if err != nil {
+		}
+		if i+1 < len(batches) {
+			if release, ok := store.TryAcquireBulkRead(); ok {
+				group.Go(func() error {
+					defer release()
+					return read()
+				})
+				continue
+			}
+		}
+		if err := read(); err != nil {
+			if helperErr := group.Wait(); helperErr != nil {
+				return nil, helperErr
+			}
+			return nil, err
+		}
+	}
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-
-	if len(toolRows) == 0 {
-		return nil, nil
+	if len(batches) == 1 {
+		return batches[0], nil
 	}
-
-	return toolRows, nil
+	return slices.Concat(batches...), nil
 }
 
 // GetAnalyticsSkills returns skill usage analytics aggregated
