@@ -503,12 +503,13 @@ type zedIDWalkMode uint8
 const (
 	zedIDWalkNormal zedIDWalkMode = iota
 	zedIDWalkToolUse
-	zedIDWalkToolResults
+	zedIDWalkStrictKeys
 )
 
 // validateZedToolIDs rejects raw invalid UTF-8 bytes or lone UTF-16 surrogates
-// in ToolUse.id values and tool_results map keys before tolerant decoding maps
-// distinct damaged identifiers to U+FFFD and misattributes tool results.
+// in ToolUse.id values and ID-keyed maps (tool_results, request_token_usage)
+// before tolerant decoding maps distinct damaged identifiers to U+FFFD and
+// misattributes tool results or drops token usage records.
 func validateZedToolIDs(payload []byte) error {
 	dec := jsonutil.NewDecoder(
 		bytes.NewReader(payload),
@@ -537,7 +538,7 @@ func walkZedToolIDs(dec *jsontext.Decoder, mode zedIDWalkMode) error {
 				return fmt.Errorf("duplicate zed object key %q", preserved)
 			}
 			seen[preserved] = struct{}{}
-			if mode == zedIDWalkToolResults && !rawKey.IsValid() {
+			if mode == zedIDWalkStrictKeys && !rawKey.IsValid() {
 				return jsonutil.ErrInvalidStrictString
 			}
 			var key string
@@ -557,8 +558,8 @@ func walkZedToolIDs(dec *jsontext.Decoder, mode zedIDWalkMode) error {
 				if err := walkZedToolIDs(dec, zedIDWalkToolUse); err != nil {
 					return err
 				}
-			case key == "tool_results" && dec.PeekKind() == '{':
-				if err := walkZedToolIDs(dec, zedIDWalkToolResults); err != nil {
+			case (key == "tool_results" || key == "request_token_usage") && dec.PeekKind() == '{':
+				if err := walkZedToolIDs(dec, zedIDWalkStrictKeys); err != nil {
 					return err
 				}
 			default:

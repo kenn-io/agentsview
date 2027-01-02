@@ -120,3 +120,61 @@ func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, localVirtualPath, foundByFingerprintKey.DisplayPath)
 }
+
+func TestAiderReconciliationCachePreservesRawHeaderBytes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	historyPath := filepath.Join(repo, AiderHistoryFileName())
+
+	// Two runs whose headers differ only by literal U+FFFD vs raw invalid
+	// UTF-8 byte 0xff must keep distinct session IDs and transcripts through
+	// reconciliation caching.
+	content := "# aider chat started at 2026-06-09 14:01:00 \ufffd\n" +
+		"#### prompt A  \nanswer A\n" +
+		"# aider chat started at 2026-06-09 14:01:00 \xff\n" +
+		"#### prompt B  \nanswer B\n"
+	require.NoError(t, os.WriteFile(historyPath, []byte(content), 0o644))
+
+	provider, ok := newTestProvider(parser.AgentAider, parser.ProviderConfig{
+		Roots:   []string{root},
+		Machine: "local",
+	})
+	require.True(t, ok)
+
+	ctx, closeCache, err := parser.WithReconciliationCache(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closeCache() })
+
+	var refs []parser.SourceRef
+	require.NoError(t, provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(ref parser.SourceRef) error {
+		refs = append(refs, ref)
+		return nil
+	}))
+	require.Len(t, refs, 2)
+
+	var results []parser.ParseResult
+	for _, ref := range refs {
+		outcome, err := provider.Parse(ctx, parser.ParseRequest{Source: ref, Machine: "local"})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		results = append(results, outcome.Results[0].Result)
+	}
+	assert.NotEqual(t, results[0].Session.ID, results[1].Session.ID)
+	assert.Equal(t, "prompt A", results[0].Session.FirstMessage)
+	assert.Equal(t, "prompt B", results[1].Session.FirstMessage)
+
+	// Replaying the cached scan must yield the exact same distinct IDs.
+	var replayed []parser.SourceRef
+	require.NoError(t, provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(ref parser.SourceRef) error {
+		replayed = append(replayed, ref)
+		return nil
+	}))
+	require.Len(t, replayed, 2)
+	assert.Equal(t, refs[0].ReconciliationIdentity, replayed[0].ReconciliationIdentity)
+	assert.Equal(t, refs[1].ReconciliationIdentity, replayed[1].ReconciliationIdentity)
+	assert.NotEqual(t, replayed[0].ReconciliationIdentity, replayed[1].ReconciliationIdentity)
+	assert.Equal(t, "aider:"+replayed[0].ReconciliationIdentity, results[0].Session.ID)
+	assert.Equal(t, "aider:"+replayed[1].ReconciliationIdentity, results[1].Session.ID)
+}

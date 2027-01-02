@@ -218,7 +218,7 @@ func streamAiderRunIndexes(
 }
 
 type cachedAiderRun struct {
-	RawHeader string `json:"raw_header"`
+	RawHeader []byte `json:"raw_header"`
 	Body      string `json:"body"`
 	Ordinal   int    `json:"ordinal"`
 }
@@ -263,13 +263,13 @@ func streamAndCacheAiderRuns(
 		}
 		ordinal, err := parser.ReconciliationCacheAddInt(
 			ctx, "aider:header:"+strconv.Itoa(scanID)+":"+
-				filepath.Clean(path)+"\x00"+rawHeader,
+				filepath.Clean(path)+"\x00"+hex.EncodeToString([]byte(rawHeader)),
 		)
 		if err != nil {
 			return err
 		}
 		encoded, err := jsonutil.Marshal(cachedAiderRun{
-			RawHeader: rawHeader, Body: body.String(), Ordinal: ordinal,
+			RawHeader: []byte(rawHeader), Body: body.String(), Ordinal: ordinal,
 		})
 		if err != nil {
 			return err
@@ -365,7 +365,7 @@ func replayCachedAiderRuns(
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 		rawID := aiderRawID(
-			aiderIdentityPath(path, idPath), cached.RawHeader, cached.Ordinal,
+			aiderIdentityPath(path, idPath), string(cached.RawHeader), cached.Ordinal,
 		)
 		err = yield(idx, rawID)
 		parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
@@ -396,7 +396,7 @@ func aiderReconciliationIdentity(
 		}
 		return aiderRawID(
 			aiderIdentityPath(match.Container, aiderIdentityForPath(match.Container, identity)),
-			cached.RawHeader, cached.Ordinal,
+			string(cached.RawHeader), cached.Ordinal,
 		), nil
 	}
 	rawID, ok := aiderRawIDAtWithID(
@@ -679,8 +679,9 @@ func aiderParseMemberContext(
 	if err != nil {
 		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
-	run := aiderRun{rawHeader: cached.RawHeader, body: cached.Body}
-	run.started, run.hasTime = parseAiderTimestamp(cached.RawHeader)
+	rawHeader := string(cached.RawHeader)
+	run := aiderRun{rawHeader: rawHeader, body: cached.Body}
+	run.started, run.hasTime = parseAiderTimestamp(rawHeader)
 	sess, msgs := buildAiderRunSession(
 		src.Container, aiderIdentityForPath(src.Container, identity), machine,
 		info, run, idx, cached.Ordinal,
