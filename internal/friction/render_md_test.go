@@ -254,6 +254,25 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.Contains(t, dottedGot, "- `worker`: `token=…formatter` x1\n")
 	assert.Contains(t, dottedGot, "- `token=…formatter`: `plain message` x1\n")
 
+	// Regression 7b: mixed v11 assignment dotted token and v12-only CLI flag
+	// dotted token (in either order) — v11 only partially masked the '='
+	// assignment and left "--token ..." raw, so read-time masking must mask both.
+	const synthPass2 = "berry-kiwi-peach-plum"
+	cliDotted := "--token M2pxQ9nW4kvy7BcdK51wTNrs." + synthPass2
+	mixedRaw1 := dottedRaw + " " + cliDotted
+	mixedRaw2 := cliDotted + " " + dottedRaw
+	mixedMD := "## Diagnostics\n\n" +
+		"- `worker`: `token=…ZLwt." + synthPass + " " + cliDotted + "` x1\n" +
+		"- `worker`: `" + cliDotted + " token=…ZLwt." + synthPass + "` x1\n"
+	mixedGot := RedactMarkdownWithSignals(mixedMD, []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw1},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw2},
+	})
+	assert.NotContains(t, mixedGot, synthPass)
+	assert.NotContains(t, mixedGot, synthPass2)
+	assert.Contains(t, mixedGot, "- `worker`: `token=…tter --token …plum` x1\n")
+	assert.Contains(t, mixedGot, "- `worker`: `--token …plum token=…tter` x1\n")
+
 	// Regression 8: backtick-bounded flag secret is masked even with an empty
 	// snapshot or an unrelated snapshot signal.
 	assert.Equal(t, "## Errors\n\n- `s1` / `Bash`: `--password …tter`\n", RedactMarkdownWithSignals(cleanSigMD, nil))
@@ -262,22 +281,23 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	})
 	assert.Equal(t, "## Errors\n\n- `s1` / `Bash`: `--password …tter`\n", unrelatedGot)
 
-	// Regression 9: v12 RenderMarkdown masks newline-split truncated
-	// frustration secrets at build time (including when an earlier masked
-	// secret shortened the stored signal below 200 runes) so read-time v12
-	// skip stays safe.
+	// Regression 9: v12 RenderMarkdown masks 200-rune newline-split truncated
+	// frustration secrets at build time so read-time v12 skip stays safe, while
+	// preserving ordinary non-truncated prose that contains both an ellipsis
+	// and a newline.
 	nlTrunc := "wtf --password\n" + synthPass + " " + strings.Repeat("q", 138) + " --password\nshortval"
-	nlShrunk := RedactText(KindFrustration, "wtf "+key+" "+strings.Repeat("q", 155)+" --password\nshortval")
+	nlProse := "wtf…\nparser reported unexpected token: return"
 	nlMD := string(RenderMarkdown(DigestSnapshot{
 		Date: "2026-09-15",
 		Signals: []Signal{
 			{Kind: KindFrustration, SubjectID: "s1", Text: nlTrunc},
-			{Kind: KindFrustration, SubjectID: "s2", Text: nlShrunk},
+			{Kind: KindFrustration, SubjectID: "s2", Text: nlProse},
 		},
 	}))
 	assert.NotContains(t, nlMD, synthPass)
 	assert.NotContains(t, nlMD, "shortval")
-	assert.Equal(t, 2, strings.Count(nlMD, "--password …`"))
+	assert.Contains(t, nlMD, "- `s1` — `wtf --password …tter "+strings.Repeat("q", 138)+" --password …`\n")
+	assert.Contains(t, nlMD, "- `s2` — `wtf… parser reported unexpected token: return`\n")
 }
 
 func TestCode(t *testing.T) {

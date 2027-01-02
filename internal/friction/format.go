@@ -69,7 +69,7 @@ func maskDisplayText(kind Kind, raw string) (rawSanitized, maskedInner, redacted
 	redactedRaw, truncated := redactTextWithTruncated(kind, raw)
 	maskedInner = SanitizeDisplay(redactedRaw)
 	if maskedInner != redactedRaw {
-		if truncated || ((kind == KindError || kind == KindWorkaround || kind == KindFrustration) && strings.Contains(redactedRaw, "…")) {
+		if truncated {
 			maskedInner = redactTruncatedText(maskedInner)
 		} else {
 			maskedInner = secrets.Redact(maskedInner)
@@ -482,6 +482,9 @@ func legacyPartialMask(rawSanitized, redactedSanitized string) string {
 		if m.Start < prevEnd || m.End > len(rawSanitized) {
 			continue
 		}
+		if !precededByAssignmentSep(rawSanitized, m.Start) {
+			continue
+		}
 		val := rawSanitized[m.Start:m.End]
 		sepIdx := strings.IndexAny(val, ".:")
 		if sepIdx <= 0 {
@@ -509,6 +512,23 @@ func legacyPartialMask(rawSanitized, redactedSanitized string) string {
 		return ""
 	}
 	return partial
+}
+
+// precededByAssignmentSep reports whether raw[pos:] starts an '=' or ':'
+// assignment value (which v11's assignment rule matched up to '.' or ':'),
+// as opposed to a v12-only CLI flag value ("--token <val>").
+func precededByAssignmentSep(s string, pos int) bool {
+	i := pos
+	if i > 0 && (s[i-1] == '"' || s[i-1] == '\'') {
+		i--
+		for i > 0 && s[i-1] == '\\' {
+			i--
+		}
+	}
+	for i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+		i--
+	}
+	return i > 0 && (s[i-1] == '=' || s[i-1] == ':')
 }
 
 // lookupMarkdownSignalEntry returns the first entry for key whose masked output
