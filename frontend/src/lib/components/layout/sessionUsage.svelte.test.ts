@@ -256,37 +256,4 @@ describe("SessionUsage", () => {
       stop();
     }
   });
-
-  it("holds queued and new messages until the 503 retry delay ends", async () => {
-    const first = Promise.withResolvers<unknown>();
-    sessionsService.getApiV1SessionsByIdUsage
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
-
-    let active = $state<Session | undefined>(makeSession("sess-1"));
-    let usage!: SessionUsage;
-    const stop = $effect.root(() => {
-      usage = new SessionUsage(() => active);
-    });
-    try {
-      await flushAsync(0);
-      active = { ...makeSession("sess-1"), message_count: 3 };
-      await flushAsync(0);
-      first.reject(
-        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 7000),
-      );
-      await flushAsync(0);
-      active = { ...makeSession("sess-1"), message_count: 4 };
-      await flushAsync(6999);
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
-
-      await flushAsync(1);
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
-      expect(usage.cost).toEqual(testMoney(2));
-      await flushAsync(30_000);
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
-    } finally {
-      stop();
-    }
-  });
 });

@@ -264,15 +264,11 @@ export class SessionUsage {
       this.costFetchKey = null;
     }
     if (key === this.costFetchKey) return;
-    if (id === this.costSessionId) {
+    if (id === this.costSessionId && this.costRead.pending) {
       // Aborting the pending read on every reply would leave a slow cost
       // unanswered, so it finishes and one more read follows it.
-      if (this.costRead.pending) {
-        this.costRefreshQueued = true;
-        return;
-      }
-      // The scheduled data_preparing retry reads the latest key.
-      if (this.costRetryTimer !== null) return;
+      this.costRefreshQueued = true;
+      return;
     }
     this.clearCostRetry();
     const signal = this.costRead.begin();
