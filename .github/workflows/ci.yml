@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
         if: github.event_name == 'push' && !github.event.forced
 
       # The last green commit must be an ancestor of this one, so fetch the
@@ -159,7 +159,7 @@ jobs:
             ${{ env.GOLANGCI_LINT_CACHE }}
             ${{ github.workspace }}/custom-gcl
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -243,7 +243,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -323,7 +323,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -403,7 +403,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ matrix.testSet == 'windows-other' || (runner.os == 'Linux' && matrix.testSet == 'linux') || runner.os == 'macOS' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -806,7 +806,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -897,7 +897,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -942,7 +942,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Configure Docker Hub mirror
         run: *docker-mirror-config
@@ -1177,7 +1177,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.87.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
