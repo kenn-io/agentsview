@@ -3692,64 +3692,55 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 
 func TestHTTPSyncImportsDownloadedWindsurfBeforeRefresh(t *testing.T) {
 	t.Parallel()
-	for _, stop := range []string{"planning", "later Claude download", "full retry during Claude download", "corrupt export"} {
+	for _, stop := range []string{"incremental retry after full preparation", "full retry after incremental preparation", "corrupt export"} {
 		t.Run(stop, func(t *testing.T) {
 			t.Parallel()
-			ctx := t.Context()
 			remote := newMirrorTestRemote(t)
-			stateDB := remote.addWindsurfWorkspace(t, "original")
-			database, hs := newMirrorSync(t, remote, t.TempDir())
-			switch stop {
-			case "planning":
-				stopCtx, cancel := context.WithCancel(ctx)
-				defer cancel()
-				hs.Progress = func(p syncpkg.Progress) {
-					if strings.HasPrefix(p.Detail, "Planning import from") {
-						cancel()
-					}
-				}
-				_, err := hs.Run(stopCtx)
-				require.ErrorIs(t, err, context.Canceled)
-				hs.Progress = nil
-			case "later Claude download", "full retry during Claude download":
-				hs.Full = stop == "later Claude download"
-				prepared, err := hs.Prepare(ctx)
+			stateDB := remote.addWindsurfFileScopedAgent(t)
+			_, hs := newMirrorSync(t, remote, t.TempDir())
+			ready := stop != "corrupt export"
+			if ready {
+				// A new Claude file rearms a full journal. A full retry replaces an incremental journal.
+				hs.Full = stop == "incremental retry after full preparation"
+				prepared, err := hs.Prepare(t.Context())
 				require.NoError(t, err)
 				require.NoError(t, prepared.Close())
-				// A full retry replaces the pending path entries with a full journal.
-				hs.Full = stop == "full retry during Claude download"
+				hs.Full = !hs.Full
 				remote.writeSession(t, "one.jsonl", time.Unix(1700000000, 0), "unrelated")
-				fallthrough
-			case "corrupt export":
-				remote.archiveBody = []byte("invalid tar data")
-				_, err := hs.Run(ctx)
-				require.Error(t, err)
-				remote.archiveBody = nil
-				hs.Full = false
 			}
-
-			// Replace the conversation without removing its workspace.
-			conn, err := sql.Open("sqlite3", stateDB)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(ctx, `UPDATE ItemTable SET value = replace(value, 'original-session', 'replacement-session')`)
-			require.NoError(t, err)
-			require.NoError(t, conn.Close())
-			hasSession := func(name string) bool {
-				t.Helper()
-				session, err := database.GetSession(ctx, "devbox~windsurf:"+name+"-session")
-				require.NoError(t, err)
-				return session != nil
-			}
-			require.False(t, hasSession("original"))
-			_, err = hs.Run(ctx)
-			require.NoError(t, err)
-			assert.Equal(t, stop != "corrupt export", hasSession("original"))
-			assert.Equal(t, stop == "corrupt export", hasSession("replacement"))
-			_, err = hs.Run(ctx)
-			require.NoError(t, err)
-			assert.True(t, hasSession("replacement"))
+			remote.archiveBody = []byte("invalid tar data")
+			_, err := hs.Run(t.Context())
+			require.Error(t, err)
+			remote.archiveBody = nil
+			hs.Full = false
+			checkWindsurfReplacement(t, hs, stateDB, ready)
 		})
 	}
+}
+
+func checkWindsurfReplacement(t *testing.T, hs RemoteSync, stateDB string, ready bool) {
+	t.Helper()
+	ctx := t.Context()
+	// Replace the conversation without removing its workspace.
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `UPDATE ItemTable SET value = replace(value, 'replay-session', 'replacement-session')`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	hasSession := func(name string) bool {
+		t.Helper()
+		session, err := hs.DB.GetSession(ctx, "devbox~windsurf:"+name+"-session")
+		require.NoError(t, err)
+		return session != nil
+	}
+	require.False(t, hasSession("replay"))
+	_, err = hs.Run(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ready, hasSession("replay"))
+	assert.Equal(t, !ready, hasSession("replacement"))
+	_, err = hs.Run(ctx)
+	require.NoError(t, err)
+	assert.True(t, hasSession("replacement"))
 }
 
 func TestHTTPSyncReplayAfterExportCleanupFailure(t *testing.T) {
@@ -3787,11 +3778,11 @@ func TestHTTPSyncReplayAfterExportCleanupFailure(t *testing.T) {
 
 func TestHTTPSyncReplayAfterCancelledPlanning(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"incremental", "full"} {
+	for _, mode := range []string{"incremental", "full", "replaced conversation"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			remote := newMirrorTestRemote(t)
-			remote.addWindsurfFileScopedAgent(t)
+			stateDB := remote.addWindsurfFileScopedAgent(t)
 			database, hs := newMirrorSync(t, remote, t.TempDir())
 			hs.Full = mode == "full"
 			ctx, cancel := context.WithCancel(t.Context())
@@ -3807,6 +3798,10 @@ func TestHTTPSyncReplayAfterCancelledPlanning(t *testing.T) {
 
 			hs.Full = false
 			hs.Progress = nil
+			if mode == "replaced conversation" {
+				checkWindsurfReplacement(t, hs, stateDB, true)
+				return
+			}
 			delete(remote.targets.Dirs, parser.AgentWindsurf)
 			delete(remote.targets.Files, parser.AgentWindsurf)
 			_, err = hs.Run(t.Context())
