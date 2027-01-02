@@ -2654,8 +2654,15 @@ const toolSessionDateSQL = "COALESCE(NULLIF(started_at, ''), created_at)"
 
 func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, checkDates, withFingerprint bool) (map[string]toolSessionInfo, error) {
 	where, args := f.BuildWhereWithoutDate()
+	source := "sessions"
+	// With no bound session filters, message_count > 0 selects nearly every
+	// row. Walking its index reads the table in random order on a cold disk.
+	broad := withFingerprint && len(args) == 0
+	if broad {
+		source += " NOT INDEXED"
+	}
 	if checkDates {
-		if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id"); pred != "" {
+		if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", broad); pred != "" {
 			where += " AND " + pred
 			args = append(args, windowArgs...)
 		}
@@ -2664,7 +2671,7 @@ func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, 
 	if withFingerprint {
 		fingerprint = "CASE WHEN tools_generation IS NULL THEN '' ELSE " + toolsSessionFingerprintSQL + " END"
 	}
-	sessQ := "SELECT id, " + toolSessionDateSQL + ", agent, project, " + fingerprint + " FROM sessions WHERE " + where
+	sessQ := "SELECT id, " + toolSessionDateSQL + ", agent, project, " + fingerprint + " FROM " + source + " WHERE " + where
 	sessRows, err := store.Reader().QueryContext(ctx, sessQ, args...)
 	if err != nil {
 		return nil,

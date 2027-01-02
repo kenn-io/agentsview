@@ -88,7 +88,7 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		count.To = ""
 		ids := missing
 		if !cold && count.From != "" {
-			window, args := count.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id")
+			window, args := count.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", false)
 			ids, err = store.windowSessionIDs(ctx, missing, window, args)
 			if err != nil {
 				return ToolsAnalyticsResponse{}, true, err

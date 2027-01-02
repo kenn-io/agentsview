@@ -48,21 +48,28 @@ func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
 	}
 
 	f := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-30", Timezone: "UTC"}
-	pred, args := f.ToolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
-	query := `SELECT id FROM sessions WHERE ` + pred + ` ORDER BY id`
-	rows, err := d.Reader().QueryContext(t.Context(), query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	var got []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		got = append(got, id)
+	for _, scan := range []bool{false, true} {
+		pred, args := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", scan)
+		query := `SELECT id FROM sessions WHERE ` + pred + ` ORDER BY id`
+		rows, err := d.Reader().QueryContext(t.Context(), query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			got = append(got, id)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{
+			"message-empty", "message-in", "message-null", "message-unreadable", "started-in",
+		}, got)
+		plan := coretest.QueryPlanOf(t, d.DB, query, args...)
+		if scan {
+			assert.Contains(t, plan, "SCAN wm USING COVERING INDEX idx_messages_analytics_metadata")
+			assert.Contains(t, plan, "SCAN wm USING COVERING INDEX idx_messages_unparsed_timestamp")
+		} else {
+			assert.Contains(t, plan, "SEARCH wm USING COVERING INDEX idx_messages_unparsed_timestamp (session_id=?)")
+		}
 	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, []string{
-		"message-empty", "message-in", "message-null", "message-unreadable", "started-in",
-	}, got)
-	assert.Contains(t, coretest.QueryPlanOf(t, d.DB, query, args...),
-		"SEARCH wm USING COVERING INDEX idx_messages_unparsed_timestamp (session_id=?)")
 }

@@ -226,21 +226,24 @@ func AnalyticsMessageRangePred(col, from, to string) (string, []any) {
 	return "(" + strings.Join(preds, " AND ") + ")", args
 }
 
-func (f AnalyticsFilter) ToolSessionWindowSQL(dateCol, sessionID string) (string, []any) {
+func (f AnalyticsFilter) ToolSessionWindowSQL(dateCol, sessionID string, scanMessages bool) (string, []any) {
 	from, to := f.MessageWindowBoundsUTC()
 	sessionPred, args := AnalyticsMessageWindowPred(dateCol, from, to)
 	if sessionPred == "" {
 		return "", nil
 	}
 	// A message matches when its timestamp is in the window or cannot be
-	// read. Two EXISTS probes keep each case on its own index: the in-window
-	// probe stops at the first match, and idx_messages_unparsed_timestamp
-	// holds only the unreadable rows, so sessions outside the window no
-	// longer parse every message timestamp.
+	// read. Keep the two cases separate so idx_messages_unparsed_timestamp
+	// handles the unreadable rows without parsing every timestamp.
 	rangePred, rangeArgs := AnalyticsMessageRangePred("wm.timestamp", from, to)
-	return "(" + sessionPred +
-			" OR EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + rangePred + ")" +
-			" OR EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + unparsedMessageTimestampSQL + "))",
+	matches := func(pred string) string {
+		if scanMessages {
+			// Read the covering index in order instead of seeking once per old session.
+			return sessionID + " IN (SELECT DISTINCT wm.session_id FROM messages wm WHERE " + pred + ")"
+		}
+		return "EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + pred + ")"
+	}
+	return "(" + sessionPred + " OR " + matches(rangePred) + " OR " + matches(unparsedMessageTimestampSQL) + ")",
 		append(args, rangeArgs...)
 }
 
