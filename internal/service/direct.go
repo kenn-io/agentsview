@@ -591,7 +591,7 @@ func clampAroundSpan(before, after int) (int, int) {
 }
 
 func (b *directBackend) ToolCalls(
-	ctx context.Context, id string,
+	ctx context.Context, id string, f ToolCallsFilter,
 ) (*ToolCallList, error) {
 	msgs, err := b.db.GetAllMessages(ctx, id)
 	if err != nil {
@@ -603,13 +603,17 @@ func (b *directBackend) ToolCalls(
 			continue
 		}
 		for _, tc := range m.ToolCalls {
+			inputJSON := tc.InputJSON
+			if !f.Reveal && inputJSON != "" {
+				inputJSON = secrets.RedactJSON(inputJSON)
+			}
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,
 				Timestamp:         m.Timestamp,
 				ToolUseID:         tc.ToolUseID,
 				ToolName:          tc.ToolName,
 				Category:          tc.Category,
-				InputJSON:         tc.InputJSON,
+				InputJSON:         inputJSON,
 				SkillName:         tc.SkillName,
 				SubagentSessionID: tc.SubagentSessionID,
 				ResultLength:      tc.ResultContentLength,

@@ -605,6 +605,7 @@
     }
   ],
   "shared_refresh_not_updated": "Sin actualizar",
+  "shared_refresh_loading": "Cargando",
   "shared_refresh_just_now": "Actualizado justo ahora",
   "shared_refresh_minutes_ago": "Actualizado hace {count} min",
   "shared_refresh_hours_ago": "Actualizado hace {count} h",
@@ -707,6 +708,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | {total} en total | {parts}",
   "analytics_tool_usage_empty": "Sin datos de uso de herramientas",
+  "analytics_slower_during_sync": "Más lento mientras hay una sincronización en curso",
+  "analytics_load_stopped": "Tardó demasiado y se detuvo. Prueba con un intervalo de fechas más corto.",
   "analytics_tool_usage_loading": "Cargando uso de herramientas...",
   "analytics_tool_usage_top_tools": "Herramientas principales",
   "analytics_tool_usage_sessions": [

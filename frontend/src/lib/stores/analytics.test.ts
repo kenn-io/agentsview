@@ -1141,6 +1141,16 @@ describe("executeFetch concurrency and error handling", () => {
     expect(analytics.errors.summary).toBeNull();
   });
 
+  it("tells the user what to do when the server stops a slow read", async () => {
+    analyticsService.getApiV1AnalyticsTools.mockRejectedValueOnce(
+      new ApiError(503, "request timed out", "request_timeout"),
+    );
+    await analytics.fetchTools();
+    expect(analytics.errors.tools).toBe(
+      "This took too long and was stopped. Try a shorter date range.",
+    );
+  });
+
   it("should set error message on failure", async () => {
     vi.mocked(analyticsService.getApiV1AnalyticsSummary).mockRejectedValueOnce(
       new Error("network down"),

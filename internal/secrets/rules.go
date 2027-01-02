@@ -193,7 +193,7 @@ var rules = []rule{
 		// candidate rule; do not lower the threshold to chase these.
 		name:       "high-entropy-assignment",
 		confidence: ConfidenceCandidate,
-		prefilters: []string{"=", ":"},
+		prefilters: []string{"=", ":", "--"},
 		re:         assignmentRe,
 		group:      assignmentValueGroup,
 		find:       findAssignments,
@@ -203,7 +203,11 @@ var rules = []rule{
 
 // definiteRules is the well-anchored vendor-format subset of rules, computed
 // once at load. ScanDefinite uses it for the fast inline-sync path.
-var definiteRules = filterByConfidence(rules, ConfidenceDefinite)
+var definiteRules []rule
+
+func init() {
+	definiteRules = filterByConfidence(rules, ConfidenceDefinite)
+}
 
 func filterByConfidence(rs []rule, confidence string) []rule {
 	out := make([]rule, 0, len(rs))
@@ -583,15 +587,22 @@ func notTrivialPEMBody(s string) bool {
 	if endIdx <= bodyStart {
 		return true
 	}
-	payload := stripPEMHeaders(s[bodyStart:endIdx])
+	rawBody := s[bodyStart:endIdx]
+	if isUnprefixedPEMBody(rawBody, minBody) {
+		return true
+	}
+	return isPrefixedPEMBody(rawBody, minBody)
+}
+
+func isUnprefixedPEMBody(rawBody string, minBody int) bool {
+	payload := stripPEMHeaders(rawBody)
 	nonWS, b64 := 0, 0
 	for _, c := range payload {
 		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
 			continue
 		}
 		nonWS++
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-			(c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
+		if isBase64Byte(c) {
 			b64++
 		}
 	}
@@ -599,6 +610,202 @@ func notTrivialPEMBody(s string) bool {
 		return false
 	}
 	return b64*100 >= nonWS*99
+}
+
+func isBase64Byte(c rune) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		(c >= '0' && c <= '9') || c == '+' || c == '/' || c == '='
+}
+
+// isPrefixedPEMBody recognizes a PEM private key whose lines carry a log,
+// timestamp, blockquote, or diff prefix (e.g. "web-1  | " in docker compose
+// logs or "2026-12-28T08:00:00Z "). The prefix on the END line must be
+// non-whitespace so ordinary unprefixed blocks cannot enter this path.
+func isPrefixedPEMBody(rawBody string, minBody int) bool {
+	firstNL := strings.IndexByte(rawBody, '\n')
+	lastNL := strings.LastIndexByte(rawBody, '\n')
+	if firstNL < 0 || lastNL <= firstNL {
+		return false
+	}
+	if strings.TrimSpace(rawBody[:firstNL]) != "" {
+		return false
+	}
+	endPrefix := strings.TrimPrefix(rawBody[lastNL+1:], "\r")
+	trimmedEnd := strings.TrimSpace(endPrefix)
+	if trimmedEnd == "" || strings.HasSuffix(trimmedEnd, `"`) || strings.HasSuffix(trimmedEnd, "'") {
+		return false
+	}
+	middle := rawBody[firstNL+1 : lastNL]
+	lines := strings.Split(middle, "\n")
+
+	// Fast, exact path: every body line starts with the same prefix as the END
+	// line (e.g. "web-1  | ", fixed timestamps, "> ", "-"). Strip it and apply
+	// the ordinary unprefixed PEM body gate plus a no-internal-spaces check so
+	// prefixed English prose sentences cannot pass as base64.
+	if stripped, ok := stripExactLinePrefix(lines, endPrefix); ok {
+		return isUnprefixedPEMBody(stripped, minBody) && !hasProseSpacesInPEMPayload(stripped)
+	}
+
+	// Varying prefix path: e.g. millisecond timestamps that advance per line
+	// ("2026-12-28T08:00:00.101Z ", "2026-12-28T08:00:00.102Z ").
+	var payload strings.Builder
+	maxLine, payloadLines := 0, 0
+	inBody := false
+	for idx, rawLine := range lines {
+		line := strings.TrimRight(rawLine, " \t\r")
+		if line == "" {
+			continue
+		}
+		if !inBody && isPrefixedPEMHeaderLine(line) {
+			continue
+		}
+		tailStart := len(line)
+		for tailStart > 0 && isBase64Byte(rune(line[tailStart-1])) {
+			tailStart--
+		}
+		tail := line[tailStart:]
+		prefix := line[:tailStart]
+		// Allow a prefix-only blank line separating armor headers from body
+		// (including timestamp-only lines like "2026-12-28T08:00:00.103Z"
+		// whose trailing letter would otherwise look like a short tail).
+		if !inBody && isPrefixedBlankLine(line, trimmedEnd, prefix, tail) {
+			continue
+		}
+		if tail == "" || !validPrefixedBase64Line(prefix, tail) {
+			return false
+		}
+		// Every non-final payload line must look like a wrapped PEM line,
+		// not a trailing English word at the end of a prose sentence.
+		isLast := idx == len(lines)-1 || onlyBlankOrPrefixAfter(lines[idx+1:])
+		if !isLast && len(tail) < 24 {
+			return false
+		}
+		inBody = true
+		payloadLines++
+		if len(tail) > maxLine {
+			maxLine = len(tail)
+		}
+		payload.WriteString(tail)
+	}
+	if payloadLines == 0 || payload.Len() < minBody || maxLine < 32 {
+		return false
+	}
+	trimmed := strings.TrimRight(payload.String(), "=")
+	return hasBase64KeyShape(trimmed)
+}
+
+func stripExactLinePrefix(lines []string, prefix string) (string, bool) {
+	trimmedPrefix := strings.TrimRight(prefix, " \t")
+	var b strings.Builder
+	for _, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, "\r")
+		switch {
+		case trimmedPrefix != "" && strings.TrimRight(line, " \t") == trimmedPrefix:
+			// Prefix-only blank line (e.g. "web-1  |" or "web-1  |   " after armor headers).
+		case strings.HasPrefix(line, prefix):
+			b.WriteString(line[len(prefix):])
+		default:
+			return "", false
+		}
+		b.WriteByte('\n')
+	}
+	return b.String(), true
+}
+
+func isPrefixedPEMHeaderLine(line string) bool {
+	for _, hdr := range []string{"Proc-Type:", "DEK-Info:", "Version:", "Comment:", "Hash:", "Charset:"} {
+		if strings.Contains(line, hdr) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPrefixedBlankLine reports whether line (before any base64 payload has
+// started) looks like a prefix-only separator line between armor headers and
+// the base64 body — e.g. "web-1  |" or "2026-12-28T08:00:00.103Z".
+func isPrefixedBlankLine(line, refPrefix, prefix, tail string) bool {
+	if tail == "" && strings.ContainsAny(prefix, "|:>-]") {
+		return true
+	}
+	return len(tail) < 16 && len(line) <= len(refPrefix)+4
+}
+
+func validPrefixedBase64Line(prefix, tail string) bool {
+	if strings.ContainsAny(prefix, "\"'`") {
+		return false
+	}
+	if prefix != "" {
+		last := prefix[len(prefix)-1]
+		switch last {
+		case ' ', '\t', '|', ':', '>', '-', ']':
+		default:
+			return false
+		}
+	}
+	// Padding '=' may appear only at the end of a base64 chunk (up to 2).
+	trimmed := strings.TrimRight(tail, "=")
+	if len(tail)-len(trimmed) > 2 || len(trimmed) == 0 {
+		return false
+	}
+	for i := range len(trimmed) {
+		if !isBase64DataByte(trimmed[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasProseSpacesInPEMPayload(rawBody string) bool {
+	payload := stripPEMHeaders(rawBody)
+	for line := range strings.SplitSeq(payload, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.ContainsAny(line, " \t") {
+			return true
+		}
+	}
+	return false
+}
+
+func onlyBlankOrPrefixAfter(lines []string) bool {
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func hasBase64KeyShape(s string) bool {
+	if len(s) < 32 || shannonEntropy(s) < 3.5 {
+		return false
+	}
+	var upper, lower, digitOrSym bool
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+			lower = true
+		default:
+			digitOrSym = true
+		}
+	}
+	classes := 0
+	if upper {
+		classes++
+	}
+	if lower {
+		classes++
+	}
+	if digitOrSym {
+		classes++
+	}
+	return classes >= 2
 }
 
 // stripPEMHeaders removes the legacy encrypted-PEM header block
@@ -692,7 +899,12 @@ func looksLikePEMHeaderStart(body string) bool {
 // new pattern changes RulesVersion by itself. The constant stayed, because it
 // is also part of DefiniteRulesVersion: a bump would mark every inline scan
 // stale and hide its findings, although the definite rules did not change.
-const rulesAlgorithmVersion = 8
+// v9: blank ANSI CSI escape sequences before rule matching so keys printed
+// in color are detected; accept prefixed PEM private key blocks (e.g. docker
+// compose logs and timestamped logs); widen high-entropy-assignment to cover
+// leading underscores, space-separated double-dash credential flags, and
+// dotted/colon tokens under credential names.
+const rulesAlgorithmVersion = 9
 
 // Verify reports whether the named rule still produces a finding at exactly
 // [start:end) within a stored field, and returns the string the rule matched,
@@ -717,7 +929,7 @@ func scanFieldValues(location, source string) ([]Match, []string) {
 	matches := ScanField(location, source, func(text string) []Match {
 		found := Scan(text)
 		for _, m := range found {
-			values = append(values, text[m.Start:m.End])
+			values = append(values, stripANSIText(text[m.Start:m.End]))
 		}
 		return found
 	})
@@ -775,6 +987,9 @@ var supersededRulesVersions = []string{
 	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
 	// v8 full with labels and quoted JSON names in high-entropy-assignment.
 	"93b77bbb6e8838dffc044d6f3d84238f6a274af3dca98019b95111efe656e2cf",
+	// v9 full, then definite.
+	"df06bda1c4765e696b74633b3c3ec9254992c6ad6210f38da4b056e0a4298d61",
+	"cfe4d83df15234b8f3c8e03cf6e503d15c1b0cc434b2b2d6fe3aad7b2b808d05",
 }
 
 // ReplaceableRulesVersions are the stamps whose findings a full scan may

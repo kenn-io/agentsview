@@ -623,7 +623,10 @@ agentsview session tool-calls <id>
 ```
 
 `input_json` is always a string. It usually holds a serialized JSON object, but
-it may be a plain string, for example `"echo hello world"` from Codex.
+it may be a plain string, for example `"echo hello world"` from Codex. Detected
+secrets in `input_json` are masked by default; pass `--reveal` (or
+`?reveal=true` from localhost on `GET /api/v1/sessions/{id}/tool-calls`) to
+return full values.
 
 ______________________________________________________________________
 

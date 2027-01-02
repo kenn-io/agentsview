@@ -608,6 +608,7 @@
     }
   ],
   "shared_refresh_not_updated": "Not updated",
+  "shared_refresh_loading": "Loading",
   "shared_refresh_just_now": "Updated just now",
   "shared_refresh_minutes_ago": "Updated {count}m ago",
   "shared_refresh_hours_ago": "Updated {count}h ago",
@@ -710,6 +711,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | {total} total | {parts}",
   "analytics_tool_usage_empty": "No tool usage data",
+  "analytics_slower_during_sync": "Slower while a sync is running",
+  "analytics_load_stopped": "This took too long and was stopped. Try a shorter date range.",
   "analytics_tool_usage_loading": "Loading tool usage...",
   "analytics_tool_usage_top_tools": "Top tools",
   "analytics_tool_usage_sessions": [

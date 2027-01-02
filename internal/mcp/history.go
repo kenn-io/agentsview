@@ -100,7 +100,7 @@ func (t *toolset) toolCalls(
 		return nil, toolCallsOut{}, err
 	}
 	in.SessionID = detail.ID
-	list, err := t.svc.ToolCalls(ctx, detail.ID)
+	list, err := t.svc.ToolCalls(ctx, detail.ID, service.ToolCallsFilter{})
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
@@ -285,7 +285,9 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 		return fmt.Errorf("%w: cited tool call no longer matches", service.ErrSourceChanged)
 	}
 	stored := m.ToolCalls[position]
-	if m.Timestamp != tc.Timestamp || stored.ToolUseID != tc.ToolUseID || stored.ToolName != tc.ToolName || stored.Category != tc.Category || stored.InputJSON != tc.InputJSON || stored.SkillName != tc.SkillName || stored.SubagentSessionID != tc.SubagentSessionID || stored.ResultContentLength != tc.ResultLength {
+	inputMatch := stored.InputJSON == tc.InputJSON ||
+		(stored.InputJSON != "" && secrets.RedactJSON(stored.InputJSON) == tc.InputJSON)
+	if m.Timestamp != tc.Timestamp || stored.ToolUseID != tc.ToolUseID || stored.ToolName != tc.ToolName || stored.Category != tc.Category || !inputMatch || stored.SkillName != tc.SkillName || stored.SubagentSessionID != tc.SubagentSessionID || stored.ResultContentLength != tc.ResultLength {
 		return fmt.Errorf("%w: cited tool call no longer matches", service.ErrSourceChanged)
 	}
 	base := toolResultCursor{Version: toolResultCursorVersion, SessionID: in.SessionID, Ordinal: tc.Ordinal, Position: position}

@@ -8,7 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -76,7 +76,7 @@ func (b *directBackend) FrictionDigest(
 	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: secrets.Redact(string(d.Markdown)), Summary: d.SummaryJSON,
+		Revision: d.Revision, Markdown: string(review.RedactDigestMarkdown(d.SnapshotJSON, d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 
@@ -150,7 +150,7 @@ func (b *directBackend) FrictionErrorGroups(
 	}
 	groups, err := reader.FrictionErrorGroups(ctx, sessionID, limit)
 	for i := range groups {
-		groups[i].Title = secrets.Redact(groups[i].Title)
+		groups[i].Title = friction.RedactTitle(groups[i].Title)
 	}
 	return groups, err
 }
@@ -173,8 +173,9 @@ func (b *directBackend) FrictionPatterns(
 	}
 	page := &FrictionPatternPage{Patterns: make([]FrictionPatternView, 0, len(rows)), NextCursor: next}
 	for _, p := range rows {
+		p = p.Masked()
 		page.Patterns = append(page.Patterns, FrictionPatternView{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,

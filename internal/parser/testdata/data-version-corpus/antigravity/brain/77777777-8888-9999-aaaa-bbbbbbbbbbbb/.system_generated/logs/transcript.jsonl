@@ -1,0 +1,1 @@
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/workspace/project/a.go\"","EndLine":"20"}}]}

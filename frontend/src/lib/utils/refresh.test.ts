@@ -127,7 +127,7 @@ describe("formatRefreshStatus", () => {
 
   it("reserves every age variant paired with every duration unit", () => {
     const samples = refreshStatusWidthSamples();
-    expect(samples).toHaveLength(15);
+    expect(samples).toHaveLength(18);
     expect(samples).toContain("Not updated · 999 ms");
     expect(samples).toContain("Updated 999d ago · 99m 59s");
   });
@@ -191,6 +191,7 @@ describe("refreshAgeWidthSamples", () => {
   it("covers every age label branch at its widest digit budget", () => {
     expect(refreshAgeWidthSamples()).toEqual([
       "Not updated",
+      "Loading",
       "Updated just now",
       "Updated 59m ago",
       "Updated 23h ago",

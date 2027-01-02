@@ -3206,6 +3206,7 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string,
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
 type GetAPIV1SessionsIDToolCallsRequestOptions struct {
 	PathParams *GetAPIV1SessionsIDToolCallsPath
+	Query      *GetAPIV1SessionsIDToolCallsQuery
 }
 
 // Validate validates all the fields in the options.
@@ -3217,6 +3218,14 @@ func (o *GetAPIV1SessionsIDToolCallsRequestOptions) Validate() error {
 		if v, ok := any(o.PathParams).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
 			}
 		}
 	}
@@ -3234,7 +3243,7 @@ func (o *GetAPIV1SessionsIDToolCallsRequestOptions) GetPathParams() (map[string]
 
 // GetQuery returns the query params as a map.
 func (o *GetAPIV1SessionsIDToolCallsRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return runtime.AsMap[any](o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -28753,6 +28762,11 @@ func (g GetAPIV1SessionsIDMessagesQuery) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type GetAPIV1SessionsIDToolCallsQuery struct {
+	// Reveal Return unredacted tool input JSON for localhost callers
+	Reveal *bool `json:"reveal,omitempty"`
 }
 
 type GetAPIV1SessionsIDUsageQuery struct {

@@ -829,19 +829,25 @@ func validMessageTextMode(mode string) bool {
 	return mode == "" || mode == "stored" || mode == "visible"
 }
 
-// messageText applies the same filters and chooses the same body for an
-// initial page, its byte-budget accounting, and a body continuation.
+// messageText applies the same filters, masks detected secrets, and chooses
+// the same body for an initial page, its byte-budget accounting, and a body
+// continuation. RedactJSON decodes JSON strings and falls back to whole-text
+// Redact for non-JSON or trailing multiline text (so a JSON line followed by a
+// multiline private key is still masked).
 func messageText(m db.Message, roles []string, mode string) (text, gap string, ok bool) {
 	if isSystemMessage(m) || !roleAllowed(m.Role, roles) {
 		return "", "", false
 	}
 	if mode != "visible" {
-		return m.Content, "", true
+		return secrets.RedactJSON(m.Content), "", true
 	}
 	if m.DialogueText == nil {
-		return m.Content, "visible_text_unavailable", true
+		return secrets.RedactJSON(m.Content), "visible_text_unavailable", true
 	}
-	return *m.DialogueText, "", *m.DialogueText != ""
+	if *m.DialogueText == "" {
+		return "", "", false
+	}
+	return secrets.RedactJSON(*m.DialogueText), "", true
 }
 
 func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int) (messageOut, bool) {

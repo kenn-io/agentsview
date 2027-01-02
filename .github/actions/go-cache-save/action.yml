@@ -2,11 +2,6 @@ name: Save Go caches
 description: >-
   Save the group's Go caches from a main push. Pull requests only restore, so
   their runs cannot evict main's caches from the repository's cache quota.
-inputs:
-  trim-modules:
-    description: Drop modules that go.mod and tools/go.mod do not select, and all module zip files
-    required: false
-    default: "false"
 runs:
   using: composite
   steps:
@@ -26,17 +21,25 @@ runs:
           awk 'FILENAME == ARGV[1] { keep[$0]=1; next } { n=split($0, parts, "/"); if (!(parts[n] in keep)) printf "%s%c", $0, 0 }' "$keep" - |
           xargs -0 rm -rf --
 
+    # A failed trim must not fail main's tests. It skips the save, and the next
+    # push to main tries again.
     - name: Trim the module cache
-      if: inputs.trim-modules == 'true' && env.GO_CACHE_HIT != 'true' && env.GO_CACHE_TRACKING != ''
+      id: trim
+      if: env.GO_CACHE_HIT != 'true' && env.GO_CACHE_TRACKING != ''
+      continue-on-error: true
       shell: bash
       env:
         CACHE_ACTION_PATH: ${{ github.action_path }}
-      run: bash "$CACHE_ACTION_PATH/trim-modules.sh"
+      run: |
+        # The macOS linter group holds no modules.
+        if grep -qxF -- "$(go env GOMODCACHE)" <<< "$GO_CACHE_PATHS"; then
+          bash "$CACHE_ACTION_PATH/trim-modules.sh"
+        fi
 
     - name: Save caches
       if: >-
         github.event_name == 'push' && github.ref == 'refs/heads/main'
-        && env.GO_CACHE_HIT != 'true'
+        && env.GO_CACHE_HIT != 'true' && steps.trim.outcome != 'failure'
       uses: actions/cache/save@v6.1.0
       with:
         path: ${{ env.GO_CACHE_PATHS }}

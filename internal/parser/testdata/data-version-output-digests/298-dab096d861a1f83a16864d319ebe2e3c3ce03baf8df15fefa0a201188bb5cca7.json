@@ -1,7 +1,7 @@
 {
-  "version": 296,
+  "version": 298,
   "bump": true,
-  "digest": "75e2b4db003bf25b7c0c8ac10bb488bf5bd4fd62f125309c41442877603a978b",
+  "digest": "dab096d861a1f83a16864d319ebe2e3c3ce03baf8df15fefa0a201188bb5cca7",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -15,6 +15,7 @@
     },
     "antigravity": {
       "brain/12345678-aaaa-bbbb-cccc-dddddddddddd/.system_generated/logs/transcript.jsonl": "9c6651bd8dbb731ea4e20f8b69013b319d9f5f88582abeb6dfdd663bdb570ed5",
+      "conversations/77777777-8888-9999-aaaa-bbbbbbbbbbbb.db": "317bdb9ba15ee26961db66bc772a13fe2eb4a16c8b7dc43fef886a1ed4b8cf10",
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "43ba2cc393c720a99cf585a985ed3845b89bcbc67211ec961f22f16025005553",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "4a5643a7cef15c7aaaeefbbaad28bee68797cb78fe16cecd7d73b8dc03d698bf",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "3d70a6deeea74c7e1e12229b0cf2858fe5424ace79d77c0bd923f69b3b77b8f7",
@@ -22,6 +23,7 @@
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "caebad29ee0f14fc4840edae254328037bbcde86c9fc46d91ac078345d65cb06"
     },
     "antigravity-cli": {
+      "conversations/77777777-8888-9999-aaaa-bbbbbbbbbbbb.db": "6bf510e02ce6a84f3b67d07e9beaaf464b1179033a0cb68ee213982edf983586",
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "78193c6b3e9c3b530edd1fd44109ae1b84e1c8e20345160d631aca29758287c7",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "f65279b131e9a2f31a1de88418978c51e6da053f83853838283beacc568b853e",
       "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "dd5af9611e3a4e602c94f3f7dd4af238e6524513345af8adb6ad339b562d405c",
