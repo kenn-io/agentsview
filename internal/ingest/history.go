@@ -984,15 +984,15 @@ func primeMessagesMatch(priorMsg, candMsg db.Message, usageOnly, isSubagent bool
 		if priorMsg.Timestamp != "" && candMsg.Timestamp != "" && priorMsg.Timestamp != candMsg.Timestamp {
 			return false
 		}
-	} else {
-		if priorMsg.Timestamp != candMsg.Timestamp {
-			return false
-		}
-		if !usageOnly && priorMsg.Content != candMsg.Content {
-			return false
-		}
+		return true
 	}
-	if isSubagent && priorMsg.Role == "assistant" {
+	if priorMsg.Timestamp != candMsg.Timestamp {
+		return false
+	}
+	if !usageOnly && priorMsg.Content != candMsg.Content {
+		return false
+	}
+	if usageOnly && isSubagent && priorMsg.Role == "assistant" {
 		pu := parser.ParsePrimeTokenUsageJSON(priorMsg.TokenUsage)
 		cu := parser.ParsePrimeTokenUsageJSON(candMsg.TokenUsage)
 		if pu.NonZero() && cu.NonZero() && pu != cu {
@@ -1041,31 +1041,50 @@ func applyPrimeTokenUsageToParsedMessage(msg *parser.ParsedMessage, u parser.Pri
 	msg.HasContextTokens = true
 }
 
-func primeNewDiskAttributionEntries(stored, disk parser.PrimeParentAttribution) []parser.PrimeAttributionEntry {
-	if len(disk.Entries) == 0 {
+// primeRetargetedUsageByTarget returns, per target message ID, the amount of
+// on-disk attributed usage that was already archived in stored on another
+// target (for example when a removed turn's attribution record was retargeted
+// onto a surviving earlier turn). Subtracting this before taking componentwise
+// max prevents double-counting the archived attribution on both turns.
+func primeRetargetedUsageByTarget(stored, disk parser.PrimeParentAttribution) map[string]parser.PrimeTokenUsage {
+	if !stored.TotalDelta.NonZero() || !disk.TotalDelta.NonZero() {
 		return nil
 	}
-	usedStored := make([]bool, len(stored.Entries))
-	var added []parser.PrimeAttributionEntry
-	for _, de := range disk.Entries {
-		matched := false
-		for si, se := range stored.Entries {
-			if usedStored[si] {
-				continue
-			}
-			if se.Usage == de.Usage &&
-				se.Timestamp.Equal(de.Timestamp) &&
-				se.ExplicitChildUsage == de.ExplicitChildUsage {
-				usedStored[si] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			added = append(added, de)
+	for _, se := range stored.Entries {
+		if se.TargetID == "" {
+			return nil
 		}
 	}
-	return added
+	diskByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, de := range disk.Entries {
+		if de.TargetID != "" {
+			diskByTarget[de.TargetID] = diskByTarget[de.TargetID].Add(de.Usage)
+		}
+	}
+	if len(diskByTarget) == 0 {
+		return nil
+	}
+	storedByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, se := range stored.Entries {
+		storedByTarget[se.TargetID] = storedByTarget[se.TargetID].Add(se.Usage)
+	}
+	newByTarget := make(map[string]parser.PrimeTokenUsage)
+	for _, ne := range parser.PrimeNewDiskAttributionEntries(stored, disk) {
+		if ne.TargetID != "" {
+			newByTarget[ne.TargetID] = newByTarget[ne.TargetID].Add(ne.Usage)
+		}
+	}
+	var retargeted map[string]parser.PrimeTokenUsage
+	for tid, du := range diskByTarget {
+		r := du.SubClamped(storedByTarget[tid]).SubClamped(newByTarget[tid])
+		if r.NonZero() {
+			if retargeted == nil {
+				retargeted = make(map[string]parser.PrimeTokenUsage)
+			}
+			retargeted[tid] = r
+		}
+	}
+	return retargeted
 }
 
 func reconcilePrimeArchiveHistory(
@@ -1165,7 +1184,19 @@ func reconcilePrimeArchiveHistory(
 		totalSuppressed := priorUsage
 		newSuppressed := false
 
+		var storedAttr, diskAttr parser.PrimeParentAttribution
+		var hasStored bool
+		if !isSubagent {
+			storedAttr, hasStored = parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+			if candidate.Parsed.Session.PrimeAttribution != nil {
+				diskAttr = *candidate.Parsed.Session.PrimeAttribution
+			}
+		}
+		retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
+
 		var gainedOverPrior parser.PrimeTokenUsage
+		gainedByIdx := make(map[int]parser.PrimeTokenUsage)
+		matchedIdxByUUID := make(map[string]int)
 		parentTargetIdx := -1
 		parentFallbackIdx := -1
 		if !isSubagent {
@@ -1173,14 +1204,22 @@ func reconcilePrimeArchiveHistory(
 				if pi < 0 || merged.Messages[pi].Role != "assistant" {
 					continue
 				}
+				if merged.Messages[pi].SourceUUID != "" {
+					matchedIdxByUUID[merged.Messages[pi].SourceUUID] = pi
+				}
 				if parentFallbackIdx < 0 {
 					parentFallbackIdx = pi
 				}
 				pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
 				cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+				if r, ok := retargetedByTarget[merged.Messages[pi].SourceUUID]; ok {
+					cmUsage = cmUsage.SubClamped(r)
+				}
 				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
 				if maxUsage != pmUsage {
-					gainedOverPrior = gainedOverPrior.Add(maxUsage.SubClamped(pmUsage))
+					delta := maxUsage.SubClamped(pmUsage)
+					gainedOverPrior = gainedOverPrior.Add(delta)
+					gainedByIdx[pi] = gainedByIdx[pi].Add(delta)
 					applyPrimeTokenUsageToDBMessage(&merged.Messages[pi], maxUsage)
 					if parentTargetIdx < 0 {
 						parentTargetIdx = pi
@@ -1192,11 +1231,15 @@ func reconcilePrimeArchiveHistory(
 		}
 
 		var newAsstUsages []parser.PrimeTokenUsage
+		newAsstUUIDs := make(map[string]struct{})
 		for _, ci := range newCandIndexes {
 			cm := candidate.Messages[ci]
 			if !isSubagent && cm.Role == "assistant" {
 				if u := parser.ParsePrimeTokenUsageJSON(cm.TokenUsage); u.NonZero() {
 					newAsstUsages = append(newAsstUsages, u)
+				}
+				if cm.SourceUUID != "" {
+					newAsstUUIDs[cm.SourceUUID] = struct{}{}
 				}
 			}
 			origOrd := cm.Ordinal
@@ -1225,18 +1268,23 @@ func reconcilePrimeArchiveHistory(
 			}
 			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
 		} else {
-			storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
-			var diskAttr parser.PrimeParentAttribution
-			if candidate.Parsed.Session.PrimeAttribution != nil {
-				diskAttr = *candidate.Parsed.Session.PrimeAttribution
-			}
 			switch {
 			case hasStored && diskAttr.TotalDelta.NonZero():
 				mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
 				if parser.PrimeParentAttributionRicher(storedAttr, diskAttr) &&
 					parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
-					var mustLiveOnMatched parser.PrimeTokenUsage
-					for _, de := range primeNewDiskAttributionEntries(storedAttr, diskAttr) {
+					mustLiveOnIdx := make(map[int]parser.PrimeTokenUsage)
+					var untargetedMustLive parser.PrimeTokenUsage
+					for _, de := range parser.PrimeNewDiskAttributionEntries(storedAttr, diskAttr) {
+						if de.TargetID != "" {
+							if _, onNew := newAsstUUIDs[de.TargetID]; onNew {
+								continue
+							}
+							if idx, onMatched := matchedIdxByUUID[de.TargetID]; onMatched {
+								mustLiveOnIdx[idx] = mustLiveOnIdx[idx].Add(de.Usage)
+								continue
+							}
+						}
 						coveredByNew := false
 						for _, nu := range newAsstUsages {
 							if nu.Covers(de.Usage) {
@@ -1245,10 +1293,19 @@ func reconcilePrimeArchiveHistory(
 							}
 						}
 						if !coveredByNew {
-							mustLiveOnMatched = mustLiveOnMatched.Add(de.Usage)
+							untargetedMustLive = untargetedMustLive.Add(de.Usage)
 						}
 					}
-					if shortfall := mustLiveOnMatched.SubClamped(gainedOverPrior); shortfall.NonZero() {
+					remainingGained := gainedOverPrior
+					for idx, mustLive := range mustLiveOnIdx {
+						g := gainedByIdx[idx]
+						remainingGained = remainingGained.SubClamped(g)
+						if shortfall := mustLive.SubClamped(g); shortfall.NonZero() {
+							cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+							applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+						}
+					}
+					if shortfall := untargetedMustLive.SubClamped(remainingGained); shortfall.NonZero() {
 						idx := parentTargetIdx
 						if idx < 0 {
 							idx = parentFallbackIdx
@@ -1339,6 +1396,8 @@ func reconcilePrimeArchiveHistory(
 			merged.Messages = slices.Clone(candidate.Messages)
 			merged.Parsed.Messages = slices.Clone(candidate.Parsed.Messages)
 			mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
+			var totalRetargeted parser.PrimeTokenUsage
 			var recoveredOverDisk parser.PrimeTokenUsage
 			targetIdx := -1
 			fallbackIdx := -1
@@ -1354,10 +1413,17 @@ func reconcilePrimeArchiveHistory(
 					fallbackIdx = ci
 				}
 				pmUsage := parser.ParsePrimeTokenUsageJSON(pm.TokenUsage)
-				cmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[ci].TokenUsage)
+				rawCmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[ci].TokenUsage)
+				cmUsage := rawCmUsage
+				if r, ok := retargetedByTarget[merged.Messages[ci].SourceUUID]; ok {
+					cmUsage = cmUsage.SubClamped(r)
+					totalRetargeted = totalRetargeted.Add(rawCmUsage.SubClamped(cmUsage))
+				}
 				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
 				if maxUsage != cmUsage {
 					recoveredOverDisk = recoveredOverDisk.Add(maxUsage.SubClamped(cmUsage))
+				}
+				if maxUsage != rawCmUsage {
 					applyPrimeTokenUsageToDBMessage(&merged.Messages[ci], maxUsage)
 					if ci < len(merged.Parsed.Messages) {
 						applyPrimeTokenUsageToParsedMessage(&merged.Parsed.Messages[ci], maxUsage)
@@ -1369,7 +1435,7 @@ func reconcilePrimeArchiveHistory(
 					targetIdx = ci
 				}
 			}
-			missingFromDisk := mergedAttr.TotalDelta.SubClamped(diskAttr.TotalDelta)
+			missingFromDisk := mergedAttr.TotalDelta.SubClamped(diskAttr.TotalDelta.SubClamped(totalRetargeted))
 			if shortfall := missingFromDisk.SubClamped(recoveredOverDisk); shortfall.NonZero() {
 				idx := targetIdx
 				if idx < 0 {
@@ -1432,6 +1498,7 @@ func reconcileTruncatedPrimeArchive(
 			diskAttr = *candidate.Parsed.Session.PrimeAttribution
 		}
 		changed := false
+		retargetedByTarget := primeRetargetedUsageByTarget(storedAttr, diskAttr)
 		var gainedOverPrior parser.PrimeTokenUsage
 		targetIdx := -1
 		fallbackIdx := -1
@@ -1444,6 +1511,9 @@ func reconcileTruncatedPrimeArchive(
 			}
 			pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
 			cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+			if r, ok := retargetedByTarget[merged.Messages[pi].SourceUUID]; ok {
+				cmUsage = cmUsage.SubClamped(r)
+			}
 			maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
 			if maxUsage != pmUsage {
 				gainedOverPrior = gainedOverPrior.Add(maxUsage.SubClamped(pmUsage))

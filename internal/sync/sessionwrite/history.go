@@ -262,6 +262,8 @@ func (w *Writer) reconcileProviderHistoryContext(
 			}
 		}
 	}
+	var primeSubagentEffectiveAttr parser.PrimeParentAttribution
+	hasPrimeSubagentEffectiveAttr := false
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
@@ -427,6 +429,8 @@ func (w *Writer) reconcileProviderHistoryContext(
 				hasEffectiveAttr = true
 			}
 			if hasEffectiveAttr {
+				primeSubagentEffectiveAttr = effectiveAttr
+				hasPrimeSubagentEffectiveAttr = true
 				attrCopy := effectiveAttr
 				candidate.Parsed.Session.PrimeChildParentAttr = &attrCopy
 				forceReconcile := !hasDiskParentAttr || !parser.PrimeParentAttributionEqual(diskAttr, effectiveAttr)
@@ -501,6 +505,11 @@ func (w *Writer) reconcileProviderHistoryContext(
 	)
 	if err != nil || prior == nil {
 		return result, err
+	}
+	if agent == parser.AgentPrimeAgent && hasPrimeSubagentEffectiveAttr && result.PriorContributed {
+		if err := reconcileMergedPrimeChildAttribution(ctx, &result.Candidate, primeSubagentEffectiveAttr); err != nil {
+			return ingest.HistoryResult{}, err
+		}
 	}
 	switch result.Action {
 	case ingest.HistoryReplace:
@@ -626,6 +635,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 		priorUsage  parser.PrimeTokenUsage
 		priorPerOrd map[int]parser.PrimeTokenUsage
 		priorAll    bool
+		hasAttr     bool
 	}
 	seenIDs := make(map[string]struct{})
 	var archived []archivedSibling
@@ -645,9 +655,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 			}
 			seenIDs[child.ID] = struct{}{}
 			priorOrds, priorUsage, priorPerOrd, priorAll, hasAttr := parser.ParsePrimeChildAttributionDetails(child.SourceVersion)
-			if !hasAttr || (!priorAll && len(priorOrds) == 0 && !priorUsage.NonZero()) {
-				continue
-			}
+			hasCommittedAttr := hasAttr && (priorAll || len(priorOrds) > 0 || priorUsage.NonZero())
 			archived = append(archived, archivedSibling{
 				sess:        child,
 				sourceDB:    src,
@@ -655,6 +663,7 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 				priorUsage:  priorUsage,
 				priorPerOrd: priorPerOrd,
 				priorAll:    priorAll,
+				hasAttr:     hasCommittedAttr,
 			})
 		}
 		return nil
@@ -683,12 +692,21 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 		}
 		diskSib, onDisk := diskByID[a.sess.ID]
 		if onDisk {
-			if primeArchivedSiblingSurvivedOnDisk(
-				msgs, a.priorOrds, a.priorUsage, a.priorPerOrd, a.priorAll, diskSib,
-			) {
+			if !a.hasAttr && primeArchivedUnattributedSiblingSurvivedOnDisk(msgs, diskSib) {
 				continue
 			}
 			superseded[a.sess.ID] = true
+		} else if !a.hasAttr {
+			hasNonZero := false
+			for _, m := range msgs {
+				if m.Role == "assistant" && parser.ParsePrimeTokenUsageJSON(m.TokenUsage).NonZero() {
+					hasNonZero = true
+					break
+				}
+			}
+			if !hasNonZero {
+				continue
+			}
 		}
 		summary := parser.PrimeChildUsageSummary{
 			ID:                            a.sess.ID,
@@ -776,69 +794,86 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 		extraSummaries = append(extraSummaries, summary)
 	}
 
-	// If this child already has attributed messages in the archive that are
-	// no longer present on disk (truncated), reserve their consumed parent
-	// budget so a different newly appended reply with identical tokens cannot
-	// steal it.
+	// If this child already has archived assistant messages that are no longer
+	// present on disk (truncated), include them in sibling matching: attributed
+	// archived turns reserve their already-consumed parent budget, and
+	// unattributed archived turns compete at their original timestamps so a
+	// later on-disk reply cannot steal an attribution meant for the archived
+	// turn (which reconcileMergedPrimeChildAttribution will suppress after
+	// history merge restores it).
 	if stored != nil {
 		priorOrds, priorUsage, priorPerOrd, priorAll, hasAttr := parser.ParsePrimeChildAttributionDetails(stored.SourceVersion)
-		if hasAttr && (priorAll || len(priorOrds) > 0 || priorUsage.NonZero()) {
-			priorMsgs, err := w.historyStore().GetAllMessages(ctx, stored.ID)
-			if err != nil {
-				return err
+		priorMsgs, err := w.historyStore().GetAllMessages(ctx, stored.ID)
+		if err != nil {
+			return err
+		}
+		var missingZeroed []parser.PrimeChildMessageUsage
+		missingPerOrd := make(map[int]parser.PrimeTokenUsage)
+		var missingUsage parser.PrimeTokenUsage
+		var missingUnattributed []parser.PrimeChildMessageUsage
+		for _, pm := range priorMsgs {
+			if pm.Role != "assistant" {
+				continue
 			}
-			var missingZeroed []parser.PrimeChildMessageUsage
-			missingPerOrd := make(map[int]parser.PrimeTokenUsage)
-			var missingUsage parser.PrimeTokenUsage
-			for _, pm := range priorMsgs {
-				if pm.Role != "assistant" {
+			present := false
+			for _, cm := range candidate.Messages {
+				if cm.Role != "assistant" {
 					continue
 				}
-				if !priorAll && !priorOrds[pm.Ordinal] {
-					continue
-				}
-				present := false
-				for _, cm := range candidate.Messages {
-					if cm.Role != "assistant" {
-						continue
-					}
-					if pm.SourceUUID != "" && cm.SourceUUID != "" {
-						if pm.SourceUUID == cm.SourceUUID &&
-							(pm.Timestamp == "" || cm.Timestamp == "" || pm.Timestamp == cm.Timestamp) {
-							present = true
-							break
-						}
-					} else if pm.Timestamp != "" && pm.Timestamp == cm.Timestamp {
+				if pm.SourceUUID != "" && cm.SourceUUID != "" {
+					if pm.SourceUUID == cm.SourceUUID &&
+						(pm.Timestamp == "" || cm.Timestamp == "" || pm.Timestamp == cm.Timestamp) {
 						present = true
 						break
 					}
-				}
-				if !present {
-					missingZeroed = append(missingZeroed, parser.PrimeChildMessageUsage{
-						Ordinal:   pm.Ordinal,
-						Timestamp: parser.ParseTimestamp(pm.Timestamp),
-					})
-					if u, ok := priorPerOrd[pm.Ordinal]; ok && u.NonZero() {
-						missingPerOrd[pm.Ordinal] = u
-						missingUsage = missingUsage.Add(u)
-					}
+				} else if pm.Timestamp != "" && pm.Timestamp == cm.Timestamp {
+					present = true
+					break
 				}
 			}
-			if len(missingZeroed) > 0 {
-				resSummary := parser.PrimeChildUsageSummary{
-					ID:                            stored.ID + "#archived-truncated",
-					AlreadyAttributed:             true,
-					AlreadyAttributedOrdinalUsage: missingPerOrd,
-					Messages:                      missingZeroed,
-				}
-				switch {
-				case len(missingPerOrd) == len(missingZeroed) && missingUsage.NonZero():
-					resSummary.AlreadyAttributedUsage = missingUsage
-				case len(missingZeroed) == len(priorOrds) || priorAll:
-					resSummary.AlreadyAttributedUsage = priorUsage
-				}
-				extraSummaries = append(extraSummaries, resSummary)
+			if present {
+				continue
 			}
+			isPriorAttr := hasAttr && (priorAll || priorOrds[pm.Ordinal])
+			if isPriorAttr {
+				missingZeroed = append(missingZeroed, parser.PrimeChildMessageUsage{
+					Ordinal:   pm.Ordinal,
+					Timestamp: parser.ParseTimestamp(pm.Timestamp),
+				})
+				if u, ok := priorPerOrd[pm.Ordinal]; ok && u.NonZero() {
+					missingPerOrd[pm.Ordinal] = u
+					missingUsage = missingUsage.Add(u)
+				}
+				continue
+			}
+			if u := parser.ParsePrimeTokenUsageJSON(pm.TokenUsage); u.NonZero() {
+				missingUnattributed = append(missingUnattributed, parser.PrimeChildMessageUsage{
+					Ordinal:   pm.Ordinal,
+					Usage:     u,
+					Timestamp: parser.ParseTimestamp(pm.Timestamp),
+				})
+			}
+		}
+		if len(missingZeroed) > 0 {
+			resSummary := parser.PrimeChildUsageSummary{
+				ID:                            stored.ID + "#archived-truncated",
+				AlreadyAttributed:             true,
+				AlreadyAttributedOrdinalUsage: missingPerOrd,
+				Messages:                      missingZeroed,
+			}
+			switch {
+			case len(missingPerOrd) == len(missingZeroed) && missingUsage.NonZero():
+				resSummary.AlreadyAttributedUsage = missingUsage
+			case len(missingZeroed) == len(priorOrds) || priorAll:
+				resSummary.AlreadyAttributedUsage = priorUsage
+			}
+			extraSummaries = append(extraSummaries, resSummary)
+		}
+		if len(missingUnattributed) > 0 {
+			extraSummaries = append(extraSummaries, parser.PrimeChildUsageSummary{
+				ID:       stored.ID + "#archived-truncated-unattributed",
+				Messages: missingUnattributed,
+			})
 		}
 	}
 
@@ -951,69 +986,172 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	return nil
 }
 
-// primeArchivedSiblingSurvivedOnDisk reports whether every archived attributed
-// assistant turn of a sibling still exists on disk with matching usage and
-// timestamp (or assistant position when timestamps are absent). Comparing
-// aggregate usage alone mistakes a larger surviving earlier turn for a
-// truncated attributed turn and lets another sibling steal the attribution.
-func primeArchivedSiblingSurvivedOnDisk(
+// reconcileMergedPrimeChildAttribution runs after ReconcileProviderHistory
+// restores archived turns onto a truncated Prime subagent child. If an
+// archived unattributed turn now matches effectiveAttr (for example when a
+// child was archived before parent attribution appeared and truncated at the
+// same time the attribution was written), it suppresses that restored turn
+// and records its attribution metadata so total usage is not double-counted.
+func reconcileMergedPrimeChildAttribution(
+	ctx context.Context,
+	merged *ingest.Candidate,
+	effectiveAttr parser.PrimeParentAttribution,
+) error {
+	if !effectiveAttr.TotalDelta.NonZero() || len(effectiveAttr.Entries) == 0 {
+		return nil
+	}
+	priorOrds, priorUsage, priorPerOrd, priorAll, hasPriorAttr := parser.ParsePrimeChildAttributionDetails(merged.Session.SourceVersion)
+	self := parser.PrimeChildUsageSummary{
+		ID:                            merged.Session.ID,
+		AlreadyAttributed:             priorAll,
+		AlreadyAttributedOrdinals:     priorOrds,
+		AlreadyAttributedUsage:        priorUsage,
+		AlreadyAttributedOrdinalUsage: priorPerOrd,
+	}
+	if merged.Session.FilePath != nil {
+		self.Path = *merged.Session.FilePath
+	}
+	hasLive := false
+	for _, m := range merged.Messages {
+		if m.Role != "assistant" {
+			continue
+		}
+		u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+		isAttr := hasPriorAttr && (priorAll || priorOrds[m.Ordinal])
+		if !u.NonZero() && !isAttr {
+			continue
+		}
+		if u.NonZero() {
+			hasLive = true
+		}
+		self.Messages = append(self.Messages, parser.PrimeChildMessageUsage{
+			Ordinal:   m.Ordinal,
+			Usage:     u,
+			Timestamp: parser.ParseTimestamp(m.Timestamp),
+		})
+	}
+	if !hasLive {
+		return nil
+	}
+	selfTruncPrefix := merged.Session.ID + "#archived-truncated"
+	summaries := make([]parser.PrimeChildUsageSummary, 0, 1+len(merged.Parsed.Session.PrimeChildSiblings))
+	summaries = append(summaries, self)
+	for _, sib := range merged.Parsed.Session.PrimeChildSiblings {
+		if strings.HasPrefix(sib.ID, selfTruncPrefix) {
+			continue
+		}
+		summaries = append(summaries, sib)
+	}
+	matched := parser.MatchPrimeChildAttributions(effectiveAttr, summaries)
+	matchedOrds := matched[self.ID]
+	if matchedOrds == nil && self.Path != "" {
+		matchedOrds = matched[self.Path]
+	}
+	if len(matchedOrds) == 0 {
+		return nil
+	}
+	newlyMatched := make(map[int]bool)
+	for ord := range matchedOrds {
+		if !hasPriorAttr || (!priorAll && !priorOrds[ord]) {
+			newlyMatched[ord] = true
+		}
+	}
+	if len(newlyMatched) == 0 {
+		return nil
+	}
+
+	var allOrds []int
+	for ord := range priorOrds {
+		allOrds = append(allOrds, ord)
+	}
+	allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd)+len(newlyMatched))
+	for ord, u := range priorPerOrd {
+		allPerOrd[ord] = u
+	}
+	totalSuppressed := priorUsage
+	for i := range merged.Messages {
+		ord := merged.Messages[i].Ordinal
+		if !newlyMatched[ord] {
+			continue
+		}
+		u := parser.ParsePrimeTokenUsageJSON(merged.Messages[i].TokenUsage)
+		if u.NonZero() {
+			totalSuppressed = totalSuppressed.Add(u)
+			allPerOrd[ord] = u
+		}
+		allOrds = append(allOrds, ord)
+		merged.Messages[i].TokenUsage = nil
+		merged.Messages[i].OutputTokens = 0
+		merged.Messages[i].HasOutputTokens = false
+		merged.Messages[i].ContextTokens = 0
+		merged.Messages[i].HasContextTokens = false
+	}
+	for i := range merged.Parsed.Messages {
+		ord := merged.Parsed.Messages[i].Ordinal
+		if !newlyMatched[ord] {
+			continue
+		}
+		merged.Parsed.Messages[i].TokenUsage = nil
+		merged.Parsed.Messages[i].OutputTokens = 0
+		merged.Parsed.Messages[i].HasOutputTokens = false
+		merged.Parsed.Messages[i].ContextTokens = 0
+		merged.Parsed.Messages[i].HasContextTokens = false
+	}
+	merged.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersionWithDetails(allOrds, totalSuppressed, allPerOrd)
+	merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+	if err := ingest.ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+		return err
+	}
+	merged.Parsed.Session.TotalOutputTokens = merged.Session.TotalOutputTokens
+	merged.Parsed.Session.HasTotalOutputTokens = merged.Session.HasTotalOutputTokens
+	merged.Parsed.Session.PeakContextTokens = merged.Session.PeakContextTokens
+	merged.Parsed.Session.HasPeakContextTokens = merged.Session.HasPeakContextTokens
+	return nil
+}
+
+// primeArchivedUnattributedSiblingSurvivedOnDisk reports whether every
+// archived non-zero assistant turn of an unattributed sibling still exists on
+// disk with matching usage and timestamp (or assistant position when timestamps
+// are absent). If an archived unattributed sibling was truncated on disk before
+// attribution ran, its archived turns must still participate in deterministic
+// sibling matching so a later sibling syncing first cannot steal its
+// attribution.
+func primeArchivedUnattributedSiblingSurvivedOnDisk(
 	archivedMsgs []db.Message,
-	priorOrds map[int]bool,
-	priorUsage parser.PrimeTokenUsage,
-	priorPerOrd map[int]parser.PrimeTokenUsage,
-	priorAll bool,
 	diskSib parser.PrimeChildUsageSummary,
 ) bool {
-	if !priorAll && len(priorOrds) > 0 {
-		usedDisk := make([]bool, len(diskSib.Messages))
-		asstIdx := 0
-		checked := 0
-		for _, m := range archivedMsgs {
-			if m.Role != "assistant" {
+	usedDisk := make([]bool, len(diskSib.Messages))
+	asstIdx := 0
+	for _, m := range archivedMsgs {
+		if m.Role != "assistant" {
+			continue
+		}
+		curIdx := asstIdx
+		asstIdx++
+		want := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
+		if !want.NonZero() {
+			continue
+		}
+		ts := parser.ParseTimestamp(m.Timestamp)
+		matched := false
+		for di, dm := range diskSib.Messages {
+			if usedDisk[di] || dm.Usage != want {
 				continue
 			}
-			curIdx := asstIdx
-			asstIdx++
-			if !priorOrds[m.Ordinal] {
+			if !ts.IsZero() && !dm.Timestamp.IsZero() {
+				if !ts.Equal(dm.Timestamp) {
+					continue
+				}
+			} else if dm.Ordinal != curIdx {
 				continue
 			}
-			checked++
-			want := priorPerOrd[m.Ordinal]
-			if !want.NonZero() && len(priorOrds) == 1 {
-				want = priorUsage
-			}
-			ts := parser.ParseTimestamp(m.Timestamp)
-			matched := false
-			for di, dm := range diskSib.Messages {
-				if usedDisk[di] {
-					continue
-				}
-				if want.NonZero() && dm.Usage != want {
-					continue
-				}
-				if !ts.IsZero() && !dm.Timestamp.IsZero() {
-					if !ts.Equal(dm.Timestamp) {
-						continue
-					}
-				} else if dm.Ordinal != curIdx {
-					continue
-				}
-				usedDisk[di] = true
-				matched = true
-				break
-			}
-			if !matched {
-				return false
-			}
+			usedDisk[di] = true
+			matched = true
+			break
 		}
-		return checked == len(priorOrds)
-	}
-	if priorUsage.NonZero() {
-		var diskUsage parser.PrimeTokenUsage
-		for _, m := range diskSib.Messages {
-			diskUsage = diskUsage.Add(m.Usage)
+		if !matched {
+			return false
 		}
-		return diskUsage.Covers(priorUsage)
 	}
-	return len(diskSib.Messages) > 0
+	return true
 }

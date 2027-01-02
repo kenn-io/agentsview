@@ -3,6 +3,7 @@ package parser
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,7 @@ type PrimeAttributionEntry struct {
 	Usage              PrimeTokenUsage
 	Timestamp          time.Time
 	ExplicitChildUsage bool
+	TargetID           string
 }
 
 // PrimeParentAttribution summarizes all applied child_usage_attributed records
@@ -87,9 +89,9 @@ func (a PrimeParentAttribution) FingerprintString() string {
 	_, _ = fmt.Fprintf(&b, "delta=%d,%d,%d,%d",
 		a.TotalDelta.Input, a.TotalDelta.Output, a.TotalDelta.CacheRead, a.TotalDelta.CacheWrite)
 	for _, e := range a.Entries {
-		_, _ = fmt.Fprintf(&b, "|%d,%d,%d,%d,%d,%t",
+		_, _ = fmt.Fprintf(&b, "|%d,%d,%d,%d,%d,%t,%s",
 			e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
-			e.Timestamp.UTC().UnixNano(), e.ExplicitChildUsage)
+			e.Timestamp.UTC().UnixNano(), e.ExplicitChildUsage, e.TargetID)
 	}
 	return b.String()
 }
@@ -260,9 +262,15 @@ func FormatPrimeParentAttributionSourceVersion(attr PrimeParentAttribution) stri
 		if e.ExplicitChildUsage {
 			explicit = 1
 		}
-		_, _ = fmt.Fprintf(&b, ";%d,%d,%d,%d,%d,%d",
-			e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
-			tsNano, explicit)
+		if e.TargetID != "" {
+			_, _ = fmt.Fprintf(&b, ";%d,%d,%d,%d,%d,%d,%s",
+				e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
+				tsNano, explicit, url.QueryEscape(e.TargetID))
+		} else {
+			_, _ = fmt.Fprintf(&b, ";%d,%d,%d,%d,%d,%d",
+				e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite,
+				tsNano, explicit)
+		}
 	}
 	return b.String()
 }
@@ -308,7 +316,7 @@ func ParsePrimeParentAttributionSourceVersion(s string) (PrimeParentAttribution,
 			continue
 		}
 		fields := strings.Split(seg, ",")
-		if len(fields) != 6 {
+		if len(fields) != 6 && len(fields) != 7 {
 			return PrimeParentAttribution{}, false
 		}
 		var ev [5]int64
@@ -328,6 +336,14 @@ func ParsePrimeParentAttributionSourceVersion(s string) (PrimeParentAttribution,
 		default:
 			return PrimeParentAttribution{}, false
 		}
+		var targetID string
+		if len(fields) == 7 {
+			decoded, err := url.QueryUnescape(fields[6])
+			if err != nil {
+				return PrimeParentAttribution{}, false
+			}
+			targetID = decoded
+		}
 		var ts time.Time
 		if ev[4] != 0 {
 			ts = time.Unix(0, ev[4]).UTC()
@@ -341,6 +357,7 @@ func ParsePrimeParentAttributionSourceVersion(s string) (PrimeParentAttribution,
 			},
 			Timestamp:          ts,
 			ExplicitChildUsage: explicit,
+			TargetID:           targetID,
 		})
 	}
 	attr.Entries = entries
@@ -363,6 +380,107 @@ func PrimeParentAttributionEqual(a, b PrimeParentAttribution) bool {
 	return true
 }
 
+// PrimeNewDiskAttributionEntries returns entries in disk that are not already
+// accounted for in stored, collapsing aggregate-only entries whose earlier
+// predecessor records on the same target were removed from disk while keeping
+// the final aggregate intact.
+func PrimeNewDiskAttributionEntries(stored, disk PrimeParentAttribution) []PrimeAttributionEntry {
+	return primeAttributionNewEntries(stored.Entries, disk.Entries)
+}
+
+func primeAttributionSameTarget(a, b string) bool {
+	return a == "" || b == "" || a == b
+}
+
+func primeAttributionNewEntries(base, incoming []PrimeAttributionEntry) []PrimeAttributionEntry {
+	if len(incoming) == 0 {
+		return nil
+	}
+	usedBase := make([]bool, len(base))
+	matchedIncoming := make([]bool, len(incoming))
+	// Pass 1: exact entry matching (ignoring TargetID so retargeting the same
+	// attribution record onto another surviving turn is not double-counted,
+	// while preferring an identical TargetID when multiple entries match).
+	for ii, ie := range incoming {
+		bestBI := -1
+		for bi, be := range base {
+			if usedBase[bi] {
+				continue
+			}
+			if be.Usage == ie.Usage &&
+				be.Timestamp.Equal(ie.Timestamp) &&
+				be.ExplicitChildUsage == ie.ExplicitChildUsage {
+				if bestBI < 0 || (ie.TargetID != "" && be.TargetID == ie.TargetID) {
+					bestBI = bi
+					if ie.TargetID != "" && be.TargetID == ie.TargetID {
+						break
+					}
+				}
+			}
+		}
+		if bestBI >= 0 {
+			usedBase[bestBI] = true
+			matchedIncoming[ii] = true
+		}
+	}
+	// Pass 2: an aggregate-only record (ExplicitChildUsage == false) computes
+	// its delta as aggregateUsage - previousAggregate. If an earlier record on
+	// the same target was removed while this later aggregate record remained,
+	// its delta equals the sum of this record's original delta plus the removed
+	// earlier records' deltas. Collapse against unused stored entries when an
+	// unused aggregate-only anchor at the same timestamp exists so removing an
+	// intermediate aggregate record never inflates TotalDelta.
+	var added []PrimeAttributionEntry
+	for ii, ie := range incoming {
+		if matchedIncoming[ii] {
+			continue
+		}
+		if !ie.ExplicitChildUsage {
+			anchorBI := -1
+			for bi, be := range base {
+				if usedBase[bi] || be.ExplicitChildUsage {
+					continue
+				}
+				if !primeAttributionSameTarget(be.TargetID, ie.TargetID) {
+					continue
+				}
+				if !ie.Timestamp.IsZero() && !be.Timestamp.IsZero() && !be.Timestamp.Equal(ie.Timestamp) {
+					continue
+				}
+				if ie.Usage.Covers(be.Usage) {
+					anchorBI = bi
+					break
+				}
+			}
+			if anchorBI >= 0 {
+				usedBase[anchorBI] = true
+				rem := ie.Usage.SubClamped(base[anchorBI].Usage)
+				for bi, be := range base {
+					if usedBase[bi] || !rem.NonZero() {
+						continue
+					}
+					if !primeAttributionSameTarget(be.TargetID, ie.TargetID) {
+						continue
+					}
+					if !ie.Timestamp.IsZero() && !be.Timestamp.IsZero() && be.Timestamp.After(ie.Timestamp) {
+						continue
+					}
+					if rem.Covers(be.Usage) {
+						usedBase[bi] = true
+						rem = rem.SubClamped(be.Usage)
+					}
+				}
+				if !rem.NonZero() {
+					continue
+				}
+				ie.Usage = rem
+			}
+		}
+		added = append(added, ie)
+	}
+	return added
+}
+
 // MergePrimeParentAttribution preserves all attribution entries from stored and
 // appends any additional entries present in disk that are not already accounted
 // for in stored, keeping TotalDelta at least as large as both inputs.
@@ -378,25 +496,9 @@ func MergePrimeParentAttribution(stored, disk PrimeParentAttribution) PrimeParen
 		TotalDelta:   stored.TotalDelta,
 		DiskSiblings: disk.DiskSiblings,
 	}
-	usedStored := make([]bool, len(stored.Entries))
-	for _, de := range disk.Entries {
-		matched := false
-		for si, se := range stored.Entries {
-			if usedStored[si] {
-				continue
-			}
-			if se.Usage == de.Usage &&
-				se.Timestamp.Equal(de.Timestamp) &&
-				se.ExplicitChildUsage == de.ExplicitChildUsage {
-				usedStored[si] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			merged.Entries = append(merged.Entries, de)
-			merged.TotalDelta = merged.TotalDelta.Add(de.Usage)
-		}
+	for _, de := range primeAttributionNewEntries(stored.Entries, disk.Entries) {
+		merged.Entries = append(merged.Entries, de)
+		merged.TotalDelta = merged.TotalDelta.Add(de.Usage)
 	}
 	merged.TotalDelta.Input = max(merged.TotalDelta.Input, disk.TotalDelta.Input)
 	merged.TotalDelta.Output = max(merged.TotalDelta.Output, disk.TotalDelta.Output)
@@ -421,26 +523,7 @@ func PrimeParentAttributionRicher(a, b PrimeParentAttribution) bool {
 	if len(a.Entries) > len(b.Entries) {
 		return true
 	}
-	usedB := make([]bool, len(b.Entries))
-	for _, ae := range a.Entries {
-		matched := false
-		for bi, be := range b.Entries {
-			if usedB[bi] {
-				continue
-			}
-			if ae.Usage == be.Usage &&
-				ae.Timestamp.Equal(be.Timestamp) &&
-				ae.ExplicitChildUsage == be.ExplicitChildUsage {
-				usedB[bi] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return true
-		}
-	}
-	return false
+	return len(primeAttributionNewEntries(b.Entries, a.Entries)) > 0
 }
 
 // PrimeChildMessageUsage describes one assistant message in a Prime Agent

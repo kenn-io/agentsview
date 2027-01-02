@@ -380,6 +380,7 @@ func parsePiLikeSessionContext(
 					Usage:              entryUsage,
 					Timestamp:          piTimestamp(line),
 					ExplicitChildUsage: explicit,
+					TargetID:           targetID,
 				})
 			}
 
@@ -2089,6 +2090,7 @@ func piInspectPrimeParentFile(
 					Usage:              entryUsage,
 					Timestamp:          piTimestamp(line),
 					ExplicitChildUsage: explicit,
+					TargetID:           targetID,
 				})
 			}
 		}
