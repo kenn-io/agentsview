@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -60,7 +60,7 @@ func (s *Server) humaListSecrets(
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
 	if res.Findings == nil {
-		res.Findings = []db.SecretFindingRow{}
+		res.Findings = []annotationdb.SecretFindingRow{}
 	}
 	return &jsonOutput[*service.SecretFindingList]{Body: res}, nil
 }

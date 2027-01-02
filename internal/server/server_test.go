@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"image/color"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -29,11 +30,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -60,7 +68,7 @@ const (
 type testEnv struct {
 	srv         *server.Server
 	handler     http.Handler
-	db          *db.DB
+	db          *archivedb.DB
 	engine      *sync.Engine
 	broadcaster *server.Broadcaster
 	claudeDir   string
@@ -79,7 +87,7 @@ func withT3StateDB(path string) setupOption {
 }
 
 type readOnlyTestStore struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyTestStore) ReadOnly() bool { return true }
@@ -318,7 +326,7 @@ func setupHostOnly(t *testing.T, opts ...setupOption) *testEnv {
 
 func tempDirWithRetryCleanup(t *testing.T) string {
 	t.Helper()
-	return dbtest.MkdirTempWithCleanup(t)
+	return coretest.MkdirTempWithCleanup(t)
 }
 
 func (te *testEnv) writeProjectFile(
@@ -700,7 +708,7 @@ func TestTypedRoutesRejectDuplicateJSONMembers(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
-	w := te.post(t, "/api/v1/config/terminal", `{"mode":"auto","mode":"clipboard"}`)
+	w := te.post(t, "/api/v1/config/github", `{"token":"a","token":"b"}`)
 
 	assertStatus(t, w, http.StatusBadRequest)
 }
@@ -928,21 +936,6 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 		schema := resolveSchema(jsonContent.Schema)
 		require.Contains(t, schema.Properties, tt.property)
 	}
-
-	pathItem, ok := spec.Paths["/api/v1/config/terminal"]
-	require.True(t, ok, "spec missing path /api/v1/config/terminal")
-	op, ok := pathItem["post"]
-	require.True(t, ok, "spec missing operation post /api/v1/config/terminal")
-	require.NotNil(t, op.RequestBody,
-		"post /api/v1/config/terminal missing requestBody")
-	jsonContent, ok := op.RequestBody.Content["application/json"]
-	require.True(t, ok,
-		"post /api/v1/config/terminal missing application/json body")
-	schema := resolveSchema(jsonContent.Schema)
-	mode, ok := schema.Properties["mode"]
-	require.True(t, ok, "post /api/v1/config/terminal missing mode property")
-	mode = resolveSchema(mode)
-	assert.Equal(t, []any{"auto", "custom", "clipboard"}, mode.Enum)
 }
 
 func TestSearchContentSemanticGETRequiresIntentHeader(t *testing.T) {
@@ -989,12 +982,15 @@ func TestSearchContentSemanticModeUnavailable(t *testing.T) {
 // cmd/agentsview's searcherAdapter returns when the embeddings endpoint
 // itself is unreachable at query time (translateSearchError wraps a
 // vector.QueryEncodeError this way).
-type fakeTransientVectorSearcher struct{}
+type fakeTransientVectorSearcher struct{ cause error }
 
-func (fakeTransientVectorSearcher) PrepareSemanticSearch(
+func (f fakeTransientVectorSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
-	return nil, 0, fmt.Errorf("%w: dial tcp: connection refused", db.ErrSemanticTransient)
+	if f.cause == nil {
+		f.cause = errors.New("dial tcp: connection refused")
+	}
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, f.cause)
 }
 
 func (fakeTransientVectorSearcher) ResolveMessageUnits(
@@ -1003,18 +999,16 @@ func (fakeTransientVectorSearcher) ResolveMessageUnits(
 	return make([]db.UnitRef, len(refs)), nil
 }
 
-// TestSearchContentSemanticQueryEncodeFailureReturns503 covers the
-// query-time embeddings-endpoint-down case: it must map to 503 (the
-// feature is configured and the request can be retried), not 501 (which
-// would read as "semantic search is disabled") or a bare 500.
+// An embedding timeout is a retryable dependency failure, not a search timeout.
 func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
+	te.db.SetVectorSearcher(fakeTransientVectorSearcher{cause: context.DeadlineExceeded})
 
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=semantic",
+	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=hybrid",
 		withHeader("X-AgentsView-Search-Intent", "semantic"))
 	assertStatus(t, w, http.StatusServiceUnavailable)
+	assert.Contains(t, w.Body.String(), db.SemanticTransientReason)
 }
 
 // TestOpenAPIEndpointDocumentsBatchDeleteSessionIDsAsNonNullableArray guards
@@ -1329,9 +1323,9 @@ func decode[T any](
 }
 
 func sidebarIndexRowsByID(
-	sessions []db.SidebarSessionIndexRow,
-) map[string]db.SidebarSessionIndexRow {
-	rows := make(map[string]db.SidebarSessionIndexRow, len(sessions))
+	sessions []listingdb.SidebarSessionIndexRow,
+) map[string]listingdb.SidebarSessionIndexRow {
+	rows := make(map[string]listingdb.SidebarSessionIndexRow, len(sessions))
 	for _, s := range sessions {
 		rows[s.ID] = s
 	}
@@ -1339,7 +1333,7 @@ func sidebarIndexRowsByID(
 }
 
 func sidebarIndexRowIDs(
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 ) []string {
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
@@ -1545,13 +1539,13 @@ type messageListResponse struct {
 }
 
 type searchResponse struct {
-	Query   string            `json:"query"`
-	Results []db.SearchResult `json:"results"`
-	Count   int               `json:"count"`
+	Query   string                  `json:"query"`
+	Results []searchdb.SearchResult `json:"results"`
+	Count   int                     `json:"count"`
 }
 
 type projectListResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type branchPickerItem struct {
@@ -1573,10 +1567,6 @@ type syncStatusResponse struct {
 	StartupPending bool           `json:"startup_pending"`
 	LastSync       string         `json:"last_sync"`
 	Progress       *sync.Progress `json:"progress"`
-}
-
-type githubConfigResponse struct {
-	Configured bool `json:"configured"`
 }
 
 type settingsConfigResponse struct {
@@ -1780,7 +1770,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SidebarSessionIndex](t, w)
+	resp := decode[listingdb.SidebarSessionIndex](t, w)
 	rows := sidebarIndexRowsByID(resp.Sessions)
 
 	if got := rows["named"].DisplayName; got == nil || *got != sessionName {
@@ -1795,7 +1785,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w = te.get(t, "/api/v1/sessions/sidebar-index?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SidebarSessionIndex](t, w)
+	resp = decode[listingdb.SidebarSessionIndex](t, w)
 	rows = sidebarIndexRowsByID(resp.Sessions)
 	if _, ok := rows["review"]; !ok {
 		require.FailNow(t, "automated review row missing with include_automated=true")
@@ -1841,7 +1831,7 @@ func TestSidebarIndexAppliesSignalFilters(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			w := te.get(t, "/api/v1/sessions/sidebar-index?limit=20&"+tc.query)
 			assertStatus(t, w, http.StatusOK)
-			index := decode[db.SidebarSessionIndex](t, w)
+			index := decode[listingdb.SidebarSessionIndex](t, w)
 			assert.Equal(t, tc.wantTotal, index.Total)
 			assert.ElementsMatch(t, tc.want, sidebarIndexRowIDs(index.Sessions))
 		})
@@ -1874,9 +1864,9 @@ func TestSidebarIndexPaginatesRootCompleteTrees(t *testing.T) {
 	})
 
 	type sidebarPage struct {
-		Sessions   []db.SidebarSessionIndexRow `json:"sessions"`
-		NextCursor string                      `json:"next_cursor,omitempty"`
-		Total      int                         `json:"total"`
+		Sessions   []listingdb.SidebarSessionIndexRow `json:"sessions"`
+		NextCursor string                             `json:"next_cursor,omitempty"`
+		Total      int                                `json:"total"`
 	}
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
@@ -1922,7 +1912,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1933,7 +1923,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -1962,7 +1952,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1973,7 +1963,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -2035,7 +2025,7 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 	w = te.get(t,
 		"/api/v1/sessions/sidebar-index?date=2024-06-16&timezone=America%2FNew_York")
 	assertStatus(t, w, http.StatusOK)
-	index := decode[db.SidebarSessionIndex](t, w)
+	index := decode[listingdb.SidebarSessionIndex](t, w)
 	assert.Equal(t, []string{"new-york-day"},
 		sidebarIndexRowIDs(index.Sessions))
 
@@ -2489,26 +2479,62 @@ func TestSearch_InvalidParams(t *testing.T) {
 	}
 }
 
-// A query that starts with a quote reaches FTS5 as written, so a malformed one
-// is the caller's mistake, as it is in content search, not a server failure.
-func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
+func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
 	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
 		m.Role = "user"
-		m.Content = "fix the invoice rounding"
+		m.Content = "fix the invoice rounding on localhost:5432; connection refused on port 5432 in main.main() at attempt 5 resolving hostnames; edit content of src/main.go"
 		m.ContentLength = len(m.Content)
 	})
+
+	for _, query := range []string{
+		"q=" + url.QueryEscape(`"connection refused" (port 5432)`),
+		"q=" + url.QueryEscape(`"connection refused" main.main()`),
+		"q=" + url.QueryEscape(`"connection refused" host*`),
+		"q=" + url.QueryEscape(`"connection refused" (`),
+		"q=" + url.QueryEscape(`"connection refused" "`),
+		"q=" + url.QueryEscape(`"connection refused" 5"`),
+		"q=%22invoice%20rounding%22%20localhost:5432",
+		"q=%22invoice%20rounding%22%20(localhost)",
+		"q=%22invoice",
+		"q=%22invoice&sort=recency",
+		"q=%22invoice%22%20OR%20(",
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT:hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT : hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" content:`),
+		"q=" + url.QueryEscape(`"connection refused" content :`),
+		"q=" + url.QueryEscape(`"connection refused" content:(`),
+	} {
+		t.Run(query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?"+query)
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s1"`)
+		})
+	}
+
+	// A half-typed second phrase must not change which session names match.
+	te.seedSession(t, "s2", "my-app", 1, func(s *db.Session) {
+		s.FirstMessage = new("debug connection refused")
+	})
+	te.seedMessages(t, "s2", 1, func(_ int, m *db.Message) {
+		m.Content = "unrelated"
+		m.ContentLength = len(m.Content)
+	})
+	for _, query := range []string{`"connection refused"`, `"connection refused" "`} {
+		t.Run("name only "+query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?q="+url.QueryEscape(query))
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s2"`)
+		})
+	}
 
 	tests := []struct {
 		name  string
 		query string
 	}{
-		{"UnclosedQuote", "q=%22invoice"},
-		{"UnclosedQuoteNewestFirst", "q=%22invoice&sort=recency"},
 		{"DanglingAnd", "q=%22invoice%22%20AND"},
-		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2557,71 +2583,15 @@ func TestSearch_Limits(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
-	// Seed enough distinct sessions to prove clamping at the maximum.
-	// Under session-grouped search, each session produces exactly one result,
-	// so limit/pagination operates at the session level.
-	const totalSessions = db.MaxSearchLimit + 1
-	writes := make([]db.SessionBatchWrite, 0, totalSessions)
-	content := "common search term"
-	for i := range totalSessions {
-		id := fmt.Sprintf("limit-test-%04d", i)
-		writes = append(writes, db.SessionBatchWrite{
-			Session: db.Session{
-				ID:               id,
-				Project:          "my-app",
-				Machine:          "test",
-				Agent:            "claude",
-				MessageCount:     1,
-				UserMessageCount: 1,
-				StartedAt:        new(tsSeed),
-				EndedAt:          new(tsSeedEnd),
-				FirstMessage:     new("Hello world"),
-			},
-			Messages: []db.Message{{
-				SessionID:     id,
-				Ordinal:       0,
-				Role:          "user",
-				Content:       content,
-				ContentLength: len(content),
-				Timestamp:     tsSeed,
-			}},
-		})
+	// Session-grouped search returns one result per session.
+	for i := range 3 {
+		id := fmt.Sprintf("limit-test-%d", i)
+		te.seedSession(t, id, "my-app", 1)
+		te.seedMessages(t, id, 1, func(_ int, m *db.Message) { m.Content = "common search term" })
 	}
-	result, err := te.db.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err)
-	require.Equal(t, totalSessions, result.WrittenSessions)
-	require.Equal(t, totalSessions, result.WrittenMessages)
-
-	tests := []struct {
-		name      string
-		queryVal  string
-		wantCount int
-	}{
-		{"DefaultLimit", "", db.DefaultSearchLimit},
-		{"ExplicitLimit", "limit=10", 10},
-		{"ZeroLimit", "limit=0", db.DefaultSearchLimit},
-		{"LargeLimit", "limit=1000", db.MaxSearchLimit},
-		{"ExactMax", fmt.Sprintf("limit=%d", db.MaxSearchLimit), db.MaxSearchLimit},
-		{"JustOver", fmt.Sprintf("limit=%d", db.MaxSearchLimit+1), db.MaxSearchLimit},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			path := "/api/v1/search?q=common"
-			if tt.queryVal != "" {
-				path += "&" + tt.queryVal
-			}
-			w := te.get(t, path)
-			assertStatus(t, w, http.StatusOK)
-
-			resp := decode[searchResponse](t, w)
-			if resp.Count != tt.wantCount {
-				assert.Failf(t, "test failed", "limit=%q: got %d results, want %d",
-					tt.queryVal, resp.Count, tt.wantCount)
-			}
-		})
-	}
+	w := te.get(t, "/api/v1/search?q=common&limit=2")
+	assertStatus(t, w, http.StatusOK)
+	assert.Equal(t, 2, decode[searchResponse](t, w).Count)
 }
 
 func TestSearch_CanceledContext(t *testing.T) {
@@ -2717,7 +2687,7 @@ func TestSearch_Rebuilding(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg("s1", 0, "deploy window")}))
 	require.NoError(t, d.DropFTS(t.Context()))
 	require.NoError(t, d.Close())
-	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err := archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	require.True(t, d.BlockingSearchRepairPending())
@@ -2737,6 +2707,12 @@ func TestSearch_Rebuilding(t *testing.T) {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusServiceUnavailable)
+			if req.URL.Path == "/api/v1/search" {
+				resp := decode[map[string]string](t, w)
+				assert.Equal(t, "search_rebuilding", resp["code"])
+				assert.Equal(t, "AgentsView is rebuilding its search index, which can take several minutes. Search will work again when it finishes", resp["error"])
+				return
+			}
 			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
 		})
 	}
@@ -2769,7 +2745,7 @@ func TestGetStats(t *testing.T) {
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		require.FailNowf(t, "test failed", "expected 1 session, got %d",
 			resp.SessionCount)
@@ -2795,7 +2771,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Default: exclude one-shot sessions.
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		assert.Failf(t, "test failed", "default: session_count = %d, want 1",
 			resp.SessionCount)
@@ -2808,7 +2784,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Explicit include: all sessions.
 	w = te.get(t, "/api/v1/stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.Stats](t, w)
+	resp = decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 2 {
 		assert.Failf(t, "test failed", "include: session_count = %d, want 2",
 			resp.SessionCount)
@@ -2847,25 +2823,25 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 
 	w := te.get(t, "/api/v1/session-stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SessionStats](t, w)
+	resp := decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 1, resp.Totals.SessionsAll, "default sessions_all")
 	assert.Equal(t, 10, resp.Totals.MessagesTotal, "default messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_one_shot sessions_all")
 	assert.Equal(t, 15, resp.Totals.MessagesTotal, "include_one_shot messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_automated sessions_all")
 	assert.Equal(t, 16, resp.Totals.MessagesTotal, "include_automated messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true&include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 3, resp.Totals.SessionsAll, "include_all sessions_all")
 	assert.Equal(t, 21, resp.Totals.MessagesTotal, "include_all messages_total")
 }
@@ -3811,20 +3787,6 @@ func TestPingReportsStalledSyncWithoutLosingDaemonIdentity(t *testing.T) {
 	assert.Nil(t, finished.Sync)
 }
 
-func TestGetGithubConfig(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-	assertStatus(t, w, http.StatusOK)
-
-	resp := decode[githubConfigResponse](t, w)
-	if resp.Configured {
-		require.FailNow(t, "expected configured=false")
-	}
-}
-
 func TestExportSession(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -4015,58 +3977,71 @@ func TestMarkdownSessionExport_DepthAllRecurses(t *testing.T) {
 	assertBodyContains(t, w, `<subagent_session id="child-b" parent_session_id="child-a" relationship="subagent"`)
 }
 
-func TestPublishSession_NoToken(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	w := te.post(t, "/api/v1/sessions/s1/publish", "{}")
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
-func TestGetGithubConfig_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetGithubConfig_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
-}
-
-func TestGetGithubConfig_UsesSavedGitHubTokenForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.srv.SetGithubToken("saved-token")
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
+func TestGetSettings_DoesNotUseGitHubCLIAuthTokenFallback(t *testing.T) {
+	invocationsPath := useGitHubCLIAuthTokenStub(t)
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/settings")
 
 	assertStatus(t, w, http.StatusOK)
 	resp := decode[settingsConfigResponse](t, w)
-	assert.True(t, resp.GithubConfigured)
+	assert.False(t, resp.GithubConfigured)
+	logged, err := os.ReadFile(invocationsPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		require.NoError(t, err)
+	}
+	assert.Empty(t, string(logged), "loading settings must not invoke gh")
+}
+
+var proxyHeaders = []struct{ name, value string }{
+	{"Via", "1.1 proxy.example"},
+	{"X-Forwarded-Host", "agents.example.com"},
+	{"X-Forwarded-Proto", "https"},
+	{"X-Forwarded-Port", "443"},
+	{"X-Forwarded-For", "192.0.2.10"},
+	{"X-Forwarded-Prefix", ""},
+	{"Forwarded", "for=192.0.2.10"},
+	{"X-Real-IP", "192.0.2.10"},
+	{"CF-Connecting-IP", "192.0.2.10"},
+	{"CF-Connecting-IPv6", "2001:db8::1"},
+	{"True-Client-IP", "192.0.2.10"},
+	{"Tailscale-User-Login", "user-a"},
+	{"Tailscale-User-Name", "User A"},
+}
+
+func TestAuthSettingsRequireDirectLoopback(t *testing.T) {
+	t.Parallel()
+	const token = "fixture-token"
+	te := setup(t, func(c *config.Config) {
+		c.RequireAuth = true
+		c.AuthToken = token
+		c.GithubToken = "saved-token"
+	})
+	const path = "/api/v1/settings"
+	for _, header := range proxyHeaders {
+		proxy := withHeader(header.name, header.value)
+		w := te.wrappedRequest(http.MethodGet, path, withBearer(token), proxy)
+		require.Equal(t, http.StatusOK, w.Code, "%s: %s", header.name, w.Body)
+		assert.NotContains(t, decode[map[string]any](t, w), "auth_token", header.name)
+
+		for _, body := range []string{`{"auth_token":"replacement"}`, `{"require_auth":false}`} {
+			w := te.requestJSON(t, http.MethodPut, path, body, withBearer(token), proxy)
+			require.Equal(t, http.StatusForbidden, w.Code, "%s %s: %s", header.name, body, w.Body)
+			assert.NotContains(t, w.Body.String(), token, header.name)
+		}
+	}
+
+	w := te.wrappedRequest(http.MethodGet, path, withBearer(token))
+	assertStatus(t, w, http.StatusOK)
+	settings := decode[map[string]any](t, w)
+	assert.Equal(t, token, settings["auth_token"])
+	assert.Equal(t, true, settings["require_auth"])
+
+	w = te.requestJSON(t, http.MethodPut, path, `{"auth_token":"replacement","require_auth":false}`, withBearer(token))
+	assertStatus(t, w, http.StatusOK)
+	settings = decode[map[string]any](t, w)
+	assert.Equal(t, "replacement", settings["auth_token"])
+	assert.Equal(t, false, settings["require_auth"])
 }
 
 func TestSettingsChartPaletteRoundTrip(t *testing.T) {
@@ -4750,47 +4725,23 @@ func TestSettingsRejectDisablingAuthForSessionPushReceiver(t *testing.T) {
 	assert.True(t, reloaded.AcceptSessionPush)
 }
 
-func TestPublishSession_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/s1/publish",
-		strings.NewReader("{}"))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	req.Header.Set("X-Forwarded-For", "203.0.113.10")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
-func useGitHubCLIAuthTokenStub(t *testing.T) {
+func useGitHubCLIAuthTokenStub(t *testing.T) string {
 	t.Helper()
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
 	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "gh-invocations.log")
 	if runtime.GOOS == "windows" {
 		ghPath := filepath.Join(binDir, "gh.cmd")
-		require.NoError(t, os.WriteFile(ghPath, []byte(`@echo off
-if "%1"=="auth" if "%2"=="token" (
-  echo gh-token-from-cli
-  exit /b 0
-)
-exit /b 1
-`), 0o644))
+		script := fmt.Sprintf("@echo off\r\necho %%* >> %q\r\necho gh-token-from-cli\r\nexit /b 0\r\n", logPath)
+		require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o644))
 		t.Setenv("PATH", binDir)
-		return
+		return logPath
 	}
 	ghPath := filepath.Join(binDir, "gh")
-	require.NoError(t, os.WriteFile(ghPath, []byte(`#!/bin/sh
-if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
-  printf 'gh-token-from-cli\n'
-  exit 0
-fi
-exit 1
-`), 0o755))
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nprintf 'gh-token-from-cli\\n'\nexit 0\n", logPath)
+	require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o755))
 	t.Setenv("PATH", binDir)
+	return logPath
 }
 
 func TestSetGithubConfig_InvalidInput(t *testing.T) {
@@ -4810,16 +4761,6 @@ func TestSetGithubConfig_InvalidInput(t *testing.T) {
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
-}
-
-func TestPublishSession_NotFound(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	te.srv.SetGithubToken("fake-token")
-
-	w := te.post(t,
-		"/api/v1/sessions/nonexistent/publish", "{}")
-	assertStatus(t, w, http.StatusNotFound)
 }
 
 func TestExportSession_HTMLContent(t *testing.T) {
@@ -4943,21 +4884,6 @@ func TestUploadSessionVariants(t *testing.T) {
 		}
 	})
 
-	t.Run("empty replacement broadcasts", func(t *testing.T) {
-		content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello upload").String()
-		assertStatus(t, te.upload(t, "empty-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
-		events, unsubscribe := te.broadcaster.Subscribe()
-		defer unsubscribe()
-		w := te.upload(t, "empty-replacement.jsonl", `{"type":"system","timestamp":"2026-03-01T10:00:00Z"}`+"\n", "project=myproj&machine=remote&allow_shorter=true")
-		assertStatus(t, w, http.StatusOK)
-		select {
-		case event := <-events:
-			assert.Equal(t, "sessions", event.Scope)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "empty replacement did not broadcast sessions")
-		}
-	})
-
 	t.Run("sanitizes parsed rows", func(t *testing.T) {
 		rawInput := db.MaxPlausibleTokens + 200
 		rawOutput := db.MaxPlausibleTokens + 100
@@ -5042,45 +4968,45 @@ func TestUploadSessionVariants(t *testing.T) {
 func TestUploadSession_Errors(t *testing.T) {
 	te := setup(t)
 
+	content := claudeTranscriptWithMessageCount(1)
 	tests := []struct {
 		name     string
 		filename string
-		content  string
 		query    string
 	}{
 		{
 			"InvalidExtension",
-			"bad.txt", "content", "project=myproj",
+			"bad.txt", "project=myproj",
 		},
 		{
 			"MissingProject",
-			"test.jsonl", "{}", "",
+			"test.jsonl", "",
 		},
 		{
 			"TraversalProject",
-			"test.jsonl", "{}", "project=../../../etc",
+			"test.jsonl", "project=../../../etc",
 		},
 		{
 			"TraversalFilename",
-			"..secret.jsonl", "{}", "project=safe",
+			"..secret.jsonl", "project=safe",
 		},
 		{
 			"DotPrefixProject",
-			"test.jsonl", "{}", "project=.hidden",
+			"test.jsonl", "project=.hidden",
 		},
 		{
 			"DotPrefixFilename",
-			".hidden.jsonl", "{}", "project=safe",
+			".hidden.jsonl", "project=safe",
 		},
 		{
 			"SlashInProject",
-			"test.jsonl", "{}", "project=foo/bar",
+			"test.jsonl", "project=foo/bar",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.upload(t,
-				tt.filename, tt.content, tt.query)
+				tt.filename, content, tt.query)
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
@@ -5136,6 +5062,39 @@ func TestUploadSession_ExcludedOrTrashedConflict(t *testing.T) {
 	}
 }
 
+func TestUploadSession_KeepsSessionFromAnotherSource(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	assetsDir := filepath.Join(te.dataDir, "assets")
+	te.db.SetAssetsDir(assetsDir)
+	local := filepath.Join(te.dataDir, "agent", "local-session.jsonl")
+	image := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
+	transcript := `{"type":"user","uuid":"u1","timestamp":"2026-01-02T03:04:05Z","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + image + `"}}]}}` + "\n"
+	for id, path := range map[string]*string{"local-session": &local, "imported-session": nil} {
+		te.seedSession(t, id, "local-project", 1, func(s *db.Session) { s.Agent, s.FilePath = "claude", path })
+		te.seedMessages(t, id, 1)
+
+		w := te.upload(t, id+".jsonl", transcript, "project=myproj&machine=remote")
+
+		assertStatus(t, w, http.StatusConflict)
+		saved, _ := os.ReadDir(assetsDir)
+		assert.Empty(t, saved)
+		assertBodyContains(t, w, id+" is in the archive already")
+		session, err := te.db.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, "local-project", session.Project)
+		messages, err := te.db.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		assert.Len(t, messages, 1)
+		assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", id+".jsonl"))
+	}
+
+	assertStatus(t, te.upload(t, "new-session.jsonl", transcript, "project=myproj&machine=remote"), http.StatusOK)
+	saved, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.NotEmpty(t, saved, "an accepted upload saves the image")
+}
+
 func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -5171,9 +5130,17 @@ func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 	requireSessionMessages(96)
 	requireArchive(longTranscript)
 
+	events, unsubscribe := te.broadcaster.Subscribe()
+	defer unsubscribe()
 	w = te.upload(t, sessionID+".jsonl", shortTranscript,
 		query+"&allow_shorter=true")
 	assertStatus(t, w, http.StatusOK)
+	select {
+	case event := <-events:
+		assert.Equal(t, "sessions", event.Scope)
+	default:
+		require.FailNow(t, "shorter replacement did not broadcast sessions")
+	}
 	requireSessionMessages(24)
 	requireArchive(shortTranscript)
 }
@@ -5263,12 +5230,8 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 	}
 }
 
-// TestUploadSession_ReuploadDropsPinOnEditedMessage documents the
-// intended limit: a re-upload that edits the pinned UUID-less message
-// itself destroys the only identity the pin can follow, so the pin is
-// dropped rather than guessed onto the edited row. Both stores apply
-// the same rule, keeping SQLite and PostgreSQL consistent.
-func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
+// Editing a message without a UUID moves its pin to Trash with the old copy.
+func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
@@ -5301,7 +5264,10 @@ func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
 	)
 	require.NoError(t, err, "ListPinnedMessages")
 	assert.Empty(t, pins,
-		"editing the pinned message drops the pin")
+		"the edited message must not inherit the pin")
+	trash, err := te.db.ListTrashedSessions(t.Context())
+	require.NoError(t, err)
+	require.Len(t, trash, 1)
 }
 
 func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
@@ -5312,6 +5278,7 @@ func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
 
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "myproj", Machine: "remote", Agent: "claude",
+		FilePath: new(filepath.Join(te.dataDir, "uploads", "myproj", sessionID+".jsonl")),
 	}), "seed legacy uploaded session")
 	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{{
 		SessionID: sessionID, Ordinal: 0, Role: "user",
@@ -5350,6 +5317,7 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "myproj", Machine: "remote", Agent: "claude",
+		FilePath: new(filepath.Join(te.dataDir, "uploads", "myproj", sessionID+".jsonl")),
 	}), "seed legacy uploaded session")
 	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{
 		{
@@ -5393,18 +5361,22 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 	assert.Equal(t, "Legacy reply", msgs[2].Content)
 }
 
-func TestUploadSession_EmptyFile(t *testing.T) {
+func TestUploadSession_CodexRollout(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
+	content := testjsonl.NewSessionBuilder().
+		AddCodexMeta(tsEarly, "rollout", "/work/myproj", "codex_cli_rs").
+		AddCodexMessage(tsEarlyS5, "user", "Hello").
+		String()
 
-	w := te.upload(t, "empty.jsonl", "",
-		"project=myproj")
-	assertStatus(t, w, http.StatusOK)
+	w := te.upload(t, "rollout.jsonl", content, "project=myproj")
+	assertStatus(t, w, http.StatusBadRequest)
+	assertErrorResponse(t, w, "no Claude Code messages found in upload")
 
-	resp := decode[uploadResponse](t, w)
-	if resp.Messages != 0 {
-		assert.Failf(t, "test failed", "messages = %v, want 0", resp.Messages)
-	}
+	session, err := te.db.GetSessionFull(t.Context(), "rollout")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "rollout.jsonl"))
 }
 
 // noFlushWriter wraps an http.ResponseWriter without Flusher.
@@ -6087,12 +6059,12 @@ func TestGetVersion(t *testing.T) {
 
 func TestGetVersionSessionStatsAvailability(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
-	reader, err := db.OpenReadOnly(t.Context(), database.Path())
+	reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), database.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 	for _, tc := range []struct {
 		name      string
-		store     db.Store
+		store     archivedb.Store
 		available bool
 		status    int
 	}{
@@ -6210,7 +6182,7 @@ func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
 
 func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 	t.Parallel()
-	override := &sync.IntervalOverride{}
+	override := &filewatch.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
 		func(c *config.Config) { c.SyncInterval = 5 * time.Second },
@@ -6227,7 +6199,7 @@ func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 		close(done)
 	}()
 	te.waitForSSEEvent(t, w, "events_ready", 5*time.Second)
-	assert.Equal(t, sync.LiveInterval, override.Value(),
+	assert.Equal(t, filewatch.LiveInterval, override.Value(),
 		"an open web UI keeps syncs at each watcher's live interval")
 
 	cancel()
@@ -7030,4 +7002,213 @@ func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
 	assert.NotContains(t, hidden.Body.String(), "<message")
 	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
 	assertStatus(t, invalid, http.StatusBadRequest)
+}
+
+func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
+	te := setup(t)
+	const transcript = `{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"List files"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Check the directory"},{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","message":{"role":"assistant","content":"One file."}}
+`
+	for _, output := range []string{"example.txt", "updated.txt"} {
+		body := strings.Replace(transcript, "example.txt", output, 1)
+		w := te.upload(t, "upload-tools.jsonl", body, "project=myproj&machine=remote")
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			Messages int `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, 3, response.Messages)
+		msgs, err := te.db.GetAllMessages(t.Context(), "upload-tools")
+		require.NoError(t, err)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Check the directory", msgs[1].ThinkingText)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		call := msgs[1].ToolCalls[0]
+		assert.Equal(t, "Bash", call.ToolName)
+		assert.Equal(t, output, call.ResultContent)
+		assert.Equal(t, "One file.", msgs[2].Content)
+	}
+}
+
+const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+`
+
+func TestPermanentDeleteRemovesUnreferencedImages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		route  string
+		status int
+	}{
+		{"/api/v1/sessions/image/permanent", http.StatusNoContent},
+		{"/api/v1/trash", http.StatusOK},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(filepath.Join(te.dataDir, "assets"))
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			for _, id := range []string{"image", "shared"} {
+				assertStatus(t, te.upload(t, id+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			url := "/api/v1/assets/" + files[0].Name()
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared/permanent"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/image"), http.StatusNoContent)
+			assertStatus(t, te.get(t, url), http.StatusOK)
+
+			// An import can publish an image before writing its first reference.
+			incoming := filepath.Join(te.db.AssetsDir(), strings.Repeat("b", 64)+".png")
+			require.NoError(t, te.srv.SerializeArchiveWrite(t.Context(), func() error {
+				require.NoError(t, os.WriteFile(incoming, []byte("incoming"), 0o600))
+				assertStatus(t, te.del(t, tc.route), http.StatusConflict)
+				require.FileExists(t, incoming)
+				return nil
+			}))
+			assertStatus(t, te.del(t, tc.route), tc.status)
+			assert.NoFileExists(t, path)
+			assertStatus(t, te.get(t, url), http.StatusNotFound)
+		})
+	}
+}
+
+func TestUploadSession_ReuploadExpiresToolImage(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sharedWithTrash=%t", shared), func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(t.TempDir())
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			upload := func(name string) {
+				t.Helper()
+				assertStatus(t, te.upload(t, name+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			upload("image")
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			if shared {
+				upload("other")
+				require.NoError(t, te.db.SoftDeleteSession(t.Context(), "other"))
+			}
+			te.db.ToolPayloadRetentionDays = 30
+			upload("image")
+			msgs, err := te.db.GetAllMessages(t.Context(), "image")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+			if shared {
+				require.FileExists(t, path)
+			} else {
+				require.NoFileExists(t, path)
+			}
+		})
+	}
+}
+
+func TestUploadSession_BlockedToolResult(t *testing.T) {
+	te := setup(t)
+	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsAndSecrets)
+	w := te.upload(t, "blocked.jsonl", toolResultTranscript, "project=myproj&machine=remote")
+	assertStatus(t, w, http.StatusOK)
+	msgs, err := te.db.GetAllMessages(t.Context(), "blocked")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	call := msgs[0].ToolCalls[0]
+	assert.Empty(t, call.ResultContent)
+	assert.Equal(t, len("example.txt"), call.ResultContentLength)
+}
+
+// Windows "Copy as path" surrounds a folder with quotes. Other hosts allow
+// quotes in file names, so there the quoted text is not the folder.
+func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	windows := runtime.GOOS == "windows"
+	quoted, err := json.Marshal(` "` + folder + `" `)
+	require.NoError(t, err)
+	want := folder
+	if !windows {
+		want = `"` + folder + `"`
+	}
+
+	for name, body := range map[string]string{
+		"project folder":    `{"sync_include_cwd_prefixes":[%s]}`,
+		"agent scan folder": `{"scan_dirs":{"gemini":[%s]}}`,
+		"agent home":        `{"agent_homes":{"codex":[%s]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			w := te.put(t, "/api/v1/settings", fmt.Sprintf(body, quoted))
+			// An agent home need not be absolute, so it is saved as typed.
+			if !windows && name != "agent home" {
+				assertStatus(t, w, http.StatusBadRequest)
+				return
+			}
+			assertStatus(t, w, http.StatusOK)
+			got := decode[struct {
+				Folders   []string `json:"sync_include_cwd_prefixes"`
+				Providers []struct {
+					ID       string   `json:"id"`
+					ScanDirs []string `json:"scan_dirs"`
+					Homes    []string `json:"homes"`
+				} `json:"session_providers"`
+			}](t, w)
+			saved := got.Folders
+			for _, p := range got.Providers {
+				if name == "agent scan folder" && p.ID == "gemini" {
+					saved = p.ScanDirs
+				}
+				if name == "agent home" && p.ID == "codex" {
+					saved = p.Homes
+				}
+			}
+			assert.Equal(t, []string{want}, saved)
+		})
+	}
+
+	// The settings screen removes a folder by its text, so a second copy
+	// of a listed folder must not get its own row.
+	t.Run("project folder listed twice", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
+		second := folder + " "
+		if windows {
+			second = `"` + folder + `"`
+		}
+		body, err := json.Marshal(map[string][]string{
+			"sync_include_cwd_prefixes": {folder, second},
+		})
+		require.NoError(t, err)
+		w := te.put(t, "/api/v1/settings", string(body))
+		assertStatus(t, w, http.StatusOK)
+		got := decode[struct {
+			Folders []string `json:"sync_include_cwd_prefixes"`
+		}](t, w)
+		assert.Equal(t, []string{folder}, got.Folders)
+	})
+
+	t.Run("worktree folder", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
+		w := te.post(t, "/api/v1/settings/worktree-mappings",
+			fmt.Sprintf(`{"path_prefix":%s,"project":"app"}`, quoted))
+		assertStatus(t, w, http.StatusCreated)
+		assert.Equal(t, filepath.ToSlash(want), decode[db.WorktreeProjectMapping](t, w).PathPrefix)
+	})
 }

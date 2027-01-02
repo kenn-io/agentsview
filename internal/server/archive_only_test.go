@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -115,7 +116,7 @@ func TestArchiveOnlyRejectsOrdinaryImports(t *testing.T) {
 			require.Equal(t, 1, stats.Imported)
 
 			srv := testServer(t, 5*time.Second)
-			local, ok := srv.db.(*db.DB)
+			local, ok := srv.db.(*archivedb.DB)
 			require.True(t, ok)
 			first := "preserved history"
 			require.NoError(t, local.UpsertSession(t.Context(), db.Session{
@@ -186,7 +187,7 @@ func TestArchiveOnlySync(t *testing.T) {
 				// archive mode, not from a missing Chrome connection.
 				testChromeConnection(t, srv)
 			}
-			local, ok := srv.db.(*db.DB)
+			local, ok := srv.db.(*archivedb.DB)
 			require.True(t, ok)
 			require.NoError(t, local.EnableArchiveOnly(t.Context()))
 

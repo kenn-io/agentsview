@@ -16,8 +16,13 @@
     class?: string;
   }
 
-  let { message, label = m.shared_failed_to_load(), onRetry = undefined, telemetry = undefined, class: className = "" }: Props =
-    $props();
+  let {
+    message,
+    label = m.shared_failed_to_load(),
+    onRetry = undefined,
+    telemetry = undefined,
+    class: className = "",
+  }: Props = $props();
 </script>
 
 <!-- The failed-load card for every page and panel: a kit-ui error Notice,

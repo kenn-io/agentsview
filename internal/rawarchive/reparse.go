@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -86,14 +87,16 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 	if err := a.database.SnapshotTo(ctx, scratchPath); err != nil {
 		return report, err
 	}
-	scratch, err := db.OpenIsolatedWithArchiveContent(ctx, scratchPath, a.database.ArchiveContent())
+	scratch, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, scratchPath, a.database.ArchiveContent()))
 	if err != nil {
 		return report, err
 	}
 	defer func() { retErr = errors.Join(retErr, scratch.Close()) }()
 	scratch.SetToolResultImages(a.database.ToolResultImages())
+	scratch.ToolPayloadRetentionDays = a.database.ToolPayloadRetentionDays
 	scratch.SetAssetsDir(a.database.AssetsDir())
-	scratch.UseConfiguredWorktreeMappingsFrom(a.database)
+	scratch.DeferToolImageCleanup = true
+	scratch.UseConfiguredWorktreeMappingsFrom(a.database.DB)
 	suppressed := make(map[string]bool)
 	policies := make(map[string]map[string]db.RawArchiveSuppression)
 	for i, source := range selected {
@@ -145,7 +148,7 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 	return report, err
 }
 
-func (a *Archive) reparseSource(ctx context.Context, scratch *db.DB, scratchDir string, source db.RawArchiveSource, roots map[string]db.RawArchiveRoot, owner string, policy map[string]db.RawArchiveSuppression, suppressed map[string]bool, opts ReparseOptions) (retErr error) {
+func (a *Archive) reparseSource(ctx context.Context, scratch *archivedb.DB, scratchDir string, source db.RawArchiveSource, roots map[string]db.RawArchiveRoot, owner string, policy map[string]db.RawArchiveSuppression, suppressed map[string]bool, opts ReparseOptions) (retErr error) {
 	manifest, err := a.canonical(ctx, source, roots)
 	if err != nil {
 		return err

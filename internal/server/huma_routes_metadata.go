@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
 
@@ -84,7 +88,7 @@ func (s *Server) humaResolveProject(
 }
 
 type projectsResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type machinesResponse struct {
@@ -100,7 +104,7 @@ func (s *Server) machineAliases(ctx context.Context) (map[string]string, error) 
 		return nil, err
 	}
 	// The old local sentinel belongs only to this archive, never a shared mirror.
-	if _, local := s.db.(*db.DB); local && s.cfg.InstallationID != "" {
+	if _, local := s.db.(*archivedb.DB); local && s.cfg.InstallationID != "" {
 		aliases["local"] = s.cfg.InstallationID
 	}
 	return aliases, nil
@@ -110,21 +114,21 @@ type branchesResponse struct {
 	Branches []db.BranchInfo `json:"branches"`
 }
 
-type branchNamesResponse = db.BranchResult
+type branchNamesResponse = listingdb.BranchResult
 
 type agentsResponse struct {
-	Agents []db.AgentInfo `json:"agents"`
+	Agents []listingdb.AgentInfo `json:"agents"`
 }
 
 func (s *Server) humaGetStats(
 	ctx context.Context,
 	in *statsInput,
-) (*jsonOutput[db.Stats], error) {
+) (*jsonOutput[analyticsdb.Stats], error) {
 	stats, err := s.db.GetStats(ctx, !in.IncludeOneShot, !in.IncludeAutomated)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.Stats]{Body: stats}, nil
+	return &jsonOutput[analyticsdb.Stats]{Body: stats}, nil
 }
 
 func (s *Server) humaGetSessionStats(
@@ -157,7 +161,7 @@ func (s *Server) humaGetSessionStats(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
-		if inputErr, ok := errors.AsType[*db.StatsInputError](err); ok {
+		if inputErr, ok := errors.AsType[*analyticsdb.StatsInputError](err); ok {
 			return nil, apiError(http.StatusBadRequest, inputErr.Msg)
 		}
 		return nil, internalError("session stats error", err)
@@ -224,7 +228,7 @@ type branchNamesInput struct {
 	ProjectKey        string   `query:"project_key" doc:"Restrict to this opaque project key; combined with projects, only projects named by both remain"`
 	ExcludeProjects   []string `query:"exclude_projects,explode" doc:"Leave these projects out before deduplicating branch names"`
 	ExcludeProjectKey string   `query:"exclude_project_key" doc:"Comma-separated opaque project keys to leave out"`
-	Search            string   `query:"search" doc:"Case-insensitive branch name substring"`
+	Search            string   `query:"search" doc:"Case-insensitive branch name substring; a local archive also ignores accents"`
 	Limit             int      `query:"limit" minimum:"1" maximum:"100" default:"100" doc:"Maximum number of branch names"`
 }
 
@@ -261,7 +265,7 @@ func (s *Server) humaSearchBranchNames(
 		}
 		return nil, serverError(err)
 	}
-	branches, err := s.db.SearchBranchNames(ctx, db.BranchQuery{
+	branches, err := s.db.SearchBranchNames(ctx, listingdb.BranchQuery{
 		Projects:         scoped.ProjectLabels,
 		ExcludeProjects:  scoped.ExcludeProjectLabels,
 		Search:           in.Search,
@@ -287,7 +291,7 @@ func (s *Server) humaListAgents(
 	return &jsonOutput[agentsResponse]{Body: agentsResponse{Agents: agents}}, nil
 }
 
-func setArchiveState(ctx context.Context, database *db.DB, version *VersionInfo) (err error) {
+func setArchiveState(ctx context.Context, database *archivedb.DB, version *VersionInfo) (err error) {
 	if version.ArchiveOnly, err = database.IsArchiveOnly(ctx); err != nil {
 		return err
 	}
@@ -304,16 +308,16 @@ func (s *Server) humaGetVersion(
 		version.ReadOnly = true
 	}
 	version.DocbankEnabled = s.cfg.Integrations.Docbank.Enabled()
-	if database, ok := s.db.(*db.DB); ok {
+	if database, ok := s.db.(*archivedb.DB); ok {
 		if err := setArchiveState(ctx, database, &version); err != nil {
 			return nil, serverError(err)
 		}
 	}
 	version.InsightGenerationAvailable = supportsInsightGeneration(s.db)
-	_, version.SessionStatsAvailable = s.db.(*db.DB)
+	_, version.SessionStatsAvailable = s.db.(*archivedb.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
 	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable() && s.frictionRunAllowed(ctx)
-	_, version.FrictionReadable = s.db.(db.FrictionReader)
+	_, version.FrictionReadable = s.db.(frictiondb.FrictionReader)
 	version.FrictionBuildAllowed = version.FrictionAvailable && s.frictionRunAllowed(ctx)
 	if restrictedIngress(ctx) {
 		// The restricted allowlist has no friction routes.
@@ -340,7 +344,7 @@ func (s *Server) humaGetMemoryStatus(
 		return nil, internalError("memory status error", err)
 	}
 	status.ServerVersion = s.version.Version
-	if _, local := s.db.(*db.DB); local && status.Archive.Identity == "" {
+	if _, local := s.db.(*archivedb.DB); local && status.Archive.Identity == "" {
 		status.Archive.Identity = s.cfg.InstallationID
 	}
 	return &jsonOutput[service.MemoryStatus]{Body: status}, nil

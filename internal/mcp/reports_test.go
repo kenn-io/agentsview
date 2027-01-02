@@ -11,7 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -20,7 +23,7 @@ import (
 
 // seedReportSessions stores n sessions on 2024-06-01, session i lasting
 // i+1 minutes, each with one Bash call. Session s0 has tool failures.
-func seedReportSessions(t *testing.T, d *db.DB, n int) {
+func seedReportSessions(t *testing.T, d *archivedb.DB, n int) {
 	t.Helper()
 	for i := range n {
 		id := fmt.Sprintf("s%d", i)
@@ -49,7 +52,7 @@ func newReportClient(t *testing.T, n int) *mcp.ClientSession {
 	return newReportClientForDB(t, d)
 }
 
-func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
+func newReportClientForDB(t *testing.T, d *archivedb.DB) *mcp.ClientSession {
 	t.Helper()
 	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
 	st, ct := newInMemoryPair(t, srv)
@@ -71,15 +74,21 @@ func TestServer_ActivityReportPagesSessions(t *testing.T) {
 	require.Len(t, first.Sessions, 2)
 	assert.Equal(t, "s4", first.Sessions[0].SessionID, "longest session first")
 	require.NotNil(t, first.SessionsNextCursor)
-	assert.Equal(t, 2, *first.SessionsNextCursor)
-
-	args["sessions_cursor"] = 4
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
-	require.NoError(t, err)
-	last := decodeStructured[activityReportOut](t, res)
-	require.Len(t, last.Sessions, 1)
-	assert.Equal(t, "s0", last.Sessions[0].SessionID)
-	assert.Nil(t, last.SessionsNextCursor)
+	sessions := first.Sessions
+	for next := first.SessionsNextCursor; next != nil; {
+		args["sessions_cursor"] = *next
+		res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
+		require.NoError(t, err)
+		page := decodeStructured[activityReportOut](t, res)
+		require.NotEmpty(t, page.Sessions)
+		sessions = append(sessions, page.Sessions...)
+		require.LessOrEqual(t, len(sessions), 5)
+		next = page.SessionsNextCursor
+	}
+	require.Len(t, sessions, 5)
+	for i, row := range sessions {
+		assert.Equal(t, fmt.Sprintf("s%d", 4-i), row.SessionID)
+	}
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, map[string]any{
 		"preset": "day", "date": "2024-06-01", "sessions_sort": "title",
@@ -132,7 +141,7 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetToolUsage, window))
 	require.NoError(t, err)
-	usage := decodeStructured[db.ToolsAnalyticsResponse](t, res)
+	usage := decodeStructured[analyticsdb.ToolsAnalyticsResponse](t, res)
 	assert.Equal(t, 3, usage.TotalCalls)
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetQualitySignals, window))
@@ -165,8 +174,8 @@ func TestServer_SkillUsage(t *testing.T) {
 		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "project": "app", "include_one_shot": true, "granularity": "day",
 	}))
 	require.NoError(t, err)
-	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
-	assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
+	usage := decodeStructured[analyticsdb.SkillsAnalyticsResponse](t, res)
+	assert.Equal(t, []analyticsdb.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
 }
 
 func TestServer_CommitLinks(t *testing.T) {
@@ -183,7 +192,7 @@ func TestServer_CommitLinks(t *testing.T) {
 	// A raw UUID resolves to the stored codex: session.
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": raw}))
 	require.NoError(t, err)
-	commits := decodeStructured[db.SessionCommitList](t, res).Commits
+	commits := decodeStructured[annotationdb.SessionCommitList](t, res).Commits
 	require.Len(t, commits, 1)
 	assert.Equal(t, sha, commits[0].SHA)
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": "missing"}))
@@ -195,7 +204,7 @@ func TestServer_CommitLinks(t *testing.T) {
 		"shas": []string{"abc1234"}, "origin": "github.com/example/other",
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, []db.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[db.CommitSessionList](t, res).Commits)
+	assert.Equal(t, []annotationdb.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[annotationdb.CommitSessionList](t, res).Commits)
 }
 
 func TestServer_TermTrends(t *testing.T) {
@@ -218,7 +227,7 @@ func TestServer_TermTrends(t *testing.T) {
 		"terms": []string{"seam"}, "from": "2024-06-01", "to": "2024-06-09", "granularity": "day",
 	}))
 	require.NoError(t, err)
-	out := decodeStructured[db.TrendsTermsResponse](t, res)
+	out := decodeStructured[analyticsdb.TrendsTermsResponse](t, res)
 	assert.Equal(t, "day", out.Granularity)
 	assert.Equal(t, 2, out.MessageCount)
 	require.Len(t, out.Series, 1)
@@ -274,11 +283,11 @@ func TestServer_LocalDateFilters(t *testing.T) {
 		}, 42},
 		{ToolGetToolUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			return decodeStructured[db.ToolsAnalyticsResponse](t, r).TotalCalls
+			return decodeStructured[analyticsdb.ToolsAnalyticsResponse](t, r).TotalCalls
 		}, 1},
 		{ToolGetSkillUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			return decodeStructured[db.SkillsAnalyticsResponse](t, r).TotalSkillCalls
+			return decodeStructured[analyticsdb.SkillsAnalyticsResponse](t, r).TotalSkillCalls
 		}, 1},
 		{ToolGetQualitySignals, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
@@ -290,7 +299,7 @@ func TestServer_LocalDateFilters(t *testing.T) {
 		}, 1},
 		{ToolGetTermTrends, map[string]any{"from": day, "to": day, "terms": []string{"needle"}}, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			out := decodeStructured[db.TrendsTermsResponse](t, r)
+			out := decodeStructured[analyticsdb.TrendsTermsResponse](t, r)
 			require.Len(t, out.Series, 1)
 			return out.Series[0].Total
 		}, 1},
@@ -318,7 +327,7 @@ func TestExactLookupIgnoresTimezone(t *testing.T) {
 	require.Equal(t, "s0", decodeStructured[searchSessionsOut](t, res).Results[0].SessionID)
 }
 
-func localDateDB(t *testing.T) *db.DB {
+func localDateDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	reply := toolCallMsg("s0", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
@@ -356,7 +365,7 @@ func TestReportDefaultLocalEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.tokens, comparison.Left.InputTokens)
 
-		_, usage, err := ts.toolUsage(t.Context(), nil, analyticsIn{From: "2024-06-01", Timezone: zone})
+		_, usage, err := ts.toolUsage(t.Context(), nil, toolUsageIn{From: "2024-06-01", Timezone: zone})
 		require.NoError(t, err)
 		assert.Equal(t, tc.calls, usage.TotalCalls)
 	}

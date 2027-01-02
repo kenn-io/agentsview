@@ -115,13 +115,18 @@ function failureKind(
   return isTimeoutDetail(detail) ? "timeout" : "generic";
 }
 
+function isSearchRebuilding(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.code === "search_rebuilding";
+}
+
 /** Retries one transient failure, unless another tab selected a different server meanwhile. */
 async function searchFullText(params: GetApiV1SearchParams, signal: AbortSignal) {
   const server = getServerUrl();
   try {
     return await SearchService.getApiV1Search(params, { signal });
   } catch (error: unknown) {
-    if ((error instanceof ApiError && error.status === 501) || !isTransient(error)) throw error;
+    if (!isTransient(error) || isSearchRebuilding(error)) throw error;
+    if (error instanceof ApiError && error.status === 501) throw error;
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (getServerUrl() !== server) throw error;
     return SearchService.getApiV1Search(params, { signal });
@@ -139,6 +144,7 @@ export class SearchStore {
   next = $state(0);
   isLoadingMore = $state(false);
   moreFailed = $state(false);
+  note: string | null = $state(null);
   error: SearchFailure | null = $state(null);
   // Keep relative date bounds and the selected archive fixed across pages.
   private firstPage: { params: GetApiV1SearchParams; server: string } | null = null;
@@ -153,6 +159,7 @@ export class SearchStore {
     oneOf(SEARCH_MODES),
   );
   private abortController: AbortController | null = null;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private requestVersion = 0;
   // A query waiting out the debounce, which has no request in flight yet.
   private queued = false;
@@ -181,6 +188,7 @@ export class SearchStore {
       this.cancelQueued();
       this.results = [];
       this.error = null;
+      this.note = null;
       this.isSearching = false;
       return;
     }
@@ -267,6 +275,7 @@ export class SearchStore {
     this.query = "";
     this.results = [];
     this.error = null;
+    this.note = null;
     this.isSearching = false;
     this.retained = null;
     this.retainedStale = false;
@@ -328,6 +337,10 @@ export class SearchStore {
   }
 
   private cancelInFlight() {
+    if (this.rebuildTimer !== null) {
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = null;
+    }
     this.endedEmpty = false;
     this.isLoadingMore = false;
     this.requestVersion += 1;
@@ -341,15 +354,19 @@ export class SearchStore {
     this.moreFailed = false;
   }
 
-  private async executeSearch(query: string, project: string) {
+  private async executeSearch(query: string, project: string, background = false) {
     this.cancelInFlight();
     this.clearContinuation();
     const requestVersion = this.requestVersion;
     const controller = new AbortController();
     const { signal } = controller;
     this.abortController = controller;
-    this.isSearching = true;
-    this.error = null;
+    if (!background) {
+      this.isSearching = true;
+      this.error = null;
+      this.note = null;
+    }
+    const server = getServerUrl();
     const mode = this.mode;
     if (!this.reportedModes.has(mode)) {
       this.reportedModes.add(mode);
@@ -376,7 +393,6 @@ export class SearchStore {
           sort: this.sort,
           ...dates,
         };
-        const server = getServerUrl();
         const response = await searchFullText(params, signal);
         if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeFullText(response.results ?? []);
@@ -387,6 +403,7 @@ export class SearchStore {
           {
             pattern: query.trim(),
             mode,
+            ...(mode === "hybrid" ? { allow_keyword_fallback: true } : {}),
             project: project || undefined,
             limit: CONTENT_SEARCH_LIMIT,
             include_one_shot: true,
@@ -400,6 +417,7 @@ export class SearchStore {
         );
         if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeContent(response.matches ?? []);
+        this.note = response.note ?? null;
       }
 
       this.results = results;
@@ -408,6 +426,13 @@ export class SearchStore {
     } catch (error: unknown) {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
+      }
+      if (mode === "fulltext" && isSearchRebuilding(error)) {
+        this.rebuildTimer = setTimeout(() => {
+          this.rebuildTimer = null;
+          if (getServerUrl() === server) void this.executeSearch(query, project, true);
+        }, 10_000);
+        if (background) return;
       }
       this.results = [];
       const detail = errorDetail(error);

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-13
+last_edited: 2026-12-30
 title: PostgreSQL Sync
 description: Share sessions across machines with PostgreSQL push sync, an auto-push service, and a read-only server
 ---
@@ -187,6 +187,12 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+Session token counters are 64-bit, because a long session can pass 2.1 billion
+cached tokens. The next push using the schema-owner connection widens them on an
+existing archive. It rewrites `usage_events` and `sessions` once and blocks reads
+and writes of each table meanwhile. Until then, a session with a larger count
+fails to push, and the push reports the error.
+
 To speed up searches of tool inputs and results, run this command with the
 schema-owner connection after pushing or provisioning a hosted tenant:
 
@@ -194,12 +200,22 @@ schema-owner connection after pushing or provisioning a hosted tenant:
 agentsview replica pg index-tool-search
 ```
 
-Add a target name to select a non-default connection. The command builds three
-indexes without blocking writes. It can take several minutes and use hundreds
-of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
-hosted provisioning do not build these indexes. Very short searches can still
-scan. Very common terms can be slower after indexing, especially when paging
-through many matches that PostgreSQL must recheck.
+To select a non-default connection, add a target name to the command. The first
+installation is optional, and the command builds three indexes without blocking
+writes. On a large archive, it can take several minutes and use hundreds of MiB;
+if it is interrupted, run it again. Very short searches can still scan, and very
+common terms can be slower after indexing, especially when paging through many
+matches that PostgreSQL must recheck.
+
+When you start `pg serve` as the schema owner, background maintenance upgrades
+the message indexes and any previously installed tool search indexes
+concurrently. Searches can scan while the indexes rebuild. If you serve with
+a read-only role, run maintenance as the schema owner to upgrade the indexes.
+
+Trigram searches skip inline image data URLs with at least 200 base64
+characters in messages, reasoning, tool inputs, result summaries, and result
+events. Text around each image stays searchable. The transcript keeps the
+original image.
 
 To keep PostgreSQL current automatically, run the foreground watcher:
 
@@ -219,10 +235,11 @@ agentsview replica pg service install
 agentsview replica pg serve
 ```
 
-This opens the read-only web UI at `http://127.0.0.1:8080`, backed entirely by
-PostgreSQL. Source sessions stay in PostgreSQL, and Usage keeps a disposable
-local cache. The server does no file watching, and its session UI and APIs do
-not accept session uploads. A writable deployment can also expose the separate
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by PostgreSQL. Source sessions stay in PostgreSQL, and
+Usage keeps a disposable local cache. The server does no file watching, and its
+session UI and APIs do not accept session uploads. A writable deployment can
+also expose the separate
 [hosted raw-sync control plane](/docs/hosted-raw-sync/#http-control-plane).
 
 ______________________________________________________________________
@@ -352,12 +369,14 @@ interval push catches up.
 When the watcher owns the local archive, it also pulls each configured remote
 host with a positive `interval` before the first push and on that interval.
 Hosts with an omitted or zero interval remain manual, and their stored sessions
-survive a full rebuild. An offline host keeps its stored sessions; other host
-failures are logged and retried. A failed rebuild holds pushes until it succeeds.
-Each scheduled host attempt is bounded by a 1-hour timeout once it starts.
-Do not run another archive-writing sync beside the owning watcher.
+survive a full rebuild. An offline host keeps its stored sessions, while other
+host failures are logged and retried. Once a scheduled host attempt starts, it
+has a 1-hour timeout, and a failed rebuild holds pushes until the rebuild
+succeeds. Do not run another archive-writing sync beside the owning watcher.
+
 When a daemon owns the archive, its own host loop collects on the configured
-interval; the first push can precede that collection by one interval.
+interval. The first push can precede that collection by one interval because the
+daemon's host loop waits one interval before its first collection.
 
 Operational details:
 
@@ -413,8 +432,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+A new or changed filter does not remove sessions that an earlier push already
+sent to PostgreSQL.
 
 Filtered pushes keep their own local push watermark for each target and filter
 set. For example, repeated `agentsview replica pg push --projects alpha,beta`
@@ -425,6 +449,29 @@ incremental without advancing the unfiltered/global cursor.
 After upgrading from an older version, the first filtered push for a given
 project set may still scan the matching local sessions once to seed that scoped
 watermark. Later pushes with the same filter set use the scoped watermark.
+
+When a session moves to a project outside the filter, the next filtered push
+deletes it from PostgreSQL together with its vectors.
+
+A push with `--exclude-projects` or `exclude_projects` also deletes the sessions
+of those projects that you pushed earlier, together with stars, pins, and notes
+added on the dashboard. Sessions from other archives stay. To share a project
+again, push without excluding it; that push sends every session again.
+
+`--projects` does not delete sessions of other projects, so you can push several
+project sets to one target. To stop sharing a project, exclude it.
+
+If the push role has no rights on the vector tables, a push that deletes a
+session leaves its vectors behind and prints a warning. To remove the vectors of
+the active embedding model, repeat the push with `--full` and the same project
+filters, using a role that can write the vector tables. Leave out `--no-vectors`,
+and do not set `push_vectors = false` for that run. A push without the filters
+would publish the projects they exclude.
+
+Vectors of an older model stay until you remove that model's whole generation
+with `pg vectors drop <id>`; `pg vectors list` shows the IDs. After a push to a
+named target, pass `--target <name>` to both commands. Without it, they act on
+the default target.
 
 #### Curation Metadata
 
@@ -611,6 +658,13 @@ Homebrew installations, `install` records the stable Homebrew symlink path
 of a versioned Cellar path so the service keeps running across `brew upgrade`
 and cleanup. Reinstall services created before this change to update their unit
 file.
+
+When a push hits a newer PostgreSQL schema version or a newer incompatible local
+daemon version and the installed `agentsview` binary on disk has changed, the
+running push watcher exits nonzero so `launchd` or `systemd` restarts it on the
+new binary. Run `agentsview replica pg service status` to inspect the service
+state, last successful push time, and any version mismatch between the running
+watcher and the installed CLI.
 
 If you run your own collector service, install with
 `agentsview replica pg service install --no-start-daemon`. The push service
@@ -930,10 +984,12 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes not propagated.** Sessions you remove with
-  `agentsview session prune` are not deleted from PostgreSQL because the local
-  rows no longer exist at push time. Use a direct SQL DELETE to clean up
-  PostgreSQL if needed. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes reach PostgreSQL on the next push.** A push removes
+  sessions you deleted forever (Delete Forever, Empty Trash, or
+  `agentsview session prune`) from PostgreSQL, if this machine's archive pushed
+  them and they match the project filter. Another machine holding the same
+  session can still publish its own copy. Database backups are not erased.
+  Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the
@@ -947,6 +1003,17 @@ ______________________________________________________________________
 
 ### Checking a session's replica revision
 
-Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. Check that all four fields match: `transcript_revision`, `source_archive_id`, `source_database_generation`, and `created_at`. Deleting and reimporting a session can restart its revision at 1. The creation time distinguishes the new import from the old replica copy. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Revision zero is unavailable; older replica rows can have that default without having received a revision. Hosted PostgreSQL and other replica backends do not support this query.
+To compare a session's revision between your local server and a PostgreSQL
+replica, request `GET /api/v1/sessions/{id}/source-revision` from the local
+server first and then from the replica, and check that all four fields match:
+`transcript_revision`, `source_archive_id`, `source_database_generation`, and
+`created_at`. Check again after a local edit. Because deleting and reimporting a
+session can restart its revision at 1, the creation time distinguishes the new
+import from the old replica copy.
+
+A missing or deleted session returns 404, and an unavailable revision returns
+501. Revision zero is unavailable; older replica rows can have that default
+without having received a revision. Hosted PostgreSQL and other replica backends
+do not support this query.
 
 Copies of the same archive can diverge and reach the same revision number with different transcripts, including when a backup is restored and then modified. In that case these fields cannot distinguish the copies.

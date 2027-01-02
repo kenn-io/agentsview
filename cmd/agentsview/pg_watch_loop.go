@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/filewatch"
 )
 
 // pushReason labels why a push was triggered, for logging.
@@ -39,20 +39,26 @@ type pushLoop struct {
 	floor      <-chan time.Time
 	resetFloor func()
 	after      func(time.Duration) <-chan time.Time
-	push       func(ctx context.Context, reason pushReason, batch *syncpkg.WatchBatch) error
+	push       func(ctx context.Context, reason pushReason, batch *filewatch.WatchBatch) error
 	label      string
 	// retry is the delay before retrying a failed push. Zero means the last
 	// push succeeded and the next change push waits only for debounce.
 	retry           time.Duration
 	pendingMu       sync.Mutex
 	pendingTasks    []queuedPushTask
-	promotionCounts map[syncpkg.WatchBatchPromotionReason]int
+	promotionCounts map[filewatch.WatchBatchPromotionReason]int
 	// flushTimeout bounds the final shutdown-flush push. Zero means
 	// no bound (used in tests that inject a fake pusher).
 	flushTimeout time.Duration
 	// onIdle, when set, is called each time Run starts waiting for work.
 	// Tests use it to act only once no push is running.
 	onIdle func()
+	// fatalErr, when set, inspects a push failure and returns a non-nil
+	// terminal error if retrying cannot recover (for example, when the
+	// binary on disk has been upgraded to a newer version). A non-nil
+	// return stops Run immediately without a final shutdown flush push.
+	fatalErr func(ctx context.Context, err error) error
+	exitErr  error
 }
 
 // queuedPushTask is one unit of work owned by the push loop. Producers enqueue
@@ -61,7 +67,7 @@ type pushLoop struct {
 type queuedPushTask struct {
 	reason   pushReason
 	unscoped bool
-	batch    *syncpkg.WatchBatchAccumulator
+	batch    *filewatch.WatchBatchAccumulator
 	waiters  []chan error
 }
 
@@ -78,7 +84,7 @@ func (l *pushLoop) NotifyCoverageDegraded(roots []string) error {
 func newPushLoopWithLabel(
 	label string,
 	debounce, interval time.Duration,
-	push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+	push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 ) (*pushLoop, *time.Ticker) {
 	ticker := time.NewTicker(interval)
 	return &pushLoop{
@@ -91,7 +97,7 @@ func newPushLoopWithLabel(
 		push:            push,
 		label:           label,
 		flushTimeout:    defaultFlushTimeout,
-		promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+		promotionCounts: make(map[filewatch.WatchBatchPromotionReason]int),
 	}, ticker
 }
 
@@ -109,7 +115,7 @@ func (l *pushLoop) NotifyArchiveChanged() {
 
 // NotifyBatch retains one bounded watcher batch for the next push. Adjacent
 // scoped notifications merge; work arriving after an unscoped task stays next.
-func (l *pushLoop) NotifyBatch(batch syncpkg.WatchBatch) {
+func (l *pushLoop) NotifyBatch(batch filewatch.WatchBatch) {
 	l.enqueueBatch(batch, nil)
 }
 
@@ -124,14 +130,14 @@ func (l *pushLoop) NotifyDirtyWithAck() <-chan error {
 
 // NotifyBatchWithAck retains a bounded watcher batch and completes its waiter
 // only after the queued task that includes or supersedes that scope succeeds.
-func (l *pushLoop) NotifyBatchWithAck(batch syncpkg.WatchBatch) <-chan error {
+func (l *pushLoop) NotifyBatchWithAck(batch filewatch.WatchBatch) <-chan error {
 	waiter := make(chan error, 1)
 	l.enqueueBatch(batch, waiter)
 	return waiter
 }
 
 func (l *pushLoop) enqueueBatch(
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 	waiter chan error,
 ) {
 	l.pendingMu.Lock()
@@ -176,11 +182,11 @@ func (l *pushLoop) enqueueUnscoped(
 	}
 }
 
-func (l *pushLoop) newBatchAccumulatorLocked() *syncpkg.WatchBatchAccumulator {
-	return syncpkg.NewWatchBatchAccumulator(
-		func(reason syncpkg.WatchBatchPromotionReason) {
+func (l *pushLoop) newBatchAccumulatorLocked() *filewatch.WatchBatchAccumulator {
+	return filewatch.NewWatchBatchAccumulator(
+		func(reason filewatch.WatchBatchPromotionReason) {
 			if l.promotionCounts == nil {
-				l.promotionCounts = make(map[syncpkg.WatchBatchPromotionReason]int)
+				l.promotionCounts = make(map[filewatch.WatchBatchPromotionReason]int)
 			}
 			l.promotionCounts[reason]++
 			log.Printf(
@@ -215,6 +221,9 @@ func (l *pushLoop) run(ctx context.Context, wake <-chan struct{}) {
 	var armed bool
 	var fire <-chan time.Time
 	for {
+		if l.exitErr != nil {
+			return
+		}
 		if l.onIdle != nil {
 			l.onIdle()
 		}
@@ -281,7 +290,7 @@ func (l *pushLoop) run(ctx context.Context, wake <-chan struct{}) {
 type pushClaim struct {
 	reason   pushReason
 	unscoped bool
-	batch    *syncpkg.WatchBatch
+	batch    *filewatch.WatchBatch
 	waiters  []chan error
 }
 
@@ -317,6 +326,14 @@ func (l *pushLoop) runNextTask(ctx context.Context, final bool) {
 			log.Printf("%s: push (%s) failed: %v", l.label, claim.reason, err)
 			completePushWaiters(claim.waiters, err)
 		} else {
+			if l.fatalErr != nil {
+				if fatal := l.fatalErr(ctx, err); fatal != nil {
+					log.Printf("%s: push (%s) failed: %v; exiting: %v", l.label, claim.reason, err, fatal)
+					l.exitErr = fatal
+					completePushWaiters(claim.waiters, fatal)
+					return
+				}
+			}
 			l.recordPushFailure()
 			log.Printf(
 				"%s: push (%s) failed: %v (next retry in %s)",

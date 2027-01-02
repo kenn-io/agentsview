@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func TestStoreGetAnalyticsActivityModelFilterCountsOnlyMatchingMessages(
@@ -1009,10 +1010,10 @@ func TestStoreGetAnalyticsTopSessionsModelFilterCapsAtTen(
 	for _, tc := range []struct {
 		metric string
 		topVal int
-		field  func(db.TopSession) int
+		field  func(analyticsdb.TopSession) int
 	}{
-		{"messages", 12, func(s db.TopSession) int { return s.MessageCount }},
-		{"output_tokens", 120, func(s db.TopSession) int { return s.OutputTokens }},
+		{"messages", 12, func(s analyticsdb.TopSession) int { return s.MessageCount }},
+		{"output_tokens", 120, func(s analyticsdb.TopSession) int { return s.OutputTokens }},
 	} {
 		t.Run(tc.metric, func(t *testing.T) {
 			resp, err := store.GetAnalyticsTopSessions(ctx, db.AnalyticsFilter{
@@ -1431,7 +1432,7 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(
 	assert.Equal(t, 1, resp.ByComplexity[0].Sessions, "Sessions")
 }
 
-func findPGHOWCell(cells []db.HourOfWeekCell, dow, hour int) int {
+func findPGHOWCell(cells []analyticsdb.HourOfWeekCell, dow, hour int) int {
 	for _, cell := range cells {
 		if cell.DayOfWeek == dow && cell.Hour == hour {
 			return cell.Messages

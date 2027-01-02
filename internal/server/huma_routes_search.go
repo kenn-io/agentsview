@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/service"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -51,7 +53,7 @@ type contentSearchInput struct {
 	Pattern            string             `query:"pattern" doc:"Pattern to search for; mutually exclusive with concepts"`
 	Concepts           []string           `query:"concepts,explode" doc:"Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern"`
 	Mode               contentSearchMode  `query:"mode" enum:"substring,regex,literal,fts,terms,semantic,hybrid" doc:"Search mode"`
-	KeywordFallback    bool               `query:"allow_keyword_fallback" doc:"Return hybrid keyword matches when semantic search is unavailable"`
+	KeywordFallback    bool               `query:"allow_keyword_fallback" doc:"Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds"`
 	Scope              contentSearchScope `query:"scope" enum:"top,all,subordinate" doc:"Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"`
 	SearchIntent       string             `header:"X-AgentsView-Search-Intent" doc:"Required for semantic/hybrid GET searches"`
 	In                 string             `query:"in" doc:"Comma-separated content sources"`
@@ -102,8 +104,8 @@ func (s *Server) humaSearch(
 		Limit:      in.Limit,
 	})
 	if err != nil {
-		if errors.Is(err, db.ErrSearchRebuilding) {
-			return nil, apiError(http.StatusServiceUnavailable, err.Error())
+		if errors.Is(err, searchdb.ErrSearchRebuilding) {
+			return nil, apiErrorWithCode(http.StatusServiceUnavailable, "search_rebuilding", searchdb.SearchRebuildReason+". Search will work again when it finishes")
 		}
 		if errors.Is(err, service.ErrSearchUnavailable) {
 			return nil, apiError(http.StatusNotImplemented, "search not available")
@@ -131,7 +133,7 @@ func (s *Server) humaSearchContent(
 	in *contentSearchInput,
 ) (_ *contentSearchOutput, err error) {
 	started := time.Now()
-	ctx = db.WithContentScanBudget(ctx)
+	ctx = searchdb.WithContentScanBudget(ctx)
 	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
 	logTimezone := timezone
 	if tzErr != nil {
@@ -140,8 +142,8 @@ func (s *Server) humaSearchContent(
 	logMode := string(in.Mode)
 	defer func() {
 		wait := "n/a"
-		if _, ok := s.db.(*db.DB); ok {
-			wait = db.ContentScanWait(ctx).String()
+		if _, ok := s.db.(*archivedb.DB); ok {
+			wait = searchdb.ContentScanWait(ctx).String()
 		}
 		status := "ok"
 		if err != nil {
@@ -173,7 +175,7 @@ func (s *Server) humaSearchContent(
 	}
 	if in.Scope != "" && !db.ContentSearchModeSupportsScope(string(mode)) {
 		return nil, apiError(http.StatusBadRequest,
-			db.ContentSearchScopeUnsupportedMsg)
+			searchdb.ContentSearchScopeUnsupportedMsg)
 	}
 	var sources []string
 	if in.In != "" {
@@ -220,18 +222,18 @@ func (s *Server) humaSearchContent(
 		Context:            in.Context,
 	})
 	if err != nil {
-		if handled := handleHumaContextError(err); handled != nil {
-			return nil, handled
-		}
-		if handled := handleHumaReadOnly(err); handled != nil {
-			return nil, handled
-		}
-		if errors.Is(err, db.ErrSearchRebuilding) || errors.Is(err, db.ErrSemanticTransient) {
+		if errors.Is(err, searchdb.ErrSearchRebuilding) || errors.Is(err, db.ErrSemanticTransient) {
 			// The search index is still rebuilding, or the embeddings
 			// endpoint is unreachable at query time. Either can clear
 			// on its own, so this must read as "temporarily unavailable, retry" (503)
 			// rather than 501's "not implemented / disabled".
 			return nil, apiError(http.StatusServiceUnavailable, err.Error())
+		}
+		if handled := handleHumaContextError(err); handled != nil {
+			return nil, handled
+		}
+		if handled := handleHumaReadOnly(err); handled != nil {
+			return nil, handled
 		}
 		if errors.Is(err, db.ErrSemanticUnavailable) {
 			return nil, apiError(http.StatusNotImplemented, err.Error())
@@ -251,7 +253,7 @@ func (s *Server) humaSearchContent(
 		res.Matches = []db.ContentMatch{}
 	}
 	out := &contentSearchOutput{Body: res}
-	if deadline := db.ContentScanDeadline(ctx); !deadline.IsZero() {
+	if deadline := searchdb.ContentScanDeadline(ctx); !deadline.IsZero() {
 		out.Deadline = deadline.UTC().Format(time.RFC3339Nano)
 	}
 	return out, nil

@@ -74,7 +74,14 @@ describe("whole-word occurrences", () => {
       ],
     ],
     ["café décafé", "café", [{ start: 0, end: 4 }]],
-    ["é e", "e", [{ start: 3, end: 4 }]],
+    [
+      "é e",
+      "e",
+      [
+        { start: 0, end: 2 },
+        { start: 3, end: 4 },
+      ],
+    ],
     ["𐐀cat cat𐐀 cat", "cat", [{ start: 12, end: 15 }]],
     ["猫咪 猫", "猫", [{ start: 3, end: 4 }]],
     ["afoo foo foo", "foo foo", [{ start: 5, end: 12 }]],

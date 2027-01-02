@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { flushSync, mount, unmount, tick } from "svelte";
 import { createClassComponent } from "svelte/legacy";
+import { escapeLayer } from "@kenn-io/kit-ui";
 import SessionItem from "./SessionItem.svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { starred } from "../../stores/starred.svelte.js";
@@ -203,14 +205,14 @@ describe("SessionItem identity", () => {
       .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     flushSync();
 
-    const input = document.querySelector<HTMLInputElement>(".rename-input");
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input");
     expect(input).not.toBeNull();
     expect(document.querySelector(".star-btn")).toBeNull();
 
     input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     flushSync();
 
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
     expect(document.querySelector(".star-btn")).not.toBeNull();
   });
 
@@ -222,7 +224,7 @@ describe("SessionItem identity", () => {
       .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     flushSync();
 
-    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("Current name");
     expect(input.selectionStart).toBe(0);
@@ -237,10 +239,10 @@ describe("SessionItem identity", () => {
       .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     flushSync();
 
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
 
-  it("starts a focused rename from the context menu", () => {
+  it("starts a focused rename from the context menu and returns focus to the row", async () => {
     mountSession({ id: "rename-menu", display_name: "Menu name" });
 
     document
@@ -252,9 +254,15 @@ describe("SessionItem identity", () => {
       .click();
     flushSync();
 
-    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
     expect(document.activeElement).toBe(input);
     expect(document.querySelector(".context-menu")).toBeNull();
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await tick();
+    expect(document.activeElement).toBe(document.querySelector(".session-info-link"));
   });
 
   it("offers star and expand in the context menu as full-size equivalents", () => {
@@ -366,6 +374,30 @@ describe("SessionItem identity", () => {
     expect(deselect).not.toHaveBeenCalled();
   });
 
+  it("leaves Escape to a layer opened over the context menu", () => {
+    mountSession({ id: "menu-beneath" });
+    document
+      .querySelector<HTMLElement>(".session-info-link")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    const closeAbove = vi.fn();
+    const removeAbove = escapeLayer(closeAbove);
+    const pressEscape = () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      flushSync();
+    };
+
+    pressEscape();
+    expect(closeAbove).toHaveBeenCalledOnce();
+    expect(document.querySelector(".context-menu")).not.toBeNull();
+
+    removeAbove();
+    pressEscape();
+    expect(document.querySelector(".context-menu")).toBeNull();
+  });
+
   it("lets keyboard users expand a continuation chain and reports its state", () => {
     const onToggleExpand = vi.fn();
     mountSession({}, { continuationCount: 3, onToggleExpand, expanded: false });
@@ -378,33 +410,93 @@ describe("SessionItem identity", () => {
     expect(onToggleExpand).toHaveBeenCalledOnce();
   });
 
-  it("keeps a rejected rename for retry", async () => {
-    const rename = vi
-      .spyOn(sessions, "renameSession")
-      .mockRejectedValueOnce(new Error("retry shortly"))
-      .mockResolvedValueOnce(undefined);
+  it("does not save the prefilled title when the rename loses focus unchanged", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
     onTestFinished(() => rename.mockRestore());
     mountSession();
     document
       .querySelector<HTMLElement>(".session-name")!
       .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await tick();
-    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    document.querySelector<HTMLInputElement>(".kit-inline-rename input")!.blur();
+    await tick();
+    expect(rename).not.toHaveBeenCalled();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
+  });
+
+  it("leaves a rename open while a word is composing", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
+    for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+      input.dispatchEvent(event);
+    }
+    await tick();
+    expect(document.querySelector(".kit-inline-rename input")).toBe(input);
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { popup: ".context-menu", item: undefined },
+    { popup: ".project-editor", item: "Change project" },
+  ])("keeps $popup open when Escape dismisses a composing word", async ({ popup, item }) => {
+    mountSession({ id: "menu-ime" });
+    document
+      .querySelector<HTMLElement>(".session-info-link")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    if (item) {
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu-item"))
+        .find((button) => button.textContent?.trim().startsWith(item))!
+        .click();
+      await tick();
+    }
+    const open = document.querySelector(popup)!;
+
+    for (const event of composingKeydowns("Escape")) open.dispatchEvent(event);
+    await tick();
+    expect(document.querySelector(popup)).toBe(open);
+  });
+
+  it("keeps a rejected rename for retry and returns focus once it is saved", async () => {
+    let finishSave = () => {};
+    const rename = vi
+      .spyOn(sessions, "renameSession")
+      .mockRejectedValueOnce(new Error("retry shortly"))
+      .mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
     input.value = "My new name";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await tick();
-    await tick();
-    expect(document.querySelector<HTMLInputElement>(".rename-input")?.value).toBe("My new name");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly");
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly"),
+    );
+    expect(document.querySelector<HTMLInputElement>(".kit-inline-rename input")?.value).toBe(
+      "My new name",
+    );
     expect(rename).toHaveBeenCalledTimes(1);
     document
-      .querySelector<HTMLInputElement>(".rename-input")!
+      .querySelector<HTMLInputElement>(".kit-inline-rename input")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    await tick();
     expect(rename).toHaveBeenLastCalledWith("session", "My new name");
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).not.toBeNull();
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".session-info-link")),
+    );
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
   it("uses the singular for one message", () => {
     mountSession({ id: "count-one", user_message_count: 1 });

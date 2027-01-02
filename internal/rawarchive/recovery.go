@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -387,7 +388,7 @@ func writeRecoveryConfig(path string, settings RecoverySettings) error {
 }
 
 func verifyRestoredArchive(ctx context.Context, path string, settings RecoverySettings, progress func(string)) (report Report, retErr error) {
-	database, err := db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(path, "sessions.db"), settings.ArchiveContent)
+	database, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(path, "sessions.db"), settings.ArchiveContent))
 	if err != nil {
 		return report, err
 	}

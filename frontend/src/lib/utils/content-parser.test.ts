@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   parseContent,
+  parseMessageContent,
   parseSkillInvocation,
   isToolOnly,
   enrichSegments,
   hasVisibleSegments,
   parseTypedPrompt,
+  splitHarnessFolds,
 } from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
@@ -205,6 +207,43 @@ describe("parseContent - folded harness envelopes", () => {
   const tail =
     "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
   const muse = tail;
+  const guidance = "Use short sentences.\n\n[T3 Code a26600e6ef9f2f8a]";
+  const acp = "<t3_code_instructions>\n" + guidance + "\n</t3_code_instructions>";
+
+  it("folds first-turn ACP instructions and runtime blocks but keeps feedback visible", () => {
+    const prompt = request("Example");
+    expect(fold(prompt + "\n\n" + acp + "\n" + tail + "\nFeedback")).toEqual([
+      { type: "text", content: prompt },
+      { type: "xml-fold", label: "t3_code_instructions", content: guidance },
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Feedback" },
+    ]);
+  });
+
+  it("folds only the final ACP instructions after a request quoting a whole turn", () => {
+    const prompt = request("Explain this:\n" + request("Example") + "\n\n" + acp);
+    const text = prompt + "\n\n" + acp;
+    const block = { type: "xml-fold", label: "t3_code_instructions", content: guidance };
+    expect(fold(text)).toEqual([{ type: "text", content: prompt }, block]);
+    expect(parseTypedPrompt(text)).toEqual([{ type: "text", content: prompt + "\n\n" }, block]);
+  });
+
+  it.each([
+    request("Example") + "\n\n" + instructions,
+    request("Example") + "\n\n" + acp.replace("a266", "xxxx"),
+    request("Example") + "\n\n" + acp + "\nExplain this.",
+    request("Example") + " " + acp,
+    "Quote:\n" + request("Example") + "\n\n" + acp,
+    request("Example") + "\n\n" + tail,
+  ])("leaves lookalikes unfolded: %s", (text) => {
+    expect(folds(text)).toEqual([]);
+  });
+
+  it("keeps a pasted second envelope and thinking marker literal", () => {
+    const pasted = muse + "\n[Thinking] keep this";
+    expect(fold(muse + "\n" + pasted).slice(2)).toEqual([{ type: "text", content: pasted }]);
+  });
 
   it("folds the leading block and keeps the typed request as text", () => {
     expect(fold(`${instructions}\n\n${request("Fix the flaky test")}`)).toEqual([
@@ -413,6 +452,13 @@ describe("parseContent - folded harness envelopes", () => {
     expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
   });
 
+  it.each([
+    ["indentation", "    const a = 1;\n    const b = 2;"],
+    ["quoted request tags", request("quoted")],
+  ])("keeps %s in the text sent with Muse blocks", (_, typed) => {
+    expect(splitHarnessFolds(`${muse}\n\n${typed}\n`).text).toBe(typed);
+  });
+
   it("folds nothing unless asked, as for assistant messages", () => {
     const text = `${instructions}\n\n${request("Fix it")}`;
     expect(parseContent(text).some((segment) => segment.type === "xml-fold")).toBe(false);
@@ -469,6 +515,15 @@ describe("parseContent - thinking blocks", () => {
     const textSegs = segments.filter((s) => s.type === "text");
     expect(textSegs).toHaveLength(1);
     expect(textSegs[0]!.content).toBe("The answer is 42.");
+  });
+
+  it("keeps all reasoning after a fenced thinking example", () => {
+    const text = "~~~\n[Thinking]\n~~~\n[Thinking]\nfirst\n\nsecond\n[/Thinking]\nReply";
+    expect(parseContent(text)).toMatchObject([
+      { type: "code", content: "[Thinking]\n" },
+      { type: "thinking", content: "first\n\nsecond" },
+      { type: "text", content: "\nReply" },
+    ]);
   });
 
   it("uses [/Thinking] end marker to delimit content", () => {
@@ -669,6 +724,12 @@ describe("parseContent - hasToolUse flag", () => {
   it("parses tool blocks normally when hasToolUse is true (default)", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     expect(segments[0]!.type).toBe("tool");
+  });
+
+  it.each(["Find: *.[ch]", "Read: app/[id]/page.tsx"])("keeps brackets in %s", (tool) => {
+    expect(parseContent(`[${tool}]\noutput`)).toMatchObject([
+      { type: "tool", label: tool.replace(":", " :"), content: "output" },
+    ]);
   });
 
   it("does not cross-contaminate cache between modes", () => {
@@ -1570,4 +1631,123 @@ describe("parseTypedPrompt", () => {
       ["images", picture],
     ]);
   });
+});
+
+describe("transcript markers", () => {
+  it("keeps prose and Bash separate after Grep searches for an opening bracket", () => {
+    expect(parseContent("[Grep: \\[]\n\nNext step.\n\n[Bash]\n$ pwd")).toMatchObject([
+      { type: "tool", label: "Grep : \\[" },
+      { type: "text", content: "Next step." },
+      { type: "tool", label: "Bash", content: "$ pwd" },
+    ]);
+  });
+
+  it.each(["[Grep: [A-Z][a-z]+]", "[Grep: handlers[name](]"])(
+    "recognizes %s as a tool",
+    (content) => {
+      expect(parseContent(content)).toMatchObject([{ type: "tool" }]);
+    },
+  );
+
+  it.each([
+    "[Read [one] and [two]](url)",
+    "[Read the guide]: http://example.org",
+    "[Findings] keep this.",
+    "[Read more][g]",
+    "[Read the [beta] guide](url)",
+  ])("keeps %s as prose", (content) => {
+    expect(parseContent(content)).toEqual([{ type: "text", content }]);
+  });
+
+  it("recognizes an escaped bracket in a search pattern", () => {
+    expect(parseContent("[Grep: \\](abc)]")).toMatchObject([{ type: "tool" }]);
+  });
+
+  it("bounds reasoning after a literal backtick in code", () => {
+    const text = "~~~\n`\n~~~\n[Thinking]\n`\n```\n[/Thinking]\n```js\n42\n```";
+    expect(parseContent(text).map((s) => s.type)).toEqual(["code", "thinking", "code"]);
+  });
+
+  it("recognizes OpenHands TaskTracker", () => {
+    expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
+  });
+
+  it.each([
+    ["Thinking", "Thinking"],
+    ["Skill: test", "Skill"],
+  ])("bounds fences inside %s", (open, close) => {
+    const text = `[${open}]\n\`\`\`\n[/${close}]\n[Bash]\n$ pwd\n\n\`\`\`js\n42\n\`\`\``;
+    expect(parseContent(text).map((s) => s.type)).toEqual([close.toLowerCase(), "tool", "code"]);
+  });
+
+  it("ends Bash at a CRLF blank line before a fence", () => {
+    const text = "[Bash]\r\n$ pwd\r\n\r\n~~~txt\r\nexample\r\n~~~\r\nNext.";
+    expect(parseContent(text)).toMatchObject([
+      { type: "tool", label: "Bash", content: "$ pwd" },
+      { type: "code", content: "example\r\n" },
+      { type: "text", content: "\nNext." },
+    ]);
+  });
+
+  it.each(["Read more", "Edit on GitHub", "Task force", "Find: examples"])(
+    "keeps the %s link before Bash",
+    (caption) => {
+      const prose = `[${caption}](https://example.org/guide) explains this.`;
+      const msg = makeMsg({
+        content: prose + "\n\n[Bash]\n$ pwd",
+        has_tool_use: true,
+        tool_calls: [
+          { call_index: 0, tool_name: "Bash", category: "Bash", input_json: '{"command":"pwd"}' },
+        ],
+      });
+      expect(enrichSegments(parseMessageContent(msg), msg.tool_calls)).toMatchObject([
+        { type: "text", content: prose },
+        { type: "tool", label: "Bash", toolCall: msg.tool_calls![0] },
+      ]);
+      expect(hasVisibleSegments(msg, (type) => type === "assistant")).toBe(true);
+    },
+  );
+
+  it("keeps user thinking markers literal", () => {
+    const content = "Note\n[Thinking]\nexample";
+    expect(parseMessageContent(makeMsg({ role: "user", content }))).toEqual([
+      { type: "text", content },
+    ]);
+  });
+
+  it.each([
+    "```js\r\nconst answer = 42;\r\n```",
+    "~~~txt\n[Thinking]\nexample\n[/Thinking]\n~~~",
+    "~~~txt\r\n[Bash]\r\n~~~",
+  ])("keeps markers in code: %s", (fence) => {
+    expect(parseContent(fence + "\r\nNext.")).toMatchObject([
+      { type: "code" },
+      { type: "text", content: "\nNext." },
+    ]);
+  });
+
+  it("does not pair inline ticks across fences", () => {
+    const content = '```python\nquote = "`"\n```\n\n[Bash]\n$ echo `pwd`';
+    expect(parseContent(content)).toMatchObject([
+      { type: "code" },
+      { type: "tool", label: "Bash" },
+    ]);
+  });
+});
+
+it.each(["\n", "\r\n"])("keeps the fence after multiline inline thinking intact (%j)", (nl) => {
+  const prose = ["`example", "[Thinking]`"].join(nl);
+  const code = ["[/Thinking]", "[Bash]", ""].join(nl);
+  expect(parseContent([prose, "```txt", code + "```"].join(nl))).toMatchObject([
+    { type: "text", content: prose },
+    { type: "code", content: code },
+  ]);
+});
+
+it.each([
+  ["Thinking", "Thinking"],
+  ["Skill: x", "Skill"],
+])("keeps the fence after inline %s intact", (open, close) => {
+  const text = "`[" + open + "]`\n```txt\n[/" + close + "]\n[Bash]\n```";
+  expect(parseContent(text).map((s) => s.type)).toEqual(["text", "code"]);
 });

@@ -11,7 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -80,13 +83,13 @@ func SetSourceMissingObserverForTest(observer func(string)) func() {
 // changes, with an optional file-mtime-triggered direct sync when the
 // engine is non-nil.
 type Watcher struct {
-	db     db.Store
+	db     archivedb.Store
 	engine *sync.Engine // may be nil (PG-read mode)
 }
 
 // New returns a Watcher backed by the given store. engine may be
 // nil to disable file-mtime fallback sync (PG-read mode).
-func New(d db.Store, engine *sync.Engine) *Watcher {
+func New(d archivedb.Store, engine *sync.Engine) *Watcher {
 	return &Watcher{db: d, engine: engine}
 }
 
@@ -226,6 +229,31 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 
 		ticker := time.NewTicker(pollInterval())
 		defer ticker.Stop()
+		// Keep polling the archive while our one refresh waits for its turn.
+		// Only this loop advances the watch markers or sends events.
+		runSync := func(pending bool, refresh func() error) (parentSaved bool, err error) {
+			done := make(chan error, 1)
+			go func() { done <- refresh() }()
+			for {
+				if pending {
+					select {
+					case ch <- struct{}{}:
+					case <-ctx.Done():
+						return parentSaved, <-done
+					}
+				}
+				select {
+				case err := <-done:
+					return parentSaved, err
+				case <-ctx.Done():
+					return parentSaved, <-done
+				case <-ticker.C:
+					var parentChanged bool
+					pending, parentChanged = w.checkVersion(ctx, sessionID, &lastCount, &lastDBVersion, tree, checkTree)
+					parentSaved = parentSaved || parentChanged
+				}
+			}
+		}
 		var sourceTicks <-chan time.Time
 		// Check once even if a write happened just before the stream opened.
 		var checked os.FileInfo
@@ -246,15 +274,25 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 				}
 				checked = info
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
-				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
+				parentSaved, err := runSync(false, func() error {
+					return w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath})
+				})
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
 					log.Printf("watch sync error: %v", err)
 					continue
+				}
+				if parentSaved && syncMtime != 0 {
+					lastFileMtime = syncMtime
+					fileMtimeChangedAt = time.Time{}
 				}
 			case <-ticker.C:
 			}
 
 			changed := w.checkDBForChanges(ctx, sessionID, &lastCount, &lastDBVersion,
-				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree)
+				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree, runSync)
 			if changed && syncMtime != 0 {
 				// Don't schedule a fallback for the write we just synced.
 				lastFileMtime = syncMtime
@@ -318,6 +356,20 @@ func (w *Watcher) pollDBOnly(
 	}
 }
 
+func (w *Watcher) checkVersion(ctx context.Context, sessionID string, lastCount *int, lastDBVersion *int64,
+	tree bool, checkTree func() (bool, bool),
+) (changed, parentChanged bool) {
+	if tree {
+		return checkTree()
+	}
+	count, version, ok := w.db.GetSessionVersion(ctx, sessionID)
+	if !ok || count == *lastCount && version == *lastDBVersion {
+		return false, false
+	}
+	*lastCount, *lastDBVersion = count, version
+	return true, true
+}
+
 // checkDBForChanges polls the database for a session version change.
 // As a fallback, it monitors source file mtime and triggers a direct
 // sync when the watcher hasn't updated the DB.
@@ -329,20 +381,9 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	lastFileMtime *int64,
 	fileMtimeChangedAt *time.Time,
 	tree bool, checkTree func() (bool, bool),
+	runSync func(bool, func() error) (bool, error),
 ) bool {
-	// Primary: check if the DB has new data. The version marker covers
-	// message appends and metadata/content-only updates.
-	changed, parentChanged := false, false
-	if tree {
-		changed, parentChanged = checkTree()
-	} else if count, dbVersion, ok := w.db.GetSessionVersion(ctx,
-		sessionID,
-	); ok && (count != *lastCount ||
-		dbVersion != *lastDBVersion) {
-		*lastCount = count
-		*lastDBVersion = dbVersion
-		parentChanged = true
-	}
+	changed, parentChanged := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
 	if parentChanged {
 		// DB was updated; clear any pending fallback.
 		*fileMtimeChangedAt = time.Time{}
@@ -357,59 +398,55 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 			return changed
 		}
 		*lastFileMtime = w.engine.SourceMtime(ctx, sessionID)
-		// Source file (re-)resolved — trigger fallback sync
-		// immediately since content likely differs from DB.
-		past := time.Now().Add(-syncFallbackDelay())
-		*fileMtimeChangedAt = past
+		// A newly resolved source may already differ from the archive.
+		*fileMtimeChangedAt = time.Now().Add(-syncFallbackDelay())
 	}
 
 	mtime := w.engine.SourceMtime(ctx, sessionID)
 	if mtime == 0 {
 		// File disappeared; try to re-resolve later.
-		*sourcePath = ""
-		*lastFileMtime = 0
-		*fileMtimeChangedAt = time.Time{}
+		*sourcePath, *lastFileMtime, *fileMtimeChangedAt = "", 0, time.Time{}
 		sourceMissingObserver.Load().(func(string))(sessionID)
 		return changed
 	}
 
-	if mtime != *lastFileMtime {
-		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
-		*lastFileMtime = mtime
+	gap := time.Duration(mtime - *lastFileMtime)
+	if gap != 0 {
+		*sourcePath, *lastFileMtime = w.engine.FindSourceFile(ctx, sessionID), mtime
 		if fileMtimeChangedAt.IsZero() {
-			now := time.Now()
-			*fileMtimeChangedAt = now
+			*fileMtimeChangedAt = time.Now()
+		}
+	} else if fileMtimeChangedAt.IsZero() {
+		return changed
+	}
+	refresh, delay := w.engine.SyncSingleSessionContext, syncFallbackDelay()
+	var next time.Time
+	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
+		refresh = w.engine.RefreshSessionWithSubagentsContext
+		// Show the first update after a pause, then let the archive watcher batch the stream.
+		if gap > 0 {
+			next = time.Now()
+			if gap >= delay {
+				delay = 0
+			}
+		} else {
+			delay = min(delay, time.Second)
 		}
 	}
-
-	// Fallback: if the file changed but the DB hasn't been
-	// updated within SyncFallbackDelay, trigger a direct
-	// sync.
-	if !fileMtimeChangedAt.IsZero() &&
-		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
-		*fileMtimeChangedAt = time.Time{}
-		if err := w.engine.SyncSingleSessionContext(
-			ctx, sessionID,
-		); err != nil {
-			log.Printf("watch sync error: %v", err)
-			return changed
-		}
-		// Re-check the DB after syncing.
-		if tree {
-			after, _ := checkTree()
-			return changed || after
-		}
-		if count, dbVersion, ok := w.db.GetSessionVersion(ctx,
-			sessionID,
-		); ok && (count != *lastCount ||
-			dbVersion != *lastDBVersion) {
-			*lastCount = count
-			*lastDBVersion = dbVersion
-			return true
-		}
+	if time.Since(*fileMtimeChangedAt) < delay {
+		return changed
 	}
-
-	return changed
+	*fileMtimeChangedAt = next
+	_, err := runSync(changed, func() error { return refresh(ctx, sessionID) })
+	if ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
+		log.Printf("watch sync error: %v", err)
+		return false
+	}
+	after, _ := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
+	return after
 }
 
 // StatMtime returns the file's modification time in

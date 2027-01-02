@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"strings"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // seedEmbeddableScopeCorpus inserts one session per scope case an
@@ -13,40 +15,40 @@ import (
 // caller can also assert per-session ordering. Every session ends after the
 // watermark the tests pass, ends before it, or has no usable ended_at at
 // all.
-func seedEmbeddableScopeCorpus(t *testing.T, d *DB) {
+func seedEmbeddableScopeCorpus(t *testing.T, d *db.DB) {
 	t.Helper()
 	sessions := []struct {
 		id       string
 		endedAt  *string
-		mutate   func(*Session)
+		mutate   func(*db.Session)
 		softKill bool
 	}{
-		{id: "a-new", endedAt: Ptr(tsMidYear)},
-		{id: "b-old", endedAt: Ptr(tsZero)},
+		{id: "a-new", endedAt: coretest.Ptr(coretest.TsMidYear)},
+		{id: "b-old", endedAt: coretest.Ptr(coretest.TsZero)},
 		{id: "c-open", endedAt: nil},
-		{id: "d-legacy", endedAt: Ptr("")},
-		{id: "e-auto", endedAt: Ptr(tsMidYear), mutate: func(s *Session) {
+		{id: "d-legacy", endedAt: coretest.Ptr("")},
+		{id: "e-auto", endedAt: coretest.Ptr(coretest.TsMidYear), mutate: func(s *db.Session) {
 			s.IsAutomated = true
 		}},
-		{id: "f-trashed", endedAt: Ptr(tsMidYear), softKill: true},
+		{id: "f-trashed", endedAt: coretest.Ptr(coretest.TsMidYear), softKill: true},
 	}
 	for _, sess := range sessions {
-		insertSession(t, d, sess.id, "proj", func(s *Session) {
+		coretest.InsertSession(t, d, sess.id, "proj", func(s *db.Session) {
 			s.EndedAt = sess.endedAt
 			if sess.mutate != nil {
 				sess.mutate(s)
 			}
 		})
-		insertMessages(t, d,
-			Message{
+		coretest.InsertMessages(t, d,
+			db.Message{
 				SessionID: sess.id, Ordinal: 0, Role: "user",
 				Content: sess.id + "-u0", ContentLength: len(sess.id) + 3,
-				Timestamp: tsZero,
+				Timestamp: coretest.TsZero,
 			},
-			Message{
+			db.Message{
 				SessionID: sess.id, Ordinal: 1, Role: "user",
 				Content: sess.id + "-u1", ContentLength: len(sess.id) + 3,
-				Timestamp: tsZeroS1,
+				Timestamp: coretest.TsZeroS1,
 			},
 		)
 		if sess.softKill {
@@ -62,7 +64,7 @@ func seedEmbeddableScopeCorpus(t *testing.T, d *DB) {
 // older than it, no ended_at at all (NULL or the legacy empty-string
 // sentinel), automated, and trashed.
 func TestScanEmbeddableUnitsSinceScope(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedEmbeddableScopeCorpus(t, d)
 
 	tests := []struct {
@@ -73,13 +75,13 @@ func TestScanEmbeddableUnitsSinceScope(t *testing.T) {
 	}{
 		{
 			name:             "SinceKeepsNewerOpenAndLegacySessions",
-			since:            tsHour1,
+			since:            coretest.TsHour1,
 			includeAutomated: true,
 			want:             []string{"a-new", "c-open", "d-legacy", "e-auto"},
 		},
 		{
 			name:             "SinceStillExcludesAutomatedByDefault",
-			since:            tsHour1,
+			since:            coretest.TsHour1,
 			includeAutomated: false,
 			want:             []string{"a-new", "c-open", "d-legacy"},
 		},
@@ -121,7 +123,7 @@ func TestScanEmbeddableUnitsSinceScope(t *testing.T) {
 // vector mirror uses to rescan journaled sessions: it ignores ended_at but
 // keeps the automated and trash scope of the full scan.
 func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedEmbeddableScopeCorpus(t, d)
 
 	tests := []struct {
@@ -141,8 +143,8 @@ func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
-			err := d.ScanEmbeddableUnitsForSession(t.Context(), tt.sessionID, tt.includeAutomated, nil, UncappedRunRunes,
-				func(u EmbeddableUnit) error {
+			err := d.ScanEmbeddableUnitsForSession(t.Context(), tt.sessionID, tt.includeAutomated, nil, coretest.UncappedRunRunes,
+				func(u db.EmbeddableUnit) error {
 					assert.Equal(t, tt.sessionID, u.SessionID)
 					got = append(got, u.Content)
 					return nil
@@ -152,8 +154,8 @@ func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
 		})
 	}
 
-	err := d.ScanEmbeddableUnitsForSession(t.Context(), "", true, nil, UncappedRunRunes,
-		func(EmbeddableUnit) error { return nil })
+	err := d.ScanEmbeddableUnitsForSession(t.Context(), "", true, nil, coretest.UncappedRunRunes,
+		func(db.EmbeddableUnit) error { return nil })
 	require.EqualError(t, err, "session ID is required")
 }
 
@@ -162,28 +164,28 @@ func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
 // scan, where the query now drives from sessions instead of messages.
 func TestScanEmbeddableUnitsSinceOrdering(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"sess-c", "sess-a", "sess-b"} {
-		insertSession(t, d, id, "proj", func(s *Session) {
-			s.EndedAt = Ptr(tsMidYear)
+		coretest.InsertSession(t, d, id, "proj", func(s *db.Session) {
+			s.EndedAt = coretest.Ptr(coretest.TsMidYear)
 		})
-		insertMessages(t, d,
-			Message{
+		coretest.InsertMessages(t, d,
+			db.Message{
 				SessionID: id, Ordinal: 2, Role: "user",
 				Content: id + "-2", ContentLength: 8, Timestamp: tsZeroS2,
 			},
-			Message{
+			db.Message{
 				SessionID: id, Ordinal: 0, Role: "user",
-				Content: id + "-0", ContentLength: 8, Timestamp: tsZero,
+				Content: id + "-0", ContentLength: 8, Timestamp: coretest.TsZero,
 			},
-			Message{
+			db.Message{
 				SessionID: id, Ordinal: 1, Role: "user",
-				Content: id + "-1", ContentLength: 8, Timestamp: tsZeroS1,
+				Content: id + "-1", ContentLength: 8, Timestamp: coretest.TsZeroS1,
 			},
 		)
 	}
 
-	got, maxEnded := scanUnits(t, d, tsHour1, true)
+	got, maxEnded := scanUnits(t, d, coretest.TsHour1, true)
 
 	require.Len(t, got, 9)
 	var seen []string
@@ -195,29 +197,7 @@ func TestScanEmbeddableUnitsSinceOrdering(t *testing.T) {
 		"sess-b-0", "sess-b-1", "sess-b-2",
 		"sess-c-0", "sess-c-1", "sess-c-2",
 	}, seen)
-	assert.Equal(t, tsMidYear, maxEnded)
-}
-
-// explainQueryPlan returns the flattened EXPLAIN QUERY PLAN detail lines for
-// query.
-func explainQueryPlan(t *testing.T, d *DB, query string, args ...any) []string {
-	t.Helper()
-
-	rows, err := d.getReader().QueryContext(
-		t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-
-	var details []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
-		details = append(details, detail)
-	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, details)
-	return details
+	assert.Equal(t, coretest.TsMidYear, maxEnded)
 }
 
 // TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet is the
@@ -228,7 +208,7 @@ func explainQueryPlan(t *testing.T, d *DB, query string, args ...any) []string {
 // watermark stopped narrowing the scan. Without a watermark the full scan is
 // the intended shape and must stay.
 func TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedEmbeddableScopeCorpus(t, d)
 
 	tests := []struct {
@@ -238,10 +218,10 @@ func TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet(t *testing.T) 
 		includeAutomated bool
 		wantScanMessages bool
 	}{
-		{name: "SinceSetHumanScope", since: tsHour1, wantScanMessages: false},
-		{name: "SinceSetAgentScope", since: tsHour1, agents: []string{"claude"}, wantScanMessages: false},
+		{name: "SinceSetHumanScope", since: coretest.TsHour1, wantScanMessages: false},
+		{name: "SinceSetAgentScope", since: coretest.TsHour1, agents: []string{"claude"}, wantScanMessages: false},
 		{
-			name: "SinceSetIncludingAutomated", since: tsHour1,
+			name: "SinceSetIncludingAutomated", since: coretest.TsHour1,
 			includeAutomated: true, wantScanMessages: false,
 		},
 		{name: "EmptySinceKeepsFullScan", since: "", wantScanMessages: true},
@@ -255,8 +235,8 @@ func TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet(t *testing.T) 
 			if tt.since != "" {
 				args = append(args, tt.since)
 			}
-			plan := explainQueryPlan(t, d,
-				embeddableUnitsQuery(tt.since, "", tt.includeAutomated, tt.agents), args...)
+			plan := coretest.ExplainQueryPlan(t, d,
+				db.EmbeddableUnitsQueryForTest(tt.since, "", tt.includeAutomated, tt.agents), args...)
 			joined := strings.Join(plan, "\n")
 
 			scansMessages := false

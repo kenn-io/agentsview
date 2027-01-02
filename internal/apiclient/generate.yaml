@@ -60,6 +60,7 @@ filter:
       - post-api-v1-embeddings-setup
       - post-api-v1-embeddings-build
       - post-api-v1-embeddings-switch-drain
+      - post-api-v1-data-backup-freeze
       - get-api-v1-embeddings-status
       - get-api-v1-embeddings-generations
       - post-api-v1-embeddings-generations-id-activate
@@ -69,6 +70,7 @@ filter:
       - get-api-v1-usage-summary-stream
       - post-api-v1-sync
       - get-api-v1-sync-status
+      - post-api-v1-import-path
       - post-api-v1-import-platform-sync
       - post-api-v1-resync
       - post-api-v1-sync-remotes

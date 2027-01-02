@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -114,17 +116,17 @@ var cannedTemplates = map[CannedKind]cannedTemplate{
 
 // CannedAggregatePayload is the deterministic input sent to the LLM.
 type CannedAggregatePayload struct {
-	Kind           CannedKind                  `json:"kind"`
-	DateFrom       string                      `json:"date_from"`
-	DateTo         string                      `json:"date_to"`
-	Project        string                      `json:"project,omitempty"`
-	AutomatedScope string                      `json:"automated_scope"`
-	Filters        CannedSessionFilters        `json:"filters"`
-	Focus          string                      `json:"focus,omitempty"`
-	Signals        db.SignalsAnalyticsResponse `json:"signals"`
-	Usage          *CannedUsageSummary         `json:"usage,omitempty"`
-	Coach          *CannedCoachSummary         `json:"coach,omitempty"`
-	EvidenceRefs   []CannedEvidenceRef         `json:"evidence_refs"`
+	Kind           CannedKind                           `json:"kind"`
+	DateFrom       string                               `json:"date_from"`
+	DateTo         string                               `json:"date_to"`
+	Project        string                               `json:"project,omitempty"`
+	AutomatedScope string                               `json:"automated_scope"`
+	Filters        CannedSessionFilters                 `json:"filters"`
+	Focus          string                               `json:"focus,omitempty"`
+	Signals        analyticsdb.SignalsAnalyticsResponse `json:"signals"`
+	Usage          *CannedUsageSummary                  `json:"usage,omitempty"`
+	Coach          *CannedCoachSummary                  `json:"coach,omitempty"`
+	EvidenceRefs   []CannedEvidenceRef                  `json:"evidence_refs"`
 	// Friction is set only for friction_review. Nil keeps the previous
 	// aggregate hashes for all existing session-signal templates.
 	Friction *CannedFrictionReviewInput `json:"friction,omitempty"`
@@ -165,14 +167,14 @@ func (f CannedSessionFilters) ProvenanceMap(project string) map[string]string {
 }
 
 type CannedUsageSummary struct {
-	InputTokens         int                    `json:"input_tokens"`
-	OutputTokens        int                    `json:"output_tokens"`
-	CacheCreationTokens int                    `json:"cache_creation_tokens"`
-	CacheReadTokens     int                    `json:"cache_read_tokens"`
-	TotalCost           money.Money            `json:"total_cost"`
-	CacheSavings        money.Money            `json:"cache_savings"`
-	ModelBreakdowns     []CannedModelBreakdown `json:"model_breakdowns,omitempty"`
-	TopSessionsByCost   []db.TopSessionEntry   `json:"top_sessions_by_cost,omitempty"`
+	InputTokens         int                       `json:"input_tokens"`
+	OutputTokens        int                       `json:"output_tokens"`
+	CacheCreationTokens int                       `json:"cache_creation_tokens"`
+	CacheReadTokens     int                       `json:"cache_read_tokens"`
+	TotalCost           money.Money               `json:"total_cost"`
+	CacheSavings        money.Money               `json:"cache_savings"`
+	ModelBreakdowns     []CannedModelBreakdown    `json:"model_breakdowns,omitempty"`
+	TopSessionsByCost   []usagedb.TopSessionEntry `json:"top_sessions_by_cost,omitempty"`
 }
 
 type CannedModelBreakdown struct {
@@ -463,6 +465,7 @@ func writeCannedKindRules(
 		b.WriteString("- Cite friction:pattern:NN refs for pattern-specific recommendations and friction:p0_alerts for tools failing across sessions.\n")
 		b.WriteString("- frustration (user frustration markers) and interruption (user-interrupted turns) are detector kinds of their own; weigh them like corrections and deferrals respectively.\n")
 		b.WriteString("- Frustration pattern titles are withheld because they quote the user; reason about them from kind and counts only, and never guess their wording.\n")
+		b.WriteString("- Error pattern titles name only the tool because the rest is tool output; never guess the error message.\n")
 		b.WriteString("- diagnostics are failures that tools outside agent sessions reported, grouped by source and message with counts; cite friction:diagnostics for them and never treat them as P0 alerts.\n")
 		b.WriteString("- Prefer recurring patterns (recurring=true) over first-seen ones when their counts are similar.\n\n")
 	default:
@@ -1184,7 +1187,7 @@ func round1(v float64) float64 {
 }
 
 func CannedEvidenceRefs(
-	signals db.SignalsAnalyticsResponse,
+	signals analyticsdb.SignalsAnalyticsResponse,
 	usage *CannedUsageSummary,
 	coach *CannedCoachSummary,
 ) []CannedEvidenceRef {

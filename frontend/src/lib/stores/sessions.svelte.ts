@@ -57,6 +57,7 @@ import {
 } from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
 import { panelReads } from "../utils/limit.js";
+import { rollingRange } from "../utils/dates.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -67,6 +68,7 @@ type ClearSessionFiltersOptions = {
   preserveLabelsAndPR?: boolean;
 };
 type LoadOptions = {
+  cursorRetry?: boolean;
   force?: boolean;
 };
 
@@ -85,6 +87,10 @@ export interface RecentlyDeletedSessions {
   key: number;
   ids: string[];
   timer: ReturnType<typeof setTimeout>;
+}
+
+function isInvalidCursor(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400 && error.message === "invalid cursor";
 }
 
 class SessionsStore {
@@ -113,6 +119,11 @@ class SessionsStore {
   sidebarLoadError: string | null = $state(null);
   // The failure came from a later page, so Retry repeats that page.
   private sidebarPageFailed = false;
+  // The filters behind the listed rows, and the pages read for them.
+  private listedFilters = "";
+  private listedPages = 0;
+  // Counts a page still loading, so a refresh that overtakes it reads it.
+  private requestedPages = 0;
   #savedFilters = loadSavedFilters();
   private filterPersistenceHeld = false;
   filters: Filters = $state(this.#savedFilters.filters);
@@ -120,10 +131,10 @@ class SessionsStore {
    *  the bounds were chosen explicitly. Persisted as intent and
    *  rematerialized on load so the window keeps rolling forward (#1086). */
   dateFiltersWindowDays: number | null = $state(this.#savedFilters.windowDays);
-  /** A heatmap day narrowing the session list. It is a page selection, so the
-   *  saved filters and the URL keep their own dates. Changing or clearing
-   *  those dates ends it. */
-  listDay: string | null = $state(null);
+  /** Days selected on a dashboard chart, narrowing the session list. They are a
+   *  page selection, so the saved filters and the URL keep their own dates.
+   *  Changing or clearing those dates ends it. */
+  listDays: { from: string; to: string } | null = $state.raw(null);
 
   private signalDetailCache = new Map<
     string,
@@ -256,9 +267,9 @@ class SessionsStore {
       git_branch: f.branch || undefined,
       agent: f.agent || undefined,
       termination: f.termination || undefined,
-      date: this.listDay ? undefined : f.date || undefined,
-      date_from: this.listDay ?? (f.dateFrom || undefined),
-      date_to: this.listDay ?? (f.dateTo || undefined),
+      date: this.listDays ? undefined : f.date || undefined,
+      date_from: this.listDays?.from ?? (f.dateFrom || undefined),
+      date_to: this.listDays?.to ?? (f.dateTo || undefined),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       active_since: f.recentlyActive
         ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
@@ -283,6 +294,8 @@ class SessionsStore {
     this.details.clear();
     this.nextCursor = null;
     this.total = 0;
+    this.listedFilters = "";
+    this.listedPages = 0;
   }
 
   attachSidebar(): () => void {
@@ -321,7 +334,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = defaultFilters();
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     starred.filterOnly = false;
     this.filterPersistenceHeld = true;
     if (
@@ -360,7 +373,7 @@ class SessionsStore {
       dateFrom: dateParams["date_from"] ?? "",
       dateTo: dateParams["date_to"] ?? "",
     };
-    this.endListDayOnDateChange(next);
+    this.endListDaysOnDateChange(next);
     Object.assign(this.filters, next);
     this.dateFiltersWindowDays = windowDays;
     // Persist immediately: a provenance flip with identical bounds does
@@ -389,7 +402,16 @@ class SessionsStore {
     this.setActiveSession(null);
   }
 
+  private rollDateFilters(): void {
+    if (this.dateFiltersWindowDays === null || this.listDays !== null) return;
+    const { from, to } = rollingRange(this.dateFiltersWindowDays);
+    this.filters.date = "";
+    this.filters.dateFrom = from;
+    this.filters.dateTo = to;
+  }
+
   async load(options: LoadOptions = {}) {
+    this.rollDateFilters();
     this.persistFiltersIfAllowed();
 
     const params = {
@@ -409,7 +431,7 @@ class SessionsStore {
     this.sidebarAbort?.abort();
     const controller = new AbortController();
     this.sidebarAbort = controller;
-    const promise = this.loadSidebarPage(params, controller.signal);
+    const promise = this.loadSidebarPage(params, controller.signal, options.cursorRetry);
     this.sidebarLoadPromise = promise;
     this.sidebarLoadSignature = signature;
     try {
@@ -436,10 +458,14 @@ class SessionsStore {
 
   private firstReadWaiting = false;
 
-  private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal) {
+  private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal, retry = false) {
     const version = ++this.loadVersion;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
+    // active_since follows the clock, so only whether it is set names the list.
+    const filters = JSON.stringify({ ...params, active_since: !!params.active_since });
+    const depth =
+      filters === this.listedFilters ? Math.max(this.listedPages, this.requestedPages) : 1;
     // Keep the existing list visible during reloads, but mark
     // loading=true so large filter expansions expose that more
     // pages are still being fetched after page 1 is published.
@@ -451,15 +477,29 @@ class SessionsStore {
         this.firstReadWaiting = false;
       }
       this.inFlightLoadRenames.add(renamedDuringLoad);
-      const index = await SessionsService.getApiV1SessionsSidebarIndex(params, { signal });
+      let index = await SessionsService.getApiV1SessionsSidebarIndex(params, { signal });
       if (this.loadVersion !== version) return;
+      // Reread every listed page before publishing, so the list never
+      // shrinks midway. A session can move between pages while they're read.
+      const listed = new Map(index.sessions.map((row) => [row.id, row]));
+      let pages = 1;
+      for (; pages < depth && index.next_cursor; pages++) {
+        index = await SessionsService.getApiV1SessionsSidebarIndex(
+          { ...params, cursor: index.next_cursor },
+          { signal },
+        );
+        if (this.loadVersion !== version) return;
+        for (const row of index.sessions) listed.set(row.id, row);
+      }
 
       this.sidebarIndexVersion = indexVersion;
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
       this.sidebarHydrationEpochByVersion.set(indexVersion, 0);
       this.pruneSidebarHydrationVersions(indexVersion);
-      const rows = index.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad));
-      this.sidebarIndexIds = new Set(index.sessions.map((row) => row.id));
+      const rows = Array.from(listed.values(), (row) =>
+        this.sidebarRowWithRenames(row, renamedDuringLoad),
+      );
+      this.sidebarIndexIds = new Set(listed.keys());
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
@@ -470,12 +510,16 @@ class SessionsStore {
       }
       this.nextCursor = index.next_cursor ?? null;
       this.total = index.total;
+      this.listedFilters = filters;
+      this.listedPages = pages;
+      this.requestedPages = 0;
       void this.refreshArchiveEmpty(version);
       this.sidebarLoadError = null;
       this.sidebarPageFailed = false;
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
+      if (isInvalidCursor(error) && !retry) return this.load({ force: true, cursorRetry: true });
       // A rejected filter has no matching rows; showing the previous
       // filter's rows under it would mislabel them.
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
@@ -626,6 +670,7 @@ class SessionsStore {
     const signal = this.routeSignal();
     const renamedDuringLoad = new Map<string, string | undefined>();
     this.loading = true;
+    this.requestedPages = this.listedPages + 1;
     try {
       this.inFlightLoadRenames.add(renamedDuringLoad);
       const index = await SessionsService.getApiV1SessionsSidebarIndex(
@@ -657,19 +702,21 @@ class SessionsStore {
       ]);
       this.nextCursor = index.next_cursor ?? null;
       this.total = index.total;
+      this.listedPages++;
       if (this.sidebarPageFailed) {
         this.sidebarLoadError = null;
         this.sidebarPageFailed = false;
       }
     } catch (error) {
       if (signal.aborted || isAbortError(error) || this.loadVersion !== version) return;
+      this.requestedPages = 0;
       if (error instanceof ApiError && error.code === "invalid_machine_filter") {
         this.resetPagination();
         this.sidebarLoadError = error.message;
         this.sidebarPageFailed = false;
         return;
       }
-      if (error instanceof ApiError && error.status === 400 && error.message === "invalid cursor") {
+      if (isInvalidCursor(error)) {
         this.nextCursor = null;
         await this.load({ force: true });
         return;
@@ -821,14 +868,14 @@ class SessionsStore {
   // URL write-back re-applies unchanged filters; keep their machine resolution.
   private replaceFilters(next: Filters) {
     if (next.machine !== this.filters.machine) this.resetMachineResolution();
-    this.endListDayOnDateChange(next);
+    this.endListDaysOnDateChange(next);
     this.filters = next;
   }
 
-  private endListDayOnDateChange(next: Pick<Filters, "date" | "dateFrom" | "dateTo">) {
+  private endListDaysOnDateChange(next: Pick<Filters, "date" | "dateFrom" | "dateTo">) {
     const { date, dateFrom, dateTo } = this.filters;
     if (next.date !== date || next.dateFrom !== dateFrom || next.dateTo !== dateTo) {
-      this.listDay = null;
+      this.listDays = null;
     }
   }
 
@@ -1149,7 +1196,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = { ...defaultFilters(), project, agent: prev.agent };
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     this.setActiveSession(null);
     if (
       prev.includeOneShot !== this.filters.includeOneShot ||
@@ -1369,13 +1416,13 @@ class SessionsStore {
     void this.load();
   }
 
-  /** A heatmap day, named exclusions, labels, pull requests, and message counts
+  /** Days selected on a chart, named exclusions, labels, pull requests, and message counts
    *  narrow the session list without being shared filters: the usage page applies
    *  none of them, and analytics applies only its own day selection. */
   get hasSessionListOnlyFilters(): boolean {
     const f = this.filters;
     return (
-      !!this.listDay ||
+      !!this.listDays ||
       f.excludeProjects.length > 0 ||
       f.labels.length > 0 ||
       !!f.pr ||
@@ -1426,7 +1473,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = filters;
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     this.setActiveSession(null);
     if (wasOneShot !== this.filters.includeOneShot || wasAutomated) {
       this.invalidateFilterCaches();
@@ -1782,6 +1829,7 @@ class SessionsStore {
 
   cancelRouteReads(): void {
     this.sidebarRefreshQueued = false;
+    this.requestedPages = 0;
     this.sidebarAbort?.abort();
     this.sidebarAbort = null;
     this.sidebarLoadPromise = null;

@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/openclaw"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -31,14 +32,11 @@ func reconcileOpenClawSQLiteArchive(
 	filteredPrior, blockedChanged := ApplyBlockedResultCategories(
 		prior.Messages, options.BlockedResultCategories,
 	)
-	filteredPrior, imageChanged := dropOpenClawToolResultImages(
-		filteredPrior, options,
-	)
 	if !openClawSQLiteArchiveLooksIncomplete(candidate, filteredPrior, options) {
 		return result, ctx.Err()
 	}
 
-	if !blockedChanged && !imageChanged {
+	if !blockedChanged {
 		result.Candidate.Session = prior.Session
 		result.Candidate.Messages = prior.Messages
 		result.Action = HistoryPreserve
@@ -276,7 +274,7 @@ func openClawToolCallCoversStored(
 	} else if db.SanitizeUTF8(cur.ResultContent) == body {
 		return true
 	}
-	caption, blocked, ok := parser.OpenClawLegacyImageCaption(rawResult)
+	legacy, measuredLength, ok := openclaw.LegacyImageResult(rawResult)
 	if !ok || cur.ResultContentLength == 0 {
 		return false
 	}
@@ -286,25 +284,25 @@ func openClawToolCallCoversStored(
 		}
 		return db.SanitizeUTF8(result) == body
 	}
-	if matches(caption) || (withheld && blocked == stored.ResultContentLength) {
+	if matches(legacy) || (withheld && measuredLength == stored.ResultContentLength) {
 		return true
 	}
 	// An earlier sync may have kept, dropped, or offloaded the same image.
 	// Compare the entire projected result, including captions and asset refs.
-	return slices.ContainsFunc(openClawStoredImageResults(rawResult), matches)
+	return slices.ContainsFunc(openClawStoredImageResults(legacy), matches) ||
+		slices.ContainsFunc(openClawStoredImageResults(parser.DecodeContent(rawResult)), matches)
 }
 
 // openClawStoredImageResults lists the forms image-policy changes can leave an
 // inline result in. Dropping an offloaded image keeps its digest; dropping an
 // inline one does not.
-func openClawStoredImageResults(rawResult string) []string {
+func openClawStoredImageResults(inline string) []string {
 	project := func(content string, policy config.ToolResultImages) string {
 		projected, _ := projectOpenClawToolResultImagesForComparison(
 			[]db.Message{{ToolCalls: []db.ToolCall{{ResultContent: content}}}}, ContentOptions{ToolResultImages: policy},
 		)
 		return projected[0].ToolCalls[0].ResultContent
 	}
-	inline := parser.DecodeContent(rawResult)
 	offloaded := project(inline, config.ToolResultImagesOffload)
 	return []string{
 		inline, project(inline, config.ToolResultImagesDrop),
@@ -412,22 +410,6 @@ func ApplyBlockedResultCategories(
 		return messages, false
 	}
 	return out, true
-}
-
-func dropOpenClawToolResultImages(
-	messages []db.Message, options ContentOptions,
-) ([]db.Message, bool) {
-	if len(messages) == 0 {
-		return []db.Message{}, false
-	}
-	if options.ToolResultImages != config.ToolResultImagesDrop ||
-		options.ArchiveContent.OmitsToolContent() {
-		return messages, false
-	}
-	projected, stats := db.ProjectToolResultImagesWithoutWriting(
-		messages, options.ToolResultImages, "",
-	)
-	return projected, stats.Payloads > 0
 }
 
 func projectOpenClawToolResultImagesForComparison(

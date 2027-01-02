@@ -9,14 +9,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func exportSessionToTestStoreWithLimits(
 	t *testing.T,
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	store ArtifactStore,
 	origin string,
 	limits artifactLimits,
@@ -72,7 +74,7 @@ func assertNoPublishedAuthority(t *testing.T, store ArtifactStore, origin string
 
 func assertFinalizedExportRejection(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	store ArtifactStore,
 	origin string,
 	result ExportResult,
@@ -114,7 +116,7 @@ func TestExportClassifiesBoundedLoadLimit(t *testing.T) {
 		t, ctx, database, store, contractOrigin, limits,
 	)
 	require.ErrorIs(t, err, ErrArtifactExportRejected)
-	require.ErrorIs(t, err, db.ErrArtifactExportLimit)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportLimit)
 	assertNoPublishedArtifacts(t, store, contractOrigin)
 }
 
@@ -150,10 +152,7 @@ func TestExportRejectsNativeSessionIDsImporterCannotRepresent(t *testing.T) {
 				store,
 				contractOrigin,
 				session,
-				messages,
-				nil,
-				nil,
-				"",
+				artifactdb.ArtifactExportData{Messages: messages},
 				productionArtifactLimits(), false,
 			)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)
@@ -177,7 +176,7 @@ func TestExportRejectsPlanUsageGroupsImporterRejects(t *testing.T) {
 	}
 
 	_, _, err := exportLoadedSessionToStore(
-		t.Context(), store, contractOrigin, session, messages, nil, planUsage, "", limits, false,
+		t.Context(), store, contractOrigin, session, artifactdb.ArtifactExportData{Messages: messages, PlanUsage: planUsage}, limits, false,
 	)
 	require.ErrorIs(t, err, ErrArtifactExportRejected)
 	assert.Contains(t, err.Error(), "manifest plan usage group limit exceeded for sess-1: got 3, limit 2")
@@ -557,7 +556,7 @@ func TestExportSessionRejectsAggregateLimitsBeforeWritingWithSmallLimits(t *test
 			messages, err := database.GetAllMessages(ctx, "sess-1")
 			require.NoError(t, err)
 			_, _, err = exportLoadedSessionToStore(
-				ctx, store, origin, sess, messages, nil, nil, "", limits, false,
+				ctx, store, origin, sess, artifactdb.ArtifactExportData{Messages: messages}, limits, false,
 			)
 			require.Error(t, err)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)

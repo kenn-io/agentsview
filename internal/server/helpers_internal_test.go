@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -133,7 +133,7 @@ func newTestRequest(
 // internal handler tests that drive requests through s.mux
 // without a real database or sync engine.
 func newRoutedTestServerWithStore(
-	t *testing.T, store db.Store,
+	t *testing.T, store archivedb.Store,
 ) *Server {
 	t.Helper()
 	s := &Server{
@@ -197,26 +197,4 @@ func expiredCtx(
 	return context.WithDeadline(
 		t.Context(), time.Now().Add(-1*time.Hour),
 	)
-}
-
-// assertContainsAll checks that got contains every string
-// in wants.
-func assertContainsAll(
-	t *testing.T, got string, wants []string,
-) {
-	t.Helper()
-	for _, want := range wants {
-		assert.Contains(t, got, want)
-	}
-}
-
-// assertContainsNone checks that got does not contain any
-// string in bads.
-func assertContainsNone(
-	t *testing.T, got string, bads []string,
-) {
-	t.Helper()
-	for _, bad := range bads {
-		assert.NotContains(t, got, bad)
-	}
 }

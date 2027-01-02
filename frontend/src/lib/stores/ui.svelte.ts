@@ -33,16 +33,11 @@ export type MessageLayout = "default" | "compact" | "stream" | "skim";
 /** How wide the transcript reading column is; see --reading-column in app.css. */
 export type ReadingWidth = "default" | "wider" | "full";
 export type TranscriptMode = "normal" | "focused";
-export type PublishTarget =
-  | { kind: "session"; id: string }
-  | { kind: "insight"; id: number }
-  | null;
 type ModalType =
   | "about"
   | "commandPalette"
   | "goToSession"
   | "shortcuts"
-  | "publish"
   | "resync"
   | "update"
   | "confirmDelete"
@@ -304,9 +299,6 @@ class UIStore {
     this.importProvider = provider;
     this.importOpen = true;
   }
-  /** Whether the next gist publish should be secret instead of public. */
-  publishSecret: boolean = $state(false);
-  publishTarget: PublishTarget = $state(null);
   selectedOrdinal: number | null = $state(null);
   linkedMessage: { sessionId: string; ordinal: number } | null = $state(null);
   pendingScrollOrdinal: number | null = $state(null);
@@ -445,12 +437,6 @@ class UIStore {
         }
       });
 
-      $effect(() => {
-        if (this.activeModal !== "publish") {
-          this.publishTarget = null;
-        }
-      });
-
       // Initialize sidebar based on viewport width. MEDIA.medium is the same
       // 760px query the component CSS uses, so the store and stylesheets
       // agree on where mobile layout starts.
@@ -485,8 +471,10 @@ class UIStore {
     }
   }
 
-  toggleTheme() {
-    this.theme = this.theme === "light" ? "dark" : "light";
+  /** Light, dark, then match device, the order kit-ui's ThemeToggle uses. */
+  cycleTheme() {
+    const next: Record<ThemeMode, ThemeMode> = { light: "dark", dark: "system", system: "light" };
+    this.themeMode = next[this.themeMode];
   }
 
   isBlockVisible(type: BlockType): boolean {
@@ -569,14 +557,6 @@ class UIStore {
 
   setVitalsWidth(width: number) {
     this.vitalsWidth = clampStoredVitalsWidth(width);
-  }
-
-  setPublishTarget(target: Exclude<PublishTarget, null>) {
-    this.publishTarget = target;
-  }
-
-  clearPublishTarget() {
-    this.publishTarget = null;
   }
 
   selectOrdinal(ordinal: number) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -41,7 +42,7 @@ type BrowserFetch func(ctx context.Context, path string) (BrowserResponse, error
 
 // BrowserSyncStore keeps browser freshness alongside the local archive.
 type BrowserSyncStore interface {
-	db.Store
+	archivedb.Store
 	IsSessionTrashed(context.Context, string) bool
 	IsSessionExcluded(context.Context, string) bool
 	GetProviderStatHash(context.Context, parser.AgentType, string) (uint64, bool, error)
@@ -277,7 +278,7 @@ type browserConversation struct {
 	freshness func(*db.Session) uint64
 	fetch     func(context.Context) ([]byte, error)
 	parse     func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
-	write     func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
+	write     func(context.Context, archivedb.Store, parser.ParseResult) (importStatus, error)
 	// matches, when set, reports whether the detail still describes the
 	// listed version; freshness is recorded only when it does.
 	matches func([]byte, parser.ParseResult) bool
@@ -293,7 +294,9 @@ func stops(err error) bool {
 }
 
 func (s *browserSync) conversation(ctx context.Context, id string, chat browserConversation) (retErr error) {
+	refused := len(s.stats.Refusals)
 	defer func() {
+		nameRefusals(ctx, s.store, s.stats.Refusals[refused:])
 		s.cb.progress(*s.stats)
 		if retErr == nil && ctx.Err() != nil {
 			retErr = ctx.Err()
@@ -301,7 +304,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	}()
 	if s.store.IsSessionTrashed(ctx, id) || s.store.IsSessionExcluded(ctx, id) {
 		s.failures = 0
-		s.stats.record(id, importSkipped, nil)
+		s.stats.record(id, importSkipped, nil, "")
 		return nil
 	}
 	before, err := s.store.GetSessionFull(ctx, id)
@@ -314,7 +317,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	}
 	if fresh && storedHash == chat.freshness(before) {
 		s.failures = 0
-		s.stats.record(id, importSkipped, nil)
+		s.stats.record(id, importSkipped, nil, "")
 		return nil
 	}
 	detail, err := chat.fetch(ctx)
@@ -324,16 +327,16 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		}
 		if stops(err) {
 			if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && httpErr.rateLimited {
-				s.stats.record(id, importSkipped, err)
+				s.stats.record(id, importSkipped, err, "")
 			}
 			return err
 		}
 		if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && httpErr.status == 404 {
 			s.failures = 0
-			s.stats.record(id, importSkipped, nil)
+			s.stats.record(id, importSkipped, nil, "")
 			return nil
 		}
-		s.stats.record(id, importSkipped, err)
+		s.stats.record(id, importSkipped, err, "")
 		if errors.Is(err, ErrBrowserFormat) {
 			s.formatErr = err
 		}
@@ -351,7 +354,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			s.formatErr = err
 		}
 		if err != nil {
-			s.stats.record(id, importSkipped, err)
+			s.stats.record(id, importSkipped, err, "")
 			detailErr = err
 			return nil
 		}
@@ -359,7 +362,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			// The chat has nothing to import yet. Unless a reply is still being
 			// written, record freshness for what is stored so it is not fetched
 			// again until the list shows a change.
-			s.stats.record(id, importSkipped, nil)
+			s.stats.record(id, importSkipped, nil, "")
 			if pending {
 				return nil
 			}
@@ -375,17 +378,17 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		// archive import changed during the fetch still counts as an update.
 		before, err := s.store.GetSessionFull(ctx, id)
 		if err != nil {
-			s.stats.record(id, importSkipped, err)
+			s.stats.record(id, importSkipped, err, result.Session.SessionName)
 			detailErr = err
 			return nil
 		}
 		status, err := chat.write(ctx, s.store, result)
 		if errors.Is(err, db.ErrSessionTrashed) {
-			s.stats.record(id, importSkipped, nil)
+			s.stats.record(id, importSkipped, nil, "")
 			return nil
 		}
 		// The write has committed. Keep its count even if bookkeeping fails.
-		s.stats.record(id, status, err)
+		s.stats.record(id, status, err, result.Session.SessionName)
 		if err == nil {
 			stored, readErr := s.store.GetSessionFull(ctx, id)
 			err = readErr
@@ -402,7 +405,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 				}
 			}
 			if err != nil {
-				s.stats.record(id, importSkipped, err)
+				s.stats.record(id, importSkipped, err, result.Session.SessionName)
 			}
 		}
 		detailErr = err

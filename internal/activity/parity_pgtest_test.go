@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	clickhousestore "go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
@@ -270,9 +271,9 @@ func parityFixture() []parityFixtureSession {
 // plus the sessions and messages from parityFixture, all written through the
 // public WriteSessionBatchAtomic path so the data matches what a real sync
 // would push.
-func seedParitySQLite(t *testing.T) *db.DB {
+func seedParitySQLite(t *testing.T) *archivedb.DB {
 	t.Helper()
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite")))
 	require.NoError(t, err, "opening sqlite fixture")
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 
@@ -397,7 +398,7 @@ func paritySessionWrite(fs parityFixtureSession) db.SessionBatchWrite {
 // Sync and returns a read-only PG store over the same database. The schema is
 // dropped before and after so the test is self-contained.
 func pushParityPostgres(
-	t *testing.T, ctx context.Context, local *db.DB, sessions int,
+	t *testing.T, ctx context.Context, local *archivedb.DB, sessions int,
 ) *postgresstore.Store {
 	t.Helper()
 	pgURL := os.Getenv("TEST_PG_URL")
@@ -442,7 +443,7 @@ func dropParitySchema(t *testing.T, pgURL string) {
 // returns nil when TEST_CLICKHOUSE_URL is unset so PostgreSQL-only runs
 // do not skip.
 func pushParityClickHouse(
-	t *testing.T, ctx context.Context, local *db.DB, sessions int,
+	t *testing.T, ctx context.Context, local *archivedb.DB, sessions int,
 ) *clickhousestore.Store {
 	t.Helper()
 	if os.Getenv("TEST_CLICKHOUSE_URL") == "" {
@@ -620,7 +621,7 @@ func TestActivityReportMessageCountsAcrossBackends(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, id == "parity-b", stored.IsAutomated)
 	}
-	stores := map[string]db.ActivityReportArtifactStore{
+	stores := map[string]archivedb.ActivityReportArtifactStore{
 		"sqlite": local,
 	}
 	if os.Getenv("TEST_PG_URL") != "" {
@@ -727,7 +728,7 @@ func TestGetActivityReportIncludesTerminalAfterSessionEndAcrossBackends(
 
 func assertCandidateParity(
 	t *testing.T, ctx context.Context,
-	local *db.DB, pgStore *postgresstore.Store, chStore *clickhousestore.Store,
+	local *archivedb.DB, pgStore *postgresstore.Store, chStore *clickhousestore.Store,
 ) {
 	t.Helper()
 	q, err := activity.ResolveQuery(activity.QueryInput{
@@ -819,7 +820,7 @@ func assertCandidateParity(
 func assertParityForCase(
 	t *testing.T, ctx context.Context, q activity.Query,
 	filter db.AnalyticsFilter,
-	local *db.DB, pgStore *postgresstore.Store, chStore *clickhousestore.Store,
+	local *archivedb.DB, pgStore *postgresstore.Store, chStore *clickhousestore.Store,
 ) activity.Report {
 	t.Helper()
 

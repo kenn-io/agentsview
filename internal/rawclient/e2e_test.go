@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -245,7 +246,7 @@ func TestRawClientEndToEnd(t *testing.T) {
 			require.NoError(t, os.Mkdir(project, 0o700))
 			path := filepath.Join(project, "session.jsonl")
 			require.NoError(t, os.WriteFile(path, body, 0o600))
-			provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

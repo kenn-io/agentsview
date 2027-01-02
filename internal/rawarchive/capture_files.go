@@ -47,8 +47,11 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 			reason = "symlink not followed"
 		} else if binding.Provider == "claude" && slices.Contains(binding.SessionDirs, "projects") && name == "ide" {
 			reason = "Claude IDE runtime state"
-		} else if credentialCaptureName(entry.Name()) {
+		} else if credentialCaptureName(entry.Name(), entry.IsDir()) {
 			reason = "credential or runtime settings file"
+		} else if entry.IsDir() && (name == "shell-snapshots" || name == "shell_snapshots") {
+			// Claude Code and Codex save the user's shell environment here.
+			reason = "shell environment snapshots"
 		} else if !entry.IsDir() && !entry.Type().IsRegular() {
 			reason = "special file"
 		}
@@ -103,12 +106,23 @@ func captureEntryInfo(root *os.Root, name string, entry fs.DirEntry, missingIden
 	return info, info, nil
 }
 
-func credentialCaptureName(name string) bool {
-	switch strings.ToLower(name) {
-	case "auth.json", ".credentials.json", "credentials.json", "credentials", ".git-credentials", "settings.json", "settings.local.json", "mcp.json", "mcp_settings.json", "config.toml", "config.json", ".claude.json", ".env":
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(name), ".env.")
+var credentialCaptureNames = []string{
+	"auth.json", ".credentials.json", "credentials.json", "credentials", ".git-credentials",
+	"settings.json", "settings.local.json", "mcp.json", "mcp_settings.json",
+	"config.toml", "config.json", ".claude.json", ".env",
+}
+
+// credentialCaptureName reports whether name is a credential or settings file, or
+// a copy of one that a tool or the user kept, such as .claude.json.backup.17,
+// settings.json.bak, or config.toml~. A folder or a transcript can have such a
+// name by chance: projects/credentials.dev or credentials.jsonl.
+func credentialCaptureName(name string, dir bool) bool {
+	name = strings.ToLower(name)
+	copies := !dir && !strings.HasSuffix(name, ".jsonl")
+	return slices.ContainsFunc(credentialCaptureNames, func(known string) bool {
+		rest, ok := strings.CutPrefix(name, known)
+		return ok && (rest == "" || rest[0] == '.' && (copies || known == ".env") || rest == "~" && copies)
+	})
 }
 
 func isSQLiteFile(f *os.File) bool {

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
@@ -62,7 +63,7 @@ func (SessionQueries) TrashedSessionsSQL(columns string) string {
 func (SessionQueries) ChildSessionsSQL(columns, parentID string) (string, []any) {
 	return "SELECT " + columns + ` FROM sessions
 		WHERE parent_session_id = ? AND deleted_at IS NULL
-		ORDER BY COALESCE(started_at, created_at) ASC`, []any{parentID}
+		ORDER BY COALESCE(started_at, created_at) ASC, id ASC`, []any{parentID}
 }
 
 func (SessionQueries) SessionTreeMarkerSQL(versionCols, id string) (string, []any) {
@@ -84,7 +85,7 @@ func CountSessionsSQL(countExpr, where string) string {
 	return "SELECT " + countExpr + " FROM sessions WHERE " + where
 }
 
-func SecretFindingsSQL(f db.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
+func SecretFindingsSQL(f annotationdb.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
 	var preds []string
 	args := []any{}
 	add := func(pred string, value any) {

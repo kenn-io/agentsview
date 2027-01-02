@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"slices"
 	"sort"
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -45,7 +47,7 @@ const (
 	// returns.
 	overviewLastMessages = 3
 	// overviewMaxChars caps each surfaced overview message.
-	overviewMaxChars = 500
+	overviewMaxChars = 350
 	// nameMaxChars caps session display names in list/search results.
 	nameMaxChars = 200
 	// contextMessageMaxChars caps each search_content context_before/
@@ -53,13 +55,20 @@ const (
 	contextMessageMaxChars = 500
 )
 
-// truncate cuts s to at most max runes on a rune boundary, returning
+// truncate keeps the whole characters of s that fit in max runes, returning
 // the (possibly shortened) string and whether truncation occurred.
 func truncate(s string, maximum int) (string, bool) {
 	if maximum <= 0 {
 		return s, false
 	}
 	prefix := stringutil.TruncateRunes(s, maximum, "")
+	return prefix, len(prefix) < len(s)
+}
+
+// truncatePage is truncate for a first page that a cursor continues: it uses
+// wholePrefix, so the page is never empty.
+func truncatePage(s string, maximum int) (string, bool) {
+	prefix := wholePrefix(s, maximum)
 	return prefix, len(prefix) < len(s)
 }
 
@@ -94,8 +103,12 @@ func roleAllowed(role string, roles []string) bool {
 }
 
 // responseSize matches the SDK's escaping and nil collection format.
+// A response that does not encode counts as too large, so it never fits.
 func responseSize(out any) int {
-	data, _ := json.Marshal(out, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+	data, err := json.Marshal(out, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+	if err != nil {
+		return 1 << 30
+	}
 	return len(data)
 }
 
@@ -121,11 +134,56 @@ func fitPrefix(n int, build func(int) bool) int {
 	return k
 }
 
-// fitText returns the longest rune prefix whose encoded item fits its budget.
+// fitText returns the longest prefix of whole characters whose encoded item
+// fits its budget.
 func fitText(text string, budget int, encode func(string) any) string {
 	runes := []rune(text)
 	n := sort.Search(len(runes), func(i int) bool {
 		return responseSize(encode(string(runes[:i+1]))) > budget
 	})
-	return string(runes[:n])
+	return wholePrefix(text, n)
+}
+
+// wholePrefix keeps the whole characters of s that fit in n runes. It splits a
+// single character longer than n, so that paging still advances.
+func wholePrefix(s string, n int) string {
+	if prefix := textcut.PrefixRunes(s, n); prefix != "" {
+		return prefix
+	}
+	runes := []rune(s)
+	return string(runes[:min(n, len(runes))])
+}
+
+// fitRows builds the largest fitting page, or one row when none fits, so paging always advances.
+func fitRows(n int, build func(int) bool) {
+	if !build(n) && fitPrefix(n, build) == 0 {
+		build(min(n, 1))
+	}
+}
+
+// rowWindow spans consecutive lists in the order takeRows visits them.
+type rowWindow struct{ skip, left int }
+
+func takeRows[T any](w *rowWindow, rows []T) []T {
+	start := min(w.skip, len(rows))
+	w.skip -= start
+	n := min(w.left, len(rows)-start)
+	w.left -= n
+	return rows[start : start+n]
+}
+
+func fitPage(ctx context.Context, cursor, total int, next **int, build func(rowWindow) any) error {
+	if cursor < 0 {
+		return errors.New("cursor must not be negative")
+	}
+	remaining := max(total-cursor, 0)
+	fits := func(n int) bool {
+		*next = nil
+		if n < remaining {
+			*next = new(cursor + n)
+		}
+		return fitsResponse(ctx, build(rowWindow{cursor, n}))
+	}
+	fitRows(remaining, fits)
+	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +17,7 @@ func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e01"
 	database := openTestDB(t)
-	root := writeCodexTranscriptRoot(t, uuid, codexParityTranscript(uuid))
+	root := syncfixture.WriteCodexTranscriptRoot(t, uuid, syncfixture.CodexParityTranscript(uuid))
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		Machine:   "local", Ephemeral: true,
@@ -43,7 +44,7 @@ func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
 	require.NotEmpty(t, msgs, "disabling derived work still publishes transcript content")
 }
 
-func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
+func TestClaudeImportAndRecomputeSeedSignalState(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -60,12 +61,12 @@ func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
 	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT id FROM sessions").Scan(&sessionID))
 	_, exists, err := database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)
-	assert.False(t, exists, "only checkpoint-backed Codex appends consume compact state")
-	_, err = engine.recomputeSignalsFromDB(t.Context(), sessionID)
+	assert.True(t, exists)
+	_, err = engine.writer.RecomputeSignalsFromDB(t.Context(), sessionID)
 	require.NoError(t, err)
 	_, exists, err = database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)
-	assert.False(t, exists)
+	assert.True(t, exists)
 	sess, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess)

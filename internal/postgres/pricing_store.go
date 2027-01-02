@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 )
@@ -85,7 +86,7 @@ func (s *PricingStore) ReconcilePricingCatalog(ctx context.Context, catalog pric
 // ReconcileModelPricingContext writes rows, removals, and metadata in one transaction.
 func (s *PricingStore) ReconcileModelPricingContext(
 	ctx context.Context, prices []db.ModelPricing,
-	removePatterns []string, meta db.PricingMeta,
+	removePatterns []string, meta usagedb.PricingMeta,
 ) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if err := reconcileModelPricing(ctx, tx, prices, removePatterns); err != nil {

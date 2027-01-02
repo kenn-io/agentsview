@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-30
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -66,11 +66,12 @@ configured.
 
 After startup, a listener publishes its actual bound port (including when you
 start it on port zero) and removes its record during orderly shutdown. Status
-omits records for listeners it can confirm have exited, while records from
-another PID namespace remain listed when AgentsView cannot verify their process
-identity. Stdio sessions are not listening endpoints and never appear in this
-list. An empty JSON list means AgentsView found no HTTP listeners in its
-configured data directory.
+omits records for listeners it can confirm have exited. A listener whose PID
+AgentsView can't check, such as one on the host seen from a container, stays
+listed, marked `unchecked` in text and `"pid_unchecked": true` in JSON. Stdio
+sessions are not listening endpoints and never appear in this list. An empty
+JSON list means AgentsView found no HTTP listeners in its configured data
+directory.
 
 ## Quick Start
 
@@ -123,9 +124,9 @@ client sees these tools:
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
 | `list_friction_error_groups`  | Rank groups of current tool failures by call count                                                        |
 
-Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
-A trashed exact ID is reported missing. Remote raw ID lookup requires server API
-version 29 or later.
+You can pass a plain UUID to any session tool. If an ID is ambiguous, the tool
+lists up to five matches; if you pass a trashed exact ID, the tool reports it as
+missing. Remote raw ID lookup requires server API version 29 or later.
 
 `get_compaction_summaries` accepts either `session_id` or an RFC3339
 `active_since` timestamp. Ambiguous older Evener labels appear separately with
@@ -136,12 +137,12 @@ their session ID and ordinal. With `active_since`, you can narrow the results:
 - Pass `exclude_labels` to skip sessions with any of the exact labels in the
   array. AgentsView applies this filter after fetching the session page.
 - Set `latest_only` to `true` for the newest valid summary per session.
-- Set `max_bytes` to a positive JSON byte budget (0 means unlimited). The tool
-  returns whole sessions in order and sets `truncated` if the page exceeds the
-  budget. It always keeps the first session with summaries, even if that takes
-  the result over budget. Sessions with only ambiguous labels use the
-  remaining space. Dropping their labels sets `truncated` but does not add
-  their IDs to `omitted_sessions`.
+- The default JSON budget is 12,000 bytes. Set `max_bytes` to change it or use
+  `0` for no limit. The tool returns whole sessions in order and sets
+  `truncated` if the page exceeds the budget. It always keeps the first session
+  with summaries, even if that takes the result over budget. Sessions with only
+  ambiguous labels use the remaining space. Dropping their labels sets
+  `truncated` but does not add their IDs to `omitted_sessions`.
 
 `limit` counts sessions before label exclusions (0 uses the default 20, max
 100). `next_cursor` advances past the entire page, including `omitted_sessions`.
@@ -154,13 +155,14 @@ When your backend stores the Friction Log, the server also exposes
 `get_friction_digest` returns the latest digest by default, or you can pass
 `date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
 `list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
-100). When more patterns remain, pass the returned `next_cursor` as `cursor` with the same filters to get the next page. Each returned pattern includes its linked [Kata](/docs/kata/) issue as
-`issue`, or explains why automatic filing has not linked it in `filing`.
-`list_friction_error_groups` returns current error groups with call and session
-counts and the most recent failed call's location. Set `session_id` to count
-only calls in that session. `limit` accepts 1–100 and defaults to 20 when
-omitted or out of range. Daemon-backed reads of error groups require API version
-74 or later. These tools report
+100). When more patterns remain, pass the returned `next_cursor` as `cursor`
+with the same filters to get the next page. Each returned pattern includes its
+linked [Kata](/docs/kata/) issue as `issue`, or explains why automatic filing
+has not linked it in `filing`. `list_friction_error_groups` returns current
+error groups with call and session counts and the most recent failed call's
+location. Set `session_id` to count only calls in that session. `limit` accepts
+1–100 and defaults to 20 when omitted or out of range. Daemon-backed reads of
+error groups require API version 74 or later. These tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
@@ -170,7 +172,13 @@ events; matched over the whole session, while date filters select by session
 activity; each row lists its `models`), `include_children` (also return subagent
 and fork sessions, each matched on its own models), and `pr` (`owner/repo`,
 `owner/repo#123`, or `github.com::owner/repo#123`). Each returned row includes
-the session's labels, pull request links, and parent session. For details, see
+the session's labels, parent session, up to three pull request links, and
+`pull_request_count`. The `pr` filter checks all links. To read every link, call
+`get_session_overview` and pass `pull_requests_next_cursor` back as
+`pull_requests_cursor` until the response has no next cursor. The overview
+previews up to 350 characters per message. If it cuts the opening message, it
+sets `first_message_truncated`. It sets `truncated` on each shortened recent
+message. Use `get_messages` to read the rest. For details, see
 [labels](/docs/session-api/#agentsview-session-label) and
 [pull request links](/docs/session-api/#pull-request-links). The response sets
 `models_available` to `false` when the upstream server predates model reporting,
@@ -189,7 +197,7 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 112.9 KB.
+With Docbank and all optional tools, the full tool list is about 111.8 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 113 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
@@ -225,7 +233,9 @@ availability, semantic generation coverage, and whether per-source freshness
 telemetry is available. Its `ready`, `partial`, `unavailable`, or `unknown`
 states come from the same provider that populates the compact `coverage` object
 on every successful `search_content` response, while older remote servers report
-`unknown` with an `unsupported` reason. These tools use the same schemas and
+`unknown` with an `unsupported` reason. Local search replies skip passage counts
+and report a matching semantic index as `unknown` with `counts_unavailable`; use
+`get_memory_status` to check whether it is complete. These tools use the same schemas and
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 The `memory` profile leaves out `resolve_project`, so the recall agent searches
@@ -239,7 +249,7 @@ without a server returns an error instead of falling back to the local archive,
 and PostgreSQL reads use your configured `default_pg` target. The profile only
 chooses which tools the client sees.
 
-The memory profile's tool list is about 26.1 KB, and the same test holds it
+The memory profile's tool list is about 26.0 KB, and the same test holds it
 under 26.2 KB.
 
 ### Choose an installation route
@@ -260,15 +270,16 @@ then run:
 ```
 
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
-installation route per client. The startup diagnostic flags a standalone skill
+installation route per client: the startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Pass `--replace`
-to replace a different `agentsview` MCP entry while preserving edited skills.
-Setup reports those skills and leaves them unchanged unless you pass `--force`.
-You can also use `--force` to replace a different MCP entry. Other MCP entries
-stay unchanged. To install or check skills without touching your MCP
-configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
-setup.
+standalone `agentsview` entry opens two separate connections.
+
+When running `agent setup`, pass `--replace` to replace a different `agentsview`
+MCP entry while preserving edited skills. Setup reports edited skills and leaves
+them unchanged unless you pass `--force`, which also replaces a different
+`agentsview` MCP entry; other MCP entries stay unchanged. To install or check
+skills without touching your MCP configuration, pass `--mcp=false`, though
+`--print` requires MCP setup.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to
@@ -351,7 +362,9 @@ start, are left out by default, as `get_messages` leaves them out:
   also drops user messages that begin with a known system prefix but were
   never flagged, and it applies to `context` messages too.
 - `exclusions.system` reports whether the filter applied. When it empties a
-  first page, an `excluded_system` hint counts the hidden matches.
+  first page, an `excluded_system` hint counts the hidden matches. If a
+  session filter also hides the match, `excluded_combined` can suggest both
+  the session include flag and `exclude_system: false` in `retry_with`.
 - Set `exclude_system: false` to include system messages. A match or context
   message on one then reports `is_system: true`. The flag is omitted for
   ordinary conversation and for unflagged prefixed messages.
@@ -361,15 +374,23 @@ start, are left out by default, as `get_messages` leaves them out:
 For questions about past work, prefer `search_content` with `mode: "hybrid"`,
 especially when you do not know the exact wording. Hybrid combines semantic
 similarity with keyword matching, and you can pass `context` to include
-surrounding messages. If search by meaning is unavailable, hybrid falls back to
-its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
-`note` next to `coverage` explaining why. On SQLite, PostgreSQL, and ClickHouse,
-keyword matches for queries without Chinese, Japanese, or Korean text rank
-messages containing every query word first, followed by messages with fewer
-matches. Preserve `scope`, inclusion, and current-session filters. Disclose
-keyword-only results once. For exact errors, identifiers, or code fragments, use
-fully quoted substring text or a regex instead. The default mode remains
-substring.
+surrounding messages. By default, if search by meaning is unavailable, hybrid
+falls back to its keyword matches and returns `effective_mode: "hybrid_keyword"`
+alongside a `note` next to `coverage` explaining why. After 10 seconds, local
+hybrid search returns the first usable matches and says whether they came from
+words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`).
+While the word index rebuilds, local hybrid search returns meaning matches
+as soon as they're ready, without waiting 10 seconds. Set
+`require_both: true` with `mode: "hybrid"` to wait for both lookups or get an
+error. Either lookup can find nothing, and the result limit can leave out
+matches from one lookup.
+
+On SQLite, PostgreSQL, and ClickHouse, keyword matches for queries without
+Chinese, Japanese, or Korean text rank messages containing every query word
+first, followed by messages with fewer matches. Preserve `scope`, inclusion, and
+current-session filters. Disclose partial results once. For exact errors,
+identifiers, or code fragments, use fully quoted substring text or a regex
+instead. The default mode remains substring.
 
 On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search without
 Chinese, Japanese, or Korean text lists exact-text matches from every selected
@@ -446,9 +467,11 @@ request. Counts report `more than N` when a bounded probe finds more results, or
 candidate limits prevent an exact count. Failed probes add no hint, and the
 default scope already includes child sessions.
 
-Pattern searches, `get_messages`, and `get_tool_calls` cap responses at 12,000
-bytes, and when a page is cut, `omitted` tells you how many items were held
-back. Pageable searches report `total` up to 500, along with `total_capped` when
+`search_content`, `get_messages`, and `get_tool_calls` use a 12,000-byte response
+budget. Searches keep the first match even if it exceeds the budget. Searches
+with `concepts` ignore the budget and return every match up to `limit`.
+`omitted` tells you how many items were held back to fit the response.
+Pageable searches report `total` up to 500, along with `total_capped` when
 more matches exist, while message pages report `message_count`. Ranked searches
 have no cursor; if results are omitted, reduce `limit`.
 
@@ -551,9 +574,10 @@ session changes, the cursor becomes invalid and the call fails with
 `include_results`.
 
 `get_recent_edits` matches `path` as a case-insensitive substring of edited file
-paths, or lists every recently edited file if you omit `path`. Files come back
-newest edit first at 10 per page (maximum 50), and each file includes up to 20
-of its newest Edit and Write calls along with the session that made each one.
+paths, ignoring accents too in a local archive, or lists every recently edited
+file if you omit `path`. Files come back newest edit first at 10 per page
+(maximum 50), and each file includes up to 20 of its newest Edit and Write calls
+along with the session that made each one.
 
 `get_recent_reads` uses the same path, project, and pagination options for Read
 calls. Supply `path` to narrow the results because Read calls are common and
@@ -578,6 +602,26 @@ version 35 or later). Both tools report an error when the backend lacks
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.
 
+`get_child_sessions`, `list_sessions`, `search_sessions`, `get_usage_summary`,
+`get_skill_usage`, `get_tool_usage`, `get_commit_sessions`, `get_recent_edits`,
+`get_recent_reads`, `get_quality_signals`, and `get_term_trends` keep each
+response within 12,000 bytes, so a page can have fewer rows than you asked for.
+Pass `next_cursor` back as `cursor` with the same filters until the response has
+no next cursor. Pages read live data, so a row can repeat or be skipped if the
+data changes between calls. A past end date, where the tool accepts one, makes
+that less likely. If you need every row and the data changed, restart from the
+first page. A row larger than the limit comes back alone, over the limit.
+
+- `get_commit_sessions` can split one commit's links across pages. Combine them
+  by SHA.
+- In `get_tool_usage`, `cursor` pages through `by_tool`, `by_agent`, then
+  `trend`.
+- `get_skill_usage` returns skills, then the trend.
+- `get_quality_signals` returns example sessions, the trend, agents, and projects, in that order.
+- `get_term_trends` returns the same dates for every term on each page.
+- `get_activity_report` has the same size limit. Pass `sessions_next_cursor`
+  back as `sessions_cursor`.
+
 `compare_usage` compares two values across a `dimension` of `model` or
 `project`. Pass a single name or comma-separated names for `left` and `right`;
 both sides share any optional date range, agent, and machine filters you
@@ -588,9 +632,30 @@ sessions.
 `get_usage_summary` and `list_sessions` accept `git_branch` with `project` to
 narrow results to one branch of one project; a branch name alone returns an
 error. Pass `by_branch: true` to `get_usage_summary` to get cost per
-`(project, branch)` in `branchTotals` and in each day's `branchBreakdowns`. Both
-lists are empty without it. Usage that no session owns, such as account-level
-billing rows, appears in the totals but under no branch.
+`(project, branch)` in `branchTotals`. Usage that no session owns, such as
+account-level billing rows, appears in the totals but under no branch.
+
+Every `get_usage_summary` page repeats the numeric totals for the whole date
+range, so don't add them up across pages. Pages list `modelTotals`,
+`agentTotals`, `daily`, `projectTotals`, `branchTotals`, `machineTotals`, then
+`unpricedModels`. The counts in `sessionCounts.byProject` cover
+only the projects on that page.
+
+Each `daily` row shows the date, token counts, and cost. If any model lacks a
+price, the row includes `unpriced: true` and `totalCost` covers only priced
+usage. To see one day's models, agents, projects, machines, and unpriced models,
+set `from` and `to` to that date and page through the lists above. Add
+`by_branch: true` for branches.
+To compare days for one model, project, agent, or machine, filter the range with
+`model`, `project`, `agent`, or `machine`. A
+[model alias](/docs/token-usage/#model-aliases) group name in `model` includes all
+its members, even when it is also a recorded model name. `modelTotals` lists the
+members separately.
+
+In place of the `pricing` block, `cost_source` says whether costs were
+`computed` from token counts, `reported` by the source, or `mixed`. The
+`projects` map is empty. Use `GET /api/v1/usage/summary` for the full `pricing`
+block and `projects`.
 
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from
@@ -622,10 +687,12 @@ agent minutes, sessions, tokens, and cost, peak concurrent agents, and
 breakdowns by project, model, and agent, without the timeline buckets. Set
 `preset` to `day` (default), `week`, `month`, or `custom` with RFC3339 `from`
 and `to`. `date` picks the day, week, or month and defaults to today in
-[`timezone`](#time-zones). The session list returns 20 rows at a time (maximum
+[`timezone`](#time-zones). Each page has up to 20 sessions by default (maximum
 100), ordered longest first or most expensive first when you set
-`sessions_sort: "cost"`; pass `sessions_next_cursor` back as `sessions_cursor`
-for the next page.
+`sessions_sort: "cost"`. Pages show models, agents, and projects before
+sessions. `sessions_limit` applies only to sessions. Pass
+`sessions_next_cursor` back as `sessions_cursor` until the response has no next
+cursor, even if a page has no sessions.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to

@@ -14,6 +14,14 @@ import (
 	"github.com/google/uuid"
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
+	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
+	annotationdb "go.kenn.io/agentsview/internal/db/annotationdb"
+	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
+	listingdb "go.kenn.io/agentsview/internal/db/listingdb"
+	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
+	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
+	searchdb "go.kenn.io/agentsview/internal/db/searchdb"
+	usagedb "go.kenn.io/agentsview/internal/db/usagedb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -1323,6 +1331,50 @@ func (o *PostAPIV1FrictionRunRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PostAPIV1FrictionRunRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// PostAPIV1ImportPathRequestOptions is the options needed to make a request to PostAPIV1ImportPath.
+type PostAPIV1ImportPathRequestOptions struct {
+	Body *PostAPIV1ImportPathBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PostAPIV1ImportPathRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PostAPIV1ImportPathRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *PostAPIV1ImportPathRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PostAPIV1ImportPathRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PostAPIV1ImportPathRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
@@ -3925,6 +3977,210 @@ func (c *Client) GetAPIV1ActivityReportStreamWithResponse(ctx context.Context, o
 	}
 }
 
+// PostAPIV1DataBackupFreezeStreamWithResponse is the envelope form: it populates
+// Stream200 instead of the buffered body field.
+func (c *Client) PostAPIV1DataBackupFreezeStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/data/backup-freeze",
+		Method:     "POST",
+		Stream:     "text/event-stream",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/data/backup-freeze")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1DataBackupFreezeResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		if !resp.Streaming {
+			return out, runtime.NewClientAPIError(
+				fmt.Errorf("expected a text/event-stream stream, got Content-Type %q", resp.Headers.Get("Content-Type")),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		out.Stream200 = runtime.NewEventStream[[]byte](resp.Raw)
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1DataBackupFreezeErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1DataBackupFreezeErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1DataBackupFreezeErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1DataBackupFreezeErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1DataBackupFreezeErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1DataBackupFreezeErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1DataBackupFreezeErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1DataBackupFreezeErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1DataBackupFreezeErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1DataBackupFreezeErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+
+		if resp.Raw != nil && resp.Raw.Body != nil {
+			_ = resp.Raw.Body.Close()
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // PostAPIV1DataCompactStreamWithResponse is the envelope form: it populates
 // Stream200 instead of the buffered body field.
 func (c *Client) PostAPIV1DataCompactStreamWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error) {
@@ -4557,6 +4813,228 @@ func (c *Client) GetAPIV1EventsStreamWithResponse(ctx context.Context, options *
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1EventsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+
+		if resp.Raw != nil && resp.Raw.Body != nil {
+			_ = resp.Raw.Body.Close()
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1ImportPathStreamWithResponse is the envelope form: it populates
+// Stream200 instead of the buffered body field.
+func (c *Client) PostAPIV1ImportPathStreamWithResponse(ctx context.Context, options *PostAPIV1ImportPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPathResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/import/path",
+		Method:      "POST",
+		Stream:      "text/event-stream",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/import/path")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1ImportPathResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		if !resp.Streaming {
+			return out, runtime.NewClientAPIError(
+				fmt.Errorf("expected a text/event-stream stream, got Content-Type %q", resp.Headers.Get("Content-Type")),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		out.Stream200 = runtime.NewEventStream[[]byte](resp.Raw)
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1ImportPathErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1ImportPathErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1ImportPathErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1ImportPathErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1ImportPathErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(PostAPIV1ImportPathErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1ImportPathErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1ImportPathErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1ImportPathErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1ImportPathErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1ImportPathErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -6633,6 +7111,8 @@ type ClientInterface interface {
 	PostAPIV1DaemonPersistWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DaemonPersistResp, error)
 	GetAPIV1DaemonRawSyncWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1DaemonRawSyncResp, error)
 	PostAPIV1DaemonRestartWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DaemonRestartResp, error)
+	PostAPIV1DataBackupFreezeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error)
+	PostAPIV1DataBackupFreezeStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error)
 	PostAPIV1DataCompactWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
 	PostAPIV1DataCompactStreamWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
 	PostAPIV1DiagnosticsWithResponse(ctx context.Context, options *PostAPIV1DiagnosticsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DiagnosticsResp, error)
@@ -6657,6 +7137,8 @@ type ClientInterface interface {
 	PostAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *PostAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionPatternsFingerprintIssueResp, error)
 	PutAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *PutAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutAPIV1FrictionPatternsFingerprintIssueResp, error)
 	PostAPIV1FrictionRunWithResponse(ctx context.Context, options *PostAPIV1FrictionRunRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionRunResp, error)
+	PostAPIV1ImportPathWithResponse(ctx context.Context, options *PostAPIV1ImportPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPathResp, error)
+	PostAPIV1ImportPathStreamWithResponse(ctx context.Context, options *PostAPIV1ImportPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPathResp, error)
 	PostAPIV1ImportPlatformSyncWithResponse(ctx context.Context, options *PostAPIV1ImportPlatformSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPlatformSyncResp, error)
 	PostAPIV1ImportPlatformSyncStreamWithResponse(ctx context.Context, options *PostAPIV1ImportPlatformSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPlatformSyncResp, error)
 	GetAPIV1KataStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1KataStatusResp, error)
@@ -9432,6 +9914,198 @@ func (c *Client) PostAPIV1DaemonRestartWithResponse(ctx context.Context, reqEdit
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "PostAPIV1DaemonRestartErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1DataBackupFreeze Hold archive writes while a backup starts
+func (c *Client) PostAPIV1DataBackupFreezeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/data/backup-freeze",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/data/backup-freeze")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1DataBackupFreezeResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1DataBackupFreezeErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1DataBackupFreezeErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1DataBackupFreezeErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1DataBackupFreezeErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1DataBackupFreezeErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1DataBackupFreezeErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1DataBackupFreezeErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1DataBackupFreezeErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1DataBackupFreezeErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1DataBackupFreezeErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -14012,6 +14686,216 @@ func (c *Client) PostAPIV1FrictionRunWithResponse(ctx context.Context, options *
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "PostAPIV1FrictionRunErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1ImportPath Import a chat export from a local path
+func (c *Client) PostAPIV1ImportPathWithResponse(ctx context.Context, options *PostAPIV1ImportPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPathResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/import/path",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/import/path")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1ImportPathResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1ImportPathErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1ImportPathErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1ImportPathErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1ImportPathErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1ImportPathErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(PostAPIV1ImportPathErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1ImportPathErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1ImportPathErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1ImportPathErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1ImportPathErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1ImportPathErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1ImportPathErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -26480,6 +27364,8 @@ type PutAPIV1FrictionPatternsFingerprintIssueBody = FrictionLinkInputBody
 
 type PostAPIV1FrictionRunBody = FrictionRunRequest
 
+type PostAPIV1ImportPathBody = ImportPathRequest
+
 type PostAPIV1PushClickhouseBody = DaemonPushRequest
 
 type PostAPIV1PushPgBody = DaemonPushRequest
@@ -26686,6 +27572,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -26802,6 +27691,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -26898,6 +27790,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27005,6 +27900,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27231,7 +28129,7 @@ type GetAPIV1RecentEditsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
-	// Search Filter by file path substring (case-insensitive)
+	// Search Case-insensitive file path substring; a local archive also ignores accents
 	Search *string `json:"search,omitempty"`
 
 	// Category Exact tool call category (e.g. Read); omit to include Edit and Write
@@ -27326,7 +28224,7 @@ type GetAPIV1SearchContentQuery struct {
 	// Mode Search mode
 	Mode *GetAPIV1SearchContentQueryMode `json:"mode,omitempty"`
 
-	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable
+	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
 	AllowKeywordFallback *bool `json:"allow_keyword_fallback,omitempty"`
 
 	// Scope Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)
@@ -27913,6 +28811,9 @@ type GetAPIV1TrendsTermsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -28466,7 +29367,7 @@ type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON503 = APIErrorRespon
 
 type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalSessionsResponse = db.SignalSessionsResponse
+type GetAPIV1AnalyticsSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponse = APIErrorResponse
 
@@ -28490,7 +29391,7 @@ type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalsResponse = db.SignalsAnalyticsResponse
+type GetAPIV1AnalyticsSignalsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponse = APIErrorResponse
 
@@ -28514,7 +29415,7 @@ type GetAPIV1AnalyticsSignalsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSkillsResponse = db.SkillsAnalyticsResponse
+type GetAPIV1AnalyticsSkillsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponse = APIErrorResponse
 
@@ -28538,7 +29439,7 @@ type GetAPIV1AnalyticsSkillsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsToolsResponse = db.ToolsAnalyticsResponse
+type GetAPIV1AnalyticsToolsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type GetAPIV1AnalyticsToolsErrorResponse = APIErrorResponse
 
@@ -28612,7 +29513,7 @@ type GetAPIV1CodexCloudStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1CodexCloudStatusErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1CommitsSessionsResponse = db.CommitSessionList
+type PostAPIV1CommitsSessionsResponse = annotationdb.CommitSessionList
 
 type PostAPIV1CommitsSessionsErrorResponse = APIErrorResponse
 
@@ -28702,7 +29603,29 @@ type PostAPIV1DaemonRestartErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1DaemonRestartErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1DataCompactResponse = db.CompactResult
+type PostAPIV1DataBackupFreezeResponse = []byte
+
+type PostAPIV1DataBackupFreezeErrorResponse = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON403 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON404 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON409 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON500 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON501 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON502 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON503 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON504 = APIErrorResponse
+
+type PostAPIV1DataCompactResponse = rebuilddb.CompactResult
 
 type PostAPIV1DataCompactErrorResponse = APIErrorResponse
 
@@ -29196,6 +30119,30 @@ type PostAPIV1FrictionRunErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1FrictionRunErrorResponseJSON504 = APIErrorResponse
 
+type PostAPIV1ImportPathResponse = []byte
+
+type PostAPIV1ImportPathErrorResponse = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON403 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON404 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON409 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON422 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON500 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON501 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON502 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON503 = APIErrorResponse
+
+type PostAPIV1ImportPathErrorResponseJSON504 = APIErrorResponse
+
 // PostAPIV1ImportPlatformSyncResponse Server-sent events: fetch asks a relay client (claude-ai without browser=chrome) for a browser response with id and path; progress reports import counts; done returns the final counts; error reports a failed sync with English error text and an optional code: browser_sync_auth_required, chrome_host_update_required.
 type PostAPIV1ImportPlatformSyncResponse = []byte
 
@@ -29571,7 +30518,7 @@ type GetAPIV1RecallEntriesErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecallEntriesIDResponse = db.RecallEntry
+type GetAPIV1RecallEntriesIDResponse = recalldb.RecallEntry
 
 type GetAPIV1RecallEntriesIDErrorResponse = APIErrorResponse
 
@@ -29591,7 +30538,7 @@ type GetAPIV1RecallEntriesIDErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesIDErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1RecallImportResponse = db.RecallImportResult
+type PostAPIV1RecallImportResponse = recalldb.RecallImportResult
 
 type PostAPIV1RecallImportErrorResponse = APIErrorResponse
 
@@ -29631,7 +30578,7 @@ type PostAPIV1RecallQueryErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1RecallQueryErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecentEditsResponse = db.RecentFileActivityResult
+type GetAPIV1RecentEditsResponse = analyticsdb.RecentFileActivityResult
 
 type GetAPIV1RecentEditsErrorResponse = APIErrorResponse
 
@@ -29905,7 +30852,7 @@ type GetAPIV1SessionIdsResolveErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionIdsResolveErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionStatsResponse = db.SessionStats
+type GetAPIV1SessionStatsResponse = analyticsdb.SessionStats
 
 type GetAPIV1SessionStatsErrorResponse = APIErrorResponse
 
@@ -30053,7 +31000,7 @@ type GetAPIV1SessionsIDChildrenErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionsIDChildrenErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionsIDCommitsResponse = db.SessionCommitList
+type GetAPIV1SessionsIDCommitsResponse = annotationdb.SessionCommitList
 
 type GetAPIV1SessionsIDCommitsErrorResponse = APIErrorResponse
 
@@ -30363,7 +31310,7 @@ type GetAPIV1SyncStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SyncStatusErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1TrendsTermsResponse = db.TrendsTermsResponse
+type GetAPIV1TrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
 type GetAPIV1TrendsTermsErrorResponse = APIErrorResponse
 
@@ -30746,6 +31693,23 @@ type PostAPIV1DaemonRestartResp struct {
 	JSON504      *PostAPIV1DaemonRestartErrorResponseJSON504
 }
 
+type PostAPIV1DataBackupFreezeResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	Stream200    *runtime.Stream[[]byte]
+	JSON400      *PostAPIV1DataBackupFreezeErrorResponse
+	JSON401      *PostAPIV1DataBackupFreezeErrorResponseJSON
+	JSON403      *PostAPIV1DataBackupFreezeErrorResponseJSON403
+	JSON404      *PostAPIV1DataBackupFreezeErrorResponseJSON404
+	JSON409      *PostAPIV1DataBackupFreezeErrorResponseJSON409
+	JSON500      *PostAPIV1DataBackupFreezeErrorResponseJSON500
+	JSON501      *PostAPIV1DataBackupFreezeErrorResponseJSON501
+	JSON502      *PostAPIV1DataBackupFreezeErrorResponseJSON502
+	JSON503      *PostAPIV1DataBackupFreezeErrorResponseJSON503
+	JSON504      *PostAPIV1DataBackupFreezeErrorResponseJSON504
+}
+
 type PostAPIV1DataCompactResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -31125,6 +32089,24 @@ type PostAPIV1FrictionRunResp struct {
 	JSON502      *PostAPIV1FrictionRunErrorResponseJSON502
 	JSON503      *PostAPIV1FrictionRunErrorResponseJSON503
 	JSON504      *PostAPIV1FrictionRunErrorResponseJSON504
+}
+
+type PostAPIV1ImportPathResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	Stream200    *runtime.Stream[[]byte]
+	JSON400      *PostAPIV1ImportPathErrorResponse
+	JSON401      *PostAPIV1ImportPathErrorResponseJSON
+	JSON403      *PostAPIV1ImportPathErrorResponseJSON403
+	JSON404      *PostAPIV1ImportPathErrorResponseJSON404
+	JSON409      *PostAPIV1ImportPathErrorResponseJSON409
+	JSON422      *PostAPIV1ImportPathErrorResponseJSON422
+	JSON500      *PostAPIV1ImportPathErrorResponseJSON500
+	JSON501      *PostAPIV1ImportPathErrorResponseJSON501
+	JSON502      *PostAPIV1ImportPathErrorResponseJSON502
+	JSON503      *PostAPIV1ImportPathErrorResponseJSON503
+	JSON504      *PostAPIV1ImportPathErrorResponseJSON504
 }
 
 type PostAPIV1ImportPlatformSyncResp struct {
@@ -32410,6 +33392,15 @@ func (a ArtifactExchangeRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type ArtifactSessionOmission struct {
+	Reason    string  `json:"reason" validate:"required"`
+	SessionID *string `json:"session_id,omitempty"`
+}
+
+func (a ArtifactSessionOmission) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
 type ArtifactSessionPushEnvelope struct {
 	ExternalParentSessionID *string                              `json:"external_parent_session_id,omitempty"`
 	Manifest                map[string]any                       `json:"manifest"`
@@ -32485,19 +33476,34 @@ func (a ArtifactSessionPushEnvelope_Segments_Item) Validate() error {
 }
 
 type ArtifactSyncResult struct {
-	ExportedSessions   int64  `json:"exported_sessions"`
-	ImportedMessages   int64  `json:"imported_messages"`
-	ImportedSessions   int64  `json:"imported_sessions"`
-	More               bool   `json:"more"`
-	Origin             string `json:"origin" validate:"required"`
-	PublishedArtifacts int64  `json:"published_artifacts"`
-	Quarantined        int64  `json:"quarantined"`
-	ReceivedArtifacts  int64  `json:"received_artifacts"`
-	RejectedSessions   int64  `json:"rejected_sessions"`
+	ExportedSessions   int64                     `json:"exported_sessions"`
+	ImportedMessages   int64                     `json:"imported_messages"`
+	ImportedSessions   int64                     `json:"imported_sessions"`
+	More               bool                      `json:"more"`
+	Omitted            []ArtifactSessionOmission `json:"omitted,omitempty"`
+	Origin             string                    `json:"origin" validate:"required"`
+	PublishedArtifacts int64                     `json:"published_artifacts"`
+	Quarantined        int64                     `json:"quarantined"`
+	ReceivedArtifacts  int64                     `json:"received_artifacts"`
+	RejectedSessions   int64                     `json:"rejected_sessions"`
 }
 
 func (a ArtifactSyncResult) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+	var errors runtime.ValidationErrors
+	for i, item := range a.Omitted {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Omitted[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(a.Origin, "required"); err != nil {
+		errors = errors.Append("Origin", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type BranchTotal = service.BranchTotal
@@ -32677,6 +33683,7 @@ type DBAgentBreakdown struct {
 	Cost                MoneyMoney `json:"cost"`
 	InputTokens         int64      `json:"inputTokens"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBAgentBreakdown) Validate() error {
@@ -32704,6 +33711,7 @@ type DBBranchBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBBranchBreakdown) Validate() error {
@@ -32806,9 +33814,9 @@ func (d DBCodeAttributionSource) Validate() error {
 
 type DBCommitLink = db.CommitLink
 
-type DBCommitSessionList = db.CommitSessionList
+type DBCommitSessionList = annotationdb.CommitSessionList
 
-type DBCommitSessionMatch = db.CommitSessionMatch
+type DBCommitSessionMatch = annotationdb.CommitSessionMatch
 
 type DBCommitTurn = db.CommitTurn
 
@@ -32826,7 +33834,7 @@ type DBCompactEstimate struct {
 	WalBytes               int64 `json:"wal_bytes"`
 }
 
-type DBCompactResult = db.CompactResult
+type DBCompactResult = rebuilddb.CompactResult
 
 type DBConceptEvidence struct {
 	Concept            string  `json:"concept" validate:"required"`
@@ -33004,7 +34012,7 @@ func (d DBCursorConversationCount) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBDailyUsageEntry = db.DailyUsageEntry
+type DBDailyUsageEntry = usagedb.DailyUsageEntry
 
 type DBDiagnosticEvent struct {
 	AcceptedAt time.Time `json:"accepted_at" validate:"required"`
@@ -33094,14 +34102,14 @@ func (d DBFileToolCall) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBFrictionErrorGroup = db.FrictionErrorGroup
+type DBFrictionErrorGroup = frictiondb.FrictionErrorGroup
 
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`
 	MessageOrdinal int64 `json:"message_ordinal"`
 }
 
-type DBHourlyUsageEntry = db.HourlyUsageEntry
+type DBHourlyUsageEntry = usagedb.HourlyUsageEntry
 
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`
@@ -33200,6 +34208,7 @@ type DBModelBreakdown struct {
 	InputTokens         int64      `json:"inputTokens"`
 	ModelName           string     `json:"modelName" validate:"required"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBModelBreakdown) Validate() error {
@@ -33253,6 +34262,7 @@ type DBProjectBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBProjectBreakdown) Validate() error {
@@ -33274,7 +34284,7 @@ func (d DBProjectBreakdown) Validate() error {
 	return errors
 }
 
-type DBProjectInfo = db.ProjectInfo
+type DBProjectInfo = listingdb.ProjectInfo
 
 type DBQualitySignalTotals struct {
 	DuplicatePromptCount        int64 `json:"duplicate_prompt_count"`
@@ -33298,7 +34308,7 @@ type DBQualitySignals struct {
 	Version                     int64 `json:"version"`
 }
 
-type DBRecallEntry = db.RecallEntry
+type DBRecallEntry = recalldb.RecallEntry
 
 type DBRecallEvidence struct {
 	ContentDigest          *string `json:"content_digest,omitempty"`
@@ -33330,11 +34340,11 @@ func (d DBRecallImportItem) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBRecallImportResult = db.RecallImportResult
+type DBRecallImportResult = recalldb.RecallImportResult
 
-type DBRecallResult = db.RecallResult
+type DBRecallResult = recalldb.RecallResult
 
-type DBRecentFileActivityResult = db.RecentFileActivityResult
+type DBRecentFileActivityResult = analyticsdb.RecentFileActivityResult
 
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`
@@ -33405,7 +34415,7 @@ func (d DBScopedDistributionPair) Validate() error {
 	return errors
 }
 
-type DBSearchResult = db.SearchResult
+type DBSearchResult = searchdb.SearchResult
 
 type DBSecretFindingRow struct {
 	Agent          string `json:"agent" validate:"required"`
@@ -33430,9 +34440,9 @@ func (d DBSecretFindingRow) Validate() error {
 
 type DBSession = db.Session
 
-type DBSessionCommitList = db.SessionCommitList
+type DBSessionCommitList = annotationdb.SessionCommitList
 
-type DBSessionExclusionCounts = db.SessionExclusionCounts
+type DBSessionExclusionCounts = listingdb.SessionExclusionCounts
 
 type DBSessionExternalParent = db.SessionExternalParent
 
@@ -33484,7 +34494,7 @@ func (d DBSessionRecordedCost) Validate() error {
 	return errors
 }
 
-type DBSessionStats = db.SessionStats
+type DBSessionStats = analyticsdb.SessionStats
 
 type DBSessionUsageTotal struct {
 	Cost          *MoneyMoney                `json:"cost,omitempty"`
@@ -33587,7 +34597,7 @@ func (d DBSignalSessionExample) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalSessionsResponse = db.SignalSessionsResponse
+type DBSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type DBSignalsAgentRow struct {
 	Agent             string   `json:"agent" validate:"required"`
@@ -33601,7 +34611,7 @@ func (d DBSignalsAgentRow) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalsAnalyticsResponse = db.SignalsAnalyticsResponse
+type DBSignalsAnalyticsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type DBSignalsContextHealth struct {
 	AvgCompactionCount            float64  `json:"avg_compaction_count"`
@@ -33742,7 +34752,7 @@ func (d DBSkillUsage) Validate() error {
 	return errors
 }
 
-type DBSkillsAnalyticsResponse = db.SkillsAnalyticsResponse
+type DBSkillsAnalyticsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type DBStatsAdoption struct {
 	ClaudeOnly          bool    `json:"claude_only"`
@@ -34119,7 +35129,7 @@ func (d DBToolUsageAnalysis) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBToolsAnalyticsResponse = db.ToolsAnalyticsResponse
+type DBToolsAnalyticsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type DBTrendBucket struct {
 	Date         string `json:"date" validate:"required"`
@@ -34170,11 +35180,11 @@ func (d DBTrendSeries) Validate() error {
 	return errors
 }
 
-type DBTrendsTermsResponse = db.TrendsTermsResponse
+type DBTrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
-type DBUsageSessionCounts = db.UsageSessionCounts
+type DBUsageSessionCounts = usagedb.UsageSessionCounts
 
-type DBUsageTotals = db.UsageTotals
+type DBUsageTotals = usagedb.UsageTotals
 
 type DiagnosticAppendInputBody struct {
 	ID         string     `json:"id" validate:"required"`
@@ -34227,7 +35237,7 @@ func (e EmbeddingsGenerationsResponse) Validate() error {
 }
 
 type EmbeddingsSetupInputBody struct {
-	// ApprovedBytes Download size the user saw; a larger download is declined
+	// ApprovedBytes Estimated download size shown to the user; ignored by the server
 	ApprovedBytes *int64 `json:"approved_bytes,omitempty" validate:"omitempty,gte=0"`
 }
 
@@ -34251,6 +35261,7 @@ type ExportEffectiveModelRate struct {
 	MatchedPattern          *string                  `json:"matched_pattern" validate:"required"`
 	OutputCostPerMtok       MoneyMoney               `json:"output_cost_per_mtok"`
 	PricedModel             string                   `json:"priced_model" validate:"required"`
+	StandardRateEstimate    *bool                    `json:"standard_rate_estimate,omitempty"`
 }
 
 func (e ExportEffectiveModelRate) Validate() error {
@@ -35005,6 +36016,17 @@ func (f FrictionSummary) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 
+type ImportPathRequest struct {
+	Path     string   `json:"path" validate:"required,min=1"`
+	Replace  []string `json:"replace,omitempty"`
+	TimeZone *string  `json:"time_zone,omitempty"`
+	Type     string   `json:"type" validate:"required"`
+}
+
+func (i ImportPathRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type IntegrationsdocbankMatch struct {
 	Name    string                        `json:"name" validate:"required"`
 	OpenURL *string                       `json:"open_url,omitempty"`
@@ -35661,9 +36683,10 @@ func (r RemotesyncManifest) Validate() error {
 }
 
 type RemotesyncManifestEntry struct {
-	MtimeNs int64  `json:"mtime_ns"`
-	Path    string `json:"path" validate:"required"`
-	Size    int64  `json:"size"`
+	MtimeNs  int64  `json:"mtime_ns"`
+	Path     string `json:"path" validate:"required"`
+	Size     int64  `json:"size"`
+	Snapshot *bool  `json:"snapshot,omitempty"`
 }
 
 func (r RemotesyncManifestEntry) Validate() error {
@@ -36061,6 +37084,7 @@ type ServiceUsagePairwiseComparisonSide struct {
 	TokensPerSession    *float64    `json:"tokensPerSession,omitempty"`
 	TotalCost           MoneyMoney  `json:"totalCost"`
 	TotalTokens         int64       `json:"totalTokens"`
+	Unpriced            *bool       `json:"unpriced,omitempty"`
 	Value               *string     `json:"value,omitempty"`
 }
 
@@ -36253,7 +37277,7 @@ func (s SessionToolSequencesResponse) Validate() error {
 	return errors
 }
 
-type SessionUsageBreakdownResponse = db.SessionUsageBreakdownEntry
+type SessionUsageBreakdownResponse = usagedb.SessionUsageBreakdownEntry
 
 type SessionUsageResponse struct {
 	Agent               string                          `json:"agent" validate:"required"`
@@ -36388,7 +37412,6 @@ type SettingsResponse struct {
 	SyncIdleAfter                  string                    `json:"sync_idle_after" validate:"required"`
 	SyncIncludeCwdPrefixes         []string                  `json:"sync_include_cwd_prefixes" validate:"required"`
 	SyncInterval                   string                    `json:"sync_interval" validate:"required"`
-	Terminal                       TerminalResponse          `json:"terminal"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages SettingsResponseToolResultImages `json:"tool_result_images" validate:"required"`
@@ -36444,11 +37467,6 @@ func (s SettingsResponse) Validate() error {
 	if err := typesValidator.Var(s.SyncInterval, "required"); err != nil {
 		errors = errors.Append("SyncInterval", err)
 	}
-	if v, ok := any(s.Terminal).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Terminal", err)
-		}
-	}
 	if v, ok := any(s.ToolResultImages).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("ToolResultImages", err)
@@ -36488,7 +37506,6 @@ type SettingsUpdateRequest struct {
 	ScanDirs                       map[string][]string  `json:"scan_dirs,omitempty"`
 	SyncIncludeCwdPrefixes         []string             `json:"sync_include_cwd_prefixes,omitempty"`
 	SyncInterval                   *string              `json:"sync_interval,omitempty"`
-	Terminal                       *TerminalResponse    `json:"terminal,omitempty"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages *SettingsUpdateRequestToolResultImages `json:"tool_result_images,omitempty"`
@@ -36515,13 +37532,6 @@ func (s SettingsUpdateRequest) Validate() error {
 		if v, ok := any(s.RecallExtract).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("RecallExtract", err)
-			}
-		}
-	}
-	if s.Terminal != nil {
-		if v, ok := any(s.Terminal).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Terminal", err)
 			}
 		}
 	}
@@ -36755,16 +37765,6 @@ func (s SyncWatchRename) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
-type TerminalResponse struct {
-	CustomArgs *string `json:"custom_args,omitempty"`
-	CustomBin  *string `json:"custom_bin,omitempty"`
-	Mode       string  `json:"mode" validate:"required"`
-}
-
-func (t TerminalResponse) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(t))
-}
-
 type UnsupportedUsage = service.UnsupportedUsage
 
 type UpdateSessionLabelsInputBody struct {
@@ -36857,6 +37857,7 @@ type UsageSummaryResponse struct {
 	SessionCounts          DBUsageSessionCounts             `json:"sessionCounts"`
 	To                     string                           `json:"to" validate:"required"`
 	Totals                 DBUsageTotals                    `json:"totals"`
+	UnpricedModels         []string                         `json:"unpricedModels,omitempty"`
 	UnsupportedUsage       *UnsupportedUsage                `json:"unsupportedUsage,omitempty"`
 }
 
@@ -37024,6 +38025,7 @@ type VectorRepairStats struct {
 type VectorSetupStatus struct {
 	Action            string  `json:"action" validate:"required"`
 	Busy              bool    `json:"busy"`
+	CanTurnOff        *bool   `json:"can_turn_off,omitempty"`
 	DownloadedBytes   int64   `json:"downloaded_bytes"`
 	Enabled           bool    `json:"enabled"`
 	ErrorData         *string `json:"error,omitempty"`

@@ -210,8 +210,8 @@ describe("i18n locale selection", () => {
         countLabel: "1",
       }),
     ).toBe("1 msg");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("1 message");
-    expect(m.subagent_inline_message_count({ count: 5 })).toBe("5 messages");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("1 message");
+    expect(m.subagent_inline_message_count({ count: 5, countLabel: "5" })).toBe("5 messages");
     expect(m.recent_edits_count({ count: 1 })).toBe("1 edit");
     expect(m.recent_edits_count({ count: 1200 })).toBe("1,200 edits");
     expect(m.message_content_turn_summary({ count: 1, duration: "2m 1s" })).toBe(
@@ -226,20 +226,20 @@ describe("i18n locale selection", () => {
     void runtime.setLocale("zh-CN", { reload: false });
     expect(m.tool_call_group_call_count({ count: 1 })).toBe("1 次 tool call");
     expect(m.tool_call_group_call_count({ count: 3 })).toBe("3 次 tool call");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("1 条消息");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("1 条消息");
 
     // Traditional Chinese has no plural distinction, so a single variant
     // serves every count.
     void runtime.setLocale("zh-TW", { reload: false });
     expect(m.tool_call_group_call_count({ count: 1 })).toBe("1 次 tool call");
     expect(m.tool_call_group_call_count({ count: 3 })).toBe("3 次 tool call");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("1 則訊息");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("1 則訊息");
 
     // Korean has no plural distinction, so a single variant serves every count.
     void runtime.setLocale("ko", { reload: false });
     expect(m.tool_call_group_call_count({ count: 1 })).toBe("도구 호출 1회");
     expect(m.tool_call_group_call_count({ count: 3 })).toBe("도구 호출 3회");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("메시지 1개");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("메시지 1개");
 
     // French has one/other like English, but CLDR puts 0 in `one`, so zero
     // takes the singular form where English would say "0 tool calls".
@@ -247,8 +247,8 @@ describe("i18n locale selection", () => {
     expect(m.tool_call_group_call_count({ count: 0 })).toBe("0 appel d'outil");
     expect(m.tool_call_group_call_count({ count: 1 })).toBe("1 appel d'outil");
     expect(m.tool_call_group_call_count({ count: 3 })).toBe("3 appels d'outil");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("1 message");
-    expect(m.subagent_inline_message_count({ count: 5 })).toBe("5 messages");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("1 message");
+    expect(m.subagent_inline_message_count({ count: 5, countLabel: "5" })).toBe("5 messages");
     // CLDR puts exact millions in `many` for French and Spanish.
     expect(m.tool_sequences_byte_count({ count: 1_000_000, countLabel: "1 000 000" })).toBe(
       "1 000 000 octets",
@@ -260,8 +260,8 @@ describe("i18n locale selection", () => {
     expect(m.tool_call_group_call_count({ count: 0 })).toBe("0 llamadas a herramienta");
     expect(m.tool_call_group_call_count({ count: 1 })).toBe("1 llamada a herramienta");
     expect(m.tool_call_group_call_count({ count: 3 })).toBe("3 llamadas a herramienta");
-    expect(m.subagent_inline_message_count({ count: 1 })).toBe("1 mensaje");
-    expect(m.subagent_inline_message_count({ count: 5 })).toBe("5 mensajes");
+    expect(m.subagent_inline_message_count({ count: 1, countLabel: "1" })).toBe("1 mensaje");
+    expect(m.subagent_inline_message_count({ count: 5, countLabel: "5" })).toBe("5 mensajes");
     expect(m.tool_sequences_byte_count({ count: 1_000_000, countLabel: "1.000.000" })).toBe(
       "1.000.000 bytes",
     );

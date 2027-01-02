@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 func TestBuildAssetIndex(t *testing.T) {
@@ -29,7 +29,30 @@ func TestBuildAssetIndex(t *testing.T) {
 		[]byte("fake upload"), 0o644,
 	))
 
+	screenshot := filepath.Join(dir, "file-AbC123-Screenshot 2026-11-30 at 10.12.44.png")
+	family := filepath.Join(dir, "file-UmjVvHK3vSEEqHPMWzLzRo-family-photo1.png")
+	photo := filepath.Join(userDir, "file_123abc-sanitized.png")
+	require.NoError(t, os.WriteFile(screenshot, []byte("screenshot"), 0o644))
+	require.NoError(t, os.WriteFile(family, []byte("family"), 0o644))
+	require.NoError(t, os.WriteFile(photo, []byte("photo"), 0o644))
+
+	// The root is scanned last, so its alias must preserve the exact match.
+	exact := filepath.Join(userDir, "file-X.png")
+	require.NoError(t, os.WriteFile(exact, []byte("exact"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file-X-name.png"), []byte("alias"), 0o644))
+
 	idx := BuildAssetIndex(dir)
+
+	for pointer, want := range map[string]string{
+		"file-service://file-X":                      exact,
+		"file-service://file-AbC123":                 screenshot,
+		"file-service://file-UmjVvHK3vSEEqHPMWzLzRo": family,
+		"sediment://file_123abc":                     photo,
+	} {
+		got, ok := idx.Resolve(pointer)
+		require.True(t, ok)
+		assert.Equal(t, want, got)
+	}
 
 	path, ok := idx.Resolve("file-service://file-abc123")
 	assert.True(t, ok)
@@ -59,7 +82,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	))
 
 	assetsDir := filepath.Join(t.TempDir(), "assets")
-	var resolver parser.AssetResolver = &assetResolverAdapter{
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
 		index:     BuildAssetIndex(exportDir),
 		assetsDir: assetsDir,
 	}
@@ -103,7 +126,7 @@ func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
 	))
 
 	assetsDir := filepath.Join(t.TempDir(), "assets")
-	var resolver parser.AssetResolver = &assetResolverAdapter{
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
 		index:     BuildAssetIndex(exportDir),
 		assetsDir: assetsDir,
 	}

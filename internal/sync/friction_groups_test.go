@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -48,15 +49,15 @@ func TestFrictionGroupsBackfillFromSavedTranscript(t *testing.T) {
 	pending, err := fx.db.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
-	legacy, _, err := fx.db.ListFrictionFindings(ctx, db.FrictionFindingFilter{Kind: "error"})
+	legacy, _, err := fx.db.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Kind: "error"})
 	require.NoError(t, err)
 	require.Len(t, legacy, 2, "legacy findings remain readable before upgrade")
 	fingerprint := legacy[0].Fingerprint
 	const date = "2026-09-16"
-	require.NoError(t, fx.db.SaveFrictionDigest(ctx, db.FrictionDigest{Date: date, Revision: 1}, nil,
-		[]db.FrictionPatternUpdate{{Fingerprint: fingerprint, Kind: "error", Date: date, SubjectID: legacy[0].SessionID, Occurrences: 1}}))
-	require.NoError(t, fx.db.SaveFrictionIssueLink(ctx, db.FrictionIssueLink{
-		Fingerprint: fingerprint, IssueUID: "issue-1", Source: db.FrictionIssueSourceManual,
+	require.NoError(t, fx.db.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{Date: date, Revision: 1}, nil,
+		[]frictiondb.FrictionPatternUpdate{{Fingerprint: fingerprint, Kind: "error", Date: date, SubjectID: legacy[0].SessionID, Occurrences: 1}}))
+	require.NoError(t, fx.db.SaveFrictionIssueLink(ctx, frictiondb.FrictionIssueLink{
+		Fingerprint: fingerprint, IssueUID: "issue-1", Source: frictiondb.FrictionIssueSourceManual,
 	}))
 
 	processed, err := fx.engine.BackfillFriction(ctx)
@@ -68,10 +69,10 @@ func TestFrictionGroupsBackfillFromSavedTranscript(t *testing.T) {
 	got, err := fx.db.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	findings, _, err := fx.db.ListFrictionFindings(ctx, db.FrictionFindingFilter{Kind: "error"})
+	findings, _, err := fx.db.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Kind: "error"})
 	require.NoError(t, err)
 	assert.Equal(t, legacyFingerprints(legacy), legacyFingerprints(findings))
-	patterns, _, err := fx.db.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{fingerprint}})
+	patterns, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fingerprint}})
 	require.NoError(t, err)
 	require.Len(t, patterns, 1)
 	assert.Equal(t, 1, patterns[0].OccurrenceCount)

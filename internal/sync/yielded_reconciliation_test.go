@@ -12,15 +12,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
-	for i := range db.WatchReconcileSourcePageSize + 1 {
+	sources := make([]db.SessionSourcePath, 0, sourcedb.WatchReconcileSourcePageSize+1)
+	for i := range sourcedb.WatchReconcileSourcePageSize + 1 {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("session-%04d", i), Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
 		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
@@ -39,7 +43,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	live := lockLiveOnce(engine)
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	calls := 0
-	engine.lstat = func(path string) (os.FileInfo, error) {
+	engine.files.Lstat = func(path string) (os.FileInfo, error) {
 		calls++
 		if calls == 1 {
 			select {
@@ -49,7 +53,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 			}
 			state.startTurn(-time.Second)
 		}
-		if calls == db.WatchReconcileSourcePageSize+1 {
+		if calls == sourcedb.WatchReconcileSourcePageSize+1 {
 			select {
 			case <-live:
 			default:
@@ -61,7 +65,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	scopes := []reconciliationProviderScope{{agent: parser.AgentClaude, roots: []string{root}, proofScopes: []parser.StoredSourceHintScope{{Path: root}}, coverageIdentities: []string{root}, requiredCoverageIdentities: []string{root}}}
 	deleted, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, sourcedb.WatchReconcileSourcePageSize, deleted)
 	assert.Equal(t, []string{root}, withheld)
 	assert.True(t, state.yielded.Load())
 }
@@ -130,16 +134,16 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	require.NoError(t, os.Remove(path))
 
-	sink := newWatchEventSink(32, 4096)
+	sink := filewatch.NewEventSink(32, 4096)
 	done := make(chan error, 1)
-	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{path}}, done: done})
+	sink.OfferFlush(&filewatch.FlushWork{Batch: filewatch.WatchBatch{Paths: []string{path}}, Done: done})
 	ctx := context.WithValue(withHandoffPass(t.Context()), liveDrainKey{}, &liveDrain{sink: sink})
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 	live := lockLiveOnce(engine)
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	checked := false
-	engine.lstat = func(path string) (os.FileInfo, error) {
+	engine.files.Lstat = func(path string) (os.FileInfo, error) {
 		checked = true
 		select {
 		case <-live:
@@ -149,15 +153,15 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 		return os.Lstat(path)
 	}
 	require.True(t, engine.handoffLive(ctx))
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
 	require.True(t, checked, "the drained batch must check the missing source")
-	requireReceiveWithin(t, live, 10*time.Second)
+	testutil.RequireReceiveWithin(t, live, 10*time.Second)
 }
 
 func TestYieldedTombstoneWithholdsMissingAggregateMember(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	stateDB := writeHermesArchiveStateDB(t, root)
+	stateDB := syncfixture.WriteHermesArchiveStateDB(t, root)
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hermes:child", Agent: "hermes", Project: "project", Machine: "local", FilePath: &stateDB}))
 	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", []db.SessionSourcePath{{Agent: "hermes", FilePath: stateDB}}))

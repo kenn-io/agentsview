@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 // maxEvalFieldRunes caps the length of the required identifier-like eval
@@ -96,7 +96,7 @@ func (s *Server) handleIngestEvalTrajectory(
 	}
 	result, err := s.db.IngestEvalTrajectory(
 		r.Context(),
-		db.EvalTrajectoryIngest{
+		recalldb.EvalTrajectoryIngest{
 			RunID:           req.RunID,
 			TrajectoryID:    req.TrajectoryID,
 			Trajectory:      req.Trajectory,

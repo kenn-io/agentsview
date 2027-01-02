@@ -93,3 +93,14 @@ func TestMemoryPluginAgentToolsMatchPluginServer(t *testing.T) {
 	assert.Equal(t, pluginName, plugin.Name)
 	assert.Contains(t, plugin.MCPServers, pluginServer)
 }
+
+func TestMemoryPluginSearchRelease(t *testing.T) {
+	for _, dir := range []string{".claude-plugin", ".codex-plugin"} {
+		body, err := os.ReadFile(filepath.Join(memoryPluginRoot(t), dir, "plugin.json"))
+		require.NoError(t, err)
+		var manifest struct{ Version string }
+		require.NoError(t, json.Unmarshal(body, &manifest))
+		assert.NotEqual(t, "0.1.6", manifest.Version, dir)
+		assert.Equal(t, MemoryPluginVersion, manifest.Version, dir)
+	}
+}

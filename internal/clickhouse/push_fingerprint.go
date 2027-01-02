@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 
@@ -24,7 +25,6 @@ const fingerprintProgressStride = 200
 // rows a push stores for the session.
 type sessionFingerprint struct {
 	full, content string
-	messages      int
 }
 
 // sessionFingerprints hashes each candidate's local content: the mirrored
@@ -126,11 +126,12 @@ func (s *Sync) snapshotFingerprint(
 	if err != nil {
 		return sessionFingerprint{}, err
 	}
-	return sessionFingerprint{full: full, content: contentHash, messages: len(snapshot.Messages)}, nil
+	return sessionFingerprint{full: full, content: contentHash}, nil
 }
 
 func hashJSON(sessionID string, value any) (string, error) {
-	data, err := json.Marshal(value)
+	// Tool names and IDs come from transcripts and can hold broken characters.
+	data, err := json.Marshal(value, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", fmt.Errorf("encoding session fingerprint %s: %w", sessionID, err)
 	}
@@ -220,6 +221,7 @@ var derivedSessionColumns = map[string]string{
 	// fingerprint already covers.
 	"agentsview_message_rows_fingerprint":         "push bookkeeping",
 	"agentsview_leading_message_rows_fingerprint": "push bookkeeping",
+	"agentsview_message_rows_checkpoints":         "push bookkeeping",
 	"source_archive_id":                           "push bookkeeping",
 	"stored_message_count":                        "derived from the messages the fingerprint hashes",
 	// A push rewrites the session rows of sessions below the current

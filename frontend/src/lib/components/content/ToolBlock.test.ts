@@ -7,6 +7,7 @@ import retainedFixtureSource from "../../utils/__fixtures__/retained-tool-image-
 const SMALL_PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 import ToolBlock from "./ToolBlock.svelte";
+import { imageOccurrence, trackDocbank } from "./docbankTestHelpers.js";
 import { ui } from "../../stores/ui.svelte.js";
 
 const copyToClipboardMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -304,6 +305,19 @@ describe("ToolBlock output and controls", () => {
       "/app/api/v1/assets/nested%2Fsecond",
     ]);
     base.remove();
+  });
+
+  it.each([
+    { absolute_path: "/w/a.go", offset: 1 },
+    { Path: '"/w/a.go"', offset: 1 },
+    { AbsolutePathURI: "file:///w/a.go", offset: 1 },
+  ])("shows and copies the archived read path for %o", async (params) => {
+    const path = "/w/a.go";
+    await render({ toolCall: call("read_file", params, { category: "Read", file_path: path }) });
+    await click(".tool-header");
+    expect(text(".tool-meta")).toContain(path);
+    await click('button[aria-label="Copy input"]');
+    expect(copyToClipboardMock).toHaveBeenCalledExactlyOnceWith(path);
   });
 
   it("preserves long path metadata in the accessible text and title", async () => {
@@ -728,6 +742,19 @@ describe("ToolBlock input source and copy", () => {
     await click(".show-more-btn");
     expect(text(".tool-content")).not.toContain("hidden-line-29");
   });
+  it("previews 200 lines of a long diff and shows the rest on request", async () => {
+    const content = Array.from({ length: 250 }, (_, i) => `line-${i}`).join("\n");
+    await render({
+      toolCall: call("Write", { file_path: "notes.txt", content }, { category: "Write" }),
+    });
+    await click(".tool-header");
+    expect(text(".diff-view")).toContain("+line-199");
+    expect(text(".diff-view")).not.toContain("line-200");
+    await click(".show-more-btn");
+    expect(text(".diff-view")).toContain("+line-249");
+    expect(text(".diff-view")).not.toContain("lines total");
+  });
+
   it("does not offer Show all for short input", async () => {
     await render({ content: "one\ntwo" });
     await click(".tool-header");
@@ -990,7 +1017,6 @@ vi.mock("../../api/generated/sessions/sessions.js", () => ({
 }));
 
 it("mounts tracked Docbank rows for tool output and history events", async () => {
-  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
   await trackDocbank({
     integration: "enabled",
     occurrences: [

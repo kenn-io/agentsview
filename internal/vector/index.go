@@ -238,7 +238,7 @@ type GenerationInfo struct {
 // ChunkOverlap derives the SplitOptions.Overlap rune count from
 // maxInputChars: 15% of the chunk size, so consecutive chunks share enough
 // context for the anchor/window logic to bridge a run split mid-message.
-// Open and vectorGeneration (cmd/agentsview/embeddings.go) both call this so
+// Open and VectorGeneration (internal/cli/vectors/embeddings.go) both call this so
 // the split behavior and its fingerprint can never drift apart.
 func ChunkOverlap(maxInputChars int) int {
 	return maxInputChars * 15 / 100
@@ -673,6 +673,9 @@ func (ix *Index) RetireByID(ctx context.Context, id int64) error {
 // ActiveFingerprint returns the fingerprint of the generation currently in
 // the active state, if any.
 func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
+	if ix.versionMismatch {
+		return "", false, ErrMirrorVersionMismatch
+	}
 	active, ok, err := ix.store.ActiveGeneration(ctx)
 	if err != nil {
 		return "", false, err
@@ -680,9 +683,9 @@ func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
 	return active.Key, ok, nil
 }
 
-// HasLiveModel reports whether a non-retired generation uses model, without
+// HasLiveModel reports whether a non-retired generation uses any listed model, without
 // reading coverage from the document mirror.
-func (ix *Index) HasLiveModel(ctx context.Context, model string) (bool, error) {
+func (ix *Index) HasLiveModel(ctx context.Context, models ...string) (bool, error) {
 	generations, err := ix.store.Generations(ctx)
 	if err != nil {
 		return false, fmt.Errorf("list generations: %w", err)
@@ -695,7 +698,7 @@ func (ix *Index) HasLiveModel(ctx context.Context, model string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if ok && built == model {
+		if ok && slices.Contains(models, built) {
 			return true, nil
 		}
 	}

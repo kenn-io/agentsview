@@ -13,8 +13,12 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/publish"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -26,7 +30,6 @@ func (s *Server) registerInsightsRoutes() {
 	s.get(group, "/insights/{id}", "Get insight", s.humaGetInsight)
 	s.raw(group, http.MethodGet, "/insights/{id}/export", "Export insight as HTML", "text/html", s.humaExportInsight)
 	s.raw(group, http.MethodGet, "/insights/{id}/md", "Export insight as Markdown", "text/markdown", s.humaMarkdownInsight)
-	s.post(group, "/insights/{id}/publish", "Publish insight", s.humaPublishInsight)
 	s.deleteRoute(group, "/insights/{id}", "Delete insight", s.humaDeleteInsight)
 	s.stream(group, http.MethodPost, "/insights/generate", "Generate insight", s.humaGenerateInsight)
 }
@@ -41,23 +44,18 @@ type insightsInput struct {
 }
 
 type insightsResponse struct {
-	Insights []db.Insight `json:"insights"`
+	Insights []annotationdb.Insight `json:"insights"`
 }
 
 type generateInsightInput struct {
 	Body generateInsightRequest
 }
 
-type publishInsightInput struct {
-	ID     int64 `path:"id" required:"true" doc:"Insight ID"`
-	Secret bool  `query:"secret" doc:"Create a secret gist instead of a public one"`
-}
-
 type insightGenerationCapableStore interface {
 	InsightGenerationAvailable() bool
 }
 
-func supportsInsightGeneration(store db.Store) bool {
+func supportsInsightGeneration(store archivedb.Store) bool {
 	if store == nil {
 		return false
 	}
@@ -74,7 +72,7 @@ func (s *Server) humaListInsights(
 	if err := validateDateFilterValues("", in.DateFrom, in.DateTo, ""); err != nil {
 		return nil, err
 	}
-	insights, err := s.db.ListInsights(ctx, db.InsightFilter{
+	insights, err := s.db.ListInsights(ctx, annotationdb.InsightFilter{
 		Type:     string(in.Type),
 		Project:  in.Project,
 		DateFrom: in.DateFrom,
@@ -84,7 +82,7 @@ func (s *Server) humaListInsights(
 		return nil, serverError(err)
 	}
 	if insights == nil {
-		insights = []db.Insight{}
+		insights = []annotationdb.Insight{}
 	}
 	return &jsonOutput[insightsResponse]{
 		Body: insightsResponse{Insights: insights},
@@ -94,7 +92,7 @@ func (s *Server) humaListInsights(
 func (s *Server) humaGetInsight(
 	ctx context.Context,
 	in *intIDPathInput,
-) (*jsonOutput[*db.Insight], error) {
+) (*jsonOutput[*annotationdb.Insight], error) {
 	result, err := s.db.GetInsight(ctx, in.ID)
 	if err != nil {
 		return nil, serverError(err)
@@ -102,13 +100,13 @@ func (s *Server) humaGetInsight(
 	if result == nil {
 		return nil, apiError(http.StatusNotFound, "insight not found")
 	}
-	return &jsonOutput[*db.Insight]{Body: result}, nil
+	return &jsonOutput[*annotationdb.Insight]{Body: result}, nil
 }
 
 func (s *Server) insightByID(
 	ctx context.Context,
 	id int64,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	result, err := s.db.GetInsight(ctx, id)
 	if err != nil {
 		return nil, serverError(err)
@@ -119,18 +117,30 @@ func (s *Server) insightByID(
 	return result, nil
 }
 
+// exportedInsight loads an insight for export, with detected secrets masked
+// as in session exports. Its text can quote tool input and output.
+func (s *Server) exportedInsight(ctx context.Context, id int64) (*annotationdb.Insight, error) {
+	insight, err := s.insightByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	exported := *insight
+	exported.Content = secrets.Redact(insight.Content)
+	return &exported, nil
+}
+
 func (s *Server) humaExportInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, insightExportHTMLFilename(insight)),
-		Body:               []byte(generateInsightExportHTML(insight)),
+		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, publish.InsightHTMLFilename(insight)),
+		Body:               []byte(publish.InsightHTML(insight)),
 	}, nil
 }
 
@@ -138,41 +148,15 @@ func (s *Server) humaMarkdownInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, insightExportMarkdownFilename(insight)),
+		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
-}
-
-func (s *Server) humaPublishInsight(
-	ctx context.Context,
-	in *publishInsightInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
-	if token == "" {
-		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
-	}
-	insight, err := s.insightByID(ctx, in.ID)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := publishExportHTML(
-		ctx,
-		token,
-		insightExportHTMLFilename(insight),
-		insightPublishDescription(insight),
-		generateInsightExportHTML(insight),
-		!in.Secret,
-	)
-	if err != nil {
-		return nil, apiError(http.StatusBadGateway, err.Error())
-	}
-	return &jsonOutput[publishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(
@@ -243,7 +227,7 @@ func (s *Server) humaGenerateInsight(
 		if session == nil {
 			return nil, apiError(http.StatusNotFound, "session not found")
 		}
-		date := insightSessionDate(session)
+		date := insightSessionDate(session, db.LoadLocationOr(req.Timezone, time.UTC))
 		if req.DateFrom == "" && date != "" {
 			req.DateFrom = date
 		}
@@ -507,7 +491,7 @@ func (s *Server) humaGenerateInsight(
 		var id int64
 		err = s.SerializeArchiveWrite(genCtx, func() error {
 			var insertErr error
-			id, insertErr = s.db.InsertInsight(genCtx, db.Insight{
+			id, insertErr = s.db.InsertInsight(genCtx, annotationdb.Insight{
 				Type:           req.Type,
 				DateFrom:       req.DateFrom,
 				DateTo:         req.DateTo,
@@ -548,7 +532,7 @@ func (s *Server) insightSaveErrorMessage(err error) string {
 	return "failed to save insight"
 }
 
-func insightSessionDate(session *db.Session) string {
+func insightSessionDate(session *db.Session, loc *time.Location) string {
 	if session == nil {
 		return ""
 	}
@@ -558,7 +542,7 @@ func insightSessionDate(session *db.Session) string {
 		session.CreatedAt,
 	} {
 		if len(ts) >= len("2006-01-02") {
-			return ts[:10]
+			return db.LocalDate(ts, loc)
 		}
 	}
 	return ""

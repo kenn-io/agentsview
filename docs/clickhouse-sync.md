@@ -135,9 +135,9 @@ agentsview replica clickhouse service install
 agentsview replica clickhouse serve
 ```
 
-This command opens the read-only web UI at `http://127.0.0.1:8080`, backed
-entirely by ClickHouse. It does not use local SQLite or file watching, and its
-session UI and APIs do not accept session uploads.
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by ClickHouse. The server does not use local SQLite or
+file watching, and its session UI and APIs do not accept session uploads.
 
 ______________________________________________________________________
 
@@ -312,8 +312,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+The next push after a filter changes checks every session. It deletes this
+archive's sessions that the new filter leaves out from ClickHouse.
 
 #### Push batch size
 
@@ -344,34 +349,36 @@ value to the daemon, so the setting applies there too.
 When you enable `[vector]` locally, `clickhouse push` runs a vector phase after
 the session phase. It copies the machine's active embedding generation from
 `vectors.db` into ClickHouse so `clickhouse serve` can answer `--semantic` and
-`--hybrid` searches. Only changed sessions are re-sent. A session's vectors
+`--hybrid` searches. Later pushes send only the new and changed documents and
+chunks of changed sessions, and `--full` sends all of them. A session's vectors
 follow its session row, so a session that leaves the push scope loses its
 vectors with it. A watch push scoped to changed sessions widens to the whole
 generation until this machine completes one clean generation-wide pass, so an
 interrupted first push finishes on the next push. To skip the phase for one run,
 pass `--no-vectors`. To disable it persistently, set `push_vectors = false`
 under `[clickhouse]`. The push summary reports the phase as
-`Vectors: N session(s) pushed, ...` or `Vectors: skipped (<reason>)`. See
+`Vectors: N session(s) pushed, ...` or `Vectors: skipped (<reason>)`. The `docs`
+and `chunks` counts cover only what the push sent. An incremental push whose
+only vector change is removed documents reports 0 docs and 0 chunks. See
 [semantic search: ClickHouse](/docs/semantic-search/#clickhouse) for how `serve`
 matches a pushed generation.
 
 #### Enabling semantic search
 
 On the machine that owns the sessions, go to **Settings → Search by meaning →
-Turn on** to approve the download and build the local index without restarting.
-To set it up from the CLI instead, follow these steps:
+Turn on** to download the model and build the local index without restarting. To
+set it up from the CLI instead, follow these steps:
 
 1. Build the local index. AgentsView uses Kit's shared local server with Granite
    30M by default; an explicit Nomic recipe can also use a running Ollama
    server. For other providers, see
-   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI asks
-   before the first download, and declining stops the download and build.
-   Passing `--yes` skips rebuild confirmation but does not approve this
-   download; approve the first install interactively before running unattended
-   builds. Confirm that an active generation exists:
+   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI
+   downloads the local model without prompting. For initial setup, run the
+   command while a writable AgentsView daemon is running. Confirm that an
+   active generation exists:
 
     ```bash
-    agentsview index embeddings build --yes
+    agentsview index embeddings build
     agentsview index embeddings list
     ```
 
@@ -398,7 +405,7 @@ To set it up from the CLI instead, follow these steps:
    because `serve` embeds queries at search time.
 
     ```bash
-    agentsview replica clickhouse serve --no-browser
+    agentsview replica clickhouse serve
     ```
 
     The startup log contains
@@ -583,11 +590,13 @@ If `clickhouse serve` runs with a read-only role, upgrade the machine that
 pushes first, run `agentsview replica clickhouse push` once, and then upgrade
 the machines that serve. This release adds the `session_plan_usage` table for
 Codex Cloud plan usage and the `usage_price_models` table, which lists the
-models stored usage prices cover. A read-only role cannot create them. Until a
-push creates them, an upgraded `clickhouse serve` with that role fails to start
-with "clickhouse mirror schema is missing session_plan_usage". A serve role that
-can create tables adds the tables itself at startup, so the upgrade order does
-not matter for it.
+models stored usage prices cover. It also adds the
+`agentsview_message_rows_checkpoints` column to `sessions` and
+`usage_session_snapshots`. A read-only role cannot create these tables or
+columns. Until a push creates them, an upgraded `clickhouse serve` with that
+role fails to start. The error says "clickhouse mirror schema is missing" and
+lists each missing table and column. A serve role that can create tables adds
+them itself at startup, so the upgrade order does not matter for it.
 
 #### Required system-table permissions
 
@@ -704,7 +713,7 @@ table. Each table below needs its own `GRANT SELECT`.
 | `SELECT ON <database>.*`                 | Via `ALL` | Required                     | Reading the mirror                                                                          |
 | `SELECT ON system.parts`                 | Required  | Required                     | Push: pricing Cursor usage and compaction. Serve: Activity report checks and content search |
 | `SELECT ON system.projections`           | Required  | Only if it can create tables | Schema setup: checking the prepared usage projections                                       |
-| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup: checking skipping indexes, since 0.48.0                                       |
+| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup since 0.48.0. Content search checks whether text indexes are ready.            |
 
 For a SQL-managed push user, run each grant on its own line:
 
@@ -716,7 +725,9 @@ GRANT SELECT ON system.data_skipping_indices TO <push_user>;
 ```
 
 A read-only serve user needs only `GRANT SELECT ON <database>.*` and
-`GRANT SELECT ON system.parts`.
+`GRANT SELECT ON system.parts`. With these grants, content search scans the
+text. To let it use the text indexes, also grant
+`SELECT ON system.data_skipping_indices`.
 
 SQL `GRANT` cannot modify a user defined in the server's XML configuration, and
 a schema upgrade cannot grant a permission the account lacks. For an XML-managed

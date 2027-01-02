@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // TestClineReconciliation_DeletedTeammateLifecycle verifies the full lifecycle
@@ -67,7 +68,7 @@ func TestClineReconciliation_DeletedTeammateLifecycle(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), teammateID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Nil(t, archived.DeletedAt, "missing teammate file must not put session into trash")
 
 	// Step 3: Restore teammate file and resync -> session revives.
@@ -135,7 +136,7 @@ func TestClineReconciliation_DeletedMetadataLifecycle(t *testing.T) {
 		session, err := database.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, session, "session %s should remain archived", id)
-		assertSourceMissingState(t, session)
+		syncfixture.AssertSourceMissingState(t, session)
 	}
 
 	require.NoError(t, os.WriteFile(metaPath, []byte(metaJSON), 0o644))

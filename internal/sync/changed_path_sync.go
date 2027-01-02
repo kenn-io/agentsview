@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ChangedPathSyncResult describes bounded, non-destructive processing of a
@@ -23,8 +27,8 @@ type ChangedPathSyncResult struct {
 
 // ChangedPathSyncOptions controls execution-only behavior for a planned
 // changed-path import. ForceFullParse is the armed journal projection: its
-// exact sources and fallback providers bypass freshness and incremental append.
-// A durable skip entry may still suppress a source attempted after the
+// sources bypass freshness. Only a direct mirror transcript can attempt
+// a verified append. A durable skip entry may still suppress a source after the
 // journal's cache invalidation was consumed.
 type ChangedPathSyncOptions struct {
 	ForceFullParse ChangedPathPruneScope
@@ -51,8 +55,8 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	options ChangedPathSyncOptions,
 	onProgress ProgressFunc,
 ) (result ChangedPathSyncResult, retErr error) {
-	if e.sourceSyncErr != nil {
-		return ChangedPathSyncResult{}, e.sourceSyncErr
+	if e.files.SourceSyncErr != nil {
+		return ChangedPathSyncResult{}, e.files.SourceSyncErr
 	}
 	ctx = e.parsePolicyContext(ctx)
 	result = ChangedPathSyncResult{
@@ -112,6 +116,10 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		planFiles, fallbackFiles...,
 	))
 	result.FilesDiscovered = len(files)
+	files = e.remainingRemoteSources(ctx, files)
+	if e.files.CompleteSourceMirror {
+		plan.markTranscriptAppends(files)
+	}
 	changedPaths := make([]string, 0, len(plan.attribution))
 	for path := range plan.attribution {
 		changedPaths = append(changedPaths, path)
@@ -143,8 +151,8 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
-	e.resetS3CodexIndexCache()
-	e.anomalies.reset()
+	e.files.ResetS3CodexIndexCache()
+	e.writer.Anomalies.Reset()
 	processErr := errors.Join(fallback.incomplete...)
 
 	physicalPaths := make([]string, 0, len(files))
@@ -163,16 +171,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		}
 	}()
 	preContainerStates := e.captureSQLiteContainerStates(physicalPaths)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
+	if err := e.files.PrepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
 		result.Stats = SyncStats{Aborted: true}
 		return result, err
 	}
-	e.beginSQLiteContainerPass(files, preContainerStates)
+	e.files.BeginSQLiteContainerPass(files, preContainerStates)
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
-	processingCtx = parser.WithClaudeSubagentIndex(processingCtx, parser.NewLazyClaudeSubagentIndex())
+	processingCtx = claude.WithClaudeSubagentIndex(processingCtx, claude.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
-	processingCtx = parser.WithCodexParentInventoryBatch(processingCtx)
-	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
+	processingCtx = codex.WithCodexParentInventoryBatch(processingCtx)
+	processingCtx = e.withPassGate(processingCtx, sessionwrite.ModeDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats = e.collectAndBatchWithOptions(
@@ -182,16 +190,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			if onProgress != nil {
 				onProgress(progress)
 			}
-		}, syncWriteDefault, collectAndBatchOptions{
+		}, sessionwrite.ModeDefault, collectAndBatchOptions{
 			skipVanishedSources: true,
-			observeResult: func(job syncJob) {
+			observeResult: func(job FileResult) {
 				result.FilesProcessed++
-				affectedSessionIDs.observe(job, e.idPrefix)
-				if !job.cachedSkip {
+				affectedSessionIDs.observe(job, e.writer.IDPrefix)
+				if !job.CachedSkip {
 					return
 				}
 				key := changedPathSourceKey(parser.DiscoveredFile{
-					Agent: job.agent, Path: job.path,
+					Agent: job.agent, Path: job.Path,
 				})
 				if _, exact := exactKeys[key]; exact {
 					result.CachedSourceKeys[key] = struct{}{}
@@ -222,16 +230,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		result.Stats = stats
 		return result, processErr
 	}
-	e.anomalies.applyTo(&stats)
+	e.writer.Anomalies.MergeInto(&stats.Anomalies)
 	// Pass-level failures cannot be attributed to one container, so they
 	// poison the whole capture; a clean plan subset keeps its verification
 	// age and, being partial, never promotes.
 	if ctx.Err() != nil || processErr != nil || !stats.ProcessingComplete() {
-		e.poisonSQLiteContainerPass()
+		e.files.PoisonSQLiteContainerPass()
 	}
-	e.finishSQLiteContainerPass(ctx, true, false)
-	if !e.ephemeral {
-		e.persistSkipCache(ctx)
+	e.files.FinishSQLiteContainerPass(ctx, true, false)
+	if !e.files.Ephemeral {
+		e.files.PersistSkipCache(ctx)
 	}
 	processingComplete := stats.ProcessingComplete()
 	release()
@@ -261,4 +269,24 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		return result, errors.Join(processErr, stats.sourceFailureError("changed-path plan sync incomplete"))
 	}
 	return result, processErr
+}
+
+// A transcript hash cannot verify an earlier tool result, title or other
+// companion. Every pending input for the source must be the transcript
+// itself, and provider-wide work must retain its full-parse semantics.
+func (plan *ChangedPathPlan) markTranscriptAppends(files []parser.DiscoveredFile) {
+	direct := make(map[string]bool, len(plan.Files))
+	for path, attribution := range plan.attribution {
+		for _, file := range attribution.files {
+			key := changedPathSourceKey(file)
+			onlyTranscript, seen := direct[key]
+			direct[key] = file.Path == path && (!seen || onlyTranscript)
+		}
+	}
+	for i, file := range files {
+		if file.ForceFullParse && !file.ForceParse && direct[changedPathSourceKey(file)] &&
+			!slices.Contains(plan.FallbackProviders, file.Agent) {
+			files[i].VerifyAppend = true
+		}
+	}
 }

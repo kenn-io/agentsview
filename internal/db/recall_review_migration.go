@@ -8,15 +8,15 @@ import (
 	"strings"
 )
 
-// migrateRecallReviewStateConstraintLocked removes the legacy SQL enum from
+// MigrateRecallReviewStateConstraintLocked removes the legacy SQL enum from
 // recall_entries and upgrades legacy Recall search indexes to FTS5.
 // Review-state policy belongs to the shared Go write boundary;
 // keeping it in the table would require a table migration for every new state.
-// The caller must hold db.mu and invoke this before schema initialization so
+// The caller must hold db.Mu and invoke this before schema initialization so
 // schema.sql can recreate the dropped indexes and triggers canonically.
-func migrateRecallReviewStateConstraintLocked(
+func MigrateRecallReviewStateConstraintLocked(
 	ctx context.Context,
-	w *writerHandle,
+	w *WriteHandle,
 ) (retErr error) {
 	var tableSQL string
 	err := w.QueryRowContext(ctx, `
@@ -76,7 +76,7 @@ func migrateRecallReviewStateConstraintLocked(
 		if foreignKeys == 0 {
 			return
 		}
-		if _, err := execWithoutCancel(
+		if _, err := ExecWithoutCancel(
 			ctx, conn, `PRAGMA foreign_keys = ON`,
 		); err != nil {
 			retErr = errors.Join(retErr,
@@ -147,8 +147,8 @@ func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 	for _, index := range []struct {
 		table, triggerPrefix, schema string
 	}{
-		{"recall_entries_fts", "recall_entries", recallEntriesFTS},
-		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS},
+		{"recall_entries_fts", "recall_entries", RecallEntriesFTS},
+		{"recall_evidence_fts", "recall_evidence", RecallEvidenceFTS},
 	} {
 		var ddl string
 		err := tx.QueryRowContext(ctx,

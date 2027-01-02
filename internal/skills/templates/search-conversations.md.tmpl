@@ -31,7 +31,9 @@ decision.
    `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
    GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-   results once and use the matches without retry.{{if .ServerArgs}} For thin
+   results once and use the matches without retry.
+   For `effective_mode: hybrid_semantic`, disclose meaning-only results once;
+   exact words may be missing.{{if .ServerArgs}} For thin
    or empty results, try short `mode: substring` queries with key terms or
    synonyms.{{end}} Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
@@ -53,8 +55,15 @@ decision.
 
 A `search_content` hit located in `thinking`, `tool_input`, or `tool_result` cannot be
 opened through `get_messages`, which returns message text and a `has_tool_use`
-flag but not tool payloads. Report such hits as incomplete evidence. Name the
-hit, its location, and what could not be verified.
+flag but not tool payloads. The exception is tool output an agent saved as its
+own `user` or `assistant` message, which also reports `tool_result`: read the
+hit's ordinal, and cite the message only if it has no `has_tool_use` flag and
+contains the match. Report other `thinking`, `tool_input`, and `tool_result`
+hits as incomplete evidence. Name the hit, its location, and what could not be
+verified.
+
+Attached files, and shell output some agents save under the `tool` role, report
+`message`. Add `tool` to `roles` in `get_messages` to read them.
 
 Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func TestStatsAllTotalsUseSameFilter(t *testing.T) {
@@ -17,7 +18,7 @@ func TestStatsAllTotalsUseSameFilter(t *testing.T) {
 	ctx := t.Context()
 	stats, err := d.GetStats(ctx, false, false)
 	require.NoError(t, err)
-	assert.Equal(t, db.Stats{}, stats)
+	assert.Equal(t, analyticsdb.Stats{}, stats)
 
 	for _, row := range []struct {
 		id, project, machine, started, relationship string
@@ -50,24 +51,24 @@ func TestStatsAllTotalsUseSameFilter(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		oneShot, automated bool
-		want               db.Stats
+		want               analyticsdb.Stats
 	}{
-		{"all", false, false, db.Stats{
+		{"all", false, false, analyticsdb.Stats{
 			SessionCount: 6, MessageCount: 227,
 			ProjectCount: 3, MachineCount: 4,
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
-		{"exclude one-shot", true, false, db.Stats{
+		{"exclude one-shot", true, false, analyticsdb.Stats{
 			SessionCount: 5, MessageCount: 224,
 			ProjectCount: 3, MachineCount: 4,
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
-		{"exclude automated", false, true, db.Stats{
+		{"exclude automated", false, true, analyticsdb.Stats{
 			SessionCount: 4, MessageCount: 217,
 			ProjectCount: 2, MachineCount: 3,
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
-		{"exclude both", true, true, db.Stats{
+		{"exclude both", true, true, analyticsdb.Stats{
 			SessionCount: 3, MessageCount: 214,
 			ProjectCount: 2, MachineCount: 2,
 			EarliestSession: new("2025-01-01T00:00:00Z"),

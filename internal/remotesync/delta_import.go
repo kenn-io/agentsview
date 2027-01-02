@@ -5,14 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type JournalOutcome string
@@ -63,7 +67,7 @@ type PreparedDeltaImport struct {
 	DisarmedJournal MirrorChangeJournal
 	Stats           SyncStats
 
-	database            *db.DB
+	database            *archivedb.DB
 	layout              importLayout
 	config              syncpkg.EngineConfig
 	plan                syncpkg.ChangedPathPlan
@@ -75,10 +79,10 @@ type PreparedDeltaImport struct {
 	forceFullParse      bool
 	requiredDataVersion int
 	progress            syncpkg.ProgressFunc
-	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
+	save                func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.AntigravityTitleState
+	antigravityTitleStates map[string]antigravity.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(
@@ -375,7 +379,7 @@ func (pending *PreparedDeltaImport) Execute(
 }
 
 func (pending *PreparedDeltaImport) persistImportDataVersion(
-	ctx context.Context, database *db.DB,
+	ctx context.Context, database *archivedb.DB,
 ) error {
 	if pending.requiredDataVersion == 0 {
 		return nil
@@ -389,7 +393,7 @@ func (pending *PreparedDeltaImport) persistImportDataVersion(
 }
 
 func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	if pending.save != nil {
@@ -430,7 +434,7 @@ func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
 }
 
 func (pending *PreparedDeltaImport) persistRetrySafeSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	remoteCache := remoteRetrySafeEngineSkipCache(engine, pending.layout.paths)
@@ -450,7 +454,7 @@ type plannedRemoteSkipCacheScope struct {
 
 func loadPlannedRemoteSkipCache(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	layout importLayout,
 	plan syncpkg.ChangedPathPlan,
@@ -660,9 +664,17 @@ func forceFullParseJournalPhysicalPaths(
 	layout importLayout,
 	journal MirrorChangeJournal,
 ) map[string]struct{} {
-	return journalPhysicalPaths(layout, journal, func(entry MirrorChangeEntry) bool {
+	forced := journalPhysicalPaths(layout, journal, func(entry MirrorChangeEntry) bool {
 		return entry.ForceFullParse
 	})
+	// The remote can move or delete a file after listing it. No source owns the
+	// missing file, so it would select all sources of its agent. Rereading those
+	// can take longer than a sync may run, and the next sync would start over.
+	maps.DeleteFunc(forced, func(path string, _ struct{}) bool {
+		_, err := os.Lstat(path)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	return forced
 }
 
 func journalPhysicalPaths(
@@ -687,7 +699,7 @@ func journalPhysicalPaths(
 
 func remoteCacheFamily(key string) (string, parser.AgentType) {
 	base, _, _ := strings.Cut(key, "?source_hash=")
-	path, suffix := syncpkg.SplitProviderSkipCachePath(base)
+	path, suffix := sourcefile.SplitProviderSkipCachePath(base)
 	if suffix == "" {
 		return path, ""
 	}

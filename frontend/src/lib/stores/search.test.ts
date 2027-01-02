@@ -468,6 +468,38 @@ describe("SearchStore", () => {
     expect(store.isSearching).toBe(false);
   });
 
+  it("shows results automatically after the search index rebuilds", async () => {
+    const store = createSearchStore(memoryStorage());
+    const rebuilding = new ApiError(503, "Rebuilding", "search_rebuilding");
+    searchService.getApiV1Search.mockRejectedValue(rebuilding);
+    store.search("needle", "alpha");
+    await runDebounce();
+    expect(store.error?.detail).toBe("Rebuilding");
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
+    expect(store.error?.detail).toBe("Rebuilding");
+    expect(reportErrorShown).toHaveBeenCalledTimes(1);
+
+    searchService.getApiV1Search.mockResolvedValue(fullTextResponse("needle"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.error).toBeNull();
+    expect(store.results[0]?.session_id).toBe("full-0");
+  });
+
+  it.each(["clear", "new query"] as const)("stops rebuild checks on %s", async (action) => {
+    const store = createSearchStore(memoryStorage());
+    searchService.getApiV1Search
+      .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
+      .mockResolvedValue(fullTextResponse("another"));
+    store.search("needle");
+    await runDebounce();
+    if (action === "clear") store.clear();
+    else store.search("another");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(action === "clear" ? 1 : 2);
+  });
+
   it("recovers a search after its response body is interrupted", async () => {
     const actual = await vi.importActual<typeof import("../api/generated/index.js")>(
       "../api/generated/index.js",
@@ -558,6 +590,24 @@ describe("SearchStore", () => {
     expect(store.results.map((result) => result.session_id)).toEqual(["human"]);
   });
 
+  it("keeps the fallback reason with the keyword results until the next search", async () => {
+    const store = createSearchStore(memoryStorage());
+    store.setMode("hybrid");
+    searchService.getApiV1SearchContent.mockResolvedValueOnce({
+      ...contentResult([contentMatch("keyword", 4, 0.9)]),
+      effective_mode: "hybrid_keyword",
+      note: "Downloading the local model",
+    });
+    store.search("first", "");
+    await runDebounce();
+    expect(store.note).toBe("Downloading the local model");
+    expect(store.results[0]?.session_id).toBe("keyword");
+    searchService.getApiV1SearchContent.mockResolvedValueOnce(contentResult([]));
+    store.search("next", "");
+    await runDebounce();
+    expect(store.note).toBeNull();
+  });
+
   it.each(["semantic", "hybrid"] as const)(
     "calls content search with exact %s request and trimmed pattern",
     async (mode: SearchMode) => {
@@ -573,6 +623,7 @@ describe("SearchStore", () => {
       expect(searchService.getApiV1SearchContent).toHaveBeenCalledWith(
         {
           pattern: "padded query",
+          ...(mode === "hybrid" ? { allow_keyword_fallback: true } : {}),
           mode,
           project: "semantic-project",
           limit: 120,

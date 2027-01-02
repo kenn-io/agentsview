@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/kit/localrequest"
 )
 
 // contextKey is an unexported type for context keys in this package.
@@ -33,20 +34,14 @@ func isRemoteAuth(r *http.Request) bool {
 	return v
 }
 
-// isLocalhostRequest returns true only for a request that arrived as a
-// direct loopback connection (127.0.0.0/8, ::1) and was not relayed by a
-// reverse proxy. Callers use it to gate exposure of secrets (the auth token,
-// unredacted search snippets) to "local only" clients.
-//
-// RemoteAddr alone is insufficient: a managed Caddy proxy reverse-proxies to
-// the loopback backend, so every proxied request — including ones from remote
-// LAN clients allowed through the proxy — would carry a loopback RemoteAddr.
-// Proxies add X-Forwarded-For/X-Real-IP/Forwarded, so any of those headers
-// means the connection is not a direct local one and must not be trusted. A
-// genuinely local attacker spoofing these headers only denies themselves, so
-// the check fails closed.
+// isLocalhostRequest gates local-only operations. A reverse proxy can connect
+// over loopback too, so the peer address alone cannot establish local access.
 func isLocalhostRequest(r *http.Request) bool {
-	if restrictedIngress(r.Context()) || hasForwardingHeader(r) {
+	return isLocalConnection(r, false)
+}
+
+func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
+	if restrictedIngress(r.Context()) || localrequest.HasForwardingHeader(r.Header) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -57,16 +52,8 @@ func isLocalhostRequest(r *http.Request) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback()
-}
-
-// hasForwardingHeader reports whether the request carries any header a reverse
-// proxy adds when relaying a client, which indicates the connection reached
-// the server through a proxy rather than directly.
-func hasForwardingHeader(r *http.Request) bool {
-	return r.Header.Get("X-Forwarded-For") != "" ||
-		r.Header.Get("X-Real-IP") != "" ||
-		r.Header.Get("Forwarded") != ""
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ip.IsLoopback() || (allowSameAddress && ok && ip.Equal(local.IP))
 }
 
 // protectedPath reports whether a path is subject to bearer auth and

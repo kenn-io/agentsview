@@ -37,25 +37,24 @@ func RedactDSN(dsn string) string {
 // driver's own DSN parser to resolve the effective host and TLS
 // configuration, avoiding bypasses from exotic DSN formats.
 //
-// A connection is rejected when any path in the TLS negotiation
-// chain (primary + fallbacks) permits plaintext for a non-loopback
-// host. This rejects sslmode=disable, allow, and prefer.
+// A connection is rejected when any path in the connection chain
+// (primary + fallbacks) permits plaintext for a non-loopback host. This rejects sslmode=disable, allow, and prefer.
 func CheckSSL(dsn string) error {
 	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
+		if _, uriErr := url.Parse(dsn); uriErr != nil && strings.Contains(dsn, "://") {
+			return errInvalidURI
+		}
 		return fmt.Errorf("parsing pg connection string: %w", err)
 	}
-	if isLoopback(cfg.Host) {
-		return nil
-	}
-	if hasPlaintextPath(cfg) {
+	if host := plaintextHost(cfg); host != "" {
 		return fmt.Errorf(
 			"pg connection to %s permits plaintext; "+
 				"set sslmode=require (or verify-full) "+
 				"for non-local hosts, "+
 				"or set allow_insecure = true under [pg] or [pg.NAME] "+
 				"in config to override",
-			cfg.Host,
+			host,
 		)
 	}
 	return nil
@@ -69,34 +68,32 @@ func WarnInsecureSSL(dsn string) {
 	if err != nil {
 		return
 	}
-	if isLoopback(cfg.Host) {
-		return
-	}
-	if hasPlaintextPath(cfg) {
+	if host := plaintextHost(cfg); host != "" {
 		log.Printf(
 			"warning: pg connection to %s permits "+
 				"plaintext; consider sslmode=require or "+
 				"verify-full for non-local hosts",
-			cfg.Host,
+			host,
 		)
 	}
 }
 
-// hasPlaintextPath returns true if any path in the pgconn
-// connection chain (primary config + fallbacks) has TLS disabled.
-// This catches sslmode=disable (no TLS), sslmode=allow (plaintext
-// first, TLS fallback), and sslmode=prefer (TLS first, plaintext
-// fallback).
-func hasPlaintextPath(cfg *pgconn.Config) bool {
-	if cfg.TLSConfig == nil {
-		return true
+// plaintextHost returns the first non-loopback host that any path in
+// the pgconn connection chain (primary config + fallbacks) may reach
+// without TLS, or "". A DSN can name several hosts, and each one is a
+// path of its own. This catches sslmode=disable (no TLS),
+// sslmode=allow (plaintext first, TLS fallback), and sslmode=prefer
+// (TLS first, plaintext fallback).
+func plaintextHost(cfg *pgconn.Config) string {
+	if cfg.TLSConfig == nil && !isLoopback(cfg.Host) {
+		return cfg.Host
 	}
 	for _, fb := range cfg.Fallbacks {
-		if fb.TLSConfig == nil {
-			return true
+		if fb.TLSConfig == nil && !isLoopback(fb.Host) {
+			return fb.Host
 		}
 	}
-	return false
+	return ""
 }
 
 // isLoopback returns true if host is a loopback address,
@@ -244,6 +241,9 @@ func pgTargetFingerprint(dsn, schema string) (string, error) {
 	return "v1:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+var errInvalidURI = errors.New(
+	"invalid postgres URL: check the host and port, and percent-encode special characters in the password")
+
 // appendConnParams injects key=value connection parameters into
 // the DSN. For URI-style DSNs it adds query parameters; for
 // key=value DSNs it appends key=value pairs.
@@ -255,9 +255,8 @@ func appendConnParams(
 		strings.HasPrefix(dsn, "postgresql://") {
 		u, err := url.Parse(dsn)
 		if err != nil {
-			return "", fmt.Errorf(
-				"parsing pg URI: %w", err,
-			)
+			// The parse error quotes the URL, password included.
+			return "", errInvalidURI
 		}
 		q := u.Query()
 		for k, v := range params {

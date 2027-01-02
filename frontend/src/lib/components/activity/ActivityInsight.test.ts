@@ -8,14 +8,7 @@ import { tick } from "svelte";
 const mocks = vi.hoisted(() => ({
   generateInsight: vi.fn(),
   getInsights: vi.fn(),
-  setType: vi.fn(),
-  setDateFrom: vi.fn(),
-  setDateTo: vi.fn(),
-  setProject: vi.fn(),
-  setAgent: vi.fn(),
   navigate: vi.fn(),
-  agent: "claude" as string,
-  requestAgent: undefined as string | undefined,
   serverVersion: {
     read_only: false,
   } as {
@@ -39,21 +32,6 @@ vi.mock("../../stores/sync.svelte.js", () => ({
     },
   },
 }));
-vi.mock("../../stores/insights.svelte.js", () => ({
-  insights: {
-    setType: mocks.setType,
-    setDateFrom: mocks.setDateFrom,
-    setDateTo: mocks.setDateTo,
-    setProject: mocks.setProject,
-    setAgent: mocks.setAgent,
-    get agent() {
-      return mocks.agent;
-    },
-    get requestAgent() {
-      return mocks.requestAgent;
-    },
-  },
-}));
 vi.mock("../../stores/router.svelte.js", () => ({
   router: {
     navigate: mocks.navigate,
@@ -62,6 +40,22 @@ vi.mock("../../stores/router.svelte.js", () => ({
 }));
 
 import ActivityInsight from "./ActivityInsight.svelte";
+import { insights } from "../../stores/insights.svelte.js";
+import { makeInsight } from "../../test-support/insights.js";
+
+const range = { dateFrom: "2026-06-15", dateTo: "2026-06-21" };
+
+function report(content: string) {
+  return makeInsight({ date_from: range.dateFrom, date_to: range.dateTo, content });
+}
+
+/** A generation run the test settles by hand. */
+function pendingRun() {
+  const run = Promise.withResolvers<ReturnType<typeof makeInsight>>();
+  const abort = vi.fn();
+  mocks.generateInsight.mockReturnValueOnce({ abort, done: run.promise });
+  return { ...run, abort };
+}
 
 // jsdom has no ResizeObserver; the kit-ui Typeahead observes its open
 // option list to keep the fixed-position popover placed correctly.
@@ -81,8 +75,9 @@ beforeEach(() => {
     if (typeof m === "function") m.mockReset();
   }
   mocks.serverVersion = { read_only: false };
-  mocks.agent = "claude";
-  mocks.requestAgent = undefined;
+  insights.tasks = [];
+  insights.items = [];
+  insights.resetAgent();
   mocks.getInsights.mockResolvedValue({ insights: [] });
 });
 
@@ -150,6 +145,7 @@ describe("ActivityInsight", () => {
         agent: undefined,
       }),
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
@@ -160,12 +156,11 @@ describe("ActivityInsight", () => {
     expect(trigger.textContent).toContain("Claude");
     await fireEvent.click(trigger);
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Codex" }));
-    expect(mocks.setAgent).toHaveBeenCalledWith("codex");
+    expect(insights.agent).toBe("codex");
   });
 
   it("generates with the selected agent, not a hardcoded one", async () => {
-    mocks.agent = "codex";
-    mocks.requestAgent = "codex";
+    insights.setAgent("codex");
     mocks.generateInsight.mockReturnValue({
       abort: vi.fn(),
       done: new Promise(() => {}),
@@ -176,46 +171,161 @@ describe("ActivityInsight", () => {
     expect(mocks.generateInsight).toHaveBeenCalledWith(
       expect.objectContaining({ agent: "codex" }),
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
-  it("ignores a generation that settles after the range changed", async () => {
-    let resolveStale!: (insight: unknown) => void;
-    const abortStale = vi.fn();
-    mocks.generateInsight.mockReturnValueOnce({
-      abort: abortStale,
-      done: new Promise((r) => {
-        resolveStale = r;
-      }),
-    });
-    const { rerender } = render(ActivityInsight, {
-      dateFrom: "2026-06-15",
-      dateTo: "2026-06-21",
-    });
+  it("keeps a run going after the panel closes and shows it on return", async () => {
+    const run = pendingRun();
+    const first = render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    first.unmount();
+    expect(run.abort).not.toHaveBeenCalled();
+
+    render(ActivityInsight, range);
+    await settle();
+    expect(document.body.textContent).toContain("Generating");
+
+    mocks.getInsights.mockResolvedValue({ insights: [report("FINISHED RESULT")] });
+    run.resolve(report("FINISHED RESULT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+  });
+
+  it("shows the finished report when reading the saved list fails", async () => {
+    const run = pendingRun();
+    render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+
+    mocks.getInsights.mockRejectedValue(new Error("offline"));
+    run.resolve(report("FINISHED RESULT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+  });
+
+  it("shows the running report over a newer failed run for the range", async () => {
+    pendingRun();
+    const newer = pendingRun();
+    render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+
+    newer.reject(new Error("busy"));
+    await vi.waitFor(() => expect(insights.tasks[1]?.status).toBe("error"));
+    await settle();
+    expect(document.body.textContent).toContain("Generating");
+    expect(document.body.textContent).not.toContain("busy");
+  });
+
+  it("shows a new report while an older failed run for the range remains", async () => {
+    const older = pendingRun();
+    const newer = pendingRun();
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+    insights.generate();
+    older.reject(new Error("older failure"));
+    newer.reject(new Error("newer failure"));
+    render(ActivityInsight, range);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("newer failure"));
+
+    const retry = pendingRun();
+    await fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    mocks.getInsights.mockResolvedValue({ insights: [report("FINISHED RESULT")] });
+    retry.resolve(report("FINISHED RESULT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+  });
+
+  it("shows a saved report while another run for the range is in progress", async () => {
+    pendingRun();
+    insights.generateForRange(range.dateFrom, range.dateTo);
+    mocks.getInsights.mockResolvedValue({ insights: [report("SAVED REPORT")] });
+    render(ActivityInsight, range);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("SAVED REPORT"));
+    expect(document.body.textContent).not.toContain("Generating");
+  });
+
+  it("shows the first finished report while a second run for the range continues", async () => {
+    const first = pendingRun();
+    pendingRun();
+    render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+
+    mocks.getInsights.mockResolvedValue({ insights: [report("FIRST REPORT")] });
+    first.resolve(report("FIRST REPORT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FIRST REPORT"));
+  });
+
+  it("does not reload the range when another range's run starts and finishes", async () => {
+    render(ActivityInsight, range);
+    await settle();
+    const reads = mocks.getInsights.mock.calls.length;
+
+    const other = pendingRun();
+    insights.generateForRange("2026-06-08", "2026-06-14");
+    await settle();
+    other.resolve(makeInsight({ date_from: "2026-06-08", date_to: "2026-06-14" }));
+    await vi.waitFor(() => expect(insights.tasks).toHaveLength(0));
+    await settle();
+
+    expect(mocks.getInsights).toHaveBeenCalledTimes(reads);
+  });
+
+  it("shows the finished report without waiting for the saved list", async () => {
+    const older = pendingRun();
+    const newer = pendingRun();
+    insights.generateForRange(range.dateFrom, range.dateTo);
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+    older.reject(new Error("older failure"));
+    newer.reject(new Error("newer failure"));
+    render(ActivityInsight, range);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("newer failure"));
+
+    const retry = pendingRun();
+    await fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    mocks.getInsights.mockReturnValue(new Promise(() => {}));
+    vi.mocked(reportErrorShown).mockClear();
+    retry.resolve(report("FINISHED RESULT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+    // The older run's error must not flash up before the report does.
+    expect(reportErrorShown).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed run's error while the list read is still pending", async () => {
+    const run = pendingRun();
+    mocks.getInsights.mockReturnValue(new Promise(() => {}));
+    insights.generateForRange(range.dateFrom, range.dateTo);
+    render(ActivityInsight, range);
+
+    run.reject(new Error("agent unavailable"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("agent unavailable"));
+    expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+  });
+
+  it("does not show another range's run after the range changes", async () => {
+    const run = pendingRun();
+    const { rerender } = render(ActivityInsight, range);
     await settle();
 
     // Start a generation for the first range.
     await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
     expect(mocks.generateInsight).toHaveBeenCalledTimes(1);
 
-    // Range change aborts and invalidates the in-flight generation.
     await rerender({ dateFrom: "2026-06-08", dateTo: "2026-06-14" });
     await settle();
-    expect(abortStale).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Generating");
 
-    // The aborted generation settles late; its result must not reach the panel.
-    resolveStale({
-      id: 99,
-      project: null,
-      content: "STALE RESULT",
-      type: "daily_activity",
-      date_from: "2026-06-15",
-      date_to: "2026-06-21",
-      agent: "claude",
-      model: null,
-      prompt: null,
-      created_at: "2026-06-21T00:00:00Z",
-    });
+    // The first range's run settles late; its result must not reach this range.
+    run.resolve(report("STALE RESULT"));
     await settle();
 
     expect(document.body.textContent).not.toContain("STALE RESULT");
@@ -228,10 +338,10 @@ describe("ActivityInsight", () => {
       name: /generated insights|open in recall/i,
     });
     await fireEvent.click(link);
-    expect(mocks.setType).toHaveBeenCalledWith("daily_activity");
-    expect(mocks.setDateFrom).toHaveBeenCalledWith("2026-06-15");
-    expect(mocks.setDateTo).toHaveBeenCalledWith("2026-06-21");
-    expect(mocks.setProject).toHaveBeenCalledWith("");
+    expect(insights.type).toBe("daily_activity");
+    expect(insights.dateFrom).toBe("2026-06-15");
+    expect(insights.dateTo).toBe("2026-06-21");
+    expect(insights.project).toBe("");
     expect(mocks.navigate).toHaveBeenCalledWith("recall", {
       tab: "generated",
     });

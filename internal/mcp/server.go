@@ -241,7 +241,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolListSessions,
 			Description: "List recorded agent sessions with filters (project, agent, machine, date range, labels, pull request). " +
-				"Returns compact metadata rows, newest first. For prior-work questions, prefer search_content " +
+				"Returns compact rows, newest first. pr checks links not shown too. For prior-work questions, prefer search_content " +
 				"with mode hybrid or semantic when a vector search index is configured; use search_sessions " +
 				"for keyword search. One-shot and automated sessions are excluded by default; " +
 				"set include_one_shot or include_automated to include them.",
@@ -259,7 +259,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 			Description: "Cheap summary of one session: metadata, the opening user message, and the last few " +
 				"conversation messages. Call this before get_messages to decide whether a session is relevant. " +
 				"Its status says if the session may still be working; answer from it, not from processes or files. " +
-				"If unknown, say you can't tell.",
+				"If unknown, say you can't tell. Page pull request links with pull_requests_cursor.",
 			Annotations: readOnly,
 		}, t.sessionOverview)
 	}
@@ -282,9 +282,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: ToolSearchContent,
 		Description: "Search raw session text, including thinking, tool inputs, and results. " +
-			"Prefer mode hybrid (semantic similarity plus keywords) for finding " +
-			"prior work and answering contextual questions, especially when the exact wording is unknown. " +
-			"Hybrid returns keyword matches with effective_mode hybrid_keyword and a note when search by meaning is unavailable. " +
+			"Prefer hybrid for prior work when wording is unknown. " +
+			"Hybrid results can be partial: hybrid_keyword (words only) or hybrid_semantic (meaning only). " +
 			"Use terms when every literal term must occur within one " +
 			"user/assistant exchange, or fully quoted substring text or regex for exact error messages, identifiers, and code fragments. " +
 			"Use concepts with two to five semantic ideas to keep only sessions with evidence for every idea; concepts always use semantic mode. " +
@@ -304,22 +303,14 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	if !memoryOnly {
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetUsageSummary,
-			Description: "Aggregate token usage and cost across all agents: totals plus per-day breakdown, " +
-				"filterable by project, agent, machine, and date range. Use get_session_usage for one " +
-				"session's breakdown.",
+			Name:        ToolGetUsageSummary,
+			Description: "Get total and daily tokens and costs, paged with cursor. For one day's models, projects, agents, and machines, use its date as from and to. Filter by model to see its days. Use get_session_usage for one session.",
 			Annotations: readOnly,
 		}, t.usageSummary)
 
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetSessionUsage,
-			Description: "Explain one session's token usage and cost, the same report as `agentsview session " +
-				"usage`. Call it after get_activity_report with sessions_sort cost finds an expensive " +
-				"session. Returns total output and peak context tokens, cost and its " +
-				"source, models with no known price, input, output, and cache read and write tokens and " +
-				"cost per model, and a page of per-request rows (breakdown_sort cost puts the most " +
-				"expensive requests first). Totals include subagent sessions unless own_only is set. " +
-				"A session not yet indexed is indexed first; an indexed one is read as stored.",
+			Name:        ToolGetSessionUsage,
+			Description: "Explain one session's cost, source, peak context, unpriced models, per-model tokens and costs, and paged requests. Indexes missing sessions first.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 
@@ -371,8 +362,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetActivityReport,
 			Description: "Report agent time, sessions, and cost for a day, week, month, or custom range. Returns " +
-				"totals, the busiest moment, breakdowns by project, model, and agent, and a page of the " +
-				"sessions in the range. Page through the sessions with sessions_cursor. Call " +
+				"totals, the busiest moment, breakdowns by model, agent, and project, then sessions. " +
+				"Pass sessions_cursor to continue. Call " +
 				"get_session_usage on a session to see where its cost came from.",
 			Annotations: readOnly,
 		}, t.activityReport)

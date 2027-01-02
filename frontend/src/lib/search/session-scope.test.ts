@@ -74,6 +74,21 @@ describe("session search scope", () => {
     expect(linked.allowsBlock(output, "text")).toBe(true);
   });
 
+  it("hides a delivered message with the system filter, not the user filter", () => {
+    const prompt = message(0, "prompt", { role: "user" });
+    const report = message(1, "Subagent completed: /root/review", { role: "user" });
+    const shown = scope([prompt, report], filtered(["system"]));
+    expect(shown.items.flatMap((item) => item.ordinals)).toEqual([1]);
+    expect(shown.allowsBlock(shown.messages[0]!, "system")).toBe(true);
+
+    const hidden = filtered(["user", "assistant"]);
+    expect(scope([prompt, report], hidden).items.flatMap((item) => item.ordinals)).toEqual([0]);
+    const linked = scope([prompt, report], { ...hidden, revealOrdinal: 1 });
+    expect(linked.messages[1]?.is_system).toBe(true);
+    expect(linked.revealedOrdinal).toBe(1);
+    expect(linked.items.flatMap((item) => item.ordinals)).toEqual([0, 1]);
+  });
+
   it("reveals a linked system message without revealing other system messages", () => {
     const prompt = message(0, "prompt", { role: "user" });
     const target = message(1, "linked system message", { is_system: true, role: "user" });

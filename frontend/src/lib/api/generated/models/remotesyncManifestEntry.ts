@@ -6,4 +6,5 @@ export interface RemotesyncManifestEntry {
   mtime_ns: number;
   path: string;
   size: number;
+  snapshot?: boolean;
 }

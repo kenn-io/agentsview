@@ -12,15 +12,17 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
 // flagged as system and not carrying a system prefix.
 func embeddableMessagePredicate(alias string) string {
 	return alias + ".is_system = false AND " +
-		db.ClickHouseSystemPrefixSQL(alias+".content", alias+".role")
+		searchdb.ClickHouseSystemPrefixSQL(alias+".content", alias+".role")
 }
 
 const systemPrefixSettings = " SETTINGS short_circuit_function_evaluation = 'force_enable'"
@@ -50,7 +52,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 				SELECT DISTINCT it.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal, m.timestamp AS ts,
-					it.text AS body,
+					` + chImageText + ` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					5 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, toInt64(0) AS event_index` + extra + `
@@ -60,27 +62,27 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 				WHERE it.source_kind = 'tool_call' AND it.push_version >= s.content_version
 					AND ` + toolCallWithoutEvents + `
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
-			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callPredicate, `
+			searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callPredicate, `
 				SELECT DISTINCT it.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
-					it.text AS body,
+					` + chImageText + ` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					6 AS src, 0 AS row_id,
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
 				FROM tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL() + `
+				` + searchdb.MirrorToolEventJoinSQL() + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
-			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
+			searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
 	}
 }
 
 // toolCallWithoutEvents excludes tool calls whose result events are stored
 // separately, so a result is not reported twice.
-const toolCallWithoutEvents = `NOT (tc.tool_use_id <> '' AND (tc.session_id, tc.tool_use_id) IN (
-				SELECT session_id, tool_use_id FROM tool_result_events))`
+const toolCallWithoutEvents = `(tc.session_id, tc.message_ordinal, tc.call_index) NOT IN (
+				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events WHERE content.size > 0)`
 
 // chImageTextSearched mirrors SQLite: image text records no result status.
 // Tool filters apply through the owning call or event.
@@ -98,7 +100,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	// ApplyToolFilters validates the operation before search builds this filter.
-	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
+	if categories, _ := searchdb.FileOperationCategories(f.Operation); len(categories) > 0 {
 		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
 		for _, c := range categories {
 			args = append(args, c)
@@ -124,12 +126,12 @@ func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
 	return sql, args
 }
 
-func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
+func (s *Store) Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error) {
 	if f.Query == "" {
-		return db.SearchPage{}, nil
+		return searchdb.SearchPage{}, nil
 	}
-	if f.Limit <= 0 || f.Limit > db.MaxSearchLimit {
-		f.Limit = db.DefaultSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxSearchLimit {
+		f.Limit = searchdb.DefaultSearchLimit
 	}
 	snapshotCtx, err := s.withPartsSnapshot(ctx)
 	if err != nil {
@@ -140,11 +142,11 @@ func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	if err != nil || !ok {
 		return s.search(ctx, f)
 	}
-	return s.searchReads.DoChecked(ctx, f.Slot(), version, func(ctx context.Context) (db.SearchPage, bool, error) {
+	return s.searchReads.DoChecked(ctx, f.Slot(), version, func(ctx context.Context) (searchdb.SearchPage, bool, error) {
 		ctx = context.WithValue(ctx, partsSnapshotKey{}, snapshot)
-		return kept.LoadJSON(&s.usageDisk, "search-v2|"+f.Slot(), version, func() bool {
+		return kept.LoadJSON(&s.usageDisk, "search-v3|"+f.Slot(), version, func() bool {
 			return s.usageCaptureStable(ctx, "sessions", "messages", "image_text")
-		}, func() (db.SearchPage, error) {
+		}, func() (searchdb.SearchPage, error) {
 			if s.beforeSearch != nil {
 				s.beforeSearch()
 			}
@@ -153,16 +155,16 @@ func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	})
 }
 
-func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
+func (s *Store) search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error) {
 	// plainTerm is the de-quoted query joined back into one string; it feeds
 	// the name-branch ILIKE. terms is the per-term decomposition: every term
 	// must appear in the message content (AND), matching SQLite FTS5's
 	// implicit AND. An explicit exact phrase collapses to a single term.
 	f.Query = db.PrepareFTSQuery(f.Query)
-	plainTerm := db.StripFTSQuotes(f.Query)
+	plainTerm := searchdb.StripFTSQuotes(f.Query)
 	terms := db.FTSTerms(f.Query)
 	if plainTerm == "" || len(terms) == 0 {
-		return db.SearchPage{}, nil
+		return searchdb.SearchPage{}, nil
 	}
 	firstTerm := terms[0]
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
@@ -187,10 +189,10 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.
 	args = append(args, termArgs...)
-	args = append(args, firstTerm)
+	args = append(args, firstTerm, firstTerm)
 	args = append(args, termArgs...)
 	args = append(args, builder.Args()...)
-	args = append(args, namePattern, namePattern)
+	args = append(args, namePattern, namePattern, namePattern)
 	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
@@ -206,7 +208,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), (toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 201), (toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
 					tuple((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)) < 0, abs((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1))), m.ordinal, m.id)
@@ -221,7 +223,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			SELECT g.session_id AS session_id, g.winner.4 AS project, g.winner.5 AS agent, g.winner.6 AS machine,
 				g.winner.7 AS name, g.winner.8 AS session_ended_at,
 				g.winner.1 AS ordinal, g.winner.2 AS snippet,
-				1.0 AS rank, 1 AS match_priority, g.winner.3 AS match_pos
+				1.0 AS rank, 1 AS match_priority, g.winner.3 AS match_pos, toInt64(0) AS snippet_lead
 			FROM msg_grouped g
 		),
 		image_candidates AS (
@@ -233,8 +235,9 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			SELECT it.session_id AS session_id, s.project AS project, s.agent AS agent, s.machine AS machine,
 				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
 				COALESCE(s.ended_at, s.started_at, s.created_at) AS session_ended_at,
-				it.message_ordinal AS ordinal, substringUTF8(it.text, greatest(1, positionCaseInsensitiveUTF8(it.text, ?) - 100), 200) AS snippet,
+				it.message_ordinal AS ordinal, substringUTF8(it.text, greatest(1, positionCaseInsensitiveUTF8(it.text, ?) - 132), 233) AS snippet,
 				1.0 AS rank, 2 AS match_priority, 0 AS match_pos,
+				least(32, greatest(0, toInt64(positionCaseInsensitiveUTF8(it.text, ?)) - 101)) AS snippet_lead,
 				ROW_NUMBER() OVER (
 					PARTITION BY it.session_id
 					ORDER BY it.message_ordinal ASC, it.call_index ASC, it.event_index ASC,
@@ -257,14 +260,15 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		),
 		image_matches AS (
 			SELECT session_id, project, agent, machine, name, session_ended_at,
-				ordinal, snippet, rank, match_priority, match_pos
+				ordinal, snippet, rank, match_priority, match_pos, snippet_lead
 			FROM image_ranked
 			WHERE rn = 1
 		),
 		name_candidates AS (
 			SELECT s.id AS id FROM sessions s
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE ?
-				OR s.first_message ILIKE ?)
+				OR s.first_message ILIKE ?
+				OR s.project ILIKE ?)
 				AND s.deleted_at IS NULL
 				`+project+`
 		),
@@ -280,7 +284,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 						THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
 				END AS snippet,
-				1.0 AS rank, 2 AS match_priority, 0 AS match_pos
+				1.0 AS rank, 2 AS match_priority, 0 AS match_pos, toInt64(0) AS snippet_lead
 			FROM sessions s
 			WHERE s.id IN (SELECT id FROM name_candidates)
 				AND s.id IN (
@@ -298,7 +302,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 				)
 		)
 		SELECT session_id, project, agent, machine, name,
-			session_ended_at, ordinal, snippet, rank
+			session_ended_at, ordinal, snippet, rank, snippet_lead
 		FROM (
 			SELECT * FROM msg_matches
 			UNION ALL
@@ -309,24 +313,28 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		ORDER BY `+orderBy+`
 		LIMIT ? OFFSET ?`+systemPrefixSettings, args...)
 	if err != nil {
-		return db.SearchPage{}, fmt.Errorf("clickhouse search: %w", err)
+		return searchdb.SearchPage{}, fmt.Errorf("clickhouse search: %w", err)
 	}
 	defer rows.Close()
-	var results []db.SearchResult
+	var results []searchdb.SearchResult
 	for rows.Next() {
-		var r db.SearchResult
+		var r searchdb.SearchResult
 		var ended any
+		var lead int64
 		if err := rows.Scan(&r.SessionID, &r.Project, &r.Agent, &r.Machine, &r.Name,
-			&ended, &r.Ordinal, &r.Snippet, &r.Rank); err != nil {
-			return db.SearchPage{}, fmt.Errorf("scanning clickhouse search result: %w", err)
+			&ended, &r.Ordinal, &r.Snippet, &r.Rank, &lead); err != nil {
+			return searchdb.SearchPage{}, fmt.Errorf("scanning clickhouse search result: %w", err)
+		}
+		if r.Ordinal >= 0 { // name matches stay whole
+			r.Snippet = stringutil.RuneWindow(r.Snippet, int(lead), 200)
 		}
 		r.SessionEndedAt = formatDBTime(ended)
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
-	page := db.SearchPage{Results: results}
+	page := searchdb.SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
@@ -372,19 +380,19 @@ func (s *Store) SearchSession(ctx context.Context, sessionID, query string) ([]i
 }
 
 func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 	if f.Pattern == "" {
 		return db.ContentSearchPage{}, nil
 	}
-	if err := db.ApplyToolFilters(&f); err != nil {
+	if err := searchdb.ApplyToolFilters(&f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
 	if f.Mode == "semantic" || f.Mode == "hybrid" {
 		// Invalid input returns the same 400 on every backend before the
 		// capability gate reports 501 (backend parity, see AGENTS.md).
-		if err := db.ValidateSemanticFilter(f); err != nil {
+		if err := searchdb.ValidateSemanticFilter(f); err != nil {
 			return db.ContentSearchPage{}, err
 		}
 		if s.getVectorSearcher() == nil && (f.Mode != "hybrid" || !f.KeywordOnly) {
@@ -395,7 +403,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 		}
 		return s.searchContentSemantic(ctx, f)
 	}
-	if err := db.ValidateContentSearchScope(f.Scope); err != nil {
+	if err := searchdb.ValidateContentSearchScope(f.Scope); err != nil {
 		return db.ContentSearchPage{}, err
 	}
 
@@ -423,7 +431,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	var err error
 	switch {
 	case f.Mode == "literal":
-		matches, err = s.collectContentMatches(ctx, f, boundRegexRequiredText(db.LiteralRequiredText(f.Pattern)), db.LiteralMatcher(f.Pattern))
+		matches, err = s.collectContentMatches(ctx, f, boundRegexRequiredText(searchdb.LiteralRequiredText(f.Pattern)), searchdb.LiteralMatcher(f.Pattern))
 	case f.Mode == "regex" || f.Operation != "":
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	default:
@@ -476,7 +484,7 @@ func contentSearchPredicate(column string, f db.ContentSearchFilter, args *[]any
 func (s *Store) collectContentSubstringMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
-	f, words, ranked := db.RouteContentWords(f)
+	f, words, ranked := searchdb.RouteContentWords(f)
 	scopeWhere, scopeArgs := contentScope(f, "")
 	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLookup(f), words,
 		func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]db.ContentMatch, error) {
@@ -490,6 +498,23 @@ func (s *Store) collectContentSubstringMatches(
 		})
 }
 
+// Search standalone output literally, even when dialogue also matches loose words.
+func toolOutputBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra string) string {
+	system := "true"
+	if f.ExcludeSystem {
+		system = embeddableMessagePredicate("m")
+	}
+	return `
+		SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
+			'tool_result' AS location, m.role AS role, '' AS tool_name, m.ordinal AS ordinal,
+			m.timestamp AS ts, ` + chDialogueText + ` AS body,
+			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
+			0 AS src, m.id AS row_id, toInt64(0) AS call_index, toInt64(0) AS event_index` + extra + `
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE ` + db.ToolOutputPredicate + " AND " + system + " AND " + predicate + `
+			AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
+}
+
 // contentLookup returns the textLookup for contentSearchPredicate.
 func contentLookup(f db.ContentSearchFilter) string {
 	literals := []string{f.Pattern}
@@ -500,12 +525,12 @@ func contentLookup(f db.ContentSearchFilter) string {
 }
 
 // collectContentSubstringPass lists the rows holding the exact text or, when
-// matched is set, the ranked rows that pass it; see db.WordRankedSQL.
+// matched is set, the ranked rows that pass it; see searchdb.WordRankedSQL.
 func (s *Store) collectContentSubstringPass(
-	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, all bool, lookup, matched string,
+	ctx context.Context, f db.ContentSearchFilter, words searchdb.ContentWords, all bool, lookup, matched string,
 ) ([]db.ContentMatch, error) {
 	ranked := matched != ""
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
 
 	scopeWhere, scopeArgs := contentScope(f, lookup)
 	callSQL, callArgs := chToolCallFilter(f)
@@ -524,41 +549,42 @@ func (s *Store) collectContentSubstringPass(
 			if f.ExcludeSystem {
 				sysPred = embeddableMessagePredicate("m")
 			}
+			sysPred += " AND " + db.DialoguePredicate("m")
 			var contentPred string
 			if ranked {
 				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-				contentPred = couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + db.WordFilterSQL(b, "COALESCE(m.dialogue_text, m.content)", f, words, all)
+				contentPred = couldHold(lookup, chDialogueText) + " AND " + searchdb.WordFilterSQL(b, chDialogueText, f, words, all)
 				args = append(append(args, b.Args()...), scopeArgs...)
 			} else {
-				contentPred = addSearchArgs("COALESCE(m.dialogue_text, m.content)")
+				contentPred = addSearchArgs(chDialogueText)
 			}
 			branches = append(branches, `
 				SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'message' AS location, m.role AS role, '' AS tool_name, m.ordinal AS ordinal,
 					m.timestamp AS ts,
-					COALESCE(m.dialogue_text, m.content) AS body,
+					`+chDialogueText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					0 AS src, m.id AS row_id,
 					toInt64(0) AS call_index, toInt64(0) AS event_index
 				FROM messages m JOIN sessions s ON s.id = m.session_id
 				WHERE `+contentPred+`
 					AND `+sysPred+`
-					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
+					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
 			// Image text here holds the exact text, so a ranked list read after
 			// the exact one has none.
 			if (f.Mode == "" || f.Mode == "substring") && (!ranked || lookup == "") {
 				args = append(args, scopeArgs...)
-				pred := " AND " + contentSearchPredicate("it.text", f, &args)
-				branches = append(branches, promptImageBranch(f, scopeWhere, pred, ""))
+				pred := " AND " + contentSearchPredicate(chImageText, f, &args)
+				branches = append(branches, promptImageBranch(f, source, scopeWhere, pred, ""))
 			}
 		case "thinking":
 			sysPred := "true"
 			if f.ExcludeSystem {
 				sysPred = embeddableMessagePredicate("m")
 			}
-			contentPred := couldHold(lookup, "m.thinking_text") + " AND " + contentSearchPredicate("m.thinking_text", f, &args)
+			contentPred := couldHold(lookup, chThinkingText) + " AND " + contentSearchPredicate(chThinkingText, f, &args)
 			if slices.Contains(f.Sources, "messages") {
-				legacyPred := contentSearchPredicate("m.content", f, &args)
+				legacyPred := contentSearchPredicate(searchText("m.content"), f, &args)
 				contentPred += " AND (m.dialogue_text IS NOT NULL OR NOT (" + legacyPred + "))"
 			}
 			args = append(args, scopeArgs...)
@@ -566,39 +592,45 @@ func (s *Store) collectContentSubstringPass(
 				SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'thinking' AS location, m.role AS role, '' AS tool_name, m.ordinal AS ordinal,
 					m.timestamp AS ts,
-					m.thinking_text AS body,
+					`+chThinkingText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					4 AS src, m.id AS row_id,
 					toInt64(0) AS call_index, toInt64(0) AS event_index
 				FROM messages m JOIN sessions s ON s.id = m.session_id
 				WHERE `+contentPred+`
 					AND `+sysPred+`
-					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
+					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
 		case "tool_input":
-			inputPred := addSearchArgs("tc.input_json")
+			inputPred := addSearchArgs(chInputText)
 			branches = append(branches, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_input' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal,
 					m.timestamp AS ts,
-					tc.input_json AS body,
+					`+chInputText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					1 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, toInt64(0) AS event_index
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE `+inputPred+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
 			args = append(args, callArgs...)
 		case "tool_result":
+			if f.SearchToolOutput() {
+				branches = append(branches, toolOutputBranch(f, scopeWhere, addSearchArgs(chDialogueText), ""))
+				args = append(args, scopeArgs...)
+				pred := " AND " + contentSearchPredicate(chImageText, f, &args)
+				branches = append(branches, promptImageBranch(f, source, scopeWhere, pred, ""))
+			}
 			if !f.FailedOnly {
-				contentPred := addSearchArgs("tc.result_content")
+				contentPred := addSearchArgs(chResultText)
 				branches = append(branches, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal,
 					m.timestamp AS ts,
-					tc.result_content AS body,
+					`+chResultText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					2 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, 0 AS event_index
@@ -606,16 +638,16 @@ func (s *Store) collectContentSubstringPass(
 				`+toolCallMessageJoin+`
 				WHERE `+contentPred+`
 					AND `+toolCallWithoutEvents+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
 				args = append(args, callArgs...)
 			}
-			eventPred := addSearchArgs("tre.content")
+			eventPred := addSearchArgs(chEventText)
 			branches = append(branches, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal,
 					tre.timestamp AS ts,
-					tre.content AS body,
+					`+chEventText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					3 AS src, 0 AS row_id,
 					tre.call_index AS call_index,
@@ -623,14 +655,14 @@ func (s *Store) collectContentSubstringPass(
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
 				WHERE `+eventPred+`
-					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL)
+					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL)
 			args = append(args, eventArgs...)
 			if chImageTextSearched(f) {
 				args = append(args, scopeArgs...)
-				callImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + callSQL
+				callImagePred := " AND " + contentSearchPredicate(chImageText, f, &args) + callSQL
 				args = append(args, callArgs...)
 				args = append(args, scopeArgs...)
-				eventImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + eventSQL
+				eventImagePred := " AND " + contentSearchPredicate(chImageText, f, &args) + eventSQL
 				args = append(args, eventArgs...)
 				branches = append(branches, imageTextResultBranches(f, scopeWhere, callImagePred, eventImagePred, "")...)
 			}
@@ -650,12 +682,12 @@ func (s *Store) collectContentSubstringPass(
 		LIMIT ? OFFSET ?`
 	if ranked {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		query = db.WordRankedSQL(b, branches, f, words, all, matched)
+		query = searchdb.WordRankedSQL(b, branches, f, words, all, matched)
 		args = append(args, b.Args()...)
 	}
 	args = append(args, f.Limit+1, f.Cursor)
 	materialize := ranked && !all
-	if f.ExcludeSystem && (slices.Contains(f.Sources, "messages") || slices.Contains(f.Sources, "thinking")) {
+	if f.ExcludeSystem && (f.SearchToolOutput() || slices.Contains(f.Sources, "messages") || slices.Contains(f.Sources, "thinking")) {
 		query += systemPrefixSettings
 		if materialize {
 			query += ", enable_materialized_cte = 1"
@@ -669,11 +701,11 @@ func (s *Store) collectContentSubstringPass(
 	}
 	return scanContentRows(rows, func(body string) string {
 		if len(words.Terms) > 0 {
-			start, end := db.WordSnippetRange(body, f.Pattern, words)
+			start, end := searchdb.WordSnippetRange(body, f.Pattern, words)
 			return f.BuildSnippet(body, start, end)
 		}
 		if f.Mode == "fts" {
-			start, end := db.FTSSnippetRange(f.Pattern, body)
+			start, end := searchdb.FTSSnippetRange(f.Pattern, body)
 			return f.BuildSnippet(body, start, end)
 		}
 		start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
@@ -686,19 +718,19 @@ func (s *Store) collectContentSubstringPass(
 func (s *Store) collectContentRegexMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
-	re, err := regexp.Compile(db.OperationPattern(f))
+	re, err := regexp.Compile(searchdb.OperationPattern(f))
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
 	return s.collectContentMatches(ctx, f,
-		boundRegexRequiredText(db.OperationLiterals(f, db.RegexRequiredText(re))), db.RegexMatcher(re))
+		boundRegexRequiredText(searchdb.OperationLiterals(f, searchdb.RegexRequiredText(re))), searchdb.RegexMatcher(re))
 }
 
 // collectContentMatches loads in-scope candidates for the requested sources
 // that hold the required text, keeps the ones match accepts, and pages the
 // sorted result.
 func (s *Store) collectContentMatches(
-	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match db.ContentMatcher,
+	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match searchdb.ContentMatcher,
 ) ([]db.ContentMatch, error) {
 	var required []string
 	atLeast := len(literals)
@@ -709,14 +741,14 @@ func (s *Store) collectContentMatches(
 		}
 	}
 	scopeWhere, scopeArgs := contentScope(f, "")
-	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, textLookup(required, atLeast), db.ContentWords{},
+	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, textLookup(required, atLeast), searchdb.ContentWords{},
 		func(ctx context.Context, f db.ContentSearchFilter, lookup, _ string) ([]db.ContentMatch, error) {
 			return s.collectContentMatchesPass(ctx, f, literals, match, lookup)
 		})
 }
 
 func (s *Store) collectContentMatchesPass(
-	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match db.ContentMatcher, lookup string,
+	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match searchdb.ContentMatcher, lookup string,
 ) ([]db.ContentMatch, error) {
 	scopeWhere, scopeArgs := contentScope(f, lookup)
 	var all []contentCandidate
@@ -737,7 +769,7 @@ func (s *Store) collectContentMatchesPass(
 	all = filtered
 	sortContentCandidates(all)
 	// Deduplicate legacy thinking before applying the page cursor.
-	var dedupe db.LegacyThinkingDedupe
+	var dedupe searchdb.LegacyThinkingDedupe
 	filtered = all[:0]
 	for _, m := range all {
 		if dedupe.Suppress(m.match, m.legacyThinking) {
@@ -759,7 +791,7 @@ func (s *Store) collectContentMatchesPass(
 // each escaped literal across result branches.
 func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	for i := range literals {
-		literals[i].Text = stringutil.SafeTruncate(literals[i].Text, 512)
+		literals[i].Text = textcut.PrefixBytes(literals[i].Text, 512)
 	}
 	return literals
 }
@@ -767,7 +799,7 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, lookup string, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the
@@ -782,37 +814,37 @@ func (s *Store) collectContentSource(
 	case "messages":
 		query = `SELECT m.session_id, s.project, s.agent, 'message',
 			m.role, '', m.ordinal, m.timestamp,
-			COALESCE(m.dialogue_text, m.content),
+			` + chDialogueText + `,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			0 AS src, m.id AS row_id,
 			toInt64(0) AS call_index, toInt64(0) AS event_index, false AS legacy_thinking
 			FROM messages m JOIN sessions s ON s.id = m.session_id
-			WHERE m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
+			WHERE m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += prefixFilter("COALESCE(m.dialogue_text, m.content)")
+		query += " AND " + db.DialoguePredicate("m") + prefixFilter(chDialogueText)
 		args = append(args, scopeArgs...)
-		imageFilter := prefixFilter("it.text")
-		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
+		imageFilter := prefixFilter(chImageText)
+		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, source, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
 	case "thinking":
 		query = `SELECT m.session_id, s.project, s.agent, 'thinking',
 			m.role, '', m.ordinal, m.timestamp,
-			m.thinking_text,
+			` + chThinkingText + `,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			4 AS src, m.id AS row_id,
 			toInt64(0) AS call_index, toInt64(0) AS event_index, m.dialogue_text IS NULL AS legacy_thinking
 			FROM messages m JOIN sessions s ON s.id = m.session_id
-			WHERE m.thinking_text <> '' AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
+			WHERE m.thinking_text <> '' AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += prefixFilter("m.thinking_text")
+		query += prefixFilter(chThinkingText)
 		query += " ORDER BY m.session_id, m.ordinal, m.id"
 	case "tool_input":
-		body := "tc.input_json"
+		body := chInputText
 		if f.Operation != "" {
-			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, '')))"
+			body = "toJSONString(map('input', " + chInputText + ", 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, '')))"
 		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,
@@ -822,8 +854,8 @@ func (s *Store) collectContentSource(
 			tc.call_index AS call_index, toInt64(0) AS event_index, false AS legacy_thinking
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
-			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			prefixFilter("tc.input_json")
+			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
+			prefixFilter(chInputText)
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`
@@ -832,46 +864,53 @@ func (s *Store) collectContentSource(
 		// Each branch repeats the scope, so its arguments restart from it.
 		args = nil
 		var parts []string
+		if f.SearchToolOutput() {
+			predicate := "true" + prefixFilter(chDialogueText)
+			args = append(args, scopeArgs...)
+			parts = append(parts, toolOutputBranch(f, scopeWhere, predicate, ", false AS legacy_thinking"))
+			args = append(args, scopeArgs...)
+			parts = append(parts, promptImageBranch(f, source, scopeWhere, prefixFilter(chImageText), ", false AS legacy_thinking"))
+		}
 		if !f.FailedOnly {
 			args = append(args, scopeArgs...)
-			resultFilter := prefixFilter("tc.result_content")
+			resultFilter := prefixFilter(chResultText)
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, callArgs...)
 			parts = append(parts, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal, m.timestamp AS ts,
-					tc.result_content AS body,
+					`+chResultText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					2 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, 0 AS event_index, false AS legacy_thinking
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
-				WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+`
+				WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+`
 					AND `+toolCallWithoutEvents+resultFilter+callSQL)
 		}
 		args = append(args, scopeArgs...)
-		eventFilter := prefixFilter("tre.content")
+		eventFilter := prefixFilter(chEventText)
 		eventSQL, eventArgs := chToolEventFilter(f)
 		args = append(args, eventArgs...)
 		parts = append(parts, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
-					tre.content AS body,
+					`+chEventText+` AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					3 AS src, 0 AS row_id,
 					tre.call_index AS call_index, tre.event_index AS event_index, false AS legacy_thinking
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
-				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
+				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
 		if chImageTextSearched(f) {
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, scopeArgs...)
-			callImageFilter := prefixFilter("it.text") + callSQL
+			callImageFilter := prefixFilter(chImageText) + callSQL
 			args = append(args, callArgs...)
 			args = append(args, scopeArgs...)
-			eventImageFilter := prefixFilter("it.text") + eventSQL
+			eventImageFilter := prefixFilter(chImageText) + eventSQL
 			args = append(args, eventArgs...)
 			parts = append(parts, imageTextResultBranches(f, scopeWhere, callImageFilter, eventImageFilter, ", false AS legacy_thinking")...)
 		}
@@ -884,7 +923,7 @@ func (s *Store) collectContentSource(
 	default:
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: unknown source %q", source)}
 	}
-	if f.ExcludeSystem && (source == "messages" || source == "thinking") {
+	if f.ExcludeSystem && (source == "messages" || source == "thinking" || (source == "tool_result" && f.SearchToolOutput())) {
 		query += systemPrefixSettings
 	}
 	rows, err := s.queryContext(ctx, query, args...)
@@ -997,12 +1036,14 @@ func scanContentCandidateRows(rows *sql.Rows) ([]contentCandidate, error) {
 	return out, rows.Err()
 }
 
-func promptImageBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra string) string {
+func promptImageBranch(f db.ContentSearchFilter, source, scopeWhere, predicate, extra string) string {
+	f.Sources = []string{source}
 	system := "true"
 	if f.ExcludeSystem {
 		system = embeddableMessagePredicate("m")
 	}
-	return `SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,it.text AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
+	return `
+		SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,` + searchdb.MessageLocationSQL + ` AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,` + chImageText + ` AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id
- WHERE it.source_kind='message' AND it.push_version >= s.content_version AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + ` AND ` + system + predicate
+ WHERE ` + f.MessageRowPredicate() + ` AND it.source_kind='message' AND it.push_version >= s.content_version AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + ` AND ` + system + predicate
 }

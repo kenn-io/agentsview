@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // TestAntigravityBrainToolOutputUpgradeReparsesInPlace pins that version 199
@@ -56,7 +58,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
@@ -69,7 +71,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 			// Reproduce version 198 rows, whose calls had no paired output,
 			// without changing the source.
-			archive, err := sql.Open("sqlite3", archivePath)
+			archive, err := sql.Open(db.SQLiteArchiveDriverName, archivePath)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(),
 				`UPDATE tool_calls SET result_content = NULL, result_content_length = NULL WHERE session_id = ?`,
@@ -87,7 +89,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, fullRebuild, "version 199 must reparse Antigravity in place")
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
@@ -96,7 +98,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
 			results := map[string]string{}
-			for _, msg := range fetchMessages(t, reopened, sessionID) {
+			for _, msg := range syncenv.FetchMessages(t, reopened, sessionID) {
 				for _, call := range msg.ToolCalls {
 					results[call.ToolUseID] = call.ResultContent
 				}

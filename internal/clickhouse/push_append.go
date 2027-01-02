@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
@@ -17,41 +18,96 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// A session that only grew keeps the dependent rows the mirror already holds
-// for its earlier messages, and a push writes only the rows after them.
+// A session keeps the dependent rows the mirror already holds for the messages
+// before the first one that changed, and a push writes only the rows from
+// there on.
 //
-// The mirror's session row records, in agentsview_message_rows_fingerprint,
-// a hash of the rows stored in the ordinal-keyed tables (messageOrdinalColumn)
-// for its stored_message_count messages, and in
-// agentsview_leading_message_rows_fingerprint the hash of the same rows
-// without the last message's. When the content fingerprint differs, a push
-// hashes the same rows for that many leading local messages. A match proves
-// those rows are already stored, byte for byte, so the push appends the rows
-// of the later messages and rewrites the small tables that are not keyed by
-// message ordinal.
+// The mirror's session row records hashes of the rows stored in the
+// ordinal-keyed tables (messageOrdinalColumn) for its stored_message_count
+// messages: agentsview_message_rows_fingerprint covers all of them,
+// agentsview_leading_message_rows_fingerprint all but the last, and
+// agentsview_message_rows_checkpoints the shorter runs of leading messages in
+// hashedCounts. When the content fingerprint differs, a push hashes the same
+// rows for the same counts of leading local messages. A match proves those rows
+// are already stored, byte for byte, so the push keeps the rows of the longest
+// match, writes the rows of the later messages, and rewrites the small tables
+// that are not keyed by message ordinal. Without a match, such as after a parser
+// change that touches the first messages, the push rewrites the whole session.
 //
-// An active session is often pushed while its last message waits on a tool
-// result, which fills in that message's tool call row when it arrives. When
-// only the leading hash still matches, the push keeps the rows of every
-// stored message but the last, and writes that message again with the rest.
-// Anything else, such as an edited or renumbered earlier message, a resync,
-// or a parser change, changes both hashes, and the push rewrites the whole
-// session.
+// Most changes are near the end. An active session is often pushed while its
+// last message waits on a tool result, which fills in that message's tool call
+// row when it arrives, and a hook record that Claude Code writes late sorts by
+// its timestamp before messages already pushed.
 //
-// An append keeps the session's content_version, the push version of the
-// oldest rows it keeps, and the appended rows carry the new push version.
+// Keeping rows keeps the session's content_version, the push version of the
+// oldest of them, and the written rows carry the new push version.
 // Reads that pair dependent rows with their session therefore accept rows at
 // or above content_version.
 
 // messageOrdinalColumn names, for each table whose rows belong to one
-// message, the column holding that message's ordinal. An append keeps the
-// rows at or below the last kept ordinal and replaces the rest.
+// message, the column holding that message's ordinal. A push that keeps rows
+// keeps those at or below the last kept ordinal and replaces the rest.
 var messageOrdinalColumn = map[string]string{
 	"messages":           "ordinal",
 	"tool_calls":         "message_ordinal",
 	"tool_result_events": "tool_call_message_ordinal",
 	"image_text":         "message_ordinal",
 	"usage_messages":     "ordinal",
+}
+
+// exactCheckpoints is how many messages from the end of a session a push can
+// find the first changed message exactly. In 800 Claude Code transcripts,
+// 1,256 of the 1,258 hook and queued prompt records that sorted before an
+// earlier line moved past 16 lines or fewer, and the others past 17 and 20.
+const exactCheckpoints = 16
+
+// hashedCounts lists the counts of leading messages a session row of n messages
+// records hashes for, longest first: all of them, all but the last 1, 2, and so
+// on through exactCheckpoints, then all but the last 32, 64, and so on. A push
+// therefore writes no unchanged message when the first change is among the last
+// exactCheckpoints stored messages, and otherwise writes at most twice the
+// stored messages from the change on. Rows recorded under other counts match
+// nothing, so changing the counts only costs a rewrite.
+func hashedCounts(n int) []int {
+	counts := []int{n, n - 1}
+	for back := 2; back < n; {
+		counts = append(counts, n-back)
+		if back < exactCheckpoints {
+			back++
+		} else {
+			back *= 2
+		}
+	}
+	return counts
+}
+
+// messageRowHashes are the hashes of a session's stored message rows that its
+// session row records, one for each of hashedCounts: of all messages, of all but
+// the last, and the checkpoints of the shorter counts.
+type messageRowHashes struct {
+	all, leading string
+	checkpoints  []string
+}
+
+// hashMessageRows returns the hashes to record for a session's local rows, and
+// how many of its leading messages the mirror already holds, given the hashes
+// stored for the mirror's storedMessages messages.
+func hashMessageRows(
+	messages []db.Message, images []db.ImageTextRow, stored messageRowHashes, storedMessages int,
+) (local messageRowHashes, keep int, err error) {
+	own, old := hashedCounts(len(messages)), hashedCounts(storedMessages)
+	hashes, err := messageRowsFingerprints(messages, images, slices.Concat(own, old)...)
+	if err != nil {
+		return messageRowHashes{}, 0, err
+	}
+	local = messageRowHashes{all: hashes[0], leading: hashes[1], checkpoints: hashes[2:len(own):len(own)]}
+	want := append([]string{stored.all, stored.leading}, stored.checkpoints...)
+	for i, hash := range hashes[len(own):] {
+		if i < len(want) && hash != "" && hash == want[i] {
+			return local, old[i], nil
+		}
+	}
+	return local, 0, nil
 }
 
 // messageRowsFingerprints hashes the rows a push stores in the ordinal-keyed
@@ -63,7 +119,7 @@ var messageOrdinalColumn = map[string]string{
 // of a grown session's leading messages therefore equals the hash a push
 // stored before the session grew. A count of 0 or above len(messages) gets
 // "", and every count gets "" when the messages are not in strictly
-// increasing ordinal order, since an append then cannot tell kept rows from
+// increasing ordinal order, since a push then cannot tell kept rows from
 // new ones.
 func messageRowsFingerprints(messages []db.Message, images []db.ImageTextRow, cuts ...int) ([]string, error) {
 	out := make([]string, len(cuts))
@@ -76,7 +132,7 @@ func messageRowsFingerprints(messages []db.Message, images []db.ImageTextRow, cu
 	})
 	h := sha256.New()
 	write := func(row []any) error {
-		if err := json.MarshalWrite(h, row); err != nil {
+		if err := json.MarshalWrite(h, row, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return fmt.Errorf("encoding message rows fingerprint: %w", err)
 		}
 		_, _ = h.Write([]byte{'\n'})
@@ -130,7 +186,7 @@ func ordinalsIncrease(messages []db.Message) bool {
 }
 
 // keptOrdinalBound renders the condition that compares an ordinal-keyed
-// table's column, with op, to the last kept ordinal of each appended session:
+// table's column, with op, to the last kept ordinal of each session:
 // ">" limits a vanished-rows delete to the rows after the kept ones, and "<="
 // selects the kept rows. Sessions not in keptThrough are compared with the
 // lowest Int64. It returns the SQL and its arguments, or "" when no session
@@ -153,7 +209,7 @@ func keptOrdinalBound(column, op string, ids []string, keptThrough map[string]in
 		"] AS Array(Int64)), toInt64(-9223372036854775808))", append(args, to...)
 }
 
-// keptRows describes the stored rows an append keeps for one session: those
+// keptRows describes the stored rows a push keeps for one session: those
 // of its messages through ordinal through, written from contentVersion
 // through rowsVersion. counts holds how many rows each of keptRowsTables
 // should have for them.
@@ -164,7 +220,7 @@ type keptRows struct {
 	counts         [len(keptRowsTables)]uint64
 }
 
-// keptRowsTables are the tables whose kept rows an append checks.
+// keptRowsTables are the tables whose kept rows a push checks.
 // usage_messages copies the messages rows, so checking messages covers it.
 var keptRowsTables = [...]string{"messages", "tool_calls", "tool_result_events", "image_text"}
 
@@ -193,10 +249,10 @@ func newKeptRows(p sessionPayload, keep int, contentVersion, rowsVersion uint64)
 // still holds exactly the rows the session row published for the kept
 // messages. Another archive's push of the same session that stopped before
 // publishing its session row leaves rows at a newer version than the session
-// row's rows_version, which win on read over the rows an append would keep.
+// row's rows_version, which win on read over the rows this push would keep.
 // Its delete, or its deletion of the session, can remove kept rows. Either way
-// the append would publish a mix of two archives' rows, so the push rewrites
-// the session instead. Pushes are versioned by start time, so this misses only
+// the push would publish a mix of two archives' rows, so it rewrites the
+// session instead. Pushes are versioned by start time, so this misses only
 // a push that runs at the same time as this one.
 func (s *Sync) keptRowsPublished(ctx context.Context, kept map[string]keptRows) (map[string]bool, error) {
 	out := make(map[string]bool, len(kept))

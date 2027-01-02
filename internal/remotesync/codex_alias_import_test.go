@@ -11,9 +11,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -73,14 +76,14 @@ func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
 	extracted := t.TempDir()
 	_, err = ExtractTarStream(t.Context(), &archive, extracted)
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	localProvider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{primary}, MetadataDirs: map[string][]string{primary: {filepath.Dir(alias)}},
 	})
 	require.True(t, ok)
-	localMetadata := localProvider.(interface{ Metadata() parser.CodexMetadata }).Metadata()
+	localMetadata := localProvider.(interface{ Metadata() codex.CodexMetadata }).Metadata()
 	stats, err := (Importer{Host: "remote", DB: database}).ImportExtracted(t.Context(), selected, extracted)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
@@ -326,4 +329,38 @@ func TestHTTPMirrorCodexIndexChangeKeepsPendingFullReparse(t *testing.T) {
 			assert.Zero(t, stats.SessionsSynced)
 		})
 	}
+}
+
+// Codex moves a transcript when it archives the session, which can happen after
+// the remote listed the file and before it sends it.
+func TestHTTPMirrorTranscriptThatMovedMeanwhileRereadsNoOthers(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	root := filepath.Join(t.TempDir(), "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	write := func(n int) string {
+		t.Helper()
+		id := fmt.Sprintf("019f0000-0000-7000-8000-00000000000%d", n)
+		path := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+id+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/work", "", "2026-09-03T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "Prompt", "2026-09-03T10:00:01Z"))), 0o600))
+		return path
+	}
+	for n := range 3 {
+		write(n)
+	}
+	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 3, stats.SessionsSynced)
+
+	moved := write(3)
+	write(4)
+	remote.onArchive = func(ArchiveRequest) { _ = os.Remove(moved) }
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced, "only the transcript that arrived is new")
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Zero(t, stats.FallbackSources)
 }

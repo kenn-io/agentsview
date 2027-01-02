@@ -8,6 +8,10 @@ the legacy names in the [command migration](commands.md#command-migration).
 
 ## Install
 
+AgentsView works on its own, and even better with the Kenn app, which is free and
+adds persistent tasks, background commit review, and PR triage to your coding
+agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ### Desktop app
 
 On macOS, the easiest way to install the desktop app is with Homebrew Cask:
@@ -111,11 +115,22 @@ powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | i
 The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
+Upgrade with `agentsview update`. It runs the downloaded program with `--help`
+before replacing your copy. If that fails, you keep your current version.
+
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
-writable, or `~/.local/bin` otherwise. Follow the installer's `PATH`
-instructions and run `command -v agentsview` to check which binary your shell
-uses. If the standalone CLI and bundled CLI live in different directories, put
-the standalone install directory first in `PATH` to select it.
+writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
+to your bash, zsh, or fish startup files. To leave those files alone, set
+`AGENTSVIEW_NO_MODIFY_PATH=1`:
+
+```bash
+curl -fsSL https://agentsview.io/install.sh | AGENTSVIEW_NO_MODIFY_PATH=1 bash
+```
+
+For the current terminal, or another shell, follow the installer's `PATH`
+instructions. Run `command -v agentsview` to check which binary your shell uses.
+If the standalone CLI and bundled CLI live in different directories, put the
+standalone install directory first in `PATH` to select it.
 
 !!! note
 
@@ -192,10 +207,10 @@ variable.
 A containerized AgentsView sees only agent sessions from directories you
 explicitly bind-mount into the container. Mount each agent's session root
 read-only and point the matching
-[directory env var](/docs/configuration/#session-discovery) at it. Because root
-owns the data volume (`/data`) inside the container, prefer a named Docker
-volume over a host bind mount, or pre-create the host directory with the
-ownership you want.
+[directory env var](/docs/configuration/#session-discovery) at it. The
+container runs as UID and GID 1000, so prefer a named Docker volume for `/data`,
+or create a host directory that this user can write to. See
+[Container user](/docs/configuration/#container-user).
 
 A production-style Compose example lives in the repo at
 [`docker-compose.prod.yaml`](https://github.com/kenn-io/agentsview/blob/main/docker-compose.prod.yaml).
@@ -249,11 +264,10 @@ Running `agentsview serve`:
 1. Discovers and syncs sessions from all
    [supported agents](/docs/configuration/#session-discovery).
 1. Starts watching session directories for changes.
-1. Launches the web UI at `http://127.0.0.1:8080`.
+1. Serves the web UI and prints its URL, usually `http://127.0.0.1:8080`.
 
-Open `http://127.0.0.1:8080` in your browser. Pass `--no-browser` to disable
-automatic browser launch. Alternatively, start the same server in the background
-so it can keep running after your shell exits:
+Open the printed URL in your browser. Alternatively, start the same
+server in the background so it can keep running after your shell exits:
 
 ```bash
 agentsview daemon start
@@ -293,7 +307,7 @@ auto-start; it does not stop a running daemon or bypass its archive lock.
 ### Search by meaning
 
 To turn on search by meaning, choose **Settings → Search by meaning → Turn on** or run
-`agentsview index embeddings build` and approve the download. Embeddings run
+`agentsview index embeddings build`. Embeddings run
 locally by default, and agents use keyword search until indexing is ready. Use
 `agentsview session search --semantic` or `--hybrid` to search by meaning. See
 [Semantic Search](/docs/semantic-search/#enabling-vector) to configure other
@@ -306,7 +320,6 @@ Override the default port or host with flags:
 ```bash
 agentsview serve --port 9090
 agentsview serve --host 0.0.0.0 --port 3000
-agentsview serve --no-browser  # Disable browser auto-open
 agentsview serve --background --no-sync  # One-off flag-driven background run
 ```
 
@@ -373,6 +386,7 @@ export QWEN_PROJECTS_DIR=~/custom/qwen/projects
 export QWENPAW_DIR=~/custom/qwenpaw
 export REASONIX_DIR=~/custom/reasonix
 export ROOCODE_DIR=~/custom/roocode
+export ROVO_SESSIONS_DIR=~/custom/rovo/sessions
 export SHELLEY_DIR=~/custom/shelley
 export TRAE_DIR=~/custom/trae/User
 export VISUALSTUDIO_COPILOT_DIR=~/custom/visualstudio-copilot/traces
@@ -415,8 +429,8 @@ Once AgentsView is running, the web UI gives you:
 - **Analytics.** Explore activity heatmaps, tool usage, and velocity charts.
 - **Activity reporting.** Track concurrency, agent-minutes, cost, and session
   rows.
-- **Session export.** Export to standalone HTML, markdown export links for agent
-  handoff, or GitHub Gist.
+- **Session export.** Export to standalone HTML or markdown export links for
+  agent handoff.
 
 For navigation and resume controls, see the [Usage Guide](/docs/usage/). To
 correct project assignments, see the [Data page](/docs/data/) and its opt-in

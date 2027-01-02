@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
-// Compile-time check: *Store satisfies db.Store.
-var _ db.Store = (*Store)(nil)
+// Compile-time check: *Store satisfies archivedb.Store.
+var _ archivedb.Store = (*Store)(nil)
 
 // NewStore opens a PostgreSQL connection using the shared Open()
 // helper and returns a Store.
@@ -255,8 +258,8 @@ type pgInsightRowScanner interface {
 	Scan(...any) error
 }
 
-func scanPGInsight(rs pgInsightRowScanner) (db.Insight, error) {
-	var s db.Insight
+func scanPGInsight(rs pgInsightRowScanner) (annotationdb.Insight, error) {
+	var s annotationdb.Insight
 	var project, model, prompt sql.NullString
 	var createdAt time.Time
 	err := rs.Scan(
@@ -294,7 +297,7 @@ func mapPGWriteError(action string, err error) error {
 }
 
 func buildPGInsightFilter(
-	f db.InsightFilter, pb *paramBuilder,
+	f annotationdb.InsightFilter, pb *paramBuilder,
 ) string {
 	var preds []string
 	add := func(expr string, val any) {
@@ -321,7 +324,7 @@ func buildPGInsightFilter(
 }
 
 // InsertInsight stores a dashboard insight in PG.
-func (s *Store) InsertInsight(ctx context.Context, insight db.Insight) (int64, error) {
+func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight) (int64, error) {
 	var id int64
 	err := s.pg.QueryRowContext(ctx,
 		`INSERT INTO insights (
@@ -363,8 +366,8 @@ func (s *Store) DeleteInsight(ctx context.Context, id int64) error {
 
 // ListInsights returns dashboard insights in created_at order.
 func (s *Store) ListInsights(
-	ctx context.Context, f db.InsightFilter,
-) ([]db.Insight, error) {
+	ctx context.Context, f annotationdb.InsightFilter,
+) ([]annotationdb.Insight, error) {
 	pb := &paramBuilder{}
 	where := buildPGInsightFilter(f, pb)
 	rows, err := s.pg.QueryContext(ctx,
@@ -385,7 +388,7 @@ func (s *Store) ListInsights(
 	}
 	defer rows.Close()
 
-	insights := make([]db.Insight, 0)
+	insights := make([]annotationdb.Insight, 0)
 	for rows.Next() {
 		row, err := scanPGInsight(rows)
 		if err != nil {
@@ -399,7 +402,7 @@ func (s *Store) ListInsights(
 // GetInsight returns a single insight by ID.
 func (s *Store) GetInsight(
 	ctx context.Context, id int64,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	row := s.pg.QueryRowContext(ctx,
 		`SELECT id, type, date_from, date_to,
 			project, agent, model, prompt, content,
@@ -424,7 +427,7 @@ func (s *Store) GetInsight(
 // GetCachedInsight returns the newest insight with the cache key.
 func (s *Store) GetCachedInsight(
 	ctx context.Context, cacheKey string,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	if strings.TrimSpace(cacheKey) == "" {
 		return nil, nil
 	}
@@ -542,9 +545,13 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 // materialized members in trash, and retain the source scope baseline so a
 // subsequent push cannot undo this PostgreSQL curation decision.
 func restorePGSessionTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
+	// Cap the version at the stale marker instead of overwriting it. Any
+	// version below CurrentDataVersion marks the row stale for a reparse, but
+	// a session parsed before a counting change keeps its older version so
+	// usage readers still correct the totals it stored.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions
 		SET deleted_at = NULL, deletion_cause = NULL,
-			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST($2::int, $3::int) ELSE $2::int END, updated_at = NOW()
+			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST(LEAST(data_version, $2::int), $3::int) ELSE LEAST(data_version, $2::int) END, updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NOT NULL`,
 		id, max(db.CurrentDataVersion()-1, 0), db.ImageTextDataVersion)
 	if err != nil {
@@ -637,7 +644,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL,
+			" ORDER BY deleted_at DESC, "+listingdb.TrashedWithParentSQL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

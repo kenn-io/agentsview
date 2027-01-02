@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -42,9 +43,10 @@ func TestQClawInlineToolImageUpgrade(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentQClaw: {root}},
 		Machine:   "local",
 	}
-	readResult := func(database *db.DB) string {
+	readResult := func(database *archivedb.DB) string {
 		t.Helper()
-		msgs := fetchMessages(t, database, sessionID)
+		msgs, err := database.GetAllMessages(t.Context(), sessionID)
+		require.NoError(t, err)
 		require.Len(t, msgs, 2)
 		assert.Equal(t, "Show a screenshot", msgs[0].Content)
 		require.Len(t, msgs[1].ToolCalls, 1)
@@ -59,30 +61,29 @@ func TestQClawInlineToolImageUpgrade(t *testing.T) {
 		assert.Equal(t, wantImage, got)
 	}
 
-	initialDB, err := db.OpenIsolated(ctx, archivePath)
+	initialDB, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	initial := sync.NewEngine(ctx, initialDB, cfg)
 	require.Equal(t, 1, initial.SyncAll(ctx, nil).Synced)
 	assertImage(readResult(initialDB))
 	initial.Close()
+	// Recreate the old result rows through the archive's registered SQLite writer.
+	require.NoError(t, initialDB.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET result_content = ?, result_content_length = ? WHERE session_id = ?`, caption, len(caption), sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_result_events SET content = ?, content_length = ?, raw_content_digest = NULL WHERE session_id = ?`, caption, len(caption), sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 294 WHERE id = ?`, sessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 294`)
+		return err
+	}))
 	require.NoError(t, initialDB.Close())
 
-	// Recreate the version-252 result rows without changing the native transcript.
-	legacy, err := sql.Open("sqlite3", archivePath)
-	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `UPDATE tool_calls SET result_content = ?, result_content_length = ? WHERE session_id = ?`,
-		caption, len(caption), sessionID)
-	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `UPDATE tool_result_events SET content = ?, content_length = ?, raw_content_digest = NULL WHERE session_id = ?`,
-		caption, len(caption), sessionID)
-	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `UPDATE sessions SET data_version = 252 WHERE id = ?`, sessionID)
-	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `PRAGMA user_version = 252`)
-	require.NoError(t, err)
-	require.NoError(t, legacy.Close())
-
-	upgradedDB, err := db.OpenIsolated(ctx, archivePath)
+	upgradedDB, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, upgradedDB.Close()) })
 	require.Equal(t, caption, readResult(upgradedDB))

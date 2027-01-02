@@ -1,12 +1,10 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,10 +18,12 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -40,50 +40,6 @@ func (stubVectorPushSource) BeginExport(
 	context.Context, []string,
 ) (storage.VectorExport, bool, error) {
 	return nil, false, nil
-}
-
-// TestPGPushProgressLoggerThrottlesAndReportsPhases pins the daemon-side
-// push heartbeat: reports inside the throttle window log nothing, and the
-// vector phase logs its own counters instead of the session line.
-// Serial: replaces the push log interval and process-wide log output.
-func TestPGPushProgressLoggerThrottlesAndReportsPhases(t *testing.T) {
-	origInterval := pushProgressLogInterval
-	pushProgressLogInterval = time.Hour
-	t.Cleanup(func() { pushProgressLogInterval = origInterval })
-
-	var buf bytes.Buffer
-	origOut := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(origOut) })
-
-	logProgress := newReplicaPushProgressLogger("pg")
-	logProgress(storage.PushProgress{SessionsDone: 1, SessionsTotal: 10, MessagesDone: 5})
-	logProgress(storage.PushProgress{SessionsDone: 2, SessionsTotal: 10, MessagesDone: 9})
-	assert.Contains(t, buf.String(), "pg push: 1/10 session(s), 5 messages")
-	assert.NotContains(t, buf.String(), "2/10 session(s)",
-		"second report inside the throttle window must not log")
-
-	pushProgressLogInterval = 0
-	logProgress(storage.PushProgress{
-		Phase:               "vectors",
-		VectorSessionsDone:  3,
-		VectorSessionsTotal: 7,
-		VectorChunksPushed:  42,
-	})
-	assert.Contains(t, buf.String(),
-		"pg push: vectors 3/7 session(s) scanned, 42 chunks")
-
-	logProgress(storage.PushProgress{
-		Phase:         "preparing",
-		SessionsDone:  500,
-		SessionsTotal: 46000,
-	})
-	assert.Contains(t, buf.String(), "pg push: preparing 500/46000 session(s)")
-
-	logProgress(storage.PushProgress{Phase: "preparing"})
-	assert.Contains(t, buf.String(),
-		"pg push: preparing (sync state, metadata, fingerprints)",
-		"zero-total preparing report renders the setup-stage line")
 }
 
 func TestPGPushVectorSourceGating(t *testing.T) {
@@ -198,9 +154,9 @@ func TestPGPushConfigRequestOverrideSkipsDaemonEnvResolution(t *testing.T) {
 
 	got, err := s.replicaPushTarget(postgres.Backend{}, req)
 	require.NoError(t, err)
-	assert.Equal(t, "postgres://user:pass@host/db", got.URL)
-	assert.Equal(t, "mirror", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "postgres://user:pass@host/db", got.Target.URL)
+	assert.Equal(t, "mirror", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetRequestOverride(t *testing.T) {
@@ -216,9 +172,9 @@ func TestClickHousePushTargetRequestOverride(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-request", got.URL)
-	assert.Equal(t, "mirrordb", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "clickhouse://from-request", got.Target.URL)
+	assert.Equal(t, "mirrordb", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
@@ -228,8 +184,8 @@ func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
 	})
 	got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-config", got.URL)
-	assert.Equal(t, "agentsview", got.Schema)
+	assert.Equal(t, "clickhouse://from-config", got.Target.URL)
+	assert.Equal(t, "agentsview", got.Target.Schema)
 }
 
 func TestClickHousePushRejectsIncludeAndExcludeProjects(t *testing.T) {
@@ -277,7 +233,7 @@ func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
 			}}, nil
 		},
 	}))
-	srv.ensurePricing = func(_ context.Context, got *db.DB) error {
+	srv.ensurePricing = func(_ context.Context, got *archivedb.DB) error {
 		require.Same(t, f.db, got)
 		require.NoError(t, got.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:  "new-model",
@@ -353,7 +309,7 @@ func TestReplicaPushUnreachableTargetFailsBeforeDiscoveryAndSync(t *testing.T) {
 					return syncpkg.SyncStats{}, nil
 				}))
 				f.writeClaudeSession(t, "proj/uningested.jsonl", "must not be scanned")
-				f.srv.ensurePricing = func(context.Context, *db.DB) error {
+				f.srv.ensurePricing = func(context.Context, *archivedb.DB) error {
 					pricingCalls++
 					return nil
 				}
@@ -431,7 +387,7 @@ func TestPushRoutesAreStreaming(t *testing.T) {
 func TestPushRoutesReturn503WhileWriterClosedForSSE(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
-	database := s.db.(*db.DB)
+	database := s.db.(*archivedb.DB)
 	require.NoError(t, database.CloseWriter())
 	defer func() { assert.NoError(t, database.ReopenWriter()) }()
 
@@ -747,7 +703,7 @@ func TestSyncThenRunForPushAppliesCurrentWatchBatchBeforeWork(t *testing.T) {
 	untouched := f.writeClaudeSession(t, "proj/untouched.jsonl", "must stay cold")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{changed}}
+	batch := filewatch.WatchBatch{Paths: []string{changed}}
 
 	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
 		assert.False(t, forceFull)
@@ -779,7 +735,7 @@ func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
 	path := f.writeClaudeSession(t, "proj/changed.jsonl", "stale scoped push")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{path}}
+	batch := filewatch.WatchBatch{Paths: []string{path}}
 	workCalls := 0
 
 	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
@@ -942,7 +898,7 @@ func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing
 	}}
 
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(root, "2026", "session.jsonl"), index,
 		}},
 	}, cfg))
@@ -972,7 +928,7 @@ func TestPGPushFullRoutesResyncThroughWorkerRunner(t *testing.T) {
 		}),
 	)
 	f.writeClaudeSession(t, "proj/session.jsonl", "full push worker routing")
-	srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 
 	w := serveJSON(t, srv.Handler(), http.MethodPost, "/api/v1/push/pg",
 		map[string]any{
@@ -1027,7 +983,7 @@ func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
 		},
 	}
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(base, "profile", parser.CodexSessionIndexFilename),
 		}},
 	}, cfg))
@@ -1052,7 +1008,49 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(postgres.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushVectors)
+			assert.Equal(t, tt.want, got.Target.PushVectors)
+		})
+	}
+}
+
+// Serial: subtests push through one shared server.
+func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
+	f.srv.cfg.PG = config.PGConfig{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+		ExcludeProjects: []string{"private"},
+	}
+	f.srv.cfg.DefaultPG = "work"
+	f.srv.cfg.PGTargets = map[string]config.PGConfig{"work": f.srv.cfg.PG}
+	explicit := &daemonReplicaTarget{URL: f.srv.cfg.PG.URL, MachineName: "test"}
+	for _, tt := range []struct {
+		name          string
+		body          daemonPushRequest
+		want, exclude []string
+	}{
+		{"configured target", daemonPushRequest{}, nil, []string{"private"}},
+		{"request narrows the configured target", daemonPushRequest{Projects: []string{"a"}}, []string{"a"}, nil},
+		{"request excludes other projects", daemonPushRequest{ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+		{"target in the request", daemonPushRequest{Replica: explicit}, nil, nil},
+		{"target and filter in the request", daemonPushRequest{Replica: explicit, ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got storage.PusherOptions
+			replica := stubReplica{gotOptions: &got, newPusher: func() (storage.Pusher, error) { return failingPusher{}, nil }}
+			stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: tt.body})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+			stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
+			assert.Equal(t, tt.want, got.Projects)
+			assert.Equal(t, tt.exclude, got.ExcludeProjects)
+			wantState := ""
+			if tt.body.Replica == nil {
+				wantState = "work"
+			}
+			assert.Equal(t, wantState, got.SyncStateTarget)
+			assert.Equal(t, wantState != "", got.MigrateLegacySyncState)
 		})
 	}
 }
@@ -1075,7 +1073,7 @@ func TestReplicaPushTargetCarriesPushBatchSize(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushBatchSize)
+			assert.Equal(t, tt.want, got.Target.PushBatchSize)
 		})
 	}
 }
@@ -1135,15 +1133,45 @@ func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
 	}
 }
 
+func TestRunPushStreamReportsDataVersionTooNew(t *testing.T) {
+	tooNew := &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+			request.Header.Set("Accept", accept)
+			runPushStream(humago.NewContext(&huma.Operation{}, request, recorder),
+				func(_, _ func(storage.PushProgress)) (storage.PushResult, error) {
+					return storage.PushResult{}, storage.PushNotStartedError{Err: tooNew}
+				})
+			payload := recorder.Body.String()
+			if accept == "text/event-stream" {
+				require.Contains(t, payload, "event: error\n")
+				_, payload, _ = strings.Cut(payload, "data: ")
+			}
+			var body pushErrorResponse
+			require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(payload)), &body))
+			assert.False(t, body.PushStarted)
+			require.NotNil(t, body.DataVersionTooNew)
+			assert.Equal(t, 240, body.DataVersionTooNew.DatabaseVersion)
+			assert.Equal(t, 228, body.DataVersionTooNew.BinaryVersion)
+		})
+	}
+}
+
 // stubReplica is a PostgreSQL replica whose pusher the test supplies.
 type stubReplica struct {
 	postgres.Backend
-	newPusher func() (storage.Pusher, error)
+	newPusher  func() (storage.Pusher, error)
+	gotOptions *storage.PusherOptions // when set, receives the options of each pusher
 }
 
 func (r stubReplica) NewPusher(
-	context.Context, storage.ReplicaTarget, *db.DB, storage.PusherOptions,
+	_ context.Context, _ storage.ReplicaTarget, _ *archivedb.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
+	if r.gotOptions != nil {
+		*r.gotOptions = opts
+	}
 	return r.newPusher()
 }
 
@@ -1295,7 +1323,7 @@ func TestSyncThenRunForPushRejectsDeferredRebuildWithAttachmentFailure(t *testin
 func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
 	t.Parallel()
 	f := newSyncRouteFixture(t)
-	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 	changed := f.writeClaudeSession(t, "proj/session.jsonl", "watch batch push")
 	var got []storage.PushOptions
 	replica := stubReplica{newPusher: func() (storage.Pusher, error) {
@@ -1306,7 +1334,7 @@ func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
 	}
 	for _, body := range []daemonPushRequest{
 		{Replica: target},
-		{Replica: target, WatchBatch: &syncpkg.WatchBatch{Paths: []string{changed}}},
+		{Replica: target, WatchBatch: &filewatch.WatchBatch{Paths: []string{changed}}},
 		{Replica: target, NoSourceSync: true},
 	} {
 		stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: body})

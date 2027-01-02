@@ -81,6 +81,19 @@ func TestPushAppendsMessagesToGrownSession(t *testing.T) {
 	assert.Zero(t, again.SessionsPushed, "the appended session row records the current fingerprints")
 }
 
+// A reread saves the whole transcript but leaves the earlier messages' rows
+// alone, so its push writes the new message alone too.
+func TestPushAppendsMessagesToRereadSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, s, _ := changedOnlyFixture(t)
+	appendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+	res, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SessionsAppended)
+	assert.Equal(t, 1, res.MessagesPushed)
+}
+
 // Tool calls, result events, and terminal event snapshots stay readable when
 // pushes append to a session whose earlier messages carry them.
 func TestPushAppendKeepsToolRowsOfEarlierMessages(t *testing.T) {
@@ -144,7 +157,7 @@ func TestPushAppendKeepsToolRowsOfEarlierMessages(t *testing.T) {
 	}
 }
 
-// A change to an earlier message rewrites the whole session even when the
+// A change to the first message rewrites the whole session even when the
 // session also grew.
 func TestPushRewritesSessionWhenEarlierMessageChanged(t *testing.T) {
 	t.Parallel()

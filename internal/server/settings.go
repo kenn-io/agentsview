@@ -16,7 +16,6 @@ type settingsResponse struct {
 	AgentDirs                      map[string][]string       `json:"agent_dirs"`
 	SessionProviders               []sessionProviderResponse `json:"session_providers"`
 	DisabledAgents                 []parser.AgentType        `json:"disabled_agents"`
-	Terminal                       terminalResponse          `json:"terminal"`
 	GithubConfigured               bool                      `json:"github_configured"`
 	Host                           string                    `json:"host"`
 	Port                           int                       `json:"port"`
@@ -53,19 +52,11 @@ type sessionProviderResponse struct {
 	Homes          []string `json:"homes"`
 }
 
-// terminalResponse mirrors config.TerminalConfig for JSON output.
-type terminalResponse struct {
-	Mode       string `json:"mode"`
-	CustomBin  string `json:"custom_bin,omitempty"`
-	CustomArgs string `json:"custom_args,omitempty"`
-}
-
 // settingsUpdateRequest is the JSON body for PUT /api/v1/settings.
 // All fields are optional; only non-nil fields are applied.
 type settingsUpdateRequest struct {
 	FrictionEnabled                *bool                `json:"friction_enabled,omitempty" enum:"true"`
 	FrictionRunDate                *string              `json:"friction_run_date,omitempty" doc:"With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone"`
-	Terminal                       *terminalResponse    `json:"terminal,omitempty"`
 	AuthToken                      *string              `json:"auth_token,omitempty"`
 	RequireAuth                    *bool                `json:"require_auth,omitempty"`
 	ChartPalette                   *string              `json:"chart_palette,omitempty"`
@@ -90,7 +81,7 @@ type settingsUpdateRequest struct {
 // displayOnly reports whether the request changes only display preferences,
 // which a read-only server still accepts.
 func (r settingsUpdateRequest) displayOnly() bool {
-	return r.Terminal == nil && r.AuthToken == nil && r.RequireAuth == nil &&
+	return r.AuthToken == nil && r.RequireAuth == nil &&
 		r.ArchiveContent == nil && r.SyncIncludeCwdPrefixes == nil && r.ResultContentBlockedCategories == nil &&
 		r.ToolResultImages == nil && r.DisableUpdateCheck == nil && r.DisabledAgents == nil && r.RecallExtract == nil && r.AgentHomes == nil &&
 		r.ScanDirs == nil && r.ResetScanDirs == nil && r.SyncInterval == nil && r.BackgroundSyncInterval == nil

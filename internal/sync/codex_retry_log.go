@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // SyncCodexRetryLogs reads new retry warnings from every enabled local Codex
@@ -17,7 +18,7 @@ import (
 // creates WAL events of its own. It holds the archive lock so a read cannot
 // overlap a rebuild or a source reconfiguration.
 func (e *Engine) SyncCodexRetryLogs(ctx context.Context) error {
-	return e.RunExclusiveCtx(ctx, func() error {
+	return e.RunExclusiveCtx(ctx, "codex_retry_logs", func() error {
 		return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
 	})
 }
@@ -26,18 +27,18 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	if !scope.matchesAgent(parser.AgentCodex) {
 		return nil
 	}
-	sources := e.sources()
-	if _, enabled := sources.providerFactories[parser.AgentCodex]; !enabled {
+	sources := e.writer.Sources()
+	if _, enabled := sources.ProviderFactories[parser.AgentCodex]; !enabled {
 		return nil
 	}
-	if e.discovery.pending(parser.AgentCodex, sources.agentDirs[parser.AgentCodex]) {
+	if e.discovery.pending(parser.AgentCodex, sources.AgentDirs[parser.AgentCodex]) {
 		// Codex discovery is blocked on an unresponsive root; the retry log
 		// lives under it. Cursors persist, so the next pass resumes.
 		return nil
 	}
-	metadata := e.codexMetadata()
+	metadata := e.writer.CodexMetadata()
 	var stores []string
-	for _, root := range sources.agentDirs[parser.AgentCodex] {
+	for _, root := range sources.AgentDirs[parser.AgentCodex] {
 		for _, store := range metadata.RetryLogFiles([]string{root}) {
 			if scope.includes(root) || scope.includes(filepath.Dir(store)) {
 				stores = watchAppendUniqueString(stores, cleanRootPath(store))
@@ -51,7 +52,7 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 // failed store keeps its cursor and is read again on the next pass without
 // affecting rollout sync.
 func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) error {
-	if len(stores) == 0 || e.db.ArchiveContent().OmitsToolContent() {
+	if len(stores) == 0 || e.writer.DB.ArchiveContent().OmitsToolContent() {
 		return nil
 	}
 	var errs []error
@@ -64,18 +65,18 @@ func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) erro
 }
 
 func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
-	digest := sha256.Sum256([]byte(e.idPrefix + "\x00" + store))
+	digest := sha256.Sum256([]byte(e.writer.IDPrefix + "\x00" + store))
 	key := hex.EncodeToString(digest[:])
-	cursor, err := e.db.CodexRetryCursor(ctx, key)
+	cursor, err := e.writer.DB.CodexRetryCursor(ctx, key)
 	if err != nil {
 		return fmt.Errorf("reading cursor: %w", err)
 	}
 	var allowsCwd func(string) bool
-	if !e.cwdFilter.empty() {
-		allowsCwd = e.cwdFilter.allows
+	if !e.writer.CwdFilter.Empty() {
+		allowsCwd = e.writer.CwdFilter.Allows
 	}
 	awaitsRollout := false
-	return parser.ReadCodexRetryLog(ctx, store, cursor, func(ctx context.Context, events []parser.CodexRetryLogEvent, next parser.CodexRetryLogCursor) error {
+	return codex.ReadCodexRetryLog(ctx, store, cursor, func(ctx context.Context, events []parser.CodexRetryLogEvent, next parser.CodexRetryLogCursor) error {
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
 			return err
@@ -88,7 +89,7 @@ func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
 		if !awaitsRollout {
 			advance = &next
 		}
-		unresolved, err := e.db.SaveCodexRetryPage(ctx, key, e.idPrefix, events, advance, allowsCwd)
+		unresolved, err := e.writer.DB.SaveCodexRetryPage(ctx, key, e.writer.IDPrefix, events, advance, allowsCwd)
 		awaitsRollout = awaitsRollout || unresolved
 		return err
 	})

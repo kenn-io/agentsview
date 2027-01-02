@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import {
     CheckIcon,
     ChevronDownIcon,
     CirclePlayIcon,
-    CodeIcon,
     CopyIcon,
     FileTextIcon,
     FolderIcon,
@@ -14,29 +14,42 @@
   import type { SessionOpeners } from "./sessionOpeners.svelte.js";
 
   // The session header's Resume/Open trigger and its menu. The header owns
-  // the state, closes the menu on Escape or an outside click, and handles
-  // the number-key shortcuts.
+  // the state and closes the menu on an outside click.
   interface Props {
     openers: SessionOpeners;
   }
 
   let { openers }: Props = $props();
+  let triggerEl = $state<HTMLButtonElement | null>(null);
+
+  function closeOnEscape() {
+    openers.menuOpen = false;
+    triggerEl?.focus({ preventScroll: true });
+  }
 </script>
 
 {#if openers.showDropdown}
   <span class="open-group">
     <button
       class="resume-btn"
+      bind:this={triggerEl}
       class:has-feedback-success={openers.feedback !== "" && openers.feedbackKind === "success"}
       class:has-feedback-error={openers.feedback !== "" && openers.feedbackKind === "error"}
-      onclick={(e) => { e.stopPropagation(); openers.menuOpen = !openers.menuOpen; }}
-      title={openers.feedback ||
-        (openers.canLaunch
-          ? m.session_breadcrumb_resume_session_in_terminal()
-          : m.session_breadcrumb_session_actions())}
-      aria-label={openers.canLaunch
-        ? m.session_breadcrumb_resume_session()
-        : m.session_breadcrumb_session_actions()}
+      onclick={(e) => {
+        e.stopPropagation();
+        openers.toggleMenu();
+      }}
+      title={
+        openers.feedback ||
+        (openers.canCopyCommand
+          ? m.session_breadcrumb_resume_session()
+          : m.session_breadcrumb_session_actions())
+      }
+      aria-label={
+        openers.canCopyCommand
+          ? m.session_breadcrumb_resume_session()
+          : m.session_breadcrumb_session_actions()
+      }
     >
       {#if openers.feedback}
         {#if openers.feedbackKind === "error"}
@@ -47,78 +60,32 @@
         <span class="resume-label">{openers.feedback}</span>
       {:else}
         <span class="resume-icon" aria-hidden="true">
-          {#if openers.canLaunch}
+          {#if openers.canCopyCommand}
             <SquareTerminalIcon size="12" />
           {:else}
             <FolderIcon size="12" />
           {/if}
         </span>
         <span class="resume-label">
-          {openers.canLaunch
-            ? m.session_breadcrumb_resume()
-            : m.session_breadcrumb_open()}
+          {openers.canCopyCommand ? m.session_breadcrumb_resume() : m.session_breadcrumb_open()}
         </span>
         <ChevronDownIcon size="10" aria-hidden="true" />
       {/if}
     </button>
-    <!-- Announces the outcome of a resume, open, or copy. Phones show it as
-         a short-lived panel below the header, since their trigger is only
-         an icon; wider screens show the same text in the trigger. -->
+    <!-- Announces the outcome of a copy. Phones show it as a short-lived
+         panel below the header, since their trigger is only an icon; wider
+         screens show the same text in the trigger. -->
     <span
       class="open-feedback kit-sr-only"
       class:open-feedback--shown={openers.feedback !== ""}
       class:open-feedback--error={openers.feedbackKind === "error"}
       role="status"
-    >{openers.feedback}</span>
+    >
+      {openers.feedback}
+    </span>
     {#if openers.menuOpen}
-      <div class="open-menu">
-        {#if openers.canLaunch}
-          {#each openers.terminalOpeners as opener, i (opener.id)}
-            <button
-              class="open-menu-item"
-              onclick={() => openers.resumeIn(opener)}
-            >
-              <span class="open-menu-num">{i + 1}</span>
-              <span class="open-menu-name">{opener.name}</span>
-            </button>
-          {/each}
-          <button class="open-menu-item" onclick={() => openers.resumeDefault()}>
-            <span class="open-menu-num">
-              <SquareTerminalIcon size="14" aria-hidden="true" />
-            </span>
-            <span class="open-menu-name">{m.session_breadcrumb_default_terminal()}</span>
-          </button>
-          {#if openers.codexLink}
-            <div class="open-menu-divider"></div>
-            <a
-              class="open-menu-item"
-              data-testid="codex-desktop-link"
-              href={openers.codexLink}
-              title={m.session_breadcrumb_open_in_codex_desktop()}
-            >
-              <span class="open-menu-num">
-                <CirclePlayIcon size="14" aria-hidden="true" />
-              </span>
-              <span class="open-menu-name">{m.session_breadcrumb_open_in_codex_desktop()}</span>
-            </a>
-          {/if}
-          {#if openers.claudeLink}
-            <div class="open-menu-divider"></div>
-            <a
-              class="open-menu-item"
-              data-testid="claude-code-link"
-              href={openers.claudeLink}
-              title={m.session_breadcrumb_open_in_claude_code()}
-            >
-              <span class="open-menu-num">
-                <CirclePlayIcon size="14" aria-hidden="true" />
-              </span>
-              <span class="open-menu-name">{m.session_breadcrumb_open_in_claude_code()}</span>
-            </a>
-          {/if}
-        {/if}
+      <div class="open-menu" {@attach (menu) => escapeLayer(closeOnEscape, menu)}>
         {#if openers.canCopyCommand}
-          {#if openers.canLaunch}<div class="open-menu-divider"></div>{/if}
           <button class="open-menu-item" onclick={() => openers.copyResumeCommand()}>
             <span class="open-menu-num">
               <CopyIcon size="14" aria-hidden="true" />
@@ -127,55 +94,42 @@
           </button>
         {/if}
         {#if openers.isLocal}
-        <button class="open-menu-item" onclick={() => openers.copyFilePath()}>
-          <span class="open-menu-num">
-            <FileTextIcon size="14" aria-hidden="true" />
-          </span>
-          <span class="open-menu-name">{m.session_breadcrumb_copy_directory_path()}</span>
-        </button>
-        {#if openers.editorOpeners.length > 0 || openers.fileOpeners.length > 0}
-          <div class="open-menu-divider"></div>
-          <div class="open-menu-section">{m.session_breadcrumb_open_in()}</div>
-          {#each openers.editorOpeners as opener (opener.id)}
-            <button
-              class="open-menu-item"
-              onclick={() => openers.openIn(opener)}
-            >
-              <span class="open-menu-num">
-                {#if opener.id === "windows-terminal"}
-                  <SquareTerminalIcon size="14" aria-hidden="true" />
-                {:else}
-                  <CodeIcon size="14" aria-hidden="true" />
-                {/if}
-              </span>
-              <span class="open-menu-name">{opener.name}</span>
-            </button>
-          {/each}
-          {#each openers.fileOpeners as opener (opener.id)}
-            <button
-              class="open-menu-item"
-              onclick={() => openers.openIn(opener)}
-            >
-              <span class="open-menu-num">
-                <FolderIcon size="14" aria-hidden="true" />
-              </span>
-              <span class="open-menu-name">{opener.name}</span>
-            </button>
-          {/each}
+          <button class="open-menu-item" onclick={() => openers.copyFilePath()}>
+            <span class="open-menu-num">
+              <FileTextIcon size="14" aria-hidden="true" />
+            </span>
+            <span class="open-menu-name">{m.session_breadcrumb_copy_directory_path()}</span>
+          </button>
         {/if}
-        {/if}
-        {#if openers.canLaunch && openers.claudeDesktopOpener}
-          {@const claudeDesktop = openers.claudeDesktopOpener}
-          <div class="open-menu-divider"></div>
-          <button
+        {#if openers.codexLink}
+          {#if openers.canCopyCommand || openers.isLocal}<div class="open-menu-divider"></div>{/if}
+          <a
             class="open-menu-item"
-            onclick={() => openers.resumeIn(claudeDesktop)}
+            data-testid="codex-desktop-link"
+            href={openers.codexLink}
+            title={m.session_breadcrumb_open_in_codex_desktop()}
           >
             <span class="open-menu-num">
               <CirclePlayIcon size="14" aria-hidden="true" />
             </span>
-            <span class="open-menu-name">Claude Desktop</span>
-          </button>
+            <span class="open-menu-name">{m.session_breadcrumb_open_in_codex_desktop()}</span>
+          </a>
+        {/if}
+        {#if openers.claudeLink}
+          {#if openers.canCopyCommand || openers.isLocal || openers.codexLink}
+            <div class="open-menu-divider"></div>
+          {/if}
+          <a
+            class="open-menu-item"
+            data-testid="claude-code-link"
+            href={openers.claudeLink}
+            title={m.session_breadcrumb_open_in_claude_code()}
+          >
+            <span class="open-menu-num">
+              <CirclePlayIcon size="14" aria-hidden="true" />
+            </span>
+            <span class="open-menu-name">{m.session_breadcrumb_open_in_claude_code()}</span>
+          </a>
         {/if}
       </div>
     {/if}
@@ -203,7 +157,9 @@
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: color 0.15s, background 0.15s;
+    transition:
+      color 0.15s,
+      background 0.15s;
   }
 
   .resume-btn:hover {
@@ -338,14 +294,5 @@
     height: 1px;
     background: var(--border-muted);
     margin: 4px 0;
-  }
-
-  .open-menu-section {
-    padding: 4px 10px 2px;
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
 </style>

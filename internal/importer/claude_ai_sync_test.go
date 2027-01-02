@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -56,7 +57,7 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	path := filepath.Join(t.TempDir(), "archive.db")
-	destination, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	destination, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
@@ -64,7 +65,7 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{""}, messageContents(before))
 	require.NoError(t, destination.Close())
-	destination, err = db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
+	destination, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull))
 	require.NoError(t, err)
 	t.Cleanup(func() { destination.Close() })
 	_, err = syncClaudeAI(t.Context(), destination, fetch, BrowserSyncOptions{}, nil)
@@ -244,7 +245,7 @@ func TestSyncClaudeAI(t *testing.T) {
 	})
 }
 
-type trashDuringImportStore struct{ *db.DB }
+type trashDuringImportStore struct{ *archivedb.DB }
 
 func (s trashDuringImportStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -380,14 +381,14 @@ func TestSyncClaudeAIDetailFailures(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, 1, later)
 				assert.Equal(t, 1, stats.Errors)
-				assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:22222222-2222-4222-8222-222222222222", Reason: RefusalTransient}}, stats.Refusals)
+				assertImportRefusal(t, stats, "claude-ai:22222222-2222-4222-8222-222222222222", RefusalTransient)
 				assert.Equal(t, 1, stats.Imported)
 			})
 		})
 	}
 }
 
-type failedSyncStore struct{ *db.DB }
+type failedSyncStore struct{ *archivedb.DB }
 
 func (s failedSyncStore) UpsertSession(context.Context, db.Session) error {
 	return errors.New("write failed")
@@ -455,7 +456,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 					return BrowserResponse{}, nil
 				})
 				var store interface {
-					db.Store
+					archivedb.Store
 					IsSessionTrashed(context.Context, string) bool
 					IsSessionExcluded(context.Context, string) bool
 					GetProviderStatHash(context.Context, parser.AgentType, string) (uint64, bool, error)
@@ -640,7 +641,7 @@ func TestSyncClaudeAIFullArchiveKeepsPreBranchCountFreshness(t *testing.T) {
 
 func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	selected := "q2"
@@ -697,7 +698,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	assert.Equal(t, 2, detailCalls)
 }
 
-type excludedSyncStore struct{ *db.DB }
+type excludedSyncStore struct{ *archivedb.DB }
 
 func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -711,7 +712,7 @@ func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes [
 
 func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	longer := strings.TrimSuffix(syncDetail, "]}") + `,{"uuid":"q2","parent_message_uuid":"reply","sender":"human","text":"More"}]}`
@@ -730,7 +731,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) 
 }
 
 type cancelNewSyncStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
@@ -765,7 +766,7 @@ func TestSyncClaudeAINewChatCancellationIsAtomic(t *testing.T) {
 }
 
 type failSyncFreshnessStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
@@ -1242,4 +1243,38 @@ func TestSyncClaudeAIKeepsPinWhenAttachmentGainsText(t *testing.T) {
 	require.Len(t, pins, 1)
 	assert.Equal(t, new("prompt"), pins[0].Note)
 	assert.Equal(t, 0, pins[0].Ordinal)
+}
+
+func TestSyncClaudeAIExpiresToolImageOnAppend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	detail := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`,
+		`{"type":"tool_use","id":"shot","name":"Read","input":{}},
+		{"type":"tool_result","tool_use_id":"shot","content":[
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}`, 1)
+	syncChat := func(leaf string) ImportStats {
+		t.Helper()
+		summary := strings.Replace(syncSummary, "reply", leaf, 1)
+		stats, err := syncClaudeAI(ctx, d, syncOneFetch(t, summary, func() (BrowserResponse, error) {
+			return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+		}), BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		return stats
+	}
+	require.Equal(t, 1, syncChat("reply").Imported)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	detail = strings.Replace(strings.TrimSuffix(detail, "]}")+`,
+		{"uuid":"next","parent_message_uuid":"reply","sender":"human","text":"Continue","created_at":"2026-03-01T10:04:00Z"}]}`,
+		`"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":"next"`, 1)
+	require.Equal(t, 1, syncChat("next").Updated)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+	_, err = d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 }

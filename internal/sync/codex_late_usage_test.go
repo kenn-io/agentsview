@@ -8,11 +8,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -39,6 +41,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		{"reasoning and two counts", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"no reply and two counts", parser.AgentCodex, config.ArchiveContentUsage, nil, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"counts across syncs", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10)}, true, false, true},
+		{"two pending replies", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning, reply("second")}, []string{count(100, 10), count(200, 20)}, true, false, false},
+		{"no earlier pending reply", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first")}, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"fork", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, false, true, false},
 	}
 	for _, tc := range cases {
@@ -110,8 +114,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			require.NotNil(t, want)
 			assert.Equal(t, want.TotalOutputTokens, got.TotalOutputTokens)
 			assert.Equal(t, want.PeakContextTokens, got.PeakContextTokens)
-			gotMessages := fetchMessages(t, incrementalDB, id)
-			wantMessages := fetchMessages(t, fullDB, id)
+			gotMessages := syncenv.FetchMessages(t, incrementalDB, id)
+			wantMessages := syncenv.FetchMessages(t, fullDB, id)
 			require.Len(t, gotMessages, len(wantMessages))
 			for i := range gotMessages {
 				assert.Equal(t, wantMessages[i].Role, gotMessages[i].Role)
@@ -139,7 +143,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	)
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	dbPath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", ArchiveContent: config.ArchiveContentUsage}
@@ -165,7 +169,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	}))
 	engine.Close()
 	require.NoError(t, database.Close())
-	database, err = db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	database, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	info, found := database.GetSessionForIncremental(t.Context(), path, "traex")
 	require.True(t, found)
@@ -183,7 +187,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, info.UsageTargetsExact)
 	require.NotNil(t, info.NewestReasoningUsageOrdinal)
-	messages := fetchMessages(t, database, id)
+	messages := syncenv.FetchMessages(t, database, id)
 	require.Len(t, messages, 2)
 	assert.True(t, messages[1].HasThinking)
 	assert.Empty(t, messages[1].ThinkingText)

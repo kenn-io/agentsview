@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // hybridFakeSearcher is a canned db.VectorSearcher for PG hybrid tests: it
@@ -262,7 +263,7 @@ func TestPGHybridScopeFiltersBothLegs(t *testing.T) {
 	}
 }
 
-// TestPGHybridRRFOrderParity pins that the page order equals what db.RRFMerge
+// TestPGHybridRRFOrderParity pins that the page order equals what searchdb.RRFMerge
 // produces for the two legs' known ranks: the doubly-ranked unit leads, then a
 // tie between the two single-leg units breaks by ascending fusion key (the
 // message key sorts before the unit key), independent of session recency.
@@ -288,24 +289,24 @@ func TestPGHybridRRFOrderParity(t *testing.T) {
 	// The vector leg ranks [both, vec]; the keyword leg ranks [both, kw]
 	// (both/kw match "needle"; vec does not). "both" resolves to the vector
 	// unit in both legs; "kw" has no unit, so it keeps a message key.
-	vecRanked := []db.RankedUnit{
-		{Key: db.UnitFusionKey("both", 0)}, {Key: db.UnitFusionKey("vec", 0)},
+	vecRanked := []searchdb.RankedUnit{
+		{Key: searchdb.UnitFusionKey("both", 0)}, {Key: searchdb.UnitFusionKey("vec", 0)},
 	}
-	kwRanked := []db.RankedUnit{
-		{Key: db.UnitFusionKey("both", 0)}, {Key: db.MessageFusionKey("kw", 0)},
+	kwRanked := []searchdb.RankedUnit{
+		{Key: searchdb.UnitFusionKey("both", 0)}, {Key: searchdb.MessageFusionKey("kw", 0)},
 	}
-	merged := db.RRFMerge([][]db.RankedUnit{vecRanked, kwRanked})
+	merged := searchdb.RRFMerge([][]searchdb.RankedUnit{vecRanked, kwRanked})
 	keyToSession := map[string]string{
-		db.UnitFusionKey("both", 0):  "both",
-		db.UnitFusionKey("vec", 0):   "vec",
-		db.MessageFusionKey("kw", 0): "kw",
+		searchdb.UnitFusionKey("both", 0):  "both",
+		searchdb.UnitFusionKey("vec", 0):   "vec",
+		searchdb.MessageFusionKey("kw", 0): "kw",
 	}
 	want := make([]string, len(merged))
 	for i, u := range merged {
 		want[i] = keyToSession[u.Unit.Key]
 	}
 	require.Equal(t, want, hybridSessionIDs(page),
-		"page order must match db.RRFMerge over the two legs")
+		"page order must match searchdb.RRFMerge over the two legs")
 }
 
 // hybridSessionIDs projects a page's matches to session IDs in order.
@@ -359,11 +360,14 @@ func TestPGHybridLongKeywordPreview(t *testing.T) {
 	store := wireHybrid(t, &hybridFakeSearcher{})
 	insertCSSession(t, store, "preview", "proj", "claude", hybridStart, hybridEnd)
 	prefix := "startmarker " + strings.Repeat("padding ", 80)
-	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 50)
+	body := prefix + "caption (" + image + ") needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
 	insertCSUnitMessage(t, store, "preview", 0, "user", body, false, false)
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "caption")
+	assert.NotContains(t, page.Matches[0].Snippet, "payloadA")
 	assert.Contains(t, page.Matches[0].Snippet, "needle")
 	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
 	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")

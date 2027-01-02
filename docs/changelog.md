@@ -1,16 +1,40 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-31
 title: Changelog
 description: Release history for AgentsView
 ---
 
 The latest release is
-[0.52.0](https://github.com/kenn-io/agentsview/releases/tag/v0.52.0).
+[0.53.0](https://github.com/kenn-io/agentsview/releases/tag/v0.53.0).
 
 ## Unreleased
 
 **Upgrade notes**
 
+- **Breaking change:** Most [MCP session and report tools](/docs/mcp/) now keep
+  each response within 12,000 bytes and split longer answers into pages. Follow
+  the returned cursors to get every row. A row larger than the limit comes back
+  alone, over the limit.
+  - Session lists show up to three pull request links per session and a
+    `pull_request_count`. Page through `get_session_overview` for every link.
+  - `get_session_overview` previews up to 350 characters of the opening message
+    and each recent message. Use `get_messages` to read them in full.
+  - `get_activity_report` pages through models, agents, and projects before
+    sessions. Follow `sessions_next_cursor` even on pages without sessions.
+  - `get_compaction_summaries` with `active_since` defaults to 12,000 bytes.
+    Read each ID in `omitted_sessions` with `session_id`, or set `max_bytes: 0`
+    for no limit. The first session with summaries always comes back whole.
+  - `get_usage_summary` removes `modelsUsed`, `unpricedModels`, and model,
+    project, agent, machine, and branch breakdowns from `daily`. Days with missing
+    prices show `unpriced: true`. Set `from` and `to` to one date for that day's
+    totals and unpriced models. Read
+    `machineTotals` for machines and set `by_branch: true` for branches. To
+    compare days, filter by `project`, `agent`, `machine`, or the new `model`
+    option. The counts in `sessionCounts.byProject` cover only projects on the
+    page. It also removes `totals.copilotUnpricedModels`, whose models are in
+    `unpricedModels`, and `pricing`. The new `cost_source` says whether costs
+    were computed, reported, or mixed. The `projects` map is now empty. Use
+    `GET /api/v1/usage/summary` for the full `pricing` block and `projects`.
 - **Breaking change:** `GET /api/v1/recent-edits` and MCP `get_recent_edits`
   replace `edit_count`, `edits`, `edits_truncated`, and `last_edited_at` with
   `call_count`, `calls`, `calls_truncated`, and `last_activity_at`, and add
@@ -26,6 +50,24 @@ The latest release is
   `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and `AGENTSVIEW_MEMORY_PG` now select
   the archive under any profile unless an explicit target flag (`--server`,
   `--server-token-file`, `--pg`, or `--local`) overrides them.
+- **Breaking change:** The container image now runs as UID and GID 1000. Root owns
+  existing data volumes, so the new image stops with a permission error until you
+  stop the container and run this once, with your volume name in place of
+  `agentsview-data`:
+  `docker run --rm -v agentsview-data:/data debian:stable-slim chown -R 1000:1000 /data`.
+  Docker Compose puts the project name in front of the volume name;
+  `docker volume ls` prints it. If your sessions belong to another UID, start the
+  container with `--user "$(id -u):$(id -g)"`, or set `user:` in Docker Compose,
+  and use that owner in the command. If you use SSH hosts, mount the key directory
+  at `/home/agentsview/.ssh`, owned by the same user. If your
+  UID is not 1000 or 0, SSH also needs a
+  [passwd entry](/docs/configuration/#ssh-hosts-from-a-container). `--user 0:0`
+  keeps the old behavior, and SSH then reads its keys from `/root/.ssh`. See
+  [Container user](/docs/configuration/#container-user).
+- The container image is now distroless: it has no package manager and no tools
+  such as `grep` or `apt-get`. Read the generated token with
+  `docker cp <container>:/data/config.toml - | tar -xO | grep auth_token`.
+  Images built from this one need to add programs with `COPY --from`.
 - Hybrid history search in the command palette and the bundled memory
   skill/agent now excludes automated sessions by default, matching the search
   API. In the command palette, Hybrid follows the sidebar's **Include automated
@@ -53,6 +95,17 @@ The latest release is
 
 **New features**
 
+- `agentsview backup` backs up the session archive while AgentsView runs, stores
+  only what changed since the last backup, and restores it. See
+  [CLI Reference](/docs/commands/#agentsview-backup).
+- Turn on screenshot search in **Settings > Screenshot search**, see the download size and how many screenshots are left, and pause or resume reading without editing `config.toml` or restarting.
+- Local screenshot search uses the faster PP-OCRv6 tiny reader on Windows and Linux computers without a visible NVIDIA card.
+- Screenshot search reads images from the last 24 hours first and waits for AC power to read older ones.
+- Browse and search Pi Roam sessions, including thinking and tool calls, with
+  subagent runs as child sessions and token use and cost for the agents' replies.
+  Session names and folders are not shown yet: each session appears under its
+  first message, in the `pi_roam` project. See
+  [Configuration](/docs/configuration/#session-discovery).
 - `agentsview session search --operation read|write` searches only calls
   that read or wrote files. With `--json`, each match includes its tool name,
   file path, and outcome. HTTP and MCP search take the same filter.
@@ -140,9 +193,38 @@ The latest release is
   the first 30 results via **Show more results**, `diff` code fences highlight
   removed and added lines with inline word diffs, and Friction Log digests list
   sessions skipped by the review budget (API 70+).
+- Rovo CLI sessions now appear beside your other agents, with tool calls and
+  results, compaction summaries, and per-reply token usage. AgentsView reads
+  `~/.rovo/sessions/` and the older Rovo Dev CLI folder `~/.rovodev/sessions/`,
+  and shows a session copied into both once. See
+  [Rovo CLI](/docs/configuration/#session-discovery).
+
+- `agentsview serve`, `agentsview daemon start`, or the web UI now mentions the
+  Kenn app private beta once per data directory. Set `KENN_NO_PROMO=1` or
+  `disable_promo = true` to never see it.
 
 **Bug fixes**
 
+- The Friction Log now reviews your longest sessions. It skips a session only
+  above 100,000 message, tool-call, and result-event rows or 128 MiB of text, up
+  from 2,000 rows or 4 MiB. After the upgrade, AgentsView reviews every session
+  again once in the background, including the ones it skipped before.
+- Keep saved chats, pins, stars, and names while a transcript holds no messages.
+  New messages Claude or Codex later write to that file can replace the saved
+  ones. Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes and Augure Desktop
+  databases still follow their own rules.
+- Hosted raw upload no longer recopies unchanged Goose, Crush, or other
+  SQLite-backed databases every two seconds while the agent is closed.
+- Claude fast mode requests now cost what fast mode charges, including in
+  sessions already in your archive. If a model has no fast price, the daily
+  report names it and uses its standard price.
+- `agentsview session prune` now skips and names chats whose own transcript file
+  changed since the last sync, such as one you resumed, and keeps their parent
+  and subagent sessions. With `--id`, a changed chat stops the prune with an
+  error. For chats split across several files, prune checks only the main file.
+  Run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` before retrying
+  skipped chats or pruning chats split across files or stored in a shared file
+  or database. See [`session prune`](/docs/commands/#agentsview-prune).
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar
@@ -592,7 +674,7 @@ The latest release is
   of opening a duplicate; otherwise it starts the session in a new tab. Enable
   **Remote Control** in Rex under **Settings > General > Client Info** so Rex
   switches to that tab automatically. See
-  [Resuming in Rex](/docs/usage/#resuming-in-rex).
+  [Session resume menu](/docs/usage/#session-resume-menu).
 - Stop local parsing, embedding, Recall extraction, Friction review, image OCR,
   archive maintenance, and replica pushes on workstations using hosted raw sync
   by setting `[raw_sync] hosted = true` (or `AGENTSVIEW_RAW_SYNC_HOSTED=true`)
@@ -4673,7 +4755,7 @@ ______________________________________________________________________
     **Publish secret Gist** entries, backed by an optional `secret` parameter on
     the publish endpoint. Note that secret gists are unlisted, not
     access-controlled — anyone with the URL can read them. The `p` shortcut
-    still publishes publicly. See [Publish to Gist](/docs/usage/#publish-to-gist).
+    still publishes publicly.
 - Ship **native Windows ARM64 builds**: release archives now include a native
     `windows_arm64` binary (built with the aarch64 llvm-mingw toolchain, with
     full CGO/FTS5 support) and PyPI gains a `win_arm64` wheel. The PowerShell

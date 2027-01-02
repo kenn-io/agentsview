@@ -1,0 +1,29 @@
+package server
+
+import (
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"go.kenn.io/agentsview/internal/promo"
+)
+
+// registerDesktopBetaNoticeRoute lets the web UI claim the one-time Kenn
+// app notice. The route is hidden because only the bundled UI uses it.
+func (s *Server) registerDesktopBetaNoticeRoute() {
+	s.handleHTTP(&huma.Operation{
+		Method:  http.MethodPost,
+		Path:    "/api/v1/desktop-beta-notice/claim",
+		Summary: "Claim the one-time Kenn app notice",
+		Hidden:  true,
+	}, func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.RLock()
+		disabled, dataDir := s.cfg.DisablePromo, s.cfg.DataDir
+		s.mu.RUnlock()
+		if disabled || s.db.ReadOnly() || !promo.Claim(dataDir) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"text": promo.Text, "url": promo.URL})
+	})
+}

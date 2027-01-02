@@ -1,10 +1,5 @@
 import type { Session } from "../../api/types.js";
-import {
-  OpenersService,
-  SessionsService,
-  type Opener,
-  type ResumeRequest,
-} from "../../api/generated/index";
+import { SessionsService, type ResumeRequest } from "../../api/generated/index";
 import { isAbortError } from "../../api/runtime.js";
 import { m } from "../../i18n/index.js";
 import { messages as messagesStore } from "../../stores/messages.svelte.js";
@@ -32,21 +27,19 @@ function resumeFallbackFailure(agent: string): string {
 
 /**
  * State and actions behind the session header's Resume/Open menu: the
- * openers this machine offers, the session's directory, and the feedback
- * the trigger shows after an action. The header renders the menu in one of
- * two places depending on its width, so the state lives here rather than in
- * the menu component, and survives the move. Create it while a component
- * initializes; its reads stop when that component is destroyed.
+ * session's directory, copyable resume command, browser deep links, and the
+ * feedback the trigger shows after an action. The header renders the menu in
+ * one of two places depending on its width, so the state lives here rather
+ * than in the menu component, and survives the move. Create it while a
+ * component initializes; its reads stop when that component is destroyed.
  */
 export class SessionOpeners {
   menuOpen = $state(false);
-  openers: Opener[] = $state([]);
   feedback = $state("");
   feedbackKind = $state<"success" | "error">("success");
   sessionDir = $state<string | null>(null);
 
   private feedbackTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly openersRead = new LatestRead();
   private readonly directoryRead = new LatestRead();
   private resolvedSessionDirId: string | null = null;
   private pendingSessionDirId: string | null = null;
@@ -54,10 +47,8 @@ export class SessionOpeners {
 
   constructor(getSession: () => Session | undefined) {
     this.getSession = getSession;
-    $effect(() => this.readOpeners());
     $effect(() => this.readDirectory());
     $effect(() => () => {
-      this.openersRead.cancel();
       this.directoryRead.cancel();
     });
   }
@@ -67,14 +58,8 @@ export class SessionOpeners {
   // Remote sessions have host-prefixed IDs (host~rawID).
   readonly isLocal = $derived(!this.session?.id.includes("~"));
 
-  readonly canLaunch = $derived(
-    this.session ? canResumeSession(this.session) && this.isLocal : false,
-  );
-
   readonly codexLink = $derived(
-    this.session && this.openers.some((o) => o.id === "codex-desktop")
-      ? codexDesktopLink(this.session.agent, this.session.id)
-      : null,
+    this.session ? codexDesktopLink(this.session.agent, this.session.id) : null,
   );
 
   readonly claudeLink = $derived(
@@ -83,39 +68,15 @@ export class SessionOpeners {
 
   readonly canCopyCommand = $derived(this.session ? canResumeSession(this.session) : false);
 
-  readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal"));
-
-  readonly claudeDesktopOpener = $derived(
-    this.session?.agent === "claude"
-      ? (this.openers.find((o) => o.id === "claude-desktop") ?? null)
-      : null,
-  );
-
-  readonly editorOpeners = $derived(this.openers.filter((o) => o.kind === "editor"));
-
-  readonly fileOpeners = $derived(this.openers.filter((o) => o.kind === "files"));
-
   readonly showDropdown = $derived(
     sync.hostSessionActionsAvailable &&
       (this.canCopyCommand ||
-        this.codexLink !== null ||
-        (this.isLocal &&
-          (this.editorOpeners.length > 0 ||
-            this.fileOpeners.length > 0 ||
-            (this.sessionDir !== null && !!this.session?.file_path)))),
+        (this.codexLink ?? this.claudeLink) !== null ||
+        (this.isLocal && this.sessionDir !== null && !!this.session?.file_path)),
   );
 
-  private readOpeners() {
-    const signal = this.openersRead.begin();
-    OpenersService.getApiV1Openers({ signal })
-      .then((res) => {
-        if (!this.openersRead.isCurrent(signal)) return;
-        this.openers = res.openers;
-      })
-      .catch((e) => {
-        if (!isAbortError(e)) this.openers = [];
-      })
-      .finally(() => this.openersRead.finish(signal));
+  toggleMenu() {
+    this.menuOpen = !this.menuOpen;
   }
 
   private readDirectory() {
@@ -161,8 +122,8 @@ export class SessionOpeners {
   }
 
   // Copies the resume command built in the browser, for when the server
-  // could neither launch nor return one. The model comes from the session
-  // the request was for, even if another session opened while it ran.
+  // could not return one. The model comes from the session the request was
+  // for, even if another session opened while it ran.
   private async copyLocalResumeCommand(session: Session) {
     const cmd = buildResumeCommand(session.agent, session.id, {
       model: messagesStore.resumeModelFor(session.id),
@@ -178,47 +139,15 @@ export class SessionOpeners {
     }
   }
 
-  async resumeIn(opener: Opener) {
-    const session = this.getSession();
-    if (!session) return;
-    this.menuOpen = false;
-    try {
-      const resp = await SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
-        opener_id: opener.id,
-      } satisfies ResumeRequest);
-      if (resp.launched) {
-        this.showFeedback(
-          m.session_breadcrumb_resumed_in({
-            target: resp.terminal ?? opener.name,
-          }),
-        );
-        return;
-      }
-      // Launch failed — fall back to clipboard copy.
-      if (resp.command) {
-        const cmd = formatResumeResponseCommand(session.agent, resp);
-        const ok = cmd ? await copyToClipboard(cmd) : false;
-        this.showFeedback(
-          ok ? m.session_breadcrumb_command_copied() : m.session_breadcrumb_failed(),
-          ok ? "success" : "error",
-        );
-        return;
-      }
-    } catch (error) {
-      if (reportTranscriptGone(error)) return;
-      // Fall back to local command build.
-    }
-    await this.copyLocalResumeCommand(session);
-  }
-
   async copyResumeCommand() {
     const session = this.getSession();
     if (!session) return;
     this.menuOpen = false;
     try {
-      const resp = await SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
-        command_only: true,
-      } satisfies ResumeRequest);
+      const resp = await SessionsService.postApiV1SessionsByIdResume(
+        { id: session.id },
+        {} satisfies ResumeRequest,
+      );
       if (resp.command) {
         const cmd = formatResumeResponseCommand(session.agent, resp);
         const ok = cmd ? await copyToClipboard(cmd) : false;
@@ -246,51 +175,5 @@ export class SessionOpeners {
       ok ? m.session_breadcrumb_path_copied() : m.session_breadcrumb_failed(),
       ok ? "success" : "error",
     );
-  }
-
-  async openIn(opener: Opener) {
-    const session = this.getSession();
-    if (!session) return;
-    this.menuOpen = false;
-    try {
-      await SessionsService.postApiV1SessionsByIdOpen({ id: session.id }, { opener_id: opener.id });
-      this.showFeedback(
-        m.session_breadcrumb_opened_in({
-          target: opener.name,
-        }),
-      );
-    } catch {
-      this.showFeedback(m.session_breadcrumb_failed_to_open(), "error");
-    }
-  }
-
-  async resumeDefault() {
-    const session = this.getSession();
-    if (!session) return;
-    this.menuOpen = false;
-    try {
-      const resp = await SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {});
-      if (resp.launched) {
-        this.showFeedback(
-          m.session_breadcrumb_resumed_in({
-            target: resp.terminal ?? "terminal",
-          }),
-        );
-        return;
-      }
-      if (resp.command) {
-        const cmd = formatResumeResponseCommand(session.agent, resp);
-        const ok = cmd ? await copyToClipboard(cmd) : false;
-        this.showFeedback(
-          ok ? m.session_breadcrumb_command_copied() : m.session_breadcrumb_failed(),
-          ok ? "success" : "error",
-        );
-        return;
-      }
-    } catch (error) {
-      if (reportTranscriptGone(error)) return;
-      // Fall back to local command build.
-    }
-    await this.copyLocalResumeCommand(session);
   }
 }

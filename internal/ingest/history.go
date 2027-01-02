@@ -1,13 +1,16 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -58,6 +61,26 @@ type HistoryResult struct {
 	PriorContributed bool
 }
 
+// IsEmptiedTranscript identifies message-free parses that need the saved
+// transcript. Codex forks reconcile their own history after trimming replay.
+func IsEmptiedTranscript(c Candidate) bool {
+	s := c.Parsed.Session
+	if len(c.Messages) != 0 || s.CodexFork != nil || s.HasOpenClawStrippedNavigation {
+		return false
+	}
+	agent := cmp.Or(s.Agent, parser.AgentType(c.Session.Agent))
+	switch agent {
+	case parser.AgentHermes, parser.AgentAugureDesktop:
+		// Database rollbacks can come from Windows clients on a Unix host.
+		_, _, member := parser.ParseVirtualSourcePathForBase(strings.ReplaceAll(s.File.Path, `\`, "/"), "state.db")
+		return !member
+	case parser.AgentFactory, parser.AgentCodeBuddy, parser.AgentGrok, parser.AgentJunie, parser.AgentTau:
+		return false
+	default:
+		return true
+	}
+}
+
 // ReconcileProviderHistory applies provider-specific archive preservation to
 // explicitly supplied current and same-source prior rows. Only policies that
 // inspect retained content invoke the caller's optional message loader.
@@ -89,6 +112,25 @@ func ReconcileProviderHistory(
 	agent := candidate.Parsed.Session.Agent
 	if agent == "" {
 		agent = parser.AgentType(candidate.Session.Agent)
+	}
+	if agent == parser.AgentQwenPaw && candidate.Parsed.Session.SourceVersion == "qwenpaw-2" {
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		return mergeQwenPawHistory(ctx, candidate, prior, options)
+	}
+	if IsEmptiedTranscript(candidate) {
+		emptied := prior.Session.NextOrdinal > 0 || (candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
+			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff)
+		var err error
+		if !emptied {
+			err = prior.loadMessages(ctx)
+		}
+		if emptied || err != nil || len(prior.Messages) > 0 {
+			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
+			result.Action, result.PriorContributed = HistoryPreserve, true
+			return result, cmp.Or(err, ctx.Err())
+		}
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
@@ -132,6 +174,8 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
+	case parser.AgentForge, parser.AgentDeepSeekTUI:
+		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
 	case parser.AgentOpenClaw:
 		return reconcileOpenClawSQLiteArchive(
 			ctx, candidate, *prior, options, result,
@@ -160,20 +204,6 @@ func ReconcileProviderHistory(
 			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
 		}
 		return reconcileGrokAgentHostTranscript(ctx, candidate, *prior, options, result)
-	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
-		if len(candidate.Messages) != 0 {
-			return result, ctx.Err()
-		}
-		if err := prior.loadMessages(ctx); err != nil {
-			return HistoryResult{}, err
-		}
-		if len(prior.Messages) > 0 {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
-		}
-		return result, ctx.Err()
 	case parser.AgentVSCopilot:
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
@@ -188,7 +218,7 @@ func ReconcileProviderHistory(
 			return result, ctx.Err()
 		}
 		parsedMessages := candidate.Messages
-		merged := dropToolResultImagesIfPolicy(decision.merged, options)
+		merged := decision.merged
 		candidate.Messages = merged
 		applyVisualStudioCopilotArchiveSessionFields(
 			&candidate.Session, &prior.Session, parsedMessages, merged,
@@ -241,7 +271,6 @@ func reconcileGrokAgentHostSummaryArchive(
 	}
 
 	merged, _ := ApplyBlockedResultCategories(prior.Messages, options.BlockedResultCategories)
-	merged = dropToolResultImagesIfPolicy(merged, options)
 	candidate.Messages = merged
 	preserveCounts := options.ArchiveContent.UsageOnly() || prior.Session.MessageCount > len(merged)
 	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, true)
@@ -397,7 +426,6 @@ func reconcileGrokAgentHostTranscript(
 		merged = append(merged, m)
 	}
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
-	merged = dropToolResultImagesIfPolicy(merged, options)
 	for i := range merged {
 		merged[i].Ordinal = i
 		merged[i].SessionID = candidate.Session.ID
@@ -514,12 +542,8 @@ func reconcileClaudePersistedToolResults(
 	if len(touched) == 0 {
 		return result, ctx.Err()
 	}
-	// A restored event can reintroduce image bytes the live policy drops, the
-	// same risk VSCopilot's own merge above guards against, so reapply the
-	// policy here too before anything downstream reads the restored content.
-	candidate.Messages = dropToolResultImagesIfPolicy(candidate.Messages, options)
 	// Recompute summaries only for restored calls, resolved by position
-	// because the policy above may have cloned the messages. A blocked
+	// because blocking above may have cloned the messages. A blocked
 	// call is only re-blanked: its length was set by the first pass, which
 	// saw every event, and recomputing from the now-blank events would
 	// overwrite it with the restored event's length.
@@ -666,6 +690,10 @@ func shouldPreserveTruncatedClaudeArchive(
 			policySession, prev, options.ArchiveContent,
 		)
 	}
+	// The candidate's prompt images were already dropped when it was read.
+	if options.ToolResultImages == config.ToolResultImagesDrop {
+		prev = db.StripUserMessageImages(prev)
+	}
 	if len(prev) == 0 || len(cur) > len(prev) {
 		return false, nil
 	}
@@ -721,6 +749,11 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
+	// Standalone tool output can expire independently of the surrounding
+	// dialogue. Its envelope and usage above still identify the row.
+	if prev.Content == "" && prev.ToolPayloadStripped() && len(prev.ToolCalls) == 0 {
+		cur.Content = ""
+	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
 }
@@ -766,4 +799,168 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
 		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
+}
+
+func qwenPawOutputLength(call db.ToolCall) int {
+	if strings.HasPrefix(call.ResultContent, "[scroll folded]") {
+		return 0
+	}
+	return call.ResultContentLength
+}
+
+func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
+	calls := slices.Clone(old.ToolCalls)
+	for _, call := range fresh.ToolCalls {
+		i := slices.IndexFunc(calls, func(c db.ToolCall) bool { return c.ToolUseID == call.ToolUseID })
+		if i < 0 {
+			calls = append(calls, call)
+		} else {
+			// A cleared body still records its length. Keep that metadata
+			// for folded output, but never replace a real result with it.
+			if old, n := calls[i], qwenPawOutputLength(call); (old.ResultContent != "" || n == 0) && qwenPawOutputLength(old) > n {
+				call.ResultContent, call.ResultContentLength, call.ResultEvents = old.ResultContent, old.ResultContentLength, old.ResultEvents
+			}
+			calls[i] = call
+		}
+	}
+	fresh.ToolCalls = calls
+	fresh.HasToolUse = len(calls) > 0
+}
+
+// restoreQwenPawContent keeps what a compacted copy of a message dropped.
+func restoreQwenPawContent(old db.Message, fresh *db.Message) {
+	restoreQwenPawToolOutputs(old, fresh)
+	fresh.ThinkingText = joinQwenPawText(old.ThinkingText, db.SanitizeUTF8(fresh.ThinkingText))
+	fresh.HasThinking = fresh.HasThinking || old.HasThinking
+	if old.SourceUUID == "" {
+		return
+	}
+	fresh.Content = joinQwenPawText(old.Content, db.SanitizeUTF8(fresh.Content))
+	fresh.ContentLength = len(fresh.Content)
+}
+
+// joinQwenPawText joins saved and fresh on the lines ending one and starting
+// the other. A value that contains the other replaces it; empty keeps saved.
+func joinQwenPawText(saved, fresh string) string {
+	if strings.Contains(saved, fresh) {
+		return saved
+	}
+	if strings.Contains(fresh, saved) || matchesQwenPawLines(saved, fresh) {
+		return fresh
+	}
+	old, lines := strings.Split(saved, "\n"), strings.Split(fresh, "\n")
+	overlap := min(len(old), len(lines))
+	for overlap > 0 && !slices.Equal(old[len(old)-overlap:], lines[:overlap]) {
+		overlap--
+	}
+	return strings.Join(append(old, lines[overlap:]...), "\n")
+}
+
+func qwenPawFirstMessage(messages []db.Message, fallback *string) *string {
+	for _, m := range messages {
+		if m.Role == "user" && !m.IsSystem && strings.TrimSpace(m.Content) != "" {
+			return new(stringutil.TruncateRunes(m.Content, 300, ""))
+		}
+	}
+	return cloneStringPtr(fallback)
+}
+
+func matchesQwenPawLines(saved, converted string) bool {
+	if saved == converted || saved == "" {
+		return true
+	}
+	lines := strings.Split(saved, "\n")
+	for line := range strings.SplitSeq(converted, "\n") {
+		if line == lines[0] {
+			lines = lines[1:]
+			if len(lines) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// QwenPaw 2 saves a sliding window. Keep gaps in the archive, replacing
+// each overlapping message with its latest version.
+func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
+	fresh := candidate.Messages
+	byID := make(map[string]int, len(fresh))
+	for i, m := range fresh {
+		byID[m.SourceUUID] = i
+	}
+	usageOnly := options.ArchiveContent.UsageOnly()
+	merged := make([]db.Message, 0, max(len(prior.Messages), len(fresh)))
+	next := 0
+	sameToolID := func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID }
+	for i, old := range prior.Messages {
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			at = next + slices.IndexFunc(fresh[next:], func(m db.Message) bool {
+				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
+					return false
+				}
+				// Only the first 2.x conversion rewrites lines of ID-less rows.
+				return usageOnly || (old.Content == db.SanitizeUTF8(m.Content) || prior.Session.SourceVersion != "qwenpaw-2" && matchesQwenPawLines(old.Content, db.SanitizeUTF8(m.Content))) &&
+					slices.EqualFunc(old.ToolCalls, m.ToolCalls, sameToolID)
+			})
+			found = at >= next
+			// Leave a partial match for a later archived row that matches exactly.
+			if found && !usageOnly {
+				m := fresh[at]
+				content := db.SanitizeUTF8(m.Content)
+				if old.Content != content {
+					found = !slices.ContainsFunc(prior.Messages[i+1:], func(row db.Message) bool {
+						return row.SourceUUID == "" && row.Timestamp == m.Timestamp && row.Role == m.Role && row.Content == content &&
+							slices.EqualFunc(row.ToolCalls, m.ToolCalls, sameToolID)
+					})
+				}
+			}
+			if found {
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if fresh[at].Content != old.Content {
+					fresh[at].PriorContent = old.Content
+				}
+			}
+		}
+		if !found {
+			merged = append(merged, old)
+		} else if at >= next {
+			if !usageOnly {
+				restoreQwenPawContent(old, &fresh[at])
+			}
+			merged = append(merged, fresh[next:at+1]...)
+			next = at + 1
+		}
+	}
+	merged = append(merged, fresh[next:]...)
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	for i := range merged {
+		merged[i].Ordinal = i
+	}
+	candidate.Messages = merged
+	session := &candidate.Session
+	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
+	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
+	session.FirstMessage = qwenPawFirstMessage(merged, cmp.Or(prior.Session.FirstMessage, session.FirstMessage))
+	if usageOnly {
+		// Usage archives omit user rows, so merged rows give only a lower bound.
+		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
+		for _, m := range fresh {
+			if prior.Session.EndedAt == nil || !sessionTimeAfter(&m.Timestamp, prior.Session.EndedAt) {
+				continue
+			}
+			total++
+			if m.Role == "user" && !m.IsSystem {
+				users++
+			}
+		}
+		session.MessageCount = max(total, session.MessageCount, len(merged))
+		session.UserMessageCount = max(users, session.UserMessageCount)
+		candidate.Parsed.Session.CountsAuthoritative = true
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {
+		return HistoryResult{}, err
+	}
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }

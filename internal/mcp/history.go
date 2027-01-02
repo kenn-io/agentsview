@@ -17,6 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -289,13 +291,21 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 	base := toolResultCursor{Version: toolResultCursorVersion, SessionID: in.SessionID, Ordinal: tc.Ordinal, Position: position}
 	maxChars := clampLimit(in.MaxResultChars, 1000, 10000)
 	summary := secrets.RedactJSON(stored.ResultContent)
-	call.Result, call.ResultTruncated, call.ResultCursor = firstResultPage(base, nil, summary, maxChars)
+	var err error
+	call.Result, call.ResultTruncated, call.ResultCursor, err = firstResultPage(base, nil, summary, maxChars)
+	if err != nil {
+		return err
+	}
 	if sole, ok := db.SoleToolResultContent(stored.ResultEvents); ok && len(stored.ResultEvents) == 1 && sole.AgentID == "" && sole.SubagentSessionID == "" && sole.Status == "" && sole.Content == stored.ResultContent {
 		return nil
 	}
 	for _, ev := range stored.ResultEvents {
 		if ev.Content != "" || ev.Status != "" {
-			call.ResultEvents = append(call.ResultEvents, resultEventPage(base, ev, maxChars))
+			event, err := resultEventPage(base, ev, maxChars)
+			if err != nil {
+				return err
+			}
+			call.ResultEvents = append(call.ResultEvents, event)
 		}
 	}
 	return nil
@@ -303,10 +313,10 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
-func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
-	page, cut := truncate(text, maxChars)
+func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string, error) {
+	page, cut := truncatePage(text, maxChars)
 	if !cut {
-		return page, false, ""
+		return page, false, "", nil
 	}
 	if event != nil {
 		base.Version = 2
@@ -314,13 +324,15 @@ func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text stri
 	}
 	base.Digest = resultDigest(text, event)
 	base.Offset = utf8.RuneCountInString(page)
-	return page, true, encodeToolResultCursor(base)
+	cursor, err := encodeToolResultCursor(base)
+	return page, true, cursor, err
 }
 
-func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) toolResultEventOut {
+func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) (toolResultEventOut, error) {
 	out := toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
-	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
-	return out
+	var err error
+	out.Content, out.Truncated, out.ResultCursor, err = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
+	return out, err
 }
 
 // continueToolResult returns the next chunk of the one summary or event the
@@ -347,25 +359,32 @@ func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.Tool
 		return call, errors.New("invalid result_cursor offset")
 	}
 	// page places s, and the cursor that follows it, where the cursor names.
-	page := func(s string) toolCallOut {
+	page := func(s string) (toolCallOut, error) {
 		next, after := "", cursor
 		after.Offset += utf8.RuneCountInString(s)
 		if after.Offset < len(runes) {
-			next = encodeToolResultCursor(after)
+			var err error
+			if next, err = encodeToolResultCursor(after); err != nil {
+				return call, err
+			}
 		}
 		out := call
 		if cursor.Event == nil {
 			out.Result, out.ResultTruncated, out.ResultCursor = s, next != "", next
-			return out
+			return out, nil
 		}
 		ev := event
 		ev.Content, ev.Truncated, ev.ResultCursor = s, next != "", next
 		out.ResultEvents = []toolResultEventOut{ev}
-		return out
+		return out, nil
 	}
-	window := string(runes[cursor.Offset:min(cursor.Offset+maxChars, len(runes))])
-	chunk := fitText(window, responseBudget(ctx), func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
-	return page(chunk), nil
+	window := wholePrefix(string(runes[cursor.Offset:]), maxChars)
+	chunk := fitText(window, responseBudget(ctx), func(s string) any {
+		// The final page call below returns a cursor error.
+		out, _ := page(s)
+		return toolCallsOut{ToolCalls: []toolCallOut{out}}
+	})
+	return page(chunk)
 }
 
 const toolResultCursorVersion = 1
@@ -391,9 +410,12 @@ func resultDigest(text string, ev *db.ToolResultEvent) []byte {
 	return h.Sum(nil)
 }
 
-func encodeToolResultCursor(cursor toolResultCursor) string {
-	raw, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw)
+func encodeToolResultCursor(cursor toolResultCursor) (string, error) {
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode result_cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func decodeToolResultCursor(raw string) (toolResultCursor, error) {
@@ -429,8 +451,8 @@ type recentFilesIn struct {
 }
 
 type recentFilesOut struct {
-	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity, up to 20 calls each, newest first."`
-	NextCursor *int              `json:"next_cursor,omitempty"`
+	Files      []analyticsdb.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity, up to 20 calls each, newest first."`
+	NextCursor *int                       `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) recentEdits(
@@ -466,11 +488,18 @@ func (t *toolset) recentFilePage(
 	}
 	out := recentFilesOut{Files: res.Files}
 	if out.Files == nil {
-		out.Files = []db.FileActivity{}
+		out.Files = []analyticsdb.FileActivity{}
 	}
-	if res.HasMore {
-		out.NextCursor = new(in.Cursor + len(out.Files))
+	files := out.Files
+	fits := func(n int) bool {
+		out.Files = files[:n]
+		out.NextCursor = nil
+		if res.HasMore || n < len(files) {
+			out.NextCursor = new(in.Cursor + n)
+		}
+		return fitsResponse(ctx, out)
 	}
+	fitRows(len(files), fits)
 	return nil, out, nil
 }
 
@@ -482,7 +511,7 @@ type sessionCommitsIn struct {
 
 func (t *toolset) sessionCommits(
 	ctx context.Context, _ *mcp.CallToolRequest, in sessionCommitsIn,
-) (*mcp.CallToolResult, *db.SessionCommitList, error) {
+) (*mcp.CallToolResult, *annotationdb.SessionCommitList, error) {
 	detail, err := t.resolveSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
@@ -493,21 +522,50 @@ func (t *toolset) sessionCommits(
 
 // --- get_commit_sessions ---
 
+type commitSessionsOut struct {
+	NextCursor                     *int `json:"next_cursor,omitempty"`
+	annotationdb.CommitSessionList `json:",inline"`
+}
+
 type commitSessionsIn struct {
+	Cursor int      `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	SHAs   []string `json:"shas" jsonschema:"1 to 200 commit SHAs or prefixes, each 7 to 64 hexadecimal characters."`
 	Origin string   `json:"origin,omitempty" jsonschema:"Git remote URL or host/path to match."`
 }
 
 func (t *toolset) commitSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
-) (*mcp.CallToolResult, *db.CommitSessionList, error) {
+) (*mcp.CallToolResult, *commitSessionsOut, error) {
 	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
-	return nil, res, err
+	if err != nil {
+		return nil, nil, err
+	}
+	total := 0
+	for _, c := range res.Commits {
+		total += max(1, len(c.Links))
+	}
+	out := &commitSessionsOut{}
+	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
+		out.Commits = make([]annotationdb.CommitSessionMatch, 0, len(res.Commits))
+		for _, c := range res.Commits {
+			if len(c.Links) == 0 {
+				out.Commits = append(out.Commits, takeRows(&w, []annotationdb.CommitSessionMatch{c})...)
+				continue
+			}
+			c.Links = takeRows(&w, c.Links)
+			if len(c.Links) > 0 {
+				out.Commits = append(out.Commits, c)
+			}
+		}
+		return out
+	})
+	return nil, out, err
 }
 
 // --- get_child_sessions ---
 
 type childSessionsIn struct {
+	Cursor    int    `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	SessionID string `json:"session_id" jsonschema:"A full stored session ID or a raw UUID that matches one session."`
 }
 
@@ -517,7 +575,8 @@ type childSession struct {
 }
 
 type childSessionsOut struct {
-	Sessions []childSession `json:"sessions"`
+	NextCursor *int           `json:"next_cursor,omitempty"`
+	Sessions   []childSession `json:"sessions"`
 }
 
 func (t *toolset) childSessions(
@@ -531,11 +590,14 @@ func (t *toolset) childSessions(
 	if err != nil {
 		return nil, childSessionsOut{}, err
 	}
-	out := childSessionsOut{Sessions: make([]childSession, 0, len(children))}
-	for _, s := range children {
-		out.Sessions = append(out.Sessions, childSession{
-			sessionRow: toSessionRow(s), Relationship: s.RelationshipType,
-		})
-	}
-	return nil, out, nil
+	out := childSessionsOut{}
+	err = fitPage(ctx, in.Cursor, len(children), &out.NextCursor, func(w rowWindow) any {
+		rows := takeRows(&w, children)
+		out.Sessions = make([]childSession, 0, len(rows))
+		for _, s := range rows {
+			out.Sessions = append(out.Sessions, childSession{sessionRow: toSessionRow(s), Relationship: s.RelationshipType})
+		}
+		return out
+	})
+	return nil, out, err
 }

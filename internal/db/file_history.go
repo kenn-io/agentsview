@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -42,11 +43,11 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	key, _ := recordedPathKey(recorded, cwd)
+	key, _ := RecordedPathKey(recorded, cwd)
 	return key
 }
 
-func recordedPathKey(recorded, cwd string) (key, display string) {
+func RecordedPathKey(recorded, cwd string) (key, display string) {
 	resolved, win := resolvedPath(recorded, cwd)
 	if win {
 		return strings.ToLower(resolved), resolved
@@ -77,7 +78,8 @@ func resolvedPath(recorded, cwd string) (string, bool) {
 }
 
 // Pairing can attach a rejection to either end of a multi-file patch.
-const fileHistoryQuery = `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(
+const fileHistoryQuery = `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp,
+	COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, '')), s.cwd, s.machine, s.agent, COALESCE(
 	(SELECT patch.observed_outcome FROM tool_calls patch
 	 WHERE tc.tool_name = 'apply_patch' AND tc.tool_use_id <> ''
 	   AND patch.message_id = tc.message_id AND patch.tool_use_id = tc.tool_use_id
@@ -92,12 +94,12 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 
 func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize int) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
 	}
@@ -115,10 +117,10 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	all := []FileHistoryCall{}
 	for rows.Next() {
 		var c FileHistoryCall
-		var toolID, stamp sql.NullString
+		var toolID, stamp, sessionTime sql.NullString
 		var index sql.NullInt64
 		var cwd string
-		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.agent, &c.Outcome); err != nil {
+		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &sessionTime, &cwd, &c.Machine, &c.agent, &c.Outcome); err != nil {
 			return result, err
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
@@ -128,7 +130,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
 		c.Timestamp = stamp.String
-		c.instant, _ = parseTimestamp(c.Timestamp)
+		c.instant, _ = ParseTimestamp(cmp.Or(c.Timestamp, sessionTime.String))
 		if !p.Since.IsZero() && c.instant.Before(p.Since) {
 			continue
 		}

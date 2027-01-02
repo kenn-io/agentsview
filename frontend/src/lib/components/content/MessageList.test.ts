@@ -290,6 +290,340 @@ describe("MessageList follow cancellation", () => {
     expect(loadOlder).toHaveBeenCalledOnce();
   });
 
+  it("asks for a failed older page again only once the reader scrolls", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    messages.loadError = "request timed out";
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).not.toHaveBeenCalled();
+
+    virtualizerMock.getVirtualItems.mockReturnValue([
+      { index: 40, key: "row-40", start: 4000, end: 4100 },
+    ]);
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).not.toHaveBeenCalled();
+    setVirtualRows(1);
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).toHaveBeenCalledOnce();
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  // Opens a long transcript whose second older read fails. The first waits for release().
+  async function openFailingHistory(matchHeight = 40, matchContent = "msg 3998", pageSize = 3) {
+    ui.followLatest = false;
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
+      id: "s1",
+      message_count: 4000,
+    } as Awaited<ReturnType<typeof SessionsService.getApiV1SessionsById>>);
+    const older = deferred<void>();
+    let olderPages = 0;
+    vi.spyOn(SessionsService, "getApiV1SessionsByIdMessages").mockImplementation(((
+      _path: unknown,
+      params: { from?: number },
+    ) => {
+      const newest = params.from ?? 3999;
+      const rows = Array.from({ length: pageSize }, (_, index) => newest - index).map((ordinal) =>
+        ordinal === 3998
+          ? { ...makeMessage(ordinal), content: matchContent }
+          : makeMessage(ordinal),
+      );
+      const page = { messages: rows, count: rows.length };
+      if (params.from === undefined) return Promise.resolve(page);
+      const read = olderPages++;
+      if (read === 1) return Promise.reject(new Error("request timed out"));
+      return read === 0 ? older.promise.then(() => page) : Promise.resolve(page);
+    }) as unknown as typeof SessionsService.getApiV1SessionsByIdMessages);
+    messages.clear();
+    const { element, instance, measureRow } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await messages.loadSession("s1");
+    await flushScrollUpdates();
+    // The fixture owns geometry; give find the viewport and row positions to aim by.
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    Object.defineProperty(list, "scrollTop", { get: () => element.scrollTop });
+    Object.defineProperty(list, "clientHeight", { value: 100 });
+    Object.defineProperty(list, "clientWidth", { value: 100 });
+    Object.defineProperty(list, "scrollHeight", { get: () => element.scrollHeight });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const row = this.closest<HTMLElement>(".virtual-row");
+      const start = Number(row?.style.transform.match(/translateY\((\d+)px\)/)?.[1]);
+      const top = row ? start - element.scrollTop : 0;
+      const height = row?.textContent?.includes("msg 3998") ? matchHeight : 40;
+      return new DOMRect(0, top, 100, row ? height : 100);
+    });
+    // Where a message sits below the top of the viewport, or above it when negative.
+    const position = (ordinal: number) => {
+      const row = [...document.querySelectorAll<HTMLElement>(".virtual-row")].find((node) =>
+        node.textContent?.includes(`msg ${ordinal}`),
+      );
+      return Number(row?.style.transform.match(/translateY\((\d+)px\)/)?.[1]) - element.scrollTop;
+    };
+    const onScreen = (ordinal: number) => position(ordinal) >= 0 && position(ordinal) < 100;
+    const release = () => older.resolve();
+    return { element, instance, measureRow, list, position, onScreen, release };
+  }
+
+  async function find(query: string) {
+    inSessionSearch.query = query;
+    inSessionSearch.open();
+    await vi.waitFor(() => expect(inSessionSearch.isActive).toBe(true));
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+  it("keeps the reader's place as find fails and they scroll for more", async () => {
+    const { element, list, position, onScreen, release } = await openFailingHistory();
+    await find("msg 3998");
+    await settle();
+    element.scrollTop = 100;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(0);
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    // The match was on screen, so find shows it again.
+    expect(onScreen(3998)).toBe(true);
+
+    element.scrollTop = 0;
+    await flushScrollUpdates();
+    expect(position(3995)).toBe(0);
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBe(3993));
+    await settle();
+    expect(position(3995)).toBe(0);
+  });
+
+  it("keeps the find match on screen when older rows settle at other heights", async () => {
+    const { element, instance, measureRow, position, onScreen, release } =
+      await openFailingHistory();
+    await find("msg 3998");
+    await settle();
+    // The message above the match is the top one on screen.
+    element.scrollTop = 50;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(50);
+    // As in a long transcript, heights change after the single place-keeping scroll.
+    instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => measureRow(0, 300));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+  });
+
+  it("keeps the reader's place when they have scrolled past the match in a tall message", async () => {
+    // jsdom has no text geometry: the matched word is the message's first line.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        const block = this.startContainer.parentElement!;
+        return new DOMRect(0, block.getBoundingClientRect().top, 100, 10);
+      },
+    });
+    onTestFinished(() => {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+    });
+    const { element, measureRow, position, release } = await openFailingHistory(1000);
+    measureRow(1, 1000);
+    await find("msg 3998");
+    await settle();
+    element.scrollTop = 300;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(-200);
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(position(3998)).toBe(-200);
+  });
+
+  it("keeps the reader's place when they have scrolled a code block away from the match", async () => {
+    // jsdom has no text geometry: put the matched word left of the code block's visible part.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        const block = this.startContainer.parentElement!;
+        return new DOMRect(10, block.getBoundingClientRect().top, 10, 10);
+      },
+    });
+    onTestFinished(() => {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+    });
+    const { element, position, release } = await openFailingHistory(40, "```\nmsg 3998\n```");
+    await find("msg 3998");
+    await settle();
+    element.scrollTop = 50;
+    await flushScrollUpdates();
+    const code = document.querySelector<HTMLElement>("pre[data-search-current]")!;
+    code.style.overflowX = "auto";
+    Object.defineProperties(code, {
+      clientWidth: { value: 60 },
+      clientHeight: { value: 40 },
+      scrollWidth: { value: 500 },
+      scrollLeft: { value: 200, writable: true },
+      getBoundingClientRect: {
+        value: () => {
+          const row = code.closest<HTMLElement>(".virtual-row")!;
+          const start = Number(row.style.transform.match(/translateY\((\d+)px\)/)?.[1]);
+          return new DOMRect(30, start - element.scrollTop, 60, 40);
+        },
+      },
+    });
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(code.scrollLeft).toBe(200);
+    expect(position(3998)).toBe(50);
+  });
+
+  // The message at the top of the viewport and where its row starts.
+  function topMessage(element: HTMLElement) {
+    return [...document.querySelectorAll<HTMLElement>(".virtual-row")]
+      .map((row) => ({
+        text: row.textContent?.match(/msg \d+/)?.[0],
+        offset: Number(row.style.transform.match(/translateY\((\d+)px\)/)?.[1]) - element.scrollTop,
+      }))
+      .sort((a, b) => a.offset - b.offset)
+      .find((row) => row.offset + 100 > 0)!;
+  }
+
+  // Hundreds of older rows land at once, far more than the rows on the page.
+  it("keeps the find match on screen when a long stretch of older messages lands", async () => {
+    const { element, onScreen, release } = await openFailingHistory(40, "msg 3998", 500);
+    await find("msg 3998");
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+    // The list moves a row while it settles, so it draws a different set of rows.
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => (element.scrollTop += 100));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+  });
+
+  it("shows the find match when older messages land as find scrolls to it", async () => {
+    const { element, position, release } = await openFailingHistory(1000, "msg 3998", 500);
+    await find("msg 3998");
+    await settle();
+    const found = position(3998);
+    element.scrollTop -= 4000;
+    await settle();
+    // Hold find's next frame so the older messages land before it gets to the match.
+    const frames: FrameRequestCallback[] = [];
+    const runFrame = rafSpy.getMockImplementation()!;
+    rafSpy.mockImplementation((frame: FrameRequestCallback) => frames.push(frame));
+    inSessionSearch.next();
+    await tick();
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    rafSpy.mockImplementation(runFrame);
+    frames.forEach((frame) => runFrame(frame));
+    await settle();
+    expect(position(3998)).toBe(found);
+  });
+
+  it("keeps a reader far from the match in place when a long stretch of older messages lands", async () => {
+    const { element, instance, measureRow, release } = await openFailingHistory(
+      40,
+      "msg 3998",
+      500,
+    );
+    await find("msg 3998");
+    await settle();
+    element.scrollTop -= 4000;
+    await settle();
+    // A browser has measured the rows on screen by now.
+    for (const row of instance.getVirtualItems()) measureRow(row.index, 100);
+    await settle();
+    element.scrollTop += 1;
+    await settle();
+    const before = topMessage(element);
+    // A height above the reader changes after the first place-keeping scroll.
+    instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => measureRow(0, 300));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(topMessage(element)).toEqual(before);
+  });
+
+  // Records every position the list is scrolled to.
+  function scrollPositions(element: HTMLElement) {
+    const tops: number[] = [];
+    element.addEventListener("scroll", () => tops.push(element.scrollTop));
+    return tops;
+  }
+
+  it("stays on a jump's target once older rows have loaded for it", async () => {
+    const { element, position, release } = await openFailingHistory(40, "msg 3998", 500);
+    const tops = scrollPositions(element);
+    component!.scrollToOrdinal(3200);
+    release();
+    await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBeLessThan(3200));
+    await settle();
+    expect(position(3200)).toBe(0);
+    // The target is near 24,000 and the reader's old place near 60,000.
+    const moved = tops.findIndex((top) => top < 30_000);
+    expect(tops.slice(moved).filter((top) => top > 30_000)).toEqual([]);
+  });
+
+  it("leaves a failed older page alone when the only scrolling was during the load", async () => {
+    const { element, list, release } = await openFailingHistory(40, "msg 3998", 500);
+    release();
+    await messages.loadOlder();
+    await settle();
+    // The second read fails; the reader turns the wheel while it is still running.
+    const failing = messages.loadOlder();
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await failing;
+    expect(messages.loadError).not.toBeNull();
+    const held = messages.messages.length;
+
+    element.scrollTop = 0;
+    await settle();
+    list.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(messages.messages).toHaveLength(held);
+  });
+
+  it("returns to the find match when the view mode or block filters change", async () => {
+    const { element, onScreen, release } = await openFailingHistory();
+    await find("msg 3998");
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+
+    element.scrollTop = 0;
+    ui.setTranscriptMode("focused");
+    await vi.waitFor(() => expect(onScreen(3998)).toBe(true));
+    await settle();
+
+    element.scrollTop = 0;
+    ui.setBlockVisible("assistant", false);
+    await vi.waitFor(() => expect(onScreen(3998)).toBe(true));
+  });
+
   it("keeps the visible row in place after an older page lands", async () => {
     ui.followLatest = false;
     virtualizerMock.scrollOffset = 25;
@@ -426,6 +760,24 @@ describe("MessageList follow cancellation", () => {
     pending.resolve();
     await flushScrollUpdates();
     expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(150);
+  });
+
+  it("draws only rows that exist when the view moves before older rows are counted", async () => {
+    ui.followLatest = false;
+    const rows = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => makeMessage(from + index));
+    messages.messages = rows(100, 150);
+    const { instance, element } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+
+    // As the store does: hold the reader's rows, then add the older ones above them.
+    messages.beforePrepend!();
+    messages.messages = rows(0, 150);
+    element.scrollTop = 2000;
+
+    expect(instance.getVirtualItems()).not.toContain(undefined);
+    await flushScrollUpdates();
   });
 
   it("restores the visible message after retrying an older page", async () => {

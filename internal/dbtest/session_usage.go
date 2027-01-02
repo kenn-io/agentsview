@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -37,7 +38,7 @@ func usagePinUserMessage(id, ts string) db.Message {
 	return db.Message{SessionID: id, Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5, Timestamp: ts}
 }
 
-func usagePinWrite(t *testing.T, d *db.DB, writes ...db.SessionBatchWrite) {
+func usagePinWrite(t *testing.T, d *archivedb.DB, writes ...db.SessionBatchWrite) {
 	t.Helper()
 	for i := range writes {
 		writes[i].ReplaceMessages = true
@@ -54,7 +55,7 @@ func usagePinWrite(t *testing.T, d *db.DB, writes ...db.SessionBatchWrite) {
 // with no usage (a single user message and no token data), one whose usage
 // comes from message token counts, one whose usage comes only from usage
 // events, and one with no usage yet that GrowSessionUsagePin adds usage to.
-func SeedSessionUsagePins(t *testing.T, d *db.DB) {
+func SeedSessionUsagePins(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  usagePinModel,
@@ -100,7 +101,7 @@ func SeedSessionUsagePins(t *testing.T, d *db.DB) {
 // GrowSessionUsagePin adds usage to the session SeedSessionUsagePins left
 // without usage, as a session still being written receives it: a usage
 // event, with the session row still carrying no token totals.
-func GrowSessionUsagePin(t *testing.T, d *db.DB) {
+func GrowSessionUsagePin(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const day = "2026-03-01T10:00:00Z"
 	usagePinWrite(t, d, db.SessionBatchWrite{
@@ -120,7 +121,7 @@ const usagePinNoUsageJSON = `{"session_id":%q,"agent":"codex","project":"usage-p
 // AssertSessionUsagePins checks every session SeedSessionUsagePins wrote,
 // with and without the breakdown, against the responses the session usage
 // endpoint returns for them.
-func AssertSessionUsagePins(t *testing.T, store db.Store) {
+func AssertSessionUsagePins(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		id, summary, breakdown string
@@ -162,7 +163,7 @@ func AssertSessionUsagePins(t *testing.T, store db.Store) {
 
 // AssertGrownSessionUsagePin checks the session GrowSessionUsagePin added
 // usage to.
-func AssertGrownSessionUsagePin(t *testing.T, store db.Store) {
+func AssertGrownSessionUsagePin(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	assertSessionUsagePin(t, store, UsagePinGrowingID,
 		`{"session_id":"codex:usage-pin-growing","agent":"codex","project":"usage-pins",
@@ -178,7 +179,7 @@ func AssertGrownSessionUsagePin(t *testing.T, store db.Store) {
 // assertSessionUsagePin reads the session without and with the breakdown.
 // The summary is the response without the breakdown; the response with it
 // differs only in its breakdown entries, which are empty when breakdown is.
-func assertSessionUsagePin(t *testing.T, store db.Store, id, summary, breakdown string) {
+func assertSessionUsagePin(t *testing.T, store archivedb.Store, id, summary, breakdown string) {
 	t.Helper()
 	if breakdown == "" {
 		breakdown = "[]"

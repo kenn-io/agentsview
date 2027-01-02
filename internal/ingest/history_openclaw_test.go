@@ -277,6 +277,58 @@ func TestReconcileProviderHistoryOpenClawSQLiteCoversUnblockedWithheldResult(t *
 	assert.Equal(t, ingest.HistoryPreserve, got.Action)
 }
 
+func TestReconcileProviderHistoryOpenClawSQLiteCoversLegacyImages(t *testing.T) {
+	t.Parallel()
+
+	const nested = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}`
+	const native = `{"type":"image","mimeType":"image/png","data":"AAEC"}`
+	const caption = `{"type":"text","text":"before"}`
+	const legacy = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"text":"before","type":"text"}]`
+	const changed = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"text":"changed","type":"text"}]`
+	const recovered = `[{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"image_url":"data:image/png;base64,AAEC","type":"input_image"},{"text":"before","type":"text"}]`
+
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		current string
+		stored  string
+		length  int
+		want    ingest.HistoryAction
+	}{
+		{"mixed archived image", "[" + nested + "," + native + "," + caption + "]", recovered, legacy, len(legacy), ingest.HistoryReplace},
+		{"mixed changed archive caption", "[" + nested + "," + native + "," + caption + "]", recovered, changed, len(changed), ingest.HistoryPreserve},
+		{"withheld nested image", "[" + nested + "," + caption + "]", legacy, "", len("before"), ingest.HistoryReplace},
+		{"missing native result", "", "", legacy, len(legacy), ingest.HistoryPreserve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := openClawSQLiteCandidate([]db.Message{
+				{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolUseID: "read", ToolName: "read", ResultContent: tc.current, ResultContentLength: len(tc.current),
+				}}},
+				{Ordinal: 1, Role: "user", Content: "additional turn"},
+			}, true)
+			candidate.Parsed.Messages = []parser.ParsedMessage{{ToolResults: []parser.ParsedToolResult{{
+				ToolUseID: "read", ContentRaw: tc.raw,
+			}}}}
+			stored := &ingest.PriorSession{
+				Session: candidate.Session,
+				Messages: []db.Message{{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolUseID: "read", ToolName: "read", ResultContent: tc.stored, ResultContentLength: tc.length,
+				}}}},
+			}
+
+			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, stored, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Action)
+			if tc.want == ingest.HistoryReplace {
+				require.Len(t, got.Candidate.Messages, 2)
+				assert.Equal(t, "additional turn", got.Candidate.Messages[1].Content)
+			}
+		})
+	}
+}
+
 func TestReconcileProviderHistoryOpenClawSQLitePreservesUsageMetadata(t *testing.T) {
 	t.Parallel()
 	t2 := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))
@@ -453,7 +505,7 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Equal(t, len(secretOut), got.Candidate.Messages[0].ToolCalls[0].ResultContentLength)
 	})
 
-	t.Run("image drop policy strips inline images on preserved session", func(t *testing.T) {
+	t.Run("image drop policy keeps archived images on preserved session", func(t *testing.T) {
 		t.Parallel()
 		prior := &ingest.PriorSession{
 			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
@@ -473,13 +525,12 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 			},
 		)
 		require.NoError(t, err)
-		assert.Equal(t, ingest.HistoryMerge, got.Action)
+		assert.Equal(t, ingest.HistoryPreserve, got.Action)
 		require.Len(t, got.Candidate.Messages, 1)
-		assert.NotContains(t, got.Candidate.Messages[0].ToolCalls[0].ResultContent, "aGVsbG8")
-		assert.Contains(t, got.Candidate.Messages[0].ToolCalls[0].ResultContent, "agentsview_image")
+		assert.Equal(t, imgOut, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
 	})
 
-	t.Run("blocked image output clears text before image drop so original length survives", func(t *testing.T) {
+	t.Run("blocking a preserved archived result clears its text and keeps its length", func(t *testing.T) {
 		t.Parallel()
 		prior := &ingest.PriorSession{
 			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
@@ -496,7 +547,6 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		got, err := ingest.ReconcileProviderHistory(
 			t.Context(), candidate, prior, ingest.ContentOptions{
 				BlockedResultCategories: map[string]bool{"Bash": true},
-				ToolResultImages:        config.ToolResultImagesDrop,
 			},
 		)
 		require.NoError(t, err)

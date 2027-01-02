@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/evener"
 )
 
 // RooCode and legacy Kilo mark context-management events as boundaries.
@@ -31,6 +32,8 @@ type CompactionSummariesRequest struct {
 	ExcludeLabels    []string `json:"exclude_labels,omitempty"`
 	LatestOnly       bool     `json:"latest_only,omitzero"`
 	MaxBytes         int      `json:"max_bytes,omitzero"`
+	// FinalByteLimit can lower MaxBytes to account for warnings raised during reads.
+	FinalByteLimit func(context.Context) int `json:"-"`
 }
 
 type CompactionSummary struct {
@@ -148,6 +151,9 @@ func compactionSummaries(ctx context.Context, svc SessionService, req Compaction
 			budget.record(&out, start, labels)
 		}
 	}
+	if req.FinalByteLimit != nil {
+		budget.maxBytes = min(budget.maxBytes, req.FinalByteLimit(ctx))
+	}
 	budget.finish(&out)
 	return out, nil
 }
@@ -204,8 +210,12 @@ type compactionLabels struct {
 }
 
 // Match the MCP SDK's HTML and JavaScript escaping, which also bounds CLI JSON.
+// A value that does not encode counts as too large, so it is never sent.
 func compactionJSONSize(v any) int {
-	data, _ := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return 1 << 30
+	}
 	return len(data)
 }
 
@@ -288,10 +298,10 @@ func appendCompactionSummary(out *CompactionSummariesResult, session db.Session,
 		return
 	}
 	if session.Agent == string(parser.AgentEvener) {
-		if m.SourceType == parser.EvenerEmptyCompactionSourceType {
+		if m.SourceType == evener.EvenerEmptyCompactionSourceType {
 			return
 		}
-		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != parser.EvenerLiteralCompactionSourceType {
+		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != evener.EvenerLiteralCompactionSourceType {
 			out.Ambiguous = append(out.Ambiguous, CompactionAmbiguity{SessionID: session.ID, Ordinal: m.Ordinal})
 			return
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 type findingPageBackend struct {
@@ -19,7 +20,7 @@ func (b findingPageBackend) QueryContext(ctx context.Context, query string, args
 	return b.database.QueryContext(ctx, query, args...)
 }
 
-func (findingPageBackend) ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any) {
+func (findingPageBackend) ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any) {
 	return `SELECT 'session-' || column1, 'rule', 'high', 'message',
   0, 0, 0, 0, 1, 0, 'redacted', 'v1', 'project', 'agent'
   FROM (VALUES (1), (2), (3)) LIMIT ? OFFSET ?`, []any{f.Limit + 1, f.Cursor}
@@ -30,18 +31,18 @@ func TestSessionsFindingPagination(t *testing.T) {
 	require.NoError(t, err)
 	defer database.Close()
 	sessions := NewSessions(findingPageBackend{database: database})
-	first, err := sessions.ListSecretFindings(t.Context(), db.SecretFindingFilter{Limit: 2})
+	first, err := sessions.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, first.Findings, 2)
 	assert.Equal(t, "session-1", first.Findings[0].SessionID)
 	assert.Equal(t, "session-2", first.Findings[1].SessionID)
 	assert.Equal(t, 2, first.NextCursor)
-	second, err := sessions.ListSecretFindings(t.Context(), db.SecretFindingFilter{Limit: 2, Cursor: first.NextCursor})
+	second, err := sessions.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{Limit: 2, Cursor: first.NextCursor})
 	require.NoError(t, err)
 	require.Len(t, second.Findings, 1)
 	assert.Equal(t, "session-3", second.Findings[0].SessionID)
 	assert.Zero(t, second.NextCursor)
-	empty, err := sessions.ListSecretFindings(t.Context(), db.SecretFindingFilter{Limit: 2, Cursor: 3})
+	empty, err := sessions.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{Limit: 2, Cursor: 3})
 	require.NoError(t, err)
 	assert.Nil(t, empty.Findings)
 	assert.Zero(t, empty.NextCursor)
@@ -150,4 +151,17 @@ func TestSessionsSkippedToolCallIndexesAndSecretFindingSource(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, ok)
+}
+
+func TestChildSessionsSameStart(t *testing.T) {
+	database, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	_, err = database.ExecContext(t.Context(), `CREATE TABLE sessions(id TEXT, parent_session_id TEXT, started_at TEXT, created_at TEXT, deleted_at TEXT);
+ INSERT INTO sessions VALUES ('b','parent','2024-06-01',NULL,NULL),('a','parent','2024-06-01',NULL,NULL)`)
+	require.NoError(t, err)
+	query, args := (SessionQueries{}).ChildSessionsSQL("id", "parent")
+	var first string
+	require.NoError(t, database.QueryRowContext(t.Context(), query, args...).Scan(&first))
+	require.Equal(t, "a", first)
 }

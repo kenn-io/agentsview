@@ -3,12 +3,14 @@ package sync
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -53,7 +55,7 @@ func TestVSCodeCopilotSharedToolCallIDResyncPreservesIdentity(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err = db.OpenIsolated(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.Equal(t, previousVersion, database.GetSessionDataVersion(t.Context(), before.ID))
@@ -111,7 +113,7 @@ func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err = db.OpenIsolated(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
@@ -123,4 +125,54 @@ func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
 	require.NotNil(t, after)
 	assert.Equal(t, "My Project", after.Project)
 	assert.Equal(t, before.FilePath, after.FilePath)
+}
+
+func TestCopilotTerminalAndTitleUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const terminal = "workspaceStorage/workspace-hash/chatSessions/terminal.json"
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/" + terminal)
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, terminal), data)
+	const named = "session-state/named"
+	require.NoError(t, os.CopyFS(filepath.Join(root, named), os.DirFS("../parser/testdata/data-version-corpus/copilot/"+named)))
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}, parser.AgentCopilot: {root}}, Machine: "local"}
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 2, stats.Synced)
+	const sid = "vscode-copilot:terminal"
+	before, err := database.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM tool_result_events;
+ UPDATE tool_calls SET result_content='', result_content_length=0;
+ UPDATE sessions SET data_version=275,tool_failure_signal_count=0;
+ UPDATE sessions SET session_name='"Fix: the login bug"' WHERE agent='copilot';
+ PRAGMA user_version=275`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	require.Equal(t, 2, upgraded.SyncAll(ctx, nil).Synced)
+	after, err := reopened.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.FilePath, after.FilePath)
+	assert.Equal(t, 1, after.ToolFailureSignalCount)
+	page, err := reopened.SearchContent(ctx, db.ContentSearchFilter{Pattern: "failed", IncludeOneShot: true, FailedOnly: true, Sources: []string{"tool_result"}})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "test   failed")
+	cli, err := reopened.GetSessionFull(ctx, "copilot:named")
+	require.NoError(t, err)
+	require.NotNil(t, cli)
+	assert.Equal(t, new("Fix: the login bug"), cli.SessionName)
 }

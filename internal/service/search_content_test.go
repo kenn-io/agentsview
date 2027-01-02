@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -23,7 +24,7 @@ const fakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
 // whose content contains the given text. The session has UserMessageCount=2
 // so it is not excluded by the default one-shot filter.
 func seedServiceSearchSession(
-	t *testing.T, d *db.DB, id, project, msgContent string,
+	t *testing.T, d *archivedb.DB, id, project, msgContent string,
 ) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, d, id, project, []db.Message{
@@ -72,13 +73,13 @@ func TestDirectSearchContentFTSSourceGuard(t *testing.T) {
 	assert.Contains(t, err.Error(), "messages only")
 }
 
-// fakeContentStore is a minimal db.Store fake for context-enrichment tests:
+// fakeContentStore is a minimal archivedb.Store fake for context-enrichment tests:
 // only SearchContent and GetMessagesWindow are implemented; every other
 // Store method comes from the embedded nil interface and would panic if a
 // test path reached it (none of these tests exercise anything else).
 type fakeContentStore struct {
 	mu sync.Mutex
-	db.Store
+	archivedb.Store
 	page           db.ContentSearchPage
 	pagesByPattern map[string]db.ContentSearchPage
 	lastFilter     db.ContentSearchFilter
@@ -376,6 +377,51 @@ func contextWindowFixture(sessionID string, anchor int) []db.Message {
 	}
 }
 
+func TestDirectSearchContentContextCountsVisibleMessages(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	const id = "review"
+	msgs := []db.Message{
+		dbtest.UserMsg(id, 0, "Start"),
+		dbtest.AsstMsg(id, 1, "Which migration?"),
+		dbtest.UserMsg(id, 2, "Notes loaded"),
+		dbtest.UserMsg(id, 3, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 4, "Settings loaded"),
+		dbtest.AsstMsg(id, 5, "I propose amber"),
+		dbtest.UserMsg(id, 6, "Notes loaded"),
+		dbtest.UserMsg(id, 7, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 8, "Approved"),
+		dbtest.AsstMsg(id, 9, "Done"),
+	}
+	msgs[2].IsSystem, msgs[4].IsSystem, msgs[6].IsSystem = true, true, true
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", msgs, dbtest.WithMessageCounts(len(msgs), 2))
+	be := service.NewReadOnlyBackend(d)
+	for _, tc := range []struct {
+		pattern       string
+		exclude       bool
+		before, after []int
+	}{
+		{"amber", true, []int{0, 1}, []int{8, 9}},
+		{"amber", false, []int{3, 4}, []int{6, 7}},
+		{"Which", true, []int{0}, []int{5, 8}},
+	} {
+		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: tc.pattern, Mode: "substring", Context: 2, ExcludeSystem: tc.exclude,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Matches, 1)
+		m := res.Matches[0]
+		require.Len(t, m.ContextBefore, len(tc.before))
+		require.Len(t, m.ContextAfter, len(tc.after))
+		for i, ordinal := range tc.before {
+			assert.Equal(t, ordinal, m.ContextBefore[i].Ordinal)
+		}
+		for i, ordinal := range tc.after {
+			assert.Equal(t, ordinal, m.ContextAfter[i].Ordinal)
+		}
+	}
+}
+
 func TestDirectSearchContentContextEnrichment(t *testing.T) {
 	t.Parallel()
 	const sess = "s1"
@@ -560,7 +606,7 @@ func TestDirectSearchContentContextSkipsNegativeOrdinal(t *testing.T) {
 }
 
 type cancelConceptStore struct {
-	db.Store
+	archivedb.Store
 	started     chan struct{}
 	canceledErr error
 }

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -16,7 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -120,11 +119,6 @@ func configureHuma() {
 	})
 }
 
-type requestInfo struct {
-	RemoteAddr string
-	Forwarded  bool
-}
-
 //nolint:recvcheck // Huma discovers Schema on values and mutates parameters through pointers.
 type optionalIntParam struct {
 	Value int
@@ -179,32 +173,57 @@ func optionalBoolValue(p optionalBoolParam) *bool {
 }
 
 const (
-	ctxKeyHumaRequestInfo contextKey = 100
-	ctxKeyHumaServer      contextKey = 101
+	ctxKeyHumaLocalhost contextKey = 100
+	ctxKeyHumaServer    contextKey = 101
 )
 
 func (s *Server) humaRequestInfoMiddleware(ctx huma.Context, next func(huma.Context)) {
-	info := requestInfo{
-		RemoteAddr: ctx.RemoteAddr(),
-		Forwarded: ctx.Header("X-Forwarded-For") != "" ||
-			ctx.Header("X-Real-IP") != "" ||
-			ctx.Header("Forwarded") != "",
-	}
+	r, _ := humago.Unwrap(ctx)
 	ctx = huma.WithValue(ctx, ctxKeyHumaServer, s)
-	next(huma.WithValue(ctx, ctxKeyHumaRequestInfo, info))
+	next(huma.WithValue(ctx, ctxKeyHumaLocalhost, isLocalhostRequest(r)))
 }
 
 func isLocalhostContext(ctx context.Context) bool {
-	info, _ := ctx.Value(ctxKeyHumaRequestInfo).(requestInfo)
-	if restrictedIngress(ctx) || info.Forwarded {
-		return false
+	local, _ := ctx.Value(ctxKeyHumaLocalhost).(bool)
+	return local
+}
+
+// onlySameComputer also admits a client that reached the server through one of
+// this computer's own addresses, as the CLI does when the server binds one.
+func (s *Server) onlySameComputer(refusal string) func(*huma.Operation) {
+	return func(op *huma.Operation) {
+		op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
+			r, _ := humago.Unwrap(ctx)
+			if !isLocalConnection(r, true) {
+				_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, refusal)
+				return
+			}
+			next(ctx)
+		})
 	}
-	host, _, err := net.SplitHostPort(info.RemoteAddr)
-	if err != nil {
-		host = info.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+}
+
+// schemaPrefixes keeps the published schema names of types that moved out of
+// another package. Clients depend on the names, so they do not follow the Go
+// package.
+var schemaPrefixes = map[string]string{
+	"db/sourcedb":       "Db",
+	"db/listingdb":      "Db",
+	"db/projectdb":      "Db",
+	"db/usagedb":        "Db",
+	"db/conversationdb": "Db",
+	"db/searchdb":       "Db",
+	"db/artifactdb":     "Db",
+	"db/annotationdb":   "Db",
+	"db/recalldb":       "Db",
+	"db/rebuilddb":      "Db",
+	"db/analyticsdb":    "Db",
+	"db/exportdb":       "Db",
+	"launch":            "",
+	"filewatch":         "Sync",
+	"sync/sessionwrite": "Sync",
+	"publish":           "",
+	"db/frictiondb":     "Db",
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {
@@ -222,6 +241,9 @@ func agentsViewSchemaNamer(t reflect.Type, hint string) string {
 		return name
 	}
 	pkg := strings.TrimPrefix(pkgPath, internalPrefix)
+	if prefix, ok := schemaPrefixes[pkg]; ok {
+		return prefix + name
+	}
 	pkg = strings.NewReplacer("/", "", "-", "", "_", "").Replace(pkg)
 	if pkg == "" {
 		return name
@@ -555,7 +577,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 	appendHeader("Retry-After", writerClosedRetryAfterSeconds)
 	message := "archive is read-only for a maintenance pass; retry after it finishes"
 	if stale {
-		message = "archive is read-only while it rebuilds"
+		message = "archive is read-only while it rebuilds; retry after it finishes"
 	}
 	return &apiResponseError{
 		Status:  http.StatusServiceUnavailable,
@@ -568,7 +590,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 // the 503 + Retry-After instead of an HTTP-200 SSE error event or a generic
 // 500 (mirrors the push handlers' pre-stream gate).
 func (s *Server) rejectWriterClosedWrite() error {
-	if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
+	if local, ok := s.db.(*archivedb.DB); ok && local.WriterClosed() {
 		return writerClosedError(s.archiveStale())
 	}
 	return nil
@@ -583,7 +605,7 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 	if s.engine != nil {
 		return s.engine.RunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		if s.cfg.HostedRawMode() || local.ReadOnly() {
 			return db.ErrReadOnly
 		}
@@ -601,7 +623,7 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 	if s.engine != nil {
 		return s.engine.TryRunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		if s.cfg.HostedRawMode() || local.ReadOnly() {
 			return db.ErrReadOnly
 		}

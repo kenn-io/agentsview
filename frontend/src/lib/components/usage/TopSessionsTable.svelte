@@ -7,10 +7,7 @@
   import { formatAgentName, truncate } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { formatMoney } from "../../money.js";
-  import {
-    ALL_TOKEN_TYPES,
-    sumSelectedTokens,
-  } from "../../stores/usageTokenTypes.js";
+  import { ALL_TOKEN_TYPES, sumSelectedTokens } from "../../stores/usageTokenTypes.js";
 
   function handleRowClick(sessionId: string) {
     router.navigateToSession(sessionId);
@@ -58,11 +55,7 @@
   {:else if sessions.length > 0}
     <div class="session-list" {@attach overlayScrollbars({ axis: "y" })}>
       {#each sessions as row, i (row.sessionId)}
-        <button
-          type="button"
-          class="session-row"
-          onclick={() => handleRowClick(row.sessionId)}
-        >
+        <button type="button" class="session-row" onclick={() => handleRowClick(row.sessionId)}>
           <span class="rank">{i + 1}</span>
           <span class="session-info">
             <span class="session-label">
@@ -71,20 +64,18 @@
               </span>
               {truncate(row.displayName || row.sessionId.slice(0, 12), 100)}
             </span>
-            <span class="session-project">
-              {row.project} &middot; {row.sessionId}
-            </span>
+            <span class="session-project">{row.project} &middot; {row.sessionId}</span>
           </span>
           <span class="session-tokens">
             {formatCount(
-              isTokenMode
-                ? sumSelectedTokens(row, usage.selectedTokenTypes)
-                : row.totalTokens,
+              isTokenMode ? sumSelectedTokens(row, usage.selectedTokenTypes) : row.totalTokens,
             )}
           </span>
           {#if !isTokenMode}
             <span class="session-cost">
-              {formatMoney(row.cost)}
+              {row.unpriced && row.cost.microdollars === 0
+                ? m.usage_unpriced()
+                : formatMoney(row.cost)}
             </span>
           {/if}
         </button>
@@ -205,6 +196,4 @@
     padding: 24px;
     text-align: center;
   }
-
-
 </style>

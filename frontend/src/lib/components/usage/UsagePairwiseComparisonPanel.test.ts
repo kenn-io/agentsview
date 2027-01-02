@@ -253,6 +253,27 @@ describe("UsagePairwiseComparisonPanel", () => {
     unmount(component);
   });
 
+  it.each([
+    ["the project name", "beta", "Project: beta"],
+    ["the project key without totals", null, "Project: pl1:sha256:beta"],
+    // The server sends an empty name for a folder such as "notes:v2".
+    ["the project key for a blank name", "", "Project: pl1:sha256:beta"],
+  ])("heads a project column with %s", async (_name, project, heading) => {
+    if (project === null) usage.summary = null;
+    else usage.summary!.projectTotals[1]!.project = project;
+    const component = mount(UsagePairwiseComparisonPanel, {
+      target: document.body,
+    });
+    await tick();
+
+    const headings = [...document.querySelectorAll("thead th")].map((cell) =>
+      cell.textContent!.trim(),
+    );
+    expect(headings).toEqual(["Metric", "Model: claude-sonnet-4-20250514", heading, "Delta"]);
+
+    unmount(component);
+  });
+
   it("renders null backend ratios as the empty-state marker", async () => {
     usage.pairwiseComparison = {
       ...pairwiseComparison(),
@@ -308,6 +329,47 @@ describe("UsagePairwiseComparisonPanel", () => {
       );
       expect(headers).toContain("Uncached Input");
       expect(headers).not.toContain("Input Tokens");
+
+      unmount(component);
+    },
+  );
+
+  it.each([
+    { side: "left", mark: "model" },
+    { side: "right", mark: "project" },
+    { side: "right", mark: "nothing" },
+  ] as const)(
+    "shows a zero cost as Unpriced only when marked: $side side, $mark",
+    async ({ side, mark }) => {
+      usage.summary = usageSummary();
+      const comparison = pairwiseComparison();
+      comparison[side].unpriced = mark !== "nothing";
+      comparison[side].totalCost = testMoney(0);
+      comparison[side].costPerSession = testMoney(0);
+      usage.pairwiseComparison = comparison;
+      const component = mount(UsagePairwiseComparisonPanel, { target: document.body });
+      await tick();
+
+      const cells = (label: string) => {
+        const row = [...document.querySelectorAll("tbody tr")].find(
+          (tr) => tr.querySelector("th")!.textContent!.trim() === label,
+        )!;
+        return [...row.querySelectorAll("td")].map((cell) =>
+          cell.textContent!.replace(/\s+/g, " ").trim(),
+        );
+      };
+      const zero = mark === "nothing" ? "$0.00" : "Unpriced";
+      const expected = (other: string, delta: string) => [
+        ...(side === "left" ? [zero, other] : [other, zero]),
+        mark === "nothing" ? delta : "None None",
+      ];
+      expect(cells("Total Cost")).toEqual(
+        expected(side === "left" ? "$5.50" : "$4.00", "+$1.50 +37.5%"),
+      );
+      expect(cells("Cost / Session")).toEqual(
+        expected(side === "left" ? "$5.50" : "$2.00", "+$3.50 +175.0%"),
+      );
+      expect(cells("Sessions")).toEqual(["2", "1", "-1 -50.0%"]);
 
       unmount(component);
     },

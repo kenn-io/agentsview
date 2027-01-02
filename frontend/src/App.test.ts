@@ -389,6 +389,63 @@ it("keeps the first analytics range for a window_days=90 deep link", async () =>
   expect(analytics.windowDays).toBe(90);
 });
 
+it("preserves msg and deep-link params on an open session across midnight refresh", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-10T23:55:00"));
+  stubAppDependencies();
+  vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue({
+    sessions: [],
+    total: 0,
+  });
+  const initialParams = {
+    window_days: "7",
+    date_from: "2026-06-04",
+    date_to: "2026-06-10",
+    msg: "12",
+    call: "1",
+    tool_use_id: "tu_1",
+    rev: "2",
+    fp: "abc",
+  };
+  window.history.replaceState(
+    null,
+    "",
+    "/sessions/session-1?window_days=7&date_from=2026-06-04&date_to=2026-06-10&msg=12&call=1&tool_use_id=tu_1&rev=2&fp=abc",
+  );
+  router.route = "sessions";
+  router.sessionId = "session-1";
+  router.params = { ...initialParams };
+  router.isRootPath = false;
+  sessions.activeSessionId = "session-1";
+  sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, 7);
+
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  vi.setSystemTime(new Date("2026-06-11T00:05:00"));
+  await sessions.load();
+  await flushEffects();
+
+  expect(router.params).toMatchObject({
+    window_days: "7",
+    date_from: "2026-06-05",
+    date_to: "2026-06-11",
+    msg: "12",
+    call: "1",
+    tool_use_id: "tu_1",
+    rev: "2",
+    fp: "abc",
+  });
+  const qs = new URLSearchParams(window.location.search);
+  expect(qs.get("msg")).toBe("12");
+  expect(qs.get("call")).toBe("1");
+  expect(qs.get("tool_use_id")).toBe("tu_1");
+  expect(qs.get("rev")).toBe("2");
+  expect(qs.get("fp")).toBe("abc");
+  expect(qs.get("date_from")).toBe("2026-06-05");
+  expect(qs.get("date_to")).toBe("2026-06-11");
+});
+
 function mockAnalyticsPanels() {
   for (const panel of [
     "Summary",
@@ -556,6 +613,7 @@ describe("saved remote API version", () => {
           onmessage: null,
           postMessage: (value: unknown) => requests.push(value),
           start() {},
+          close() {},
         };
       },
     );
@@ -722,7 +780,7 @@ describe("App session URL date state", () => {
       start: () => void;
     };
     class Worker {
-      port = { onmessage: null, postMessage: vi.fn(), start() {} };
+      port = { onmessage: null, postMessage: vi.fn(), start() {}, close() {} };
       constructor() {
         port = this.port;
       }
@@ -1680,7 +1738,7 @@ describe("App root Sessions landing", () => {
       expect(yokedDates.range).toEqual(shared);
       expect([analytics.from, analytics.to]).toEqual(range);
       expect(analytics.selectedDate).toBe("2026-04-10");
-      expect(sessions.listDay).toBe("2026-04-10");
+      expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
 
       sessions.activeSessionId = "session-1";
       await flushEffects();
@@ -1689,9 +1747,30 @@ describe("App root Sessions landing", () => {
       await flushEffects();
 
       expect(analytics.selectedDate).toBe("2026-04-10");
-      expect(sessions.listDay).toBe("2026-04-10");
+      expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
     },
   );
+
+  it("returns to the page's period after a selected date range is cleared", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    mockAnalyticsPanels();
+    setRootUrl();
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    const period = [analytics.from, analytics.to];
+    const location = window.location.pathname + window.location.search;
+
+    analytics.setActivitySelection("2026-04-10", "2026-04-12");
+    await flushEffects();
+    expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-12" });
+    expect(analytics.selectedActivityRange).toEqual({ from: "2026-04-10", to: "2026-04-12" });
+
+    analytics.clearActivitySelection();
+    await flushEffects();
+    expect([analytics.from, analytics.to]).toEqual(period);
+    expect(window.location.pathname + window.location.search).toBe(location);
+  });
 
   it("loads the session list once when the range changes with a heatmap day selected", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1739,7 +1818,7 @@ describe("App root Sessions landing", () => {
     router.navigate("usage");
     await flushEffects();
 
-    expect(sessions.listDay).toBe("2026-04-10");
+    expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
     expect(document.querySelector(".usage-page")).not.toBeNull();
     expect(document.querySelector(".active-filters")).toBeNull();
   });

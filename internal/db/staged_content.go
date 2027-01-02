@@ -11,6 +11,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -21,6 +22,8 @@ import (
 // memory, so neither the event contents nor the summaries ever live as one
 // full in-memory session slice.
 type StagedToolResults interface {
+	// PublishToolResultImages runs under the archive writer lock before ATTACH.
+	PublishToolResultImages(ctx context.Context) error
 	// ResolveSummary returns the stored result summary and its length for
 	// one tool call. A summary identical to its sole event is omitted,
 	// while its length and the content-failure verdict retain the full text.
@@ -109,21 +112,6 @@ func (db *DB) ReplaceSessionContentStaged(
 ) error {
 	return db.replaceSessionContentStaged(
 		ctx, sessionID, msgs, staged, blocked, signalsFn, nil, nil, nil,
-	)
-}
-
-// ReplaceSessionContentStagedWithCheckpoint is the staged publish plus an
-// in-transaction parser checkpoint upsert, so content and resume state
-// commit atomically.
-func (db *DB) ReplaceSessionContentStagedWithCheckpoint(
-	ctx context.Context,
-	sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool,
-	signalsFn StagedSignalsFunc,
-	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-) error {
-	return db.replaceSessionContentStaged(
-		ctx, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, nil,
 	)
 }
 
@@ -342,29 +330,29 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
+	if err := ReconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
 		return err
 	}
 	// The staged transcript is byte-for-byte identical, so preserve every
 	// message/tool row and the transcript revision. Metadata, detector rules,
 	// and prior failed post-processing may still have changed; refresh every
 	// derived projection in one transaction with the checkpoint.
-	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+	if !db.UsageOnlyStorage() {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if err := updateSessionAutomationFromMessagesTx(tx, sessionID); err != nil {
+	if err := UpdateSessionAutomationFromMessagesTx(tx, sessionID); err != nil {
 		return err
 	}
 	if signals != nil {
 		if err := updateSessionSignalsTx(tx, sessionID, *signals); err != nil {
 			return err
 		}
-		if err := replaceSecretFindingsTx(
+		if err := ReplaceSecretFindingsTx(
 			tx, sessionID, findings,
 			signals.SecretLeakCount, signals.SecretsRulesVersion,
 		); err != nil {
@@ -421,16 +409,28 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
-	assetsDir := db.AssetsDir()
-	if db.ToolResultImages() == config.ToolResultImagesDrop {
-		assetsDir = ""
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+
+	// Cleanup checks committed references under Mu. Keep the inline bytes
+	// until we own that lock, then hold it through the reference commit.
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	if write != nil {
+		*write = db.storageSessionBatchWrite(*write, cutoff)
+		msgs = write.Messages
+	} else {
+		msgs = db.ProjectToolPayloads(msgs, cutoff)
+		assetsDir := db.AssetsDir()
+		if db.ToolResultImages() == config.ToolResultImagesDrop {
+			assetsDir = ""
+		}
+		msgs = PublishUserImages(msgs, assetsDir)
 	}
-	msgs = PublishUserImages(msgs, assetsDir)
+	if err := staged.PublishToolResultImages(ctx); err != nil {
+		return err
+	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("pinning writer connection: %w", err)
 	}
@@ -453,7 +453,7 @@ func (db *DB) replaceSessionContentStaged(
 		return err
 	}
 
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		tx, sessionID,
 	)
 	if err != nil {
@@ -475,7 +475,7 @@ func (db *DB) replaceSessionContentStaged(
 			return fmt.Errorf("fingerprinting stored staged content: %w", err)
 		}
 	}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
@@ -483,7 +483,7 @@ func (db *DB) replaceSessionContentStaged(
 	// The floor compares message rows only; loading tool content would undo
 	// the bounded memory staging exists for.
 	var stored []Message
-	active, err := conversationExportActiveTx(tx)
+	active, err := ConversationExportActiveTx(tx)
 	if err != nil {
 		return err
 	}
@@ -499,6 +499,13 @@ func (db *DB) replaceSessionContentStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {
 		return err
+	}
+	// Staging streams results straight from scratch, bypassing the ordinary
+	// message projection. Apply retention before fingerprinting or publishing.
+	if !cutoff.IsZero() {
+		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
+			return err
+		}
 	}
 	contentUnchanged := false
 	if hadStoredContent {
@@ -540,47 +547,47 @@ func (db *DB) replaceSessionContentStaged(
 			return fmt.Errorf("computing staged signals for %s: %w", sessionID, err)
 		}
 	}
-	if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+	if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 		return err
 	}
-	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+	if !db.UsageOnlyStorage() {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
-	if err := refreshImageTextOccurrencesTx(tx, sessionID); err != nil {
+	if err := RefreshImageTextOccurrencesTx(tx, sessionID); err != nil {
 		return err
 	}
-	if err := reconcileRecallEvidenceForSessionTx(
+	if err := ReconcileRecallEvidenceForSessionTx(
 		ctx, tx, sessionID, &pendingRecallRevocations,
 	); err != nil {
 		return err
 	}
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if err := updateSessionAutomationFromMessagesTx(tx, sessionID); err != nil {
+	if err := UpdateSessionAutomationFromMessagesTx(tx, sessionID); err != nil {
 		return err
 	}
 	if signalsFn != nil {
 		if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 			return err
 		}
-		if err := replaceSecretFindingsTx(tx, sessionID, findings,
+		if err := ReplaceSecretFindingsTx(tx, sessionID, findings,
 			signals.SecretLeakCount, signals.SecretsRulesVersion); err != nil {
 			return err
 		}
 	} else {
 		// Changed content cannot retain findings or signal freshness from the
 		// previous transcript, even when this import skips recomputation.
-		if err := replaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
+		if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 			return err
 		}
-		if err := invalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
+		if err := InvalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		tx, sessionID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return err
@@ -607,7 +614,7 @@ func (db *DB) replaceSessionContentStaged(
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	pendingRecallRevocations.flush()
+	pendingRecallRevocations.Flush()
 	return nil
 }
 
@@ -653,7 +660,7 @@ func replaceSessionMessagesTxStaged(
 		return err
 	}
 	if len(msgs) == 0 {
-		return restorePinsTx(tx, sessionID, pins)
+		return RestorePinsTx(tx, sessionID, pins)
 	}
 
 	ids, err := insertMessagesTx(tx, msgs)
@@ -685,6 +692,7 @@ func replaceSessionMessagesTxStaged(
 		}
 		for callIdx := range m.ToolCalls {
 			tc := ToolCall{
+				payloadStripped:   m.ToolCalls[callIdx].payloadStripped,
 				MessageID:         ids[i],
 				SessionID:         m.SessionID,
 				ToolName:          m.ToolCalls[callIdx].ToolName,
@@ -769,7 +777,7 @@ func replaceSessionMessagesTxStaged(
 	if err := insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages)); err != nil {
 		return err
 	}
-	return restorePinsTx(tx, sessionID, pins)
+	return RestorePinsTx(tx, sessionID, pins)
 }
 
 // toolCallStagedChunkBytes bounds resolved summary content in addition to
@@ -781,31 +789,31 @@ const toolCallStagedChunkBytes = 16 << 20
 func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWrite,
 	staged StagedToolResults, blocked map[string]bool, signals StagedSignalsFunc,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
-	sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+	sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
 		return err
 	}
-	write = db.storageSessionBatchWrite(sanitized)
-	if err := db.replaceSessionContentStaged(ctx, write.Session.ID, write.Messages, staged, blocked, signals,
-		write.Checkpoint, write.CheckpointBlobs, &write); err != nil {
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	if err := db.replaceSessionContentStaged(ctx, sanitized.Session.ID, sanitized.Messages, staged, blocked, signals,
+		sanitized.Checkpoint, sanitized.CheckpointBlobs, &sanitized); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{write.Session.ID})
+	db.NotifyUsageSessions([]string{write.Session.ID})
 	return nil
 }
 
 func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) error {
 	if write == nil {
-		return checkSessionPushReservationTx(ctx, tx, sessionID)
+		return CheckSessionPushReservationTx(ctx, tx, sessionID)
 	}
 	result, err := db.upsertSessionBatchTx(ctx, tx, *write)
 	if err != nil {
 		return err
 	}
-	queries := contextTransaction{ctx: ctx, tx: tx}
+	queries := ContextTransaction{Ctx: ctx, Tx: tx}
 	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result); err != nil {
 		return err
 	}

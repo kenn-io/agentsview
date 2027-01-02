@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { render } from "@testing-library/svelte";
@@ -223,6 +224,10 @@ describe("BranchPicker", () => {
     expect(rowNames()).toEqual(["gamma", "alpha", "beta"]);
     expect(document.activeElement?.textContent?.trim()).toBe("gamma");
 
+    for (const event of composingKeydowns("Escape")) document.activeElement!.dispatchEvent(event);
+    await flush();
+    expect(document.querySelector("[role=listbox]")).not.toBeNull();
+
     document.activeElement!.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
@@ -230,6 +235,108 @@ describe("BranchPicker", () => {
 
     expect(document.querySelector("[role=listbox]")).toBeNull();
     view.unmount();
+  });
+
+  describe("dismissal", () => {
+    async function openPicker() {
+      const search = vi.fn().mockResolvedValue({
+        branches: [{ branch: "alpha" }],
+        has_more: false,
+      });
+      const view = render(BranchPicker, {
+        mode: "multi",
+        selected: [],
+        projects: [],
+        search,
+        label: "Branch",
+        allLabel: "All branches",
+        placeholder: "Search branches",
+        clearSearchLabel: "Clear branch search",
+        loadingLabel: "Loading branches…",
+        emptyLabel: "No matching branches",
+        refineLabel: "More branches exist. Refine your search.",
+        onChange: () => {},
+      });
+      const trigger = document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!;
+      trigger.click();
+      await flush();
+      return { view, trigger };
+    }
+
+    async function pressEscape(init: KeyboardEventInit = {}) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      document.activeElement!.dispatchEvent(event);
+      await flush();
+      return event;
+    }
+
+    const list = () => document.querySelector("[role=listbox]");
+
+    it("clears the search text first, then closes and returns focus", async () => {
+      const { view, trigger } = await openPicker();
+      const input = document.querySelector<HTMLInputElement>("input")!;
+      input.value = "alp";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await flush();
+
+      expect((await pressEscape()).defaultPrevented).toBe(true);
+      expect(input.value).toBe("");
+      expect(list()).not.toBeNull();
+
+      expect((await pressEscape()).defaultPrevented).toBe(true);
+      expect(list()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      view.unmount();
+    });
+
+    it("claims Escape while focus is on the trigger or nowhere", async () => {
+      const { view, trigger } = await openPicker();
+      trigger.focus();
+      expect((await pressEscape()).defaultPrevented).toBe(true);
+      expect(list()).toBeNull();
+      // A held key repeats. Its repeats must not reach the page behind.
+      expect((await pressEscape({ repeat: true })).defaultPrevented).toBe(true);
+
+      trigger.click();
+      await flush();
+      (document.activeElement as HTMLElement).blur();
+      expect(document.activeElement).toBe(document.body);
+      expect((await pressEscape()).defaultPrevented).toBe(true);
+      expect(list()).toBeNull();
+
+      expect((await pressEscape()).defaultPrevented).toBe(false);
+      view.unmount();
+    });
+
+    it("closes on a press outside or when focus moves outside, not inside", async () => {
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      const { view, trigger } = await openPicker();
+
+      const row = document.querySelector<HTMLElement>("[data-branch=alpha]")!;
+      row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      row.focus();
+      await flush();
+      expect(list()).not.toBeNull();
+
+      outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await flush();
+      expect(list()).toBeNull();
+
+      trigger.click();
+      await flush();
+      expect(list()).not.toBeNull();
+      outside.focus();
+      await flush();
+      expect(list()).toBeNull();
+      expect(document.activeElement).toBe(outside);
+      view.unmount();
+    });
   });
 
   it("gives the full name of a branch too long for its row or the trigger", async () => {

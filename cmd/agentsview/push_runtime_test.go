@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -54,7 +56,7 @@ func pushRuntimeServer(
 	pushHandler http.HandlerFunc,
 ) *httptest.Server {
 	t.Helper()
-	return daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	return runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		pushPath: pushHandler,
 	})
 }
@@ -75,6 +77,6 @@ func newDaemonArchiveWriteBackendForTest(
 ) daemonArchiveWriteBackend {
 	return daemonArchiveWriteBackend{
 		appCfg: appCfg,
-		tr:     transport{Mode: transportHTTP, URL: url},
+		tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: url},
 	}
 }

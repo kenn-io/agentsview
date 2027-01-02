@@ -19,6 +19,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -480,7 +481,7 @@ func TestBuildMatchingClassifierAuditEmbedsLateWorker(t *testing.T) {
 			gen := fakeGeneration("fake-model")
 			_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
 			require.NoError(t, err)
-			raw, err := sql.Open("sqlite3", archive.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", archive.Path())
 			require.NoError(t, err)
 			defer raw.Close()
 			_, err = raw.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, ended_at, user_message_count, is_automated)
@@ -489,7 +490,7 @@ func TestBuildMatchingClassifierAuditEmbedsLateWorker(t *testing.T) {
 			_, err = raw.ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content) VALUES ('late-worker', 0, 'user', 'older worker content')`)
 			require.NoError(t, err)
 			require.NoError(t, archive.Close())
-			repaired, err := db.Open(ctx, archive.Path())
+			repaired, err := archivedb.Wrap(db.Open(ctx, archive.Path()))
 			require.NoError(t, err)
 			defer repaired.Close()
 			result, err := ix.Build(ctx, repaired, fakeBuildEncoder(), gen, BuildOptions{})
@@ -545,7 +546,7 @@ func TestBuildClassifierChangeEmbedsOlderReclassifiedSession(t *testing.T) {
 			require.Equal(t, "2024-01-02T00:00:00Z", watermark)
 			db.SetUserAutomationExactMatches(nil)
 			if tc.name == "build before reclassification" {
-				readOnlyArchive, err := db.OpenReadOnly(ctx, archive.Path())
+				readOnlyArchive, err := archivedb.Wrap(db.OpenReadOnly(ctx, archive.Path()))
 				require.NoError(t, err)
 				defer readOnlyArchive.Close()
 				result, err = ix.Build(ctx, readOnlyArchive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
@@ -1177,7 +1178,7 @@ func TestBuildActiveFingerprintEarlyReturnRetiresAbandonedBuildingGeneration(t *
 }
 
 type agentScopeSource struct {
-	*db.DB
+	*archivedb.DB
 	since  string
 	agents []string
 }
@@ -1246,7 +1247,7 @@ func TestBuildAgentScopeFailureThenRestore(t *testing.T) {
 	assert.Equal(t, []string{"a-old", "b-old"}, mirrorSessionIDs(t, ix))
 }
 
-func seedRoleSession(t *testing.T, archive *db.DB, msgs ...db.Message) {
+func seedRoleSession(t *testing.T, archive *archivedb.DB, msgs ...db.Message) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, archive, "s", "project", msgs, func(s *db.Session) {
 		s.Agent = "claude"

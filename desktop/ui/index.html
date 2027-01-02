@@ -51,6 +51,15 @@
   }
 })();
 </script>
+    <script>
+      // The desktop app sets this to the saved theme mode before the page loads.
+      (() => {
+        const mode = window.__AGENTSVIEW_THEME__;
+        if (mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.classList.add("dark");
+        }
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AgentsView</title>
     <style>
@@ -63,6 +72,43 @@
         --panel-border: #cadef7;
         --brand: #2f7cf6;
         --brand-deep: #1355bf;
+        --page-background:
+          radial-gradient(1200px 640px at 8% -5%, #dcecff 0%, transparent 62%),
+          radial-gradient(940px 560px at 100% 110%, #eaf3ff 0%, transparent 58%),
+          linear-gradient(160deg, var(--bg-1), var(--bg-2));
+        --card-bg: rgba(255, 255, 255, 0.92);
+        --card-shadow:
+          0 20px 60px rgba(29, 64, 122, 0.18),
+          0 2px 0 rgba(255, 255, 255, 0.75) inset;
+        --brand-ink: #1c3d66;
+        --track: #dbe9fb;
+        --stage-ink: #49678e;
+        --pending-ink: #8fa6c5;
+        --pending-dot: #bccfe6;
+        --done-ink: #2a6d3e;
+        --foot-border: #deebfb;
+        --foot-ink: #5f7fa8;
+      }
+
+      :root.dark {
+        color-scheme: dark;
+        --ink-1: #f2f2f4;
+        --ink-2: #b2b7c4;
+        --panel-border: #2a2c35;
+        --page-background: #0c0d10;
+        --card-bg: #14151a;
+        --card-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+        --brand-ink: #b2b7c4;
+        --track: #2a2c35;
+        --stage-ink: #b2b7c4;
+        --pending-ink: #868b98;
+        --pending-dot: #4a4d59;
+        --done-ink: #6fcf8a;
+        --foot-border: #2a2c35;
+        --foot-ink: #b2b7c4;
+        --detail-border: #5c2b31;
+        --detail-bg: #1f1215;
+        --detail-ink: #f0b8b8;
       }
 
       * {
@@ -77,21 +123,16 @@
         padding: 24px;
         font-family: "Avenir Next", "Segoe UI Variable", "SF Pro Display", "Segoe UI", sans-serif;
         color: var(--ink-1);
-        background:
-          radial-gradient(1200px 640px at 8% -5%, #dcecff 0%, transparent 62%),
-          radial-gradient(940px 560px at 100% 110%, #eaf3ff 0%, transparent 58%),
-          linear-gradient(160deg, var(--bg-1), var(--bg-2));
+        background: var(--page-background);
       }
 
       .shell {
         width: min(680px, 100%);
         border-radius: 20px;
         border: 1px solid var(--panel-border);
-        background: rgba(255, 255, 255, 0.92);
+        background: var(--card-bg);
         backdrop-filter: blur(6px);
-        box-shadow:
-          0 20px 60px rgba(29, 64, 122, 0.18),
-          0 2px 0 rgba(255, 255, 255, 0.75) inset;
+        box-shadow: var(--card-shadow);
         overflow: hidden;
       }
 
@@ -122,7 +163,7 @@
         margin: 0;
         font-size: 1rem;
         letter-spacing: 0.015em;
-        color: #1c3d66;
+        color: var(--brand-ink);
         font-weight: 650;
       }
 
@@ -147,7 +188,7 @@
         margin-top: 18px;
         height: 8px;
         border-radius: 999px;
-        background: #dbe9fb;
+        background: var(--track);
         overflow: hidden;
       }
 
@@ -173,7 +214,7 @@
         display: flex;
         align-items: center;
         gap: 10px;
-        color: #49678e;
+        color: var(--stage-ink);
         font-size: 0.88rem;
       }
 
@@ -185,11 +226,11 @@
       }
 
       .stage[data-state="pending"] {
-        color: #8fa6c5;
+        color: var(--pending-ink);
       }
 
       .stage[data-state="pending"] .stage-dot {
-        background: #bccfe6;
+        background: var(--pending-dot);
       }
 
       .stage[data-state="active"] .stage-dot {
@@ -199,7 +240,7 @@
       }
 
       .stage[data-state="completed"] {
-        color: #2a6d3e;
+        color: var(--done-ink);
       }
 
       .stage[data-state="completed"] .stage-dot {
@@ -230,8 +271,8 @@
       .foot {
         margin-top: 18px;
         padding-top: 12px;
-        border-top: 1px solid #deebfb;
-        color: #5f7fa8;
+        border-top: 1px solid var(--foot-border);
+        color: var(--foot-ink);
         font-size: 0.78rem;
         letter-spacing: 0.02em;
       }

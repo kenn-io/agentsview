@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -85,8 +86,8 @@ func queryPGGenAIPricing(ctx context.Context, q pgGenAIPricingQuerier, allowMiss
 // missing table reads as a missing document, as in loadPGGenAIPricingRow.
 func loadPGGenAIPricingState(
 	ctx context.Context, q pgGenAIPricingQuerier,
-) (*db.GenAIPricingState, error) {
-	var state db.GenAIPricingState
+) (*usagedb.GenAIPricingState, error) {
+	var state usagedb.GenAIPricingState
 	var digest pushDigest
 	var updatedAt sql.NullTime
 	err := q.QueryRowContext(ctx, `
@@ -130,7 +131,7 @@ func pricingTablesPresent(ctx context.Context, q pgGenAIPricingQuerier, tables .
 func loadPGGenAIPricingRow(
 	ctx context.Context, q pgGenAIPricingQuerier, allowMissing bool,
 ) (export.EffectivePricingRow, error) {
-	var digest db.GenAIPricingDigest
+	var digest usagedb.GenAIPricingDigest
 	var sum []byte
 	var updatedAt sql.NullTime
 	err := q.QueryRowContext(ctx, `
@@ -148,10 +149,10 @@ func loadPGGenAIPricingRow(
 		)
 	}
 	digest.UpdatedAt = db.FormatMirrorPricingTime(updatedAt)
-	if digest.Sum, err = db.ParseGenAIPricingSum(sum); err != nil {
+	if digest.Sum, err = usagedb.ParseGenAIPricingSum(sum); err != nil {
 		return export.EffectivePricingRow{}, fmt.Errorf("postgres: %w", err)
 	}
-	if row, ok := db.CachedGenAIEffectivePricingRow(digest); ok {
+	if row, ok := usagedb.CachedGenAIEffectivePricingRow(digest); ok {
 		return row, nil
 	}
 	document, err := queryPGGenAIPricing(ctx, q, allowMissing)
@@ -827,7 +828,7 @@ func (s *Sync) syncModelPricing(ctx context.Context) error {
 		return fmt.Errorf("reading local GenAI pricing document: %w", err)
 	}
 	if localGenAI == nil {
-		embedded := db.EmbeddedGenAIPricingDocument()
+		embedded := usagedb.EmbeddedGenAIPricingDocument()
 		localGenAI = &embedded
 	}
 	tx, err := s.pg.BeginTx(ctx, nil)
@@ -850,7 +851,7 @@ func (s *Sync) syncModelPricing(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	plan, err := db.PlanModelPricingSync(
+	plan, err := usagedb.PlanModelPricingSync(
 		existing, existingOpenRouter, prices, localOpenRouter,
 	)
 	if err != nil {

@@ -273,7 +273,8 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			const appended = "appended after screenshot"
 			getCall := func(wantAppended bool) db.ToolCall {
 				t.Helper()
-				msgs := fetchMessages(t, database, sessionID)
+				msgs, err := database.GetAllMessages(t.Context(), sessionID)
+				require.NoError(t, err)
 				wantCount := 1
 				if tc.previousUser {
 					wantCount++

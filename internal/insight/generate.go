@@ -2,6 +2,8 @@ package insight
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -17,8 +19,12 @@ import (
 	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/kit/agentcli"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
+	"go.kenn.io/kit/processtree"
+	"go.kenn.io/kit/textcut"
 )
 
 // geminiInsightModel is the model passed to the gemini CLI
@@ -135,9 +141,9 @@ func GenerateStreamWithOptions(
 
 func resolveAgentBinary(agent string, opts GenerateOptions) (string, error) {
 	if cfg, ok := opts.Agents[agent]; ok && strings.TrimSpace(cfg.Binary) != "" {
-		return strings.TrimSpace(cfg.Binary), nil
+		return pathenv.LookPath(strings.TrimSpace(cfg.Binary))
 	}
-	return exec.LookPath(agentBinary(agent))
+	return pathenv.LookPath(agentBinary(agent))
 }
 
 // agentEnv returns the current environment with
@@ -173,7 +179,7 @@ func truncateLogLine(line string, maxBytes int) string {
 	if maxBytes <= 0 || len(line) <= maxBytes {
 		return line
 	}
-	prefix := stringutil.SafeTruncate(line, maxBytes)
+	prefix := textcut.PrefixBytes(line, maxBytes)
 	omitted := len(line) - len(prefix)
 	return fmt.Sprintf(
 		"%s... [truncated %d bytes]",
@@ -214,50 +220,76 @@ func collectStreamLines(
 	return ch
 }
 
+// runAgentCLI runs an agent CLI, passing its stdout to readStdout and logging
+// its stderr, which it also returns. It stops the agent and everything it
+// started when ctx is done, and whatever the agent leaves running once it
+// exits.
+func runAgentCLI(
+	ctx context.Context, cmd *exec.Cmd, onLog LogFunc,
+	readStdout func(io.Reader),
+) (string, error) {
+	// processtree rules out StdoutPipe and StderrPipe.
+	stdout, stdoutWriter := io.Pipe()
+	stderr, stderrWriter := io.Pipe()
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
+
+	done := make(chan error, 1)
+	go func() {
+		err := processtree.Run(ctx, cmd, processtree.Options{})
+		_ = stdoutWriter.Close()
+		_ = stderrWriter.Close()
+		done <- err
+	}()
+
+	stderrDone := collectStreamLines(stderr, "stderr", onLog)
+	readStdout(stdout)
+	// A parser that stops early must not leave the agent blocked on output.
+	_, _ = io.Copy(io.Discard, stdout)
+	stderrText := <-stderrDone
+	err := <-done
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The agent succeeded and left a helper holding its output.
+		err = nil
+	}
+	return stderrText, err
+}
+
 // generateClaude invokes `claude -p --output-format json`.
 func generateClaude(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
+	path, err := pathutil.AbsoluteInputPath(path)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve Claude binary: %w", err)
+	}
+	// Kit leaves relative mentions intact. Give them an empty directory.
+	dir, err := os.MkdirTemp("", "agentsview-claude-*")
+	if err != nil {
+		return Result{}, fmt.Errorf("create Claude working directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	// Claude treats @..#L1 as a request to list the parent directory.
+	cwd := dir + string(os.PathSeparator) + "cwd"
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		return Result{}, fmt.Errorf("create Claude working subdirectory: %w", err)
+	}
+
 	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"-p", "--output-format", "json",
 		"--no-session-persistence",
 		"--tools", "",
 	)
+	cmd.Dir = cwd
 	cmd.Env = agentEnv()
-	cmd.Stdin = strings.NewReader(prompt)
+	cmd.Stdin = strings.NewReader(agentcli.EscapeClaudeMentions(prompt))
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stdout pipe: %w", err,
-		)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stderr pipe: %w", err,
-		)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf("start claude: %w", err)
-	}
-
-	stderrDone := collectStreamLines(
-		stderrPipe, "stderr", onLog,
-	)
-	stdoutBytes, readErr := io.ReadAll(stdoutPipe)
-	if readErr != nil {
-		_, _ = io.Copy(io.Discard, stdoutPipe)
-	}
-	stderrText := <-stderrDone
-	runErr := cmd.Wait()
-	if readErr != nil {
-		return Result{}, fmt.Errorf(
-			"read claude stdout: %w", readErr,
-		)
-	}
+	var stdout bytes.Buffer
+	stderrText, runErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
+		_, _ = stdout.ReadFrom(r)
+	})
+	stdoutBytes := stdout.Bytes()
 
 	emitLog(
 		onLog,
@@ -368,37 +400,12 @@ func generateCodex(
 	cmd.Env = agentEnv()
 	cmd.Stdin = strings.NewReader(prompt)
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stdout pipe: %w", err,
-		)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stderr pipe: %w", err,
-		)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf(
-			"start codex: %w", err,
-		)
-	}
-
-	stderrDone := collectStreamLines(
-		stderrPipe, "stderr", onLog,
-	)
-	content, parseErr := parseCodexStream(stdoutPipe, onLog)
-
-	// Drain remaining stdout so cmd.Wait doesn't block.
-	if parseErr != nil {
-		_, _ = io.Copy(io.Discard, stdoutPipe)
-	}
-
-	stderrText := <-stderrDone
-	if waitErr := cmd.Wait(); waitErr != nil {
+	var content string
+	var parseErr error
+	stderrText, waitErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
+		content, parseErr = parseCodexStream(r, onLog)
+	})
+	if waitErr != nil {
 		if parseErr != nil {
 			return Result{}, fmt.Errorf(
 				"codex failed: %w (parse: %w)\nstderr: %s",
@@ -425,8 +432,9 @@ func generateCodex(
 
 // codexEvent represents a JSONL event from codex --json.
 type codexEvent struct {
-	Type  string `json:"type"`
-	Error struct {
+	Type    string `json:"type"`
+	Message string `json:"message,omitempty"` // "error" events
+	Error   struct {
 		Message string `json:"message,omitempty"`
 	} `json:"error,omitempty"`
 	Item struct {
@@ -436,6 +444,9 @@ type codexEvent struct {
 	} `json:"item,omitempty"`
 }
 
+// codexStreamError stands in for a failure with no message.
+const codexStreamError = "codex stream error"
+
 // parseCodexStream reads codex JSONL and extracts
 // agent_message text from item.completed/item.updated events.
 func parseCodexStream(
@@ -444,6 +455,9 @@ func parseCodexStream(
 	br := bufio.NewReader(r)
 	messages := make([]string, 0)
 	indexByID := make(map[string]int)
+	// Codex also reports retries as "error" events, so one
+	// fails the stream only if the turn never completes.
+	var streamErr string
 
 	for {
 		line, err := br.ReadString('\n')
@@ -458,15 +472,20 @@ func parseCodexStream(
 			if json.Unmarshal(
 				[]byte(trimmed), &ev,
 			) == nil {
-				if ev.Type == "turn.failed" ||
-					ev.Type == "error" {
-					msg := ev.Error.Message
-					if msg == "" {
-						msg = "codex stream error"
-					}
+				switch ev.Type {
+				case "turn.failed":
 					return "", fmt.Errorf(
-						"codex: %s", msg,
+						"codex: %s", cmp.Or(
+							ev.Error.Message, streamErr,
+							codexStreamError,
+						),
 					)
+				case "error":
+					streamErr = cmp.Or(
+						ev.Message, streamErr, codexStreamError,
+					)
+				case "turn.completed":
+					streamErr = ""
 				}
 
 				isMsg := (ev.Type == "item.completed" ||
@@ -495,6 +514,9 @@ func parseCodexStream(
 		}
 	}
 
+	if streamErr != "" {
+		return "", fmt.Errorf("codex: %s", streamErr)
+	}
 	return strings.Join(messages, "\n"), nil
 }
 
@@ -576,39 +598,13 @@ func generateCopilot(
 	)
 	cmd.Env = agentEnv()
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stdout pipe: %w", err,
-		)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stderr pipe: %w", err,
-		)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf(
-			"start copilot: %w", err,
-		)
-	}
-
-	stderrDone := collectStreamLines(
-		stderrPipe, "stderr", onLog,
-	)
 	// Read stdout raw to preserve blank lines in plain
 	// text output (collectStreamLines drops empty lines).
-	stdoutBytes, readErr := io.ReadAll(stdoutPipe)
-	stderrText := <-stderrDone
-	runErr := cmd.Wait()
-
-	if readErr != nil {
-		return Result{}, fmt.Errorf(
-			"read copilot stdout: %w", readErr,
-		)
-	}
+	var stdout bytes.Buffer
+	stderrText, runErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
+		_, _ = stdout.ReadFrom(r)
+	})
+	stdoutBytes := stdout.Bytes()
 
 	emitLog(onLog, "stdout", string(stdoutBytes))
 
@@ -655,37 +651,12 @@ func generateGemini(
 	}
 	cmd.Stdin = strings.NewReader(prompt)
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stdout pipe: %w", err,
-		)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf(
-			"create stderr pipe: %w", err,
-		)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf(
-			"start gemini: %w", err,
-		)
-	}
-
-	stderrDone := collectStreamLines(
-		stderrPipe, "stderr", onLog,
-	)
-	content, parseErr := parseStreamJSON(stdoutPipe, onLog)
-
-	// Drain remaining stdout so cmd.Wait doesn't block.
-	if parseErr != nil {
-		_, _ = io.Copy(io.Discard, stdoutPipe)
-	}
-
-	stderrText := <-stderrDone
-	if waitErr := cmd.Wait(); waitErr != nil {
+	var content string
+	var parseErr error
+	stderrText, waitErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
+		content, parseErr = parseStreamJSON(r, onLog)
+	})
+	if waitErr != nil {
 		if parseErr != nil {
 			return Result{}, fmt.Errorf(
 				"gemini failed: %w (parse: %w)\nstderr: %s",
@@ -717,6 +688,7 @@ type streamMessage struct {
 	Type    string `json:"type"`
 	Role    string `json:"role,omitempty"`
 	Content string `json:"content,omitempty"`
+	Delta   bool   `json:"delta,omitempty"`
 	Message struct {
 		Content string `json:"content,omitempty"`
 	} `json:"message,omitempty"`
@@ -734,7 +706,10 @@ func parseStreamJSON(
 ) (string, error) {
 	br := bufio.NewReader(r)
 	var lastResult string
-	var assistantMsgs []string
+	assistantMsgs := []string{}
+	// Gemini writes one message as consecutive delta events and starts a new
+	// message after a tool call.
+	inDelta := false
 
 	for {
 		line, err := br.ReadString('\n')
@@ -760,12 +735,20 @@ func parseStreamJSON(
 					"stream: %s", m,
 				)
 			}
-			if msg.Type == "message" &&
-				msg.Role == "assistant" &&
-				msg.Content != "" {
-				assistantMsgs = append(
-					assistantMsgs, msg.Content,
-				)
+			fromAssistant := msg.Type == "message" &&
+				msg.Role == "assistant"
+			if fromAssistant && msg.Content != "" {
+				if msg.Delta && inDelta {
+					assistantMsgs[len(assistantMsgs)-1] += msg.Content
+				} else {
+					assistantMsgs = append(
+						assistantMsgs, msg.Content,
+					)
+				}
+				inDelta = msg.Delta
+			}
+			if !fromAssistant {
+				inDelta = false
 			}
 			if msg.Type == "assistant" &&
 				msg.Message.Content != "" {
@@ -828,27 +811,11 @@ func generateKiro(
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = strings.NewReader(prompt)
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf("create stdout pipe: %w", err)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf("create stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf("start kiro-cli: %w", err)
-	}
-
-	stderrDone := collectStreamLines(stderrPipe, "stderr", onLog)
-	stdoutBytes, readErr := io.ReadAll(stdoutPipe)
-	stderrText := <-stderrDone
-	runErr := cmd.Wait()
-
-	if readErr != nil {
-		return Result{}, fmt.Errorf("read kiro stdout: %w", readErr)
-	}
+	var stdout bytes.Buffer
+	stderrText, runErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
+		_, _ = stdout.ReadFrom(r)
+	})
+	stdoutBytes := stdout.Bytes()
 
 	emitLog(onLog, "stdout", string(stdoutBytes))
 

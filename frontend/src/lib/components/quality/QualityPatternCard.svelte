@@ -38,7 +38,10 @@
 
   function affectedLabel(pattern: QualityPatternView): string {
     if (pattern.totalSessions === 0) return m.insights_page_no_computed_sessions();
-    return m.insights_page_affected_sessions({ affected: formatCount(pattern.affectedSessions), total: formatCount(pattern.totalSessions) });
+    return m.insights_page_affected_sessions({
+      affected: formatCount(pattern.affectedSessions),
+      total: formatCount(pattern.totalSessions),
+    });
   }
 
   function pct(count: number, total: number): number {
@@ -68,91 +71,89 @@
   }
 </script>
 
-<Card
-  level="default"
-  padding="none"
-  class={`pattern-card severity-${pattern.severity}`}
->
-  <article
-    class="pattern-card-content"
-    aria-labelledby={`${pattern.id}-title`}
-  >
-  <div class="pattern-head">
-    <div>
-      <h3 id={`${pattern.id}-title`}>
-        {pattern.title}
-      </h3>
-      <p>{pattern.summary}</p>
+<Card level="default" padding="none" class={`pattern-card severity-${pattern.severity}`}>
+  <article class="pattern-card-content" aria-labelledby={`${pattern.id}-title`}>
+    <div class="pattern-head">
+      <div>
+        <h3 id={`${pattern.id}-title`}>
+          {pattern.title}
+        </h3>
+        <p>{pattern.summary}</p>
+      </div>
+      <span class="severity">
+        {severityLabel(pattern.severity)}
+      </span>
     </div>
-    <span class="severity">
-      {severityLabel(pattern.severity)}
-    </span>
-  </div>
 
-  <div class="affected">
-    <strong>{affectedLabel(pattern)}</strong>
-    <span>
-      {m.insights_page_pct_affected({ pct: pct(pattern.affectedSessions, pattern.totalSessions) })}
-    </span>
-  </div>
-
-  <div class="driver-frame">
-  <div class="driver-list">
-    <div class="driver-head" aria-hidden="true">
-      <span>{m.insights_page_column_signal()}</span>
-      <span>{m.insights_page_column_count()}</span>
-      <span>{m.insights_page_column_sessions()}</span>
-      <span>{m.insights_page_column_outcome()}</span>
+    <div class="affected">
+      <strong>{affectedLabel(pattern)}</strong>
+      <span>
+        {m.insights_page_pct_affected({
+          pct: pct(pattern.affectedSessions, pattern.totalSessions),
+        })}
+      </span>
     </div>
-    {#each pattern.drivers as driver}
-      {@const sessionsLabel = m.insights_page_driver_sessions({
-        count: driver.sessions,
-        countLabel: formatCount(driver.sessions),
-      })}
-      {@const totalLabel = `${formatCount(driver.total)}${driver.unit ?? ""}`}
-      {@const outcomeLabel = calibrationLabel(String(driver.id))}
-      <button
-        class="driver-row"
-        class:active={selectedSignalId === driver.id}
-        type="button"
-        onclick={() => onselectsignal(String(driver.id))}
-      >
-        <span>{driver.label}</span>
-        <strong>{totalLabel}</strong>
-        <!-- The column headers are hidden from screen readers, so the
-             session count carries its noun for them. -->
-        <em><span aria-hidden="true">{formatCount(driver.sessions)}</span><span class="kit-sr-only">{sessionsLabel}</span></em>
-        <small>{outcomeLabel}</small>
-      </button>
-    {/each}
-  </div>
-  </div>
 
-  <div
-    class="sparkline"
-    aria-label={`${pattern.title}: ${pattern.trendLabel}`}
-  >
-    <span class="trend-caption">{pattern.trendLabel}</span>
-    {#each pattern.trend.slice(-16) as point}
-      <span
-        title={`${formatQualityDate(point.date)}: ${point.value} ${point.label}`}
-        style:height={`${Math.max(8, (point.value / maxTrend(pattern)) * 32)}px`}
-      ></span>
-    {/each}
-  </div>
-  <p class="severity-note">{pattern.severityDescription}</p>
-
-  {#if pattern.examples.length > 0}
-    <div class="examples">
-      <span class="examples-label">{pattern.examplesLabel}</span>
-      {#each pattern.examples as example}
-        <div class="example-row">
-          <span>{example.label}</span>
-          <em>{example.detail}</em>
+    <div class="driver-frame">
+      <div class="driver-list">
+        <div class="driver-head" aria-hidden="true">
+          <span>{m.insights_page_column_signal()}</span>
+          <span>{m.insights_page_column_count()}</span>
+          <span>{m.insights_page_column_sessions()}</span>
+          <span>{m.insights_page_column_outcome()}</span>
         </div>
+        {#each pattern.drivers as driver}
+          {@const sessionsLabel = m.insights_page_driver_sessions({
+            count: driver.sessions,
+            countLabel: formatCount(driver.sessions),
+          })}
+          {@const totalLabel = `${formatCount(driver.total)}${driver.unit ?? ""}`}
+          {@const outcomeLabel = calibrationLabel(String(driver.id))}
+          <button
+            class="driver-row"
+            class:active={selectedSignalId === driver.id}
+            type="button"
+            onclick={() => onselectsignal(String(driver.id))}
+          >
+            <span>{driver.label}</span>
+            <strong>{totalLabel}</strong>
+            <!-- The column headers are hidden from screen readers, so the
+             session count carries its noun for them. -->
+            <em>
+              <span aria-hidden="true">{formatCount(driver.sessions)}</span><span
+                class="kit-sr-only"
+              >
+                {sessionsLabel}
+              </span>
+            </em>
+            <small>{outcomeLabel}</small>
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="sparkline" aria-label={`${pattern.title}: ${pattern.trendLabel}`}>
+      <span class="trend-caption">{pattern.trendLabel}</span>
+      {#each pattern.trend.slice(-16) as point}
+        <span
+          title={`${formatQualityDate(point.date)}: ${point.value} ${point.label}`}
+          style:height={`${Math.max(8, (point.value / maxTrend(pattern)) * 32)}px`}
+        ></span>
       {/each}
     </div>
-  {/if}
+    <p class="severity-note">{pattern.severityDescription}</p>
+
+    {#if pattern.examples.length > 0}
+      <div class="examples">
+        <span class="examples-label">{pattern.examplesLabel}</span>
+        {#each pattern.examples as example}
+          <div class="example-row">
+            <span>{example.label}</span>
+            <em>{example.detail}</em>
+          </div>
+        {/each}
+      </div>
+    {/if}
   </article>
 </Card>
 
@@ -340,11 +341,7 @@
     width: 100%;
     min-width: 3px;
     max-width: 16px;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 48%,
-      var(--border-muted)
-    );
+    background: color-mix(in srgb, var(--accent-blue) 48%, var(--border-muted));
     border-radius: 2px 2px 0 0;
   }
 

@@ -7,6 +7,7 @@ export type SettingsPanelId =
   | "sync"
   | "tool-result-images"
   | "embeddings"
+  | "screenshot-search"
   | "recall"
   | "github"
   | "remote-access";
@@ -14,7 +15,6 @@ export type SettingsPanelId =
 export const movedSettingsPanels = new Map([
   ["language", "general"],
   ["date-ranges", "general"],
-  ["terminal", "general"],
 ]);
 
 export interface SettingsPanelMeta {
@@ -56,13 +56,10 @@ export function settingsPanels(): SettingsPanelMeta[] {
       keywords: [
         m.settings_search_keywords_language(),
         m.settings_search_keywords_date_ranges(),
-        m.settings_search_keywords_terminal(),
         m.settings_language_description(),
         m.settings_date_ranges_description(),
-        m.settings_terminal_description(),
         m.settings_language_title(),
         m.settings_date_ranges_title(),
-        m.settings_terminal_title(),
       ].join(" "),
     },
     {
@@ -111,6 +108,14 @@ export function settingsPanels(): SettingsPanelMeta[] {
         m.settings_embeddings_title(),
         m.settings_search_previous_embeddings_description(),
       ].join(" "),
+    },
+    {
+      id: "screenshot-search",
+      label: m.settings_screenshots_title(),
+      title: m.settings_screenshots_title(),
+      description: m.settings_screenshots_description(),
+      group: data,
+      keywords: m.settings_search_keywords_screenshots(),
     },
     {
       id: "recall",

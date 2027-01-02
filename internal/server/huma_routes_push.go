@@ -12,18 +12,17 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
-
-// pushProgressLogInterval bounds how often the daemon-side push handlers log
-// progress to debug.log. A package var so tests can shrink it.
-var pushProgressLogInterval = 15 * time.Second
 
 // pushProgressStreamInterval bounds how often a push handler forwards progress
 // reports onto its SSE stream: the session loop reports per session, which
@@ -40,35 +39,6 @@ func newPushProgressStreamSender[P any](send func(P)) func(P) {
 		}
 		last = time.Now()
 		send(p)
-	}
-}
-
-// newReplicaPushProgressLogger returns an onProgress callback that logs
-// replica push progress at most once per pushProgressLogInterval, phase-aware
-// so the vector phase is distinguishable from the session phase. name is the
-// backend's CLI verb, e.g. "pg".
-func newReplicaPushProgressLogger(name string) func(storage.PushProgress) {
-	var last time.Time
-	return func(p storage.PushProgress) {
-		if time.Since(last) < pushProgressLogInterval {
-			return
-		}
-		last = time.Now()
-		switch p.Phase {
-		case "preparing":
-			if p.SessionsTotal == 0 {
-				log.Printf("%s push: preparing (sync state, metadata, fingerprints)", name)
-				return
-			}
-			log.Printf("%s push: preparing %d/%d session(s)",
-				name, p.SessionsDone, p.SessionsTotal)
-		case "vectors":
-			log.Printf("%s push: vectors %d/%d session(s) scanned, %d chunks",
-				name, p.VectorSessionsDone, p.VectorSessionsTotal, p.VectorChunksPushed)
-		default:
-			log.Printf("%s push: %d/%d session(s), %d messages",
-				name, p.SessionsDone, p.SessionsTotal, p.MessagesDone)
-		}
 	}
 }
 
@@ -139,12 +109,27 @@ type pushErrorResponse struct {
 	// the request did not rebuild the archive, which makes every replica push
 	// in full on its own.
 	PushStarted bool `json:"push_started"`
+	// DataVersionTooNew is populated when the archive or target database
+	// requires a newer agentsview binary than the running daemon.
+	DataVersionTooNew *pushDataVersionTooNew `json:"data_version_too_new,omitempty"`
+}
+
+type pushDataVersionTooNew struct {
+	DatabaseVersion int `json:"database_version"`
+	BinaryVersion   int `json:"binary_version"`
 }
 
 func pushErrorBody(message string, err error) pushErrorResponse {
 	_, notStarted := errors.AsType[storage.PushNotStartedError](err)
 	_, rebuilt := errors.AsType[archiveRebuiltError](err)
-	return pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	resp := pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	if tooNew, ok := errors.AsType[*db.DataVersionTooNewError](err); ok {
+		resp.DataVersionTooNew = &pushDataVersionTooNew{
+			DatabaseVersion: tooNew.DatabaseVersion,
+			BinaryVersion:   tooNew.BinaryVersion,
+		}
+	}
+	return resp
 }
 
 // logPushPhase logs a daemon push that has to wait for another push.
@@ -192,7 +177,7 @@ type daemonPushRequest struct {
 	// request's fresh pusher can promote to generation-wide when the active
 	// generation id has changed (see storage.PushOptions).
 	LastReconciledVectorGeneration int64                       `json:"last_reconciled_vector_generation,omitzero"`
-	WatchBatch                     *syncpkg.WatchBatch         `json:"watch_batch,omitempty"`
+	WatchBatch                     *filewatch.WatchBatch       `json:"watch_batch,omitempty"`
 	WatchRecovery                  *syncpkg.WatchRecoveryScope `json:"watch_recovery,omitempty"`
 }
 
@@ -234,11 +219,11 @@ func WithReplicas(replicas ...storage.Replica) Option {
 	return func(s *Server) { s.replicas = append(s.replicas, replicas...) }
 }
 
-func (s *Server) localPushTarget(ctx context.Context) (*db.DB, error) {
+func (s *Server) localPushTarget(ctx context.Context) (*archivedb.DB, error) {
 	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(
 			http.StatusNotImplemented,
@@ -262,18 +247,27 @@ func (s *Server) replicaPushVectorSource(
 }
 
 // replicaPushTarget resolves the target a replica push writes to: the one in
-// the request, else the daemon's own default configured target.
+// the request, else the daemon's own default configured target. Project filters
+// in the request replace the ones configured for that target, as the CLI's
+// flags do.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
-) (storage.ReplicaTarget, error) {
+) (storage.ConfiguredReplica, error) {
+	requested := storage.ConfiguredReplica{
+		Projects: req.Projects, ExcludeProjects: req.ExcludeProjects,
+	}
 	if req.Replica != nil {
-		return req.Replica.target(), nil
+		requested.Target = req.Replica.target()
+		return requested, nil
 	}
-	target, err := storage.DefaultTarget(replica, s.cfg)
+	configured, err := storage.DefaultTarget(replica, s.cfg)
 	if err != nil {
-		return storage.ReplicaTarget{}, err
+		return storage.ConfiguredReplica{}, err
 	}
-	return target.Target, nil
+	if len(req.Projects) > 0 || len(req.ExcludeProjects) > 0 {
+		configured.Projects, configured.ExcludeProjects = req.Projects, req.ExcludeProjects
+	}
+	return configured, nil
 }
 
 func (req daemonPushRequest) validateArchiveCopyScope() error {
@@ -360,7 +354,7 @@ func pushWatchScopeRoots(
 		seen[root] = struct{}{}
 		roots = append(roots, root)
 	}
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		agent := factory.Definition().Type
 		configured := cfg.ResolveDirs(agent)
 		if len(configured) == 0 {
@@ -444,7 +438,7 @@ func (p *pushTurn) take(ctx context.Context, onWait func()) (func(), error) {
 type pushSyncScope struct {
 	full         bool
 	noSourceSync bool
-	batch        *syncpkg.WatchBatch
+	batch        *filewatch.WatchBatch
 	recovery     *syncpkg.WatchRecoveryScope
 }
 
@@ -477,7 +471,7 @@ type pushSyncScope struct {
 func (s *Server) syncThenRunForPush(
 	ctx context.Context,
 	engine *syncpkg.Engine,
-	local *db.DB,
+	local *archivedb.DB,
 	scope pushSyncScope,
 	connect func(context.Context) error,
 	onPhase func(phase string),
@@ -500,9 +494,7 @@ func (s *Server) syncThenRunForPush(
 	if err != nil {
 		return storage.PushNotStartedError{Err: err}
 	}
-	forceFull, incomplete, err := s.syncForPush(
-		ctx, engine, local, scope,
-	)
+	forceFull, incomplete, err := s.syncForPush(ctx, engine, local, scope)
 	rebuilt, idErr := archiveRebuiltSince(ctx, local, startDatabaseID)
 	if idErr != nil {
 		return storage.PushNotStartedError{Err: errors.Join(err, idErr)}
@@ -516,10 +508,13 @@ func (s *Server) syncThenRunForPush(
 		incomplete = errors.Join(incomplete, err)
 		err = nil
 	}
-	if err != nil {
-		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
+	if err == nil {
+		err = local.RestoreClaudeFastPricing(ctx)
 	}
-	if err := engine.SettleForPush(ctx); err != nil {
+	if err == nil {
+		err = engine.SettleForPush(ctx)
+	}
+	if err != nil {
 		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
 	}
 	pushErr := markArchiveRebuilt(ctx, local, startDatabaseID, work(forceFull))
@@ -544,7 +539,7 @@ func (e archiveRebuiltError) Unwrap() error { return e.err }
 // markArchiveRebuilt marks err when the archive's database ID changed since
 // startDatabaseID, which a rebuild does.
 func markArchiveRebuilt(
-	ctx context.Context, local *db.DB, startDatabaseID string, err error,
+	ctx context.Context, local *archivedb.DB, startDatabaseID string, err error,
 ) error {
 	if err == nil {
 		return nil
@@ -563,7 +558,7 @@ func markArchiveRebuilt(
 // startDatabaseID, which a rebuild does. It reads the ID after ctx ends too,
 // so a canceled push still learns whether it rebuilt the archive.
 func archiveRebuiltSince(
-	ctx context.Context, local *db.DB, startDatabaseID string,
+	ctx context.Context, local *archivedb.DB, startDatabaseID string,
 ) (bool, error) {
 	id, err := local.GetDatabaseID(context.WithoutCancel(ctx))
 	if err != nil {
@@ -578,7 +573,7 @@ func archiveRebuiltSince(
 func (s *Server) syncForPush(
 	ctx context.Context,
 	engine *syncpkg.Engine,
-	local *db.DB,
+	local *archivedb.DB,
 	scope pushSyncScope,
 ) (forceFull bool, incomplete, err error) {
 	if scope.noSourceSync && !scope.full && !local.NeedsResync() {
@@ -669,10 +664,11 @@ func (s *Server) humaReplicaPush(
 	if local.WriterClosed() {
 		return nil, writerClosedError(s.archiveStale())
 	}
-	target, err := s.replicaPushTarget(replica, in.Body)
+	configured, err := s.replicaPushTarget(replica, in.Body)
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
+	target := configured.Target
 	if target.URL == "" {
 		return nil, apiError(http.StatusBadRequest, name+" push: url not configured")
 	}
@@ -688,12 +684,17 @@ func (s *Server) humaReplicaPush(
 	engine := s.syncEngineForLocal(ctx, local)
 	vectorSource := s.replicaPushVectorSource(target, in.Body.NoVectors)
 	body := in.Body
+	syncStateTarget, migrateLegacy := body.SyncStateTarget, body.MigrateLegacySyncState
+	if body.Replica == nil && syncStateTarget == "" {
+		// Share the watermarks with the CLI's pushes to the same target.
+		syncStateTarget, migrateLegacy = configured.SyncStateTarget(), configured.MigrateLegacySyncState()
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		runPushStream(hctx, func(
 			streamProgress, streamPhase func(storage.PushProgress),
 		) (storage.PushResult, error) {
 			onProgress := composePushProgress(
-				newReplicaPushProgressLogger(name), streamProgress,
+				archivepush.NewProgressLogger(name), streamProgress,
 			)
 			reportPhase := func(phase string) {
 				logPushPhase(name, phase)
@@ -707,10 +708,10 @@ func (s *Server) humaReplicaPush(
 			session := &archivepush.ReplicaSession{
 				Connect: func(c context.Context) (storage.Pusher, error) {
 					return replica.NewPusher(c, target, local, storage.PusherOptions{
-						Projects:               body.Projects,
-						ExcludeProjects:        body.ExcludeProjects,
-						SyncStateTarget:        body.SyncStateTarget,
-						MigrateLegacySyncState: body.MigrateLegacySyncState,
+						Projects:               configured.Projects,
+						ExcludeProjects:        configured.ExcludeProjects,
+						SyncStateTarget:        syncStateTarget,
+						MigrateLegacySyncState: migrateLegacy,
 						VectorSource:           vectorSource,
 					})
 				},

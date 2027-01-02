@@ -9,11 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -163,7 +164,7 @@ var ErrNoCitableMessages = errors.New("this session has no messages to analyze")
 // check as the tool sequences panel, so the report never mixes two versions.
 func loadCheckedSessionPromptInput(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	sessionID string,
 ) (sessionPromptInput, error) {
 	var in sessionPromptInput
@@ -205,7 +206,7 @@ var ErrPromptTooLarge = errors.New("this prompt is too large for the selected ag
 // left for one correction.
 func BuildToolEffectivenessPrompt(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	req GenerateRequest,
 ) (string, ToolEffectivenessEvidence, error) {
 	in, err := loadCheckedSessionPromptInput(ctx, database, req.SessionID)
@@ -350,7 +351,7 @@ func recordToolCalls(
 		}
 		detail := ToolEffectivenessCitedCall{
 			Ordinal: row.MessageOrdinal, CallIndex: row.CallIndex, ToolUseID: row.ToolUseID, ToolName: row.ToolName,
-			InputPreview:    strings.Clone(stringutil.SafeTruncate(row.InputJSON, toolCitationPreviewBytes)),
+			InputPreview:    strings.Clone(textcut.PrefixBytes(row.InputJSON, toolCitationPreviewBytes)),
 			Outcome:         string(outcome),
 			CallFingerprint: row.Fingerprint(),
 		}
@@ -379,7 +380,7 @@ func keepText(text string, limit int) keptText {
 	if limit < 0 || len(text) <= limit {
 		return keptText{text: text}
 	}
-	return keptText{text: stringutil.SafeTruncate(text, limit), original: len(text)}
+	return keptText{text: textcut.PrefixBytes(text, limit), original: len(text)}
 }
 
 // fitToolEvidence cuts call inputs and results to fit budget, records how
@@ -598,7 +599,7 @@ const toolEffectivenessCorrectionReserve = 2 << 10
 // failed validation, naming what was wrong.
 func ToolEffectivenessCorrectionPrompt(prompt string, rejected error) string {
 	return prompt + "\n## Correction\n\nYour previous reply was rejected: " +
-		stringutil.SafeTruncate(rejected.Error(), 512) +
+		textcut.PrefixBytes(rejected.Error(), 512) +
 		"\nReply again with the complete JSON object, corrected.\n"
 }
 

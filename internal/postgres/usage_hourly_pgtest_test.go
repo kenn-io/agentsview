@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db/testdata/usagefixture"
+	"go.kenn.io/agentsview/internal/db/usagedb/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -17,7 +17,7 @@ func TestPostgresHourlyUsageMatchesSQLiteAndDaily(t *testing.T) {
 	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
-	usagefixture.SeedHourlyParity(t, local, "pg")
+	usagefixture.SeedHourlyParity(t, local.Usage, "pg")
 
 	syncer, err := New(t.Context(), pgURL, schema, local, "parity-machine", true, storage.PusherOptions{})
 	require.NoError(t, err)

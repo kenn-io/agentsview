@@ -108,6 +108,7 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
       includeAutomated: true,
     },
     projects: [],
+    selectedMachines: [],
     refreshFilterOptions: mocks.refreshFilterOptions,
     navigateToSession: mocks.navigateToSession,
   },

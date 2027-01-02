@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/readbase"
 )
@@ -19,11 +20,11 @@ func (s catalogSQL) QueryContext(ctx context.Context, query string, args ...any)
 	return s.store.pg.QueryContext(ctx, query, args...)
 }
 
-func (s catalogSQL) InventoryAggregate(ctx context.Context, filter db.ProjectDateFilter) (map[string]db.ProjectInventoryAgg, error) {
+func (s catalogSQL) InventoryAggregate(ctx context.Context, filter projectdb.ProjectDateFilter) (map[string]projectdb.ProjectInventoryAgg, error) {
 	return s.store.projectInventoryAggregate(ctx, filter)
 }
 
-func (s catalogSQL) WorktreeCandidateSessions(ctx context.Context, ids []string, filter db.SessionFilter) ([]db.WorktreeCandidateSession, error) {
+func (s catalogSQL) WorktreeCandidateSessions(ctx context.Context, ids []string, filter db.SessionFilter) ([]projectdb.WorktreeCandidateSession, error) {
 	return s.store.loadWorktreeCandidateSessions(ctx, ids, filter)
 }
 
@@ -47,7 +48,7 @@ func (s catalogSQL) CandidateRowsSQL(machine *string) (string, []any) {
 	return readbase.CandidateRowsSQL(machine, db.PostgresQueryDialect())
 }
 
-func (s catalogSQL) ArchiveSessionsSQL(filter db.ProjectDateFilter) (string, []any) {
+func (s catalogSQL) ArchiveSessionsSQL(filter projectdb.ProjectDateFilter) (string, []any) {
 	return readbase.ArchiveSessionsSQL(filter, s.store.sessionDialect())
 }
 

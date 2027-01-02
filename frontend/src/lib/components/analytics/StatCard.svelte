@@ -59,7 +59,18 @@
   {/if}
   {#if note && !error}
     <span class="card-note">
-      {#if note.prefix}{note.prefix}{" "}<span class="card-note-tail">· <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button></span>{:else}<button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button>{/if}
+      {#if note.prefix}
+        {note.prefix}{" "}<span class="card-note-tail">
+          ·
+          <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>
+            {note.action}
+          </button>
+        </span>
+      {:else}
+        <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>
+          {note.action}
+        </button>
+      {/if}
     </span>
   {/if}
 </Card>
@@ -147,7 +158,7 @@
   /* Breakdowns such as "95 interactive / 79 subagents / 683 automated"
      wrap instead of hiding their last part. */
   :global(.stat-card.sub-two-lines) .card-sub {
-    white-space: normal;
+    white-space: pre-line;
   }
 
   .card-label {

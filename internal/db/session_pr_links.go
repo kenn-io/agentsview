@@ -26,7 +26,7 @@ const sessionPRLinksDataVersion = 211
 const sessionPRLinksReadyKey = "session_pr_links_index_ready"
 
 // Install these after column migrations, since old archives may lack pr_links.
-const sessionPRLinksTriggersSQL = `
+const SessionPRLinksTriggersSQL = `
 CREATE TRIGGER IF NOT EXISTS session_pr_links_insert AFTER INSERT ON sessions BEGIN
     INSERT INTO session_pr_links(session_id, host, repository, number)
     SELECT NEW.id, lower(json_extract(value, '$.host')), lower(json_extract(value, '$.repository')), json_extract(value, '$.number')
@@ -58,7 +58,7 @@ func sessionPRLinksIndexReady(ctx context.Context, conn interface {
 	return ready, err
 }
 
-func installSessionPRLinksTriggersTx(ctx context.Context, tx *sql.Tx) error {
+func InstallSessionPRLinksTriggersTx(ctx context.Context, tx *sql.Tx) error {
 	ready, err := sessionPRLinksIndexReady(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("checking session PR link index: %w", err)
@@ -68,7 +68,7 @@ func installSessionPRLinksTriggersTx(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("invalidating session PR link index: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, sessionPRLinksTriggersSQL); err != nil {
+	if _, err := tx.ExecContext(ctx, SessionPRLinksTriggersSQL); err != nil {
 		return fmt.Errorf("installing session PR link triggers: %w", err)
 	}
 	return nil
@@ -241,7 +241,7 @@ func (db *DB) GetSessionPRLinkURLs(
 	ctx context.Context, sessionID string,
 ) (map[string]struct{}, error) {
 	var text string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		"SELECT structured_pr_links FROM sessions WHERE id = ?", sessionID,
 	).Scan(&text)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -304,16 +304,31 @@ func withoutSystemReminders(text string) string {
 			break
 		}
 		body := endName + tagEnd + 1
-		end := strings.Index(text[body:], systemReminderCloseTag)
+		end := strings.Index(text[body:], SystemReminderCloseTag)
 		if end < 0 {
 			break
 		}
 		result.WriteString(text[:start])
 		result.WriteByte(' ')
-		text = text[body+end+len(systemReminderCloseTag):]
+		text = text[body+end+len(SystemReminderCloseTag):]
 	}
 	result.WriteString(text)
 	return result.String()
+}
+
+// Structured links lead the combined list, even when the same pull request
+// appeared in a prompt first. Keep those sources distinct for later edits.
+func appendStructuredPRLinksTx(tx transactionQueries, id string, links []PRLink) error {
+	var stored, structured string
+	if err := tx.QueryRow("SELECT pr_links, structured_pr_links FROM sessions WHERE id=?", id).Scan(&stored, &structured); err != nil {
+		return err
+	}
+	merged := parser.MergePRLinks(DecodePRLinks(structured), links)
+	all := parser.CombinePRLinks(merged, DecodePRLinks(stored))
+	_, err := tx.Exec(`UPDATE sessions SET structured_pr_links=?, pr_links=?,
+		local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`,
+		EncodePRLinks(merged), EncodePRLinks(all), id)
+	return err
 }
 
 func writeSessionPromptPRLinksTx(tx transactionQueries, id, stored string, links []PRLink) error {
@@ -327,7 +342,7 @@ func writeSessionPromptPRLinksTx(tx transactionQueries, id, stored string, links
 
 const promptPRLinkCandidateSQL = `role='user' AND (COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%http://%' OR COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%https://%')`
 
-func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
+func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
 	var stored, structured string
 	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
@@ -337,7 +352,7 @@ func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 		return err
 	}
 	defer rows.Close()
-	messages, err := scanMessages(rows)
+	messages, err := ScanMessages(rows)
 	if closeErr := rows.Close(); err == nil {
 		err = closeErr
 	}
@@ -393,9 +408,23 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 	if len(derived) == 0 {
 		return nil
 	}
-	var stored string
-	if err := tx.QueryRow(`SELECT pr_links FROM sessions WHERE id=?`, id).Scan(&stored); err != nil {
+	var stored, structured string
+	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
+	}
+	// A prompt precedes tool links, and tool links precede branch pushes.
+	// The combined list no longer says which source supplied each URL.
+	if stored != structured {
+		if len(prompts) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
+		pushes, err := branchPushPRLinksTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if len(pushes) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
 	}
 	return writeSessionPromptPRLinksTx(tx, id, stored, parser.CombinePRLinks(DecodePRLinks(stored), derived))
 }
@@ -403,30 +432,33 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 // GetSessionStructuredPRLinks returns parser-recorded links without prompt links.
 func (db *DB) GetSessionStructuredPRLinks(ctx context.Context, id string) ([]PRLink, error) {
 	var encoded string
-	if err := db.getReader().QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&encoded); err != nil {
+	if err := db.Reader().QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&encoded); err != nil {
 		return nil, err
 	}
 	return DecodePRLinks(encoded), nil
 }
 
-// promptPRLinksDataVersion is the first data version whose pr_links include
+// PromptPRLinksDataVersion is the first data version whose pr_links include
 // links found in retained prompts.
-const promptPRLinksDataVersion = 184
+const PromptPRLinksDataVersion = 184
 
 const (
-	prLinksBackfillStateKey   = "pr_links_backfill_state"
+	PRLinksBackfillStateKey   = "pr_links_backfill_state"
 	prLinksBackfillVersion    = "1"
-	prLinksBackfillScopeAll   = "all"
-	prLinksBackfillScopeTools = "tools"
-	prLinksBackfillBatchSize  = 256
+	PRLinksBackfillScopeAll   = "all"
+	PRLinksBackfillScopeTools = "tools"
 
 	// This versions derived links independently of provider parser output.
 	// Increment it to queue a refresh from retained prompts and tool calls.
-	prLinksDerivationVersionKey = "pr_links_derivation_version"
+	PRLinksDerivationVersionKey = "pr_links_derivation_version"
 	prLinksDerivationVersion    = 2
 )
 
-func formatPRLinksBackfillState(scope, cursor string) string {
+// prLinksBackfillBatchSize bounds the sessions one backfill transaction
+// rewrites. It is a variable so tests can cross a batch with a few sessions.
+var prLinksBackfillBatchSize = 256
+
+func FormatPRLinksBackfillState(scope, cursor string) string {
 	return prLinksBackfillVersion + ":" + scope + ":" + cursor
 }
 
@@ -436,7 +468,7 @@ func parsePRLinksBackfillState(raw string) (scope, cursor string, known bool) {
 		return "", "", false
 	}
 	scope, cursor, ok = strings.Cut(rest, ":")
-	if !ok || (scope != prLinksBackfillScopeAll && scope != prLinksBackfillScopeTools) {
+	if !ok || (scope != PRLinksBackfillScopeAll && scope != PRLinksBackfillScopeTools) {
 		return "", "", false
 	}
 	return scope, cursor, true
@@ -459,11 +491,11 @@ func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 // links are backfilled inline in tx while prompt/tool PR links are queued for
 // preparePRLinksBackfill to drain before Open returns.
 func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBackfill bool) error {
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		if err := queueRetainedPRLinkBackfillTx(ctx, tx); err != nil {
 			return err
 		}
@@ -494,7 +526,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 				return err
 			}
 			for _, id := range ids {
-				if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+				if err := RefreshSessionCommitLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 					return fmt.Errorf("backfilling push links: %w", err)
 				}
 			}
@@ -506,7 +538,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	// Copy legacy structured PR links atomically before user_version advances
 	// so no post-upgrade writer can store derived links that a deferred copy
 	// would mistakenly promote into structured_pr_links.
-	if version < promptPRLinksDataVersion {
+	if version < PromptPRLinksDataVersion {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET structured_pr_links = pr_links
@@ -515,19 +547,19 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 			return fmt.Errorf("copying structured PR links: %w", err)
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		return nil
 	}
-	if version < promptPRLinksDataVersion {
+	if version < PromptPRLinksDataVersion {
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO stats(key, value) VALUES (?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeAll, ""),
+			PRLinksBackfillStateKey, FormatPRLinksBackfillState(PRLinksBackfillScopeAll, ""),
 		)
 	} else {
 		_, err = tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO stats(key, value) VALUES (?, ?)`,
-			prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeTools, ""),
+			PRLinksBackfillStateKey, FormatPRLinksBackfillState(PRLinksBackfillScopeTools, ""),
 		)
 	}
 	if err != nil {
@@ -544,7 +576,7 @@ func queueRetainedPRLinkBackfillTx(ctx context.Context, tx *sql.Tx) error {
 		`INSERT INTO stats(key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 		 WHERE stats.value < excluded.value`,
-		prLinksDerivationVersionKey, prLinksDerivationVersion,
+		PRLinksDerivationVersionKey, prLinksDerivationVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("recording PR link derivation version: %w", err)
@@ -560,7 +592,7 @@ func queueRetainedPRLinkBackfillTx(ctx context.Context, tx *sql.Tx) error {
 		`INSERT INTO stats(key, value)
 		 SELECT ?, ? WHERE EXISTS(SELECT 1 FROM sessions)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeAll, ""),
+		PRLinksBackfillStateKey, FormatPRLinksBackfillState(PRLinksBackfillScopeAll, ""),
 	)
 	if err != nil {
 		return fmt.Errorf("queueing retained PR link backfill: %w", err)
@@ -601,9 +633,9 @@ func pushLinkBackfillSessionIDsTx(ctx context.Context, tx *sql.Tx) ([]string, er
 func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressFunc, deferBackfill bool) error {
 	pending := false
 	var raw string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT CAST(value AS TEXT) FROM stats WHERE key = ?`,
-		prLinksBackfillStateKey,
+		PRLinksBackfillStateKey,
 	).Scan(&raw)
 	switch {
 	case err == nil:
@@ -616,7 +648,7 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 	}
 	if !pending {
 		var pushPending bool
-		if err := db.getReader().QueryRowContext(ctx,
+		if err := db.Reader().QueryRowContext(ctx,
 			`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)`,
 			prLinksPushBackfillCursorKey,
 		).Scan(&pushPending); err != nil {
@@ -627,7 +659,7 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 	if !pending {
 		return nil
 	}
-	db.prLinksBackfillPending.Store(true)
+	db.PRLinksBackfillPending.Store(true)
 	if deferBackfill {
 		return nil
 	}
@@ -639,7 +671,7 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 // sessions queued by an archive upgrade, one batch per writer hold, advancing
 // durable cursors in stats so restarts resume where they left off.
 func (db *DB) BackfillPRLinks(ctx context.Context) error {
-	for db.prLinksBackfillPending.Load() {
+	for db.PRLinksBackfillPending.Load() {
 		if _, err := db.backfillPRLinksBatch(ctx); err != nil {
 			return err
 		}
@@ -649,29 +681,29 @@ func (db *DB) BackfillPRLinks(ctx context.Context) error {
 
 func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 	done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
-		if err := db.lockWriterCtx(ctx); err != nil {
+		if err := db.LockWriterCtx(ctx); err != nil {
 			return false, err
 		}
-		defer db.mu.Unlock()
-		if db.writerClosed.Load() {
+		defer db.Mu.Unlock()
+		if db.WriterClosed() {
 			return false, ErrWriterClosed
 		}
-		tx, err := db.getWriter().BeginTx(ctx, nil)
+		tx, err := db.Writer().BeginTx(ctx, nil)
 		if err != nil {
 			return false, err
 		}
 		defer func() { _ = tx.Rollback() }()
 
 		// Step 1: derive prompt and tool-call PR links.
-		if !db.usageOnlyStorage() {
-			// Lock before reading the cursor, as buildToolSubstringBatch does.
-			if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = value WHERE key = ?`, prLinksBackfillStateKey); err != nil {
+		if !db.UsageOnlyStorage() {
+			// Lock before reading the cursor, as BuildToolSubstringBatch does.
+			if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = value WHERE key = ?`, PRLinksBackfillStateKey); err != nil {
 				return false, err
 			}
 			var raw string
 			err = tx.QueryRowContext(ctx,
 				`SELECT CAST(value AS TEXT) FROM stats WHERE key = ?`,
-				prLinksBackfillStateKey,
+				PRLinksBackfillStateKey,
 			).Scan(&raw)
 			if err == nil {
 				scope, cursor, known := parsePRLinksBackfillState(raw)
@@ -679,20 +711,20 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 					return false, errors.New("unknown PR link backfill state")
 				}
 				candidate := "EXISTS(SELECT 1 FROM tool_calls t WHERE t.session_id=sessions.id AND t.category IN ('Bash','Task') AND t.input_json IS NOT NULL)"
-				if scope == prLinksBackfillScopeAll {
+				if scope == PRLinksBackfillScopeAll {
 					candidate += " OR EXISTS(SELECT 1 FROM messages WHERE messages.session_id=sessions.id AND " + promptPRLinkCandidateSQL + ")"
 				}
-				ids, err := sessionIDsTx(ctx, tx, "id > ? AND ("+candidate+") ORDER BY id LIMIT ?", cursor, prLinksBackfillBatchSize)
+				ids, err := SessionIDsTx(ctx, tx, "id > ? AND ("+candidate+") ORDER BY id LIMIT ?", cursor, prLinksBackfillBatchSize)
 				if err != nil {
 					return false, err
 				}
 				for _, id := range ids {
-					if err := refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+					if err := RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 						return false, fmt.Errorf("backfilling PR links: %w", err)
 					}
 				}
 				if len(ids) < prLinksBackfillBatchSize {
-					if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, prLinksBackfillStateKey); err != nil {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, PRLinksBackfillStateKey); err != nil {
 						return false, fmt.Errorf("clearing PR link backfill state: %w", err)
 					}
 					var pushPending bool
@@ -701,8 +733,8 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 					}
 					return !pushPending, tx.Commit()
 				}
-				next := formatPRLinksBackfillState(scope, ids[len(ids)-1])
-				if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, next, prLinksBackfillStateKey); err != nil {
+				next := FormatPRLinksBackfillState(scope, ids[len(ids)-1])
+				if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, next, PRLinksBackfillStateKey); err != nil {
 					return false, fmt.Errorf("advancing PR link backfill cursor: %w", err)
 				}
 				return false, tx.Commit()
@@ -729,7 +761,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 			}
 			return true, tx.Commit()
 		}
-		ids, err := sessionIDsTx(ctx, tx,
+		ids, err := SessionIDsTx(ctx, tx,
 			`id > ? AND EXISTS(SELECT 1 FROM tool_calls t WHERE t.session_id = sessions.id AND t.category = 'Bash' AND t.input_json LIKE '%git%' AND t.input_json LIKE '%push%') ORDER BY id LIMIT ?`,
 			pushCursor, prLinksBackfillBatchSize,
 		)
@@ -737,7 +769,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("finding push link backfill sessions: %w", err)
 		}
 		for _, id := range ids {
-			if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			if err := RefreshSessionCommitLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 				return false, fmt.Errorf("backfilling push links: %w", err)
 			}
 		}
@@ -753,7 +785,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 		return false, tx.Commit()
 	})
 	if done && err == nil {
-		db.prLinksBackfillPending.Store(false)
+		db.PRLinksBackfillPending.Store(false)
 	}
 	return done, err
 }

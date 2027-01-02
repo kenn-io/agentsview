@@ -76,8 +76,7 @@ afterEach(() => {
   outcomeTotals.reset();
   settings.githubConfigured = false;
   sync.serverVersion = null;
-  analytics.selectedDow = null;
-  analytics.selectedHour = null;
+  analytics.selectedWeekHours = new Set();
   sessions.filters.date = "";
   sessions.loading = false;
   sessions.filters.dateFrom = "";
@@ -478,8 +477,7 @@ describe("AnalyticsPage outcome window", () => {
     ["termination", "completed", ""],
     ["minUserMessages", 2, 0],
     ["recentlyActive", true, false],
-    ["selectedDow", 0, null],
-    ["selectedHour", 0, null],
+    ["selectedWeekHours", new Set([0]), new Set<number>()],
   ] as const)(
     "withholds totals while %s is active and reloads when cleared",
     async (key, value, cleared) => {
@@ -761,6 +759,48 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(yokedDates.range).toBeNull();
   });
 
+  it("updates analytics dates and re-fetches when rolling dates advance past midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-10T23:55:00"));
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    window.history.replaceState(
+      null,
+      "",
+      "/sessions?window_days=7&date_from=2026-06-04&date_to=2026-06-10",
+    );
+    router.route = "sessions";
+    router.sessionId = null;
+    router.isRootPath = false;
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-04",
+      date_to: "2026-06-10",
+    };
+    analytics.windowDays = 7;
+    analytics.isPinned = false;
+    analytics.from = "2026-06-04";
+    analytics.to = "2026-06-10";
+    sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, 7);
+
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    fetchAll.mockClear();
+
+    vi.setSystemTime(new Date("2026-06-11T00:05:00"));
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-05",
+      date_to: "2026-06-11",
+    };
+    await flushEffects();
+
+    expect(analytics.from).toBe("2026-06-05");
+    expect(analytics.to).toBe("2026-06-11");
+    expect(fetchAll).toHaveBeenCalledTimes(1);
+  });
+
   it("advances a restored rolling seed to the current day", async () => {
     const analyticsFetchStates: Array<{
       isPinned: boolean;
@@ -1000,8 +1040,8 @@ describe("AnalyticsPage refresh behavior", () => {
 
     expect(analytics.from).toBe(from);
     expect(analytics.to).toBe(to);
-    expect(sessions.filters.dateFrom).toBe("2026-08-03");
-    expect(sessions.filters.dateTo).toBe("2026-08-06");
+    expect(sessions.listDays).toEqual({ from: "2026-08-03", to: "2026-08-06" });
+    expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual([from, to]);
     expect(router.params).toEqual({ date_from: from, date_to: to });
     expect(loadSessions).toHaveBeenCalled();
   });
@@ -1078,6 +1118,35 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(text.includes("2026-08-03,7,9")).toBe(succeeds);
     expect(text.includes("Activity\nNot included")).toBe(!succeeds);
     await vi.waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it("names and fills a CSV export with the selected date range", async () => {
+    const activity = vi
+      .spyOn(AnalyticsService, "getApiV1AnalyticsActivity")
+      .mockResolvedValue({ granularity: "day", series: [] });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:csv");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    let filename = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      filename = this.download;
+    });
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    analytics.summary = makeSummary();
+    analytics.selectedActivityRange = { from: "2026-08-03", to: "2026-08-06" };
+    for (const panel of Object.keys(analytics.querying)) {
+      analytics.querying[panel as keyof typeof analytics.querying] = false;
+    }
+    await flushEffects();
+
+    activity.mockClear();
+    document.querySelector<HTMLButtonElement>(".export-btn")!.click();
+    await vi.waitFor(() => expect(filename).toBe("analytics-2026-08-03-to-2026-08-06.csv"));
+    expect(activity.mock.calls.map(([params]) => params)).toContainEqual(
+      expect.objectContaining({ from: "2026-08-03", to: "2026-08-06", granularity: "day" }),
+    );
   });
 
   it.each([

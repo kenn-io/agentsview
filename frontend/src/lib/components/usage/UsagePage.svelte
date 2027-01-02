@@ -10,11 +10,12 @@
     parseWindowDays,
   } from "../../stores/usageUrl.js";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import { filtersToParams, parseFiltersFromParams, splitExcludeProjectParam } from "../../stores/sessionFilters.js";
   import {
-    SESSION_LABEL_PARAM,
-    SESSION_PR_PARAM,
-  } from "../../stores/sessionRouteParams.js";
+    filtersToParams,
+    parseFiltersFromParams,
+    splitExcludeProjectParam,
+  } from "../../stores/sessionFilters.js";
+  import { SESSION_LABEL_PARAM, SESSION_PR_PARAM } from "../../stores/sessionRouteParams.js";
   import { events } from "../../stores/events.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -40,10 +41,7 @@
   import RefreshControl from "../shared/RefreshControl.svelte";
   import UsageModePicker from "./UsageModePicker.svelte";
   import TokenTypePicker from "./TokenTypePicker.svelte";
-  import {
-    usageModeFromParams,
-    withUsageMode,
-  } from "./usageMode.js";
+  import { usageModeFromParams, withUsageMode } from "./usageMode.js";
   import {
     selectedTokenTypesFromParams,
     withSelectedTokenTypes,
@@ -95,7 +93,10 @@
 
   $effect(() => {
     if (!usage.hasNewData || !refreshReady || usage.isQuerying) return;
-    const timer = setTimeout(refreshUsage, Math.max(0, usage.lastFetchStartedAt + 60_000 - performance.now()));
+    const timer = setTimeout(
+      refreshUsage,
+      Math.max(0, usage.lastFetchStartedAt + 60_000 - performance.now()),
+    );
     return () => clearTimeout(timer);
   });
 
@@ -118,26 +119,30 @@
     const fromSummary = (usage.attributionSummary ?? usage.summary)?.projectTotals ?? [];
     const counts = usage.isTimeRangeSummaryProvisional
       ? {}
-      : (usage.attributionSummary ?? usage.summary)?.sessionCounts.byProject ?? {};
+      : ((usage.attributionSummary ?? usage.summary)?.sessionCounts.byProject ?? {});
     untrack(() => usage.mergeKnownProjects(fromSummary, counts));
   });
 
   const projectItems = $derived(usage.knownProjects);
 
   const legacyExcludedProjectCount = $derived(
-    usage.excludedProjects
-      ? usage.excludedProjects.split(",").filter(Boolean).length
-      : 0,
+    usage.excludedProjects ? usage.excludedProjects.split(",").filter(Boolean).length : 0,
   );
 
   $effect(() => {
-    const summaryAgents = ((usage.attributionSummary ?? usage.summary)?.agentTotals ?? [])
-      .map((agent) => ({ name: agent.agent }));
+    const summaryAgents = ((usage.attributionSummary ?? usage.summary)?.agentTotals ?? []).map(
+      (agent) => ({ name: agent.agent }),
+    );
     const sessionAgents = sessions.agents.map((agent) => ({
-      name: agent.name, count: agent.session_count,
+      name: agent.name,
+      count: agent.session_count,
     }));
-    const filteredAgents = [usage.excludedAgents, sessions.filters.agent]
-      .flatMap((csv) => csv.split(",").filter(Boolean).map((name) => ({ name })));
+    const filteredAgents = [usage.excludedAgents, sessions.filters.agent].flatMap((csv) =>
+      csv
+        .split(",")
+        .filter(Boolean)
+        .map((name) => ({ name })),
+    );
     untrack(() => {
       const agents = new Map(usage.knownAgents.map((agent) => [agent.name, agent]));
       for (const agent of [...summaryAgents, ...sessionAgents, ...filteredAgents]) {
@@ -154,11 +159,7 @@
     usage.selectedGitBranch ? usage.selectedGitBranch.split(BRANCH_LIST_SEP) : [],
   );
 
-  function searchUsageBranches(params: {
-    projects?: string[];
-    search: string;
-    limit: number;
-  }) {
+  function searchUsageBranches(params: { projects?: string[]; search: string; limit: number }) {
     return searchBranches({
       ...params,
       projectKey: branchScope.projectKey,
@@ -192,16 +193,20 @@
   function applyRange(sel: RangeSelection) {
     if (sel.mode === "relative" && sel.days > 0) {
       usage.setRollingWindow(sel.days);
-      updateYokeFromUsage(panelDateState(usage.from, usage.to, {
-        mode: "rolling",
-        windowDays: sel.days,
-      }));
+      updateYokeFromUsage(
+        panelDateState(usage.from, usage.to, {
+          mode: "rolling",
+          windowDays: sel.days,
+        }),
+      );
     } else {
       const range = resolveRange(sel, earliestUsage);
       usage.setDateRange(range.from, range.to);
-      updateYokeFromUsage(panelDateState(range.from, range.to, {
-        mode: "fixed",
-      }));
+      updateYokeFromUsage(
+        panelDateState(range.from, range.to, {
+          mode: "fixed",
+        }),
+      );
     }
   }
 
@@ -226,8 +231,9 @@
 
   // Seed from the filtered summary response.
   $effect(() => {
-    const fromSummary = ((usage.attributionSummary ?? usage.summary)?.modelTotals ?? [])
-      .map((model) => model.model);
+    const fromSummary = ((usage.attributionSummary ?? usage.summary)?.modelTotals ?? []).map(
+      (model) => model.model,
+    );
     untrack(() => mergeIntoKnownModels(fromSummary));
   });
 
@@ -242,13 +248,16 @@
   // A failed exact refresh leaves the saved totals on screen, so the toolbar names them rather than claiming progress.
   const refreshStatus = $derived(
     usage.catchingUp
-      ? usage.errors.summary ? m.usage_showing_saved_totals() : m.usage_catching_up()
+      ? usage.errors.summary
+        ? m.usage_showing_saved_totals()
+        : m.usage_catching_up()
       : undefined,
   );
   const unsupportedUsageMessage = $derived.by(() => {
-    const kind = usage.isTimeRangeSummaryProvisional || usage.catchingUp
-      ? undefined
-      : usage.summary?.unsupportedUsage?.kind;
+    const kind =
+      usage.isTimeRangeSummaryProvisional || usage.catchingUp
+        ? undefined
+        : usage.summary?.unsupportedUsage?.kind;
     if (kind === "copilot-no-token-data") {
       return m.usage_summary_unsupported_copilot_no_token_data();
     }
@@ -257,12 +266,8 @@
     }
     return "";
   });
-  const sessionUrlParams = $derived(
-    filtersToParams({ ...sessions.filters, excludeProjects: [] }),
-  );
-  const sessionFilterSignature = $derived(
-    JSON.stringify(sessionUrlParams),
-  );
+  const sessionUrlParams = $derived(filtersToParams({ ...sessions.filters, excludeProjects: [] }));
+  const sessionFilterSignature = $derived(JSON.stringify(sessionUrlParams));
   function applyUsagePanelDate(state: PanelDateState): boolean {
     const before = JSON.stringify({
       from: usage.from,
@@ -293,19 +298,28 @@
   // current store state (restored from localStorage). Only
   // apply params that are actually present in the URL.
   const USAGE_FILTER_KEYS = new Set([
-    "from", "to", "window_days",
-    "exclude_model", "exclude_agent", "branch",
+    "from",
+    "to",
+    "window_days",
+    "exclude_model",
+    "exclude_agent",
+    "branch",
   ]);
   const SESSION_FILTER_KEYS = new Set([
-    "project", "machine", "git_branch", "agent",
+    "project",
+    "machine",
+    "git_branch",
+    "agent",
     "termination",
-    "active_since", "exclude_project",
-    "min_messages", "max_messages", "min_user_messages",
-    "include_one_shot", "include_automated",
+    "active_since",
+    "exclude_project",
+    "min_messages",
+    "max_messages",
+    "min_user_messages",
+    "include_one_shot",
+    "include_automated",
   ]);
-  function usageSupportedSessionParams(
-    params: Record<string, string>,
-  ): Record<string, string> {
+  function usageSupportedSessionParams(params: Record<string, string>): Record<string, string> {
     const supported: Record<string, string> = {};
     for (const [key, value] of Object.entries(params)) {
       if (SESSION_FILTER_KEYS.has(key)) {
@@ -319,21 +333,21 @@
 
   function selectUsageMode(mode: UsageMode): void {
     if (!usage.setMode(mode)) return;
-    router.replaceParams(withSelectedTokenTypes(
-      withUsageMode(router.params, mode),
-      usage.selectedTokenTypes,
-      mode,
-    ));
+    router.replaceParams(
+      withSelectedTokenTypes(withUsageMode(router.params, mode), usage.selectedTokenTypes, mode),
+    );
     void usage.fetchTopSessions();
   }
 
   function selectTokenTypes(selected: UsageTokenType[]): void {
     if (!usage.setSelectedTokenTypes(selected)) return;
-    router.replaceParams(withSelectedTokenTypes(
-      withUsageMode(router.params, usage.mode),
-      usage.selectedTokenTypes,
-      usage.mode,
-    ));
+    router.replaceParams(
+      withSelectedTokenTypes(
+        withUsageMode(router.params, usage.mode),
+        usage.selectedTokenTypes,
+        usage.mode,
+      ),
+    );
     void usage.fetchTopSessions();
   }
 
@@ -355,25 +369,19 @@
       if (route !== "usage") return;
       const nextMode = usageModeFromParams(params);
       const modeChanged = usage.setMode(nextMode);
-      const tokenTypesChanged = nextMode === "token"
-        ? usage.setSelectedTokenTypes(
-            selectedTokenTypesFromParams(params),
-          )
-        : false;
+      const tokenTypesChanged =
+        nextMode === "token"
+          ? usage.setSelectedTokenTypes(selectedTokenTypesFromParams(params))
+          : false;
       if ((modeChanged || tokenTypesChanged) && urlInitRan) {
         void usage.fetchTopSessions();
       }
       const hasDateParam = !!params["from"] || !!params["to"];
       const parsedWindowDays = parseWindowDays(params["window_days"]);
-      const supportedSessionParams =
-        usageSupportedSessionParams(params);
-      const hasSessionFilterKeys =
-        Object.keys(supportedSessionParams).length > 0;
-      const hasUsageFilterKeys = Object.keys(params).some(
-        (k) => USAGE_FILTER_KEYS.has(k),
-      );
-      const hasFilterKeys =
-        hasUsageFilterKeys || hasSessionFilterKeys;
+      const supportedSessionParams = usageSupportedSessionParams(params);
+      const hasSessionFilterKeys = Object.keys(supportedSessionParams).length > 0;
+      const hasUsageFilterKeys = Object.keys(params).some((k) => USAGE_FILTER_KEYS.has(k));
+      const hasFilterKeys = hasUsageFilterKeys || hasSessionFilterKeys;
 
       let changed = false;
       let sessionChanged = false;
@@ -389,12 +397,13 @@
         if (state) {
           changed = applyUsagePanelDate(state) || changed;
         } else {
-          changed = applyUsagePanelDate({
-            from: usage.from,
-            to: usage.to,
-            mode: "rolling",
-            windowDays: usage.windowDays,
-          }) || changed;
+          changed =
+            applyUsagePanelDate({
+              from: usage.from,
+              to: usage.to,
+              mode: "rolling",
+              windowDays: usage.windowDays,
+            }) || changed;
         }
       }
 
@@ -415,10 +424,12 @@
           windowDays: usage.windowDays,
         });
         changed = stateBefore !== stateAfter || changed;
-        updateYokeFromUsage(panelDateState(usage.from, usage.to, {
-          mode: "rolling",
-          windowDays: parsedWindowDays,
-        }));
+        updateYokeFromUsage(
+          panelDateState(usage.from, usage.to, {
+            mode: "rolling",
+            windowDays: parsedWindowDays,
+          }),
+        );
       }
 
       if (!hasFilterKeys) {
@@ -428,35 +439,31 @@
         urlInitRan = true;
         return;
       }
-      const { hideUnknownProject, excludeProjects } = splitExcludeProjectParam(params["exclude_project"]);
+      const { hideUnknownProject, excludeProjects } = splitExcludeProjectParam(
+        params["exclude_project"],
+      );
       if (hasSessionFilterKeys) {
-        const currentSessionParams = filtersToParams(
-          sessions.filters,
-        );
+        const currentSessionParams = filtersToParams(sessions.filters);
         // Only the unknown project toggle is shared; Usage owns its named exclusions.
         const hydratedParams = { ...supportedSessionParams };
-        hydratedParams["exclude_project"] = joinCsvParts(...sessions.filters.excludeProjects, hideUnknownProject ? "unknown" : "");
+        hydratedParams["exclude_project"] = joinCsvParts(
+          ...sessions.filters.excludeProjects,
+          hideUnknownProject ? "unknown" : "",
+        );
         for (const key of [SESSION_LABEL_PARAM, SESSION_PR_PARAM]) {
           const value = currentSessionParams[key];
           if (value) hydratedParams[key] = value;
         }
-        const nextSessionParams = filtersToParams(
-          parseFiltersFromParams(hydratedParams),
-        );
-        if (
-          JSON.stringify(nextSessionParams) !==
-          JSON.stringify(currentSessionParams)
-        ) {
+        const nextSessionParams = filtersToParams(parseFiltersFromParams(hydratedParams));
+        if (JSON.stringify(nextSessionParams) !== JSON.stringify(currentSessionParams)) {
           sessions.initFromParams(hydratedParams);
           sessionChanged = true;
         }
       }
       if (hasDateParam) {
-        const state = panelDateState(
-          params["from"] ?? usage.from,
-          params["to"] ?? usage.to,
-          { mode: "fixed" },
-        );
+        const state = panelDateState(params["from"] ?? usage.from, params["to"] ?? usage.to, {
+          mode: "fixed",
+        });
         if (state) {
           changed = applyUsagePanelDate(state) || changed;
           updateYokeFromUsage(state);
@@ -507,10 +514,7 @@
     };
     const nextParams = withSelectedTokenTypes(
       withUsageMode(
-        mergeUsageAndSessionUrlParams(
-          buildUsageUrlParams(state),
-          sessionUrlParams,
-        ),
+        mergeUsageAndSessionUrlParams(buildUsageUrlParams(state), sessionUrlParams),
         usage.mode,
       ),
       usage.selectedTokenTypes,
@@ -564,16 +568,10 @@
 <div class="usage-page">
   <div class="usage-toolbar">
     <div class="toolbar-controls">
-      <UsageModePicker
-        value={usage.mode}
-        onChange={selectUsageMode}
-      />
+      <UsageModePicker value={usage.mode} onChange={selectUsageMode} />
 
       {#if usage.mode === "token"}
-        <TokenTypePicker
-          value={usage.selectedTokenTypes}
-          onChange={selectTokenTypes}
-        />
+        <TokenTypePicker value={usage.selectedTokenTypes} onChange={selectTokenTypes} />
       {/if}
 
       <div class="usage-filter-anchor">
@@ -605,8 +603,7 @@
         unlistedExcludedCount={legacyExcludedProjectCount}
         onToggle={(key) => usage.toggleProjectKey(key)}
         onSelectAll={() => usage.selectAllProjects()}
-        onDeselectAll={() =>
-          usage.deselectAllProjectKeys(projectItems.map((p) => p.id))}
+        onDeselectAll={() => usage.deselectAllProjectKeys(projectItems.map((p) => p.id))}
       />
 
       <FilterDropdown
@@ -615,8 +612,7 @@
         excludedCsv={usage.excludedAgents}
         onToggle={(name) => usage.toggleAgent(name)}
         onSelectAll={() => usage.selectAllAgents()}
-        onDeselectAll={() =>
-          usage.deselectAllAgents(agentItems.map((a) => a.name))}
+        onDeselectAll={() => usage.deselectAllAgents(agentItems.map((a) => a.name))}
       />
 
       <FilterDropdown
@@ -627,8 +623,7 @@
         unlistedExcludedCount={usage.partlyExcludedModelCount}
         onToggle={(name) => usage.toggleModel(name)}
         onSelectAll={() => usage.selectAllModels()}
-        onDeselectAll={() =>
-          usage.deselectAllModels(modelItems.map((m) => m.name))}
+        onDeselectAll={() => usage.deselectAllModels(modelItems.map((m) => m.name))}
       />
 
       <BranchPicker
@@ -658,11 +653,10 @@
         status={refreshStatus}
         statusWidthSamples={[m.usage_catching_up(), m.usage_showing_saved_totals()]}
         busy={usage.isQuerying}
-        onRefresh={(reason) => reason === "manual" ? refreshUsage() : usage.markNewData()}
+        onRefresh={(reason) => (reason === "manual" ? refreshUsage() : usage.markNewData())}
         label={m.usage_refresh()}
         title={m.shared_refresh()}
       />
-
     </div>
   </div>
 
@@ -694,15 +688,11 @@
     <UsageSummaryCards />
 
     <Card level="default" padding="none" class="chart-panel wide">
-      <CostTimeSeriesChart
-        styleMap={chartStyleMaps[usage.toggles.timeSeries.groupBy]}
-      />
+      <CostTimeSeriesChart styleMap={chartStyleMaps[usage.toggles.timeSeries.groupBy]} />
     </Card>
 
     <Card level="default" padding="none" class="chart-panel wide">
-      <AttributionPanel
-        styleMap={chartStyleMaps[usage.toggles.attribution.groupBy]}
-      />
+      <AttributionPanel styleMap={chartStyleMaps[usage.toggles.attribution.groupBy]} />
     </Card>
 
     <div class="bottom-grid">
@@ -808,11 +798,7 @@
     z-index: 4;
     height: 2px;
     overflow: hidden;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
   }
 
   .query-progress::before {

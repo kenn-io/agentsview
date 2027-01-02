@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { CopyValue, overlayScrollbars } from "@kenn-io/kit-ui";
+  import {
+    CopyValue,
+    escapeLayer,
+    InlineRename,
+    overlayScrollbars,
+    Popover,
+  } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -14,11 +20,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import type { Session } from "../../api/types.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
-  import {
-    agentInk,
-    agentLabel,
-    entrypointBadge,
-  } from "../../utils/agents.js";
+  import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
   import { formatCount } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { getGradeStyle, getGradeLabel } from "../../utils/grade.js";
@@ -53,11 +55,8 @@
 
   let { session, onBack }: Props = $props();
   let menuOpen = $state(false);
-  let renaming = $state(false);
-  let renameValue = $state("");
-  let renameError = $state("");
   let renameSessionId = $state<string | undefined>();
-  let renameInput = $state<HTMLInputElement | null>(null);
+  let renaming = $derived(renameSessionId !== undefined && renameSessionId === session?.id);
   let gradeBtnEl = $state<HTMLButtonElement | null>(null);
   async function hideDiagnostics() {
     ui.signalPanelOpen = false;
@@ -68,11 +67,7 @@
   let menuEl = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
-    if (renameSessionId && renameSessionId !== session?.id) {
-      renaming = false;
-      renameError = "";
-      renameSessionId = undefined;
-    }
+    if (renameSessionId !== session?.id) renameSessionId = undefined;
   });
 
   const openers = new SessionOpeners(() => session);
@@ -94,9 +89,7 @@
     return entrypoint ? `${label} · ${entrypoint}` : label;
   });
 
-  const gradeStyle = $derived(
-    getGradeStyle(session?.health_grade),
-  );
+  const gradeStyle = $derived(getGradeStyle(session?.health_grade));
 
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,8 +126,7 @@
   }
 
   const insightGenerationAvailable = $derived(
-    sync.serverVersion?.insight_generation_available ??
-      (sync.serverVersion?.read_only !== true),
+    sync.serverVersion?.insight_generation_available ?? sync.serverVersion?.read_only !== true,
   );
 
   function handleToolEffectiveness() {
@@ -153,34 +145,30 @@
   }
 
   function startRename() {
-    renameError = "";
-    if (!session) return;
-    renameSessionId = session.id;
-    renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(session.first_message)
-      ?? "";
-    renaming = true;
+    renameSessionId = session?.id;
     closeMenu();
-    requestAnimationFrame(() => renameInput?.select());
   }
 
-  async function submitRename() {
-    if (!renaming || !session) return;
-    renaming = false;
-    const name = renameValue.trim() || null, id = session.id;
+  async function saveRename(name: string): Promise<string | void> {
+    // Showing another session removes the field, and that also sends a blur.
+    if (!session || session.id !== renameSessionId) return;
     try {
-      await sessions.renameSession(id, name);
+      await sessions.renameSession(session.id, name || null);
     } catch (error) {
-      if (id !== session?.id) return;
-      renameError = failureMessage(error);
-      renaming = true;
+      return failureMessage(error);
     }
   }
 
-  function cancelRename() {
-    renaming = false;
-  }
+  // One Escape press closes the menu, not the session too.
+  // Not dismissable(): it ignores keyboard clicks outside the menu, which
+  // handleClickOutside closes it for.
+  $effect(() => {
+    if (!menuOpen) return;
+    return escapeLayer(() => {
+      closeMenu();
+      menuBtnEl?.focus({ preventScroll: true });
+    });
+  });
 
   async function handleDelete() {
     if (!session) return;
@@ -189,31 +177,6 @@
       await sessions.deleteSession(session.id);
     } catch {
       // silently fail
-    }
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      if (renaming) {
-        cancelRename();
-      } else if (menuOpen) {
-        closeMenu();
-      } else if (openers.menuOpen) {
-        openers.menuOpen = false;
-        e.preventDefault();
-      }
-      return;
-    }
-    if (openers.menuOpen && openers.isLocal) {
-      // Number key shortcuts (1-9) for quick selection.
-      const num = parseInt(e.key);
-      if (num >= 1 && num <= 9) {
-        const idx = num - 1;
-        if (idx < openers.terminalOpeners.length) {
-          e.preventDefault();
-          openers.resumeIn(openers.terminalOpeners[idx]!);
-        }
-      }
     }
   }
 
@@ -228,6 +191,10 @@
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
+  // Touch can't hover for the full model name, so it taps: on phones, and on
+  // wider touch screens such as a phone held sideways.
+  const touchQuery = new MediaQuery("pointer: coarse");
+  const tapModel = $derived(!twoRowHeader || touchQuery.current);
   const controlsOnTitleRow = $derived(
     !twoRowQuery.current || wideQuery.current || ui.isMobileViewport,
   );
@@ -236,10 +203,7 @@
     const target = e.target as Node;
     // Close actions menu
     if (menuOpen) {
-      if (
-        !menuEl?.contains(target) &&
-        !menuBtnEl?.contains(target)
-      ) {
+      if (!menuEl?.contains(target) && !menuBtnEl?.contains(target)) {
         closeMenu();
       }
     }
@@ -250,128 +214,129 @@
   }
 </script>
 
-<svelte:document
-  onkeydown={handleKeydown}
-  onclick={handleClickOutside}
-/>
+<svelte:document onclick={handleClickOutside} />
+
+{#snippet modelName()}
+  <span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}
+    {" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>
+  {/if}
+{/snippet}
+
+<!-- Phones hold the cost beside the grade, outside the strip that scrolls;
+     wider headers keep it among the usage figures. -->
+{#snippet costBadge()}
+  {#if usageStats.costLabel}
+    <span class="cost-badge" title={usageStats.costTitle}>
+      {#if usageStats.costIsRollup}
+        {m.session_breadcrumb_total_cost()}: {usageStats.costLabel}
+      {:else}
+        {usageStats.costLabel}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
 
 <!-- The session's action groups render in one of two places so the
      document (and Tab) order always follows the visual rows; see
      twoRowHeader. -->
 {#snippet sessionActions()}
-    <div class="actions-wrapper">
-      <button
-        class="link-btn"
-        class:link-btn--copied={copiedLinkId === session?.id}
-        title={m.session_breadcrumb_copy_link_to_session()}
-        onclick={copySessionLink}
-        aria-label={m.session_breadcrumb_copy_link_to_session()}
-      >
-        {#if copiedLinkId === session?.id}
-          <CheckIcon size="14" aria-hidden="true" />
-        {:else}
-          <LinkIcon size="14" aria-hidden="true" />
-        {/if}
-      </button>
-      <button
-        class="minimap-btn"
-        class:minimap-btn--active={ui.vitalsOpen}
-        title={ui.vitalsOpen
+  <div class="actions-wrapper">
+    <button
+      class="link-btn"
+      class:link-btn--copied={copiedLinkId === session?.id}
+      title={m.session_breadcrumb_copy_link_to_session()}
+      onclick={copySessionLink}
+      aria-label={m.session_breadcrumb_copy_link_to_session()}
+    >
+      {#if copiedLinkId === session?.id}
+        <CheckIcon size="14" aria-hidden="true" />
+      {:else}
+        <LinkIcon size="14" aria-hidden="true" />
+      {/if}
+    </button>
+    <button
+      class="minimap-btn"
+      class:minimap-btn--active={ui.vitalsOpen}
+      title={
+        ui.vitalsOpen
           ? m.session_breadcrumb_hide_session_analysis()
-          : m.session_breadcrumb_show_session_analysis()}
-        onclick={() => ui.toggleVitals()}
-        aria-label={ui.vitalsOpen
+          : m.session_breadcrumb_show_session_analysis()
+      }
+      onclick={() => ui.toggleVitals()}
+      aria-label={
+        ui.vitalsOpen
           ? m.session_breadcrumb_hide_session_analysis()
-          : m.session_breadcrumb_show_session_analysis()}
-      >
-        <ChartColumnIcon size="14" aria-hidden="true" />
-      </button>
-      <SessionPromptPicker />
-      <button
-        class="insight-btn"
-        title={m.insights_page_agent_analysis()}
-        aria-label={m.insights_page_agent_analysis()}
-        onclick={handleAgentAnalysis}
-      >
-        <LightbulbIcon size="14" aria-hidden="true" />
-      </button>
-      <button
-        class="find-btn"
-        class:find-btn--active={inSessionSearch.isOpen}
-        title={m.session_breadcrumb_find_in_session_shortcut()}
-        onclick={() => inSessionSearch.toggle()}
-        aria-label={m.session_breadcrumb_find_in_session()}
-      >
-        <SearchIcon size="14" aria-hidden="true" />
-      </button>
-      <button
-        class="actions-btn"
-        title={m.session_breadcrumb_session_actions()}
-        aria-label={m.session_breadcrumb_session_actions()}
-        bind:this={menuBtnEl}
-        onclick={toggleMenu}
-      >
-        <!-- The same horizontal dots as the top bar menu, so the two overflow
+          : m.session_breadcrumb_show_session_analysis()
+      }
+    >
+      <ChartColumnIcon size="14" aria-hidden="true" />
+    </button>
+    <SessionPromptPicker />
+    <button
+      class="insight-btn"
+      title={m.insights_page_agent_analysis()}
+      aria-label={m.insights_page_agent_analysis()}
+      onclick={handleAgentAnalysis}
+    >
+      <LightbulbIcon size="14" aria-hidden="true" />
+    </button>
+    <button
+      class="find-btn"
+      class:find-btn--active={inSessionSearch.isOpen}
+      title={m.session_breadcrumb_find_in_session_shortcut()}
+      onclick={() => inSessionSearch.toggle()}
+      aria-label={m.session_breadcrumb_find_in_session()}
+    >
+      <SearchIcon size="14" aria-hidden="true" />
+    </button>
+    <button
+      class="actions-btn"
+      title={m.session_breadcrumb_session_actions()}
+      aria-label={m.session_breadcrumb_session_actions()}
+      bind:this={menuBtnEl}
+      onclick={toggleMenu}
+    >
+      <!-- The same horizontal dots as the top bar menu, so the two overflow
              menus share one glyph. -->
-        <EllipsisIcon size="14" aria-hidden="true" />
-      </button>
-      {#if menuOpen}
-        <div class="actions-menu" bind:this={menuEl}>
-          {#if insightGenerationAvailable}
-            <button
-              class="actions-menu-item"
-              onclick={handleToolEffectiveness}
-            >
-              {m.session_breadcrumb_tool_effectiveness()}
-            </button>
-          {/if}
-          {#if session && !session.health_grade}
-            <!-- Graded sessions open this panel from the grade chip; an
+      <EllipsisIcon size="14" aria-hidden="true" />
+    </button>
+    {#if menuOpen}
+      <div class="actions-menu" bind:this={menuEl}>
+        {#if insightGenerationAvailable}
+          <button class="actions-menu-item" onclick={handleToolEffectiveness}>
+            {m.session_breadcrumb_tool_effectiveness()}
+          </button>
+        {/if}
+        {#if session && !session.health_grade}
+          <!-- Graded sessions open this panel from the grade chip; an
                  ungraded session has no chip, so the panel lives here. -->
-            <button
-              class="actions-menu-item"
-              aria-pressed={ui.signalPanelOpen}
-              onclick={() => {
-                menuOpen = false;
-                ui.toggleSignalPanel();
-              }}
-            >
-              {m.session_breadcrumb_session_health_and_tool_sequences()}
-            </button>
-          {/if}
           <button
             class="actions-menu-item"
-            onclick={startRename}
+            aria-pressed={ui.signalPanelOpen}
+            onclick={() => {
+              menuOpen = false;
+              ui.toggleSignalPanel();
+            }}
           >
-            {m.session_breadcrumb_rename()}
+            {m.session_breadcrumb_session_health_and_tool_sequences()}
           </button>
-          <button
-            class="actions-menu-item danger"
-            onclick={handleDelete}
-          >
-            {m.session_breadcrumb_delete()}
-          </button>
-        </div>
-      {/if}
-    </div>
+        {/if}
+        <button class="actions-menu-item" onclick={startRename}>
+          {m.session_breadcrumb_rename()}
+        </button>
+        <button class="actions-menu-item danger" onclick={handleDelete}>
+          {m.session_breadcrumb_delete()}
+        </button>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
-<div
-  class="session-breadcrumb"
-  data-usage-loaded={usageStats.loaded}
-  {@attach markWrappedGroups}
->
+<div class="session-breadcrumb" data-usage-loaded={usageStats.loaded} {@attach markWrappedGroups}>
   {#if !ui.isMobileViewport && !ui.sidebarOpen}
-    <div
-      class="sidebar-controls"
-      data-sidebar-focus-region="content"
-    >
+    <div class="sidebar-controls" data-sidebar-focus-region="content">
       <SidebarToggleButton placement="content" />
-      <SessionFilterControl
-        showDisplay={false}
-        showStarred={false}
-        align="left"
-      />
+      <SessionFilterControl showDisplay={false} showStarred={false} align="left" />
     </div>
   {/if}
   <button
@@ -384,19 +349,16 @@
     <span class="breadcrumb-link-label">{m.session_breadcrumb_sessions()}</span>
   </button>
   <span class="breadcrumb-sep">/</span>
-  {#if renaming}
-    <input
-      class="rename-input"
-      type="text"
-      bind:value={renameValue}
-      bind:this={renameInput}
-      onkeydown={(e) => {
-        if (e.key === "Enter") submitRename();
-        if (e.key === "Escape") cancelRename();
-      }}
-      onblur={submitRename}
+  {#if renaming && session}
+    <InlineRename
+      class="rename-field"
+      name={session.display_name ?? normalizeMessagePreview(session.first_message) ?? ""}
+      ariaLabel={m.session_breadcrumb_rename()}
+      saveOnBlur
+      onsave={saveRename}
+      onclose={() => (renameSessionId = undefined)}
+      returnFocus={() => menuBtnEl}
     />
-    {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
   {:else}
     <span class="breadcrumb-current">
       {session?.display_name ?? session?.project ?? ""}
@@ -421,21 +383,40 @@
          separates groups; items inside a group are spaced only. Groups with
          nothing to show are left out, so no placeholder renders. -->
     <span class="breadcrumb-meta">
-      <!-- The groups share one wrapper so the phone header can scroll them
-           sideways. -->
+      <!-- The groups before the grade share one wrapper so the phone header
+           can scroll them sideways. -->
       <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
         <span class="meta-group meta-identity">
-          <span
-            class="agent-badge"
-            style:--agent-ink={agentInk(session.agent)}
-            title={agentTitle}
-          >{agentLabel(session.agent, session.agent_label)}</span>
+          <span class="agent-badge" style:--agent-ink={agentInk(session.agent)} title={agentTitle}>
+            {agentLabel(session.agent, session.agent_label)}
+          </span>
           {#if mainModelInfo.model}
-            <span
-              class="model-badge"
-              class:model-badge--with-effort={mainModelInfo.reasoningEffort}
-              title={mainModel}
-            ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
+            {#if !tapModel}
+              <span
+                class="model-badge"
+                class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+                title={mainModel}
+              >
+                {@render modelName()}
+              </span>
+            {:else}
+              <!-- Opens on tap; a hover tooltip closes right after one. The
+                   tooltip class opts the panel into the overlay zoom
+                   compensation in app.css. -->
+              <Popover ariaLabel={m.usage_model()} class="tooltip">
+                {#snippet trigger({ toggle })}
+                  <button
+                    class="model-badge"
+                    class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+                    title={mainModel}
+                    onclick={toggle}
+                  >
+                    {@render modelName()}
+                  </button>
+                {/snippet}
+                <span>{mainModel}</span>
+              </Popover>
+            {/if}
           {/if}
           {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
             <a
@@ -444,7 +425,9 @@
               target="_blank"
               rel="noopener noreferrer"
               title={m.session_breadcrumb_summary_mode_tooltip()}
-            >{m.session_breadcrumb_summary_mode()}</a>
+            >
+              {m.session_breadcrumb_summary_mode()}
+            </a>
           {/if}
           {#if session.parser_malformed_lines}
             <span
@@ -453,65 +436,78 @@
                 count: session.parser_malformed_lines,
                 countLabel: formatCount(session.parser_malformed_lines),
               })}
-            >{m.session_breadcrumb_malformed_lines({
-              count: session.parser_malformed_lines,
-              countLabel: formatCount(session.parser_malformed_lines),
-            })}</span>
+            >
+              {m.session_breadcrumb_malformed_lines({
+                count: session.parser_malformed_lines,
+                countLabel: formatCount(session.parser_malformed_lines),
+              })}
+            </span>
           {/if}
-          {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
+          {#if
+            (session.agent === "antigravity" || session.agent === "antigravity-cli") &&
+            session.decode_confidence === "low"
+          }
             <span
               class="decode-badge"
               title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
-            >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+            >
+              {m.session_breadcrumb_antigravity_decode_confidence_low()}
+            </span>
           {/if}
         </span>
         {#if session.started_at}
           <span class="meta-group meta-time">
             <span class="session-time">
-              {new Date(session.started_at).toLocaleDateString(
-                undefined,
-                {
-                  year: ui.alwaysShowYear ? "numeric" : undefined,
-                  month: "short",
-                  day: "numeric",
-                },
-              )}
-              {new Date(session.started_at).toLocaleTimeString(
-                undefined,
-                { hour: "2-digit", minute: "2-digit" },
-              )}
+              {new Date(session.started_at).toLocaleDateString(undefined, {
+                year: ui.alwaysShowYear ? "numeric" : undefined,
+                month: "short",
+                day: "numeric",
+              })}
+              {new Date(session.started_at).toLocaleTimeString(undefined, {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
             </span>
           </span>
         {/if}
         {#if usageStats.hasStats}
           <span class="meta-group meta-stats">
-            <SessionUsageStats usage={usageStats} />
-          </span>
-        {/if}
-        {#if session.health_grade || session.id}
-          <span class="meta-group meta-ref">
-            {#if session.health_grade}
-              <button
-                class="grade-badge"
-                bind:this={gradeBtnEl}
-                style:--grade-ink={gradeStyle.text}
-                onclick={() => ui.toggleSignalPanel()}
-                title={m.session_breadcrumb_session_health_and_tool_sequences()}
-                aria-expanded={ui.signalPanelOpen}
-              >
-                {getGradeLabel(session.health_grade)}
-              </button>
-            {/if}
-            {#if session.id}
-              {@const rawId = sessionDisplayId(session.id)}
-              {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
-              <span class="session-id">
-                <CopyValue value={rawId} label={copyLabel} ariaLabel={copyLabel} copiedLabel={m.session_breadcrumb_copied()} failedLabel={m.common_copy_failed()} />
-              </span>
-            {/if}
+            <SessionUsageStats usage={usageStats} cost={twoRowHeader ? costBadge : undefined} />
           </span>
         {/if}
       </span>
+      {#if !twoRowHeader}
+        {@render costBadge()}
+      {/if}
+      {#if session.health_grade || session.id}
+        <span class="meta-group meta-ref">
+          {#if session.health_grade}
+            <button
+              class="grade-badge"
+              bind:this={gradeBtnEl}
+              style:--grade-ink={gradeStyle.text}
+              onclick={() => ui.toggleSignalPanel()}
+              title={m.session_breadcrumb_session_health_and_tool_sequences()}
+              aria-expanded={ui.signalPanelOpen}
+            >
+              {getGradeLabel(session.health_grade)}
+            </button>
+          {/if}
+          {#if session.id}
+            {@const rawId = sessionDisplayId(session.id)}
+            {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
+            <span class="session-id">
+              <CopyValue
+                value={rawId}
+                label={copyLabel}
+                ariaLabel={copyLabel}
+                copiedLabel={m.session_breadcrumb_copied()}
+                failedLabel={m.common_copy_failed()}
+              />
+            </span>
+          {/if}
+        </span>
+      {/if}
     </span>
   {/if}
   {#if session && !twoRowHeader}
@@ -588,25 +584,10 @@
     margin-left: auto;
   }
 
-  .rename-error {
-    color: var(--accent-red);
-    font-size: 11px;
-  }
-
-  /* A 12rem basis keeps the typed title readable when an error sits
-     beside it; the controls wrap instead of squeezing the input. */
-  .rename-input {
+  /* A 12rem basis keeps the typed title readable; the controls wrap
+     instead of squeezing the field. */
+  .session-breadcrumb :global(.rename-field) {
     flex: 1 1 12rem;
-    min-width: 0;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--text-primary);
-    background: var(--bg-surface);
-    border: 1px solid var(--accent-blue);
-    border-radius: 4px;
-    padding: 2px 6px;
-    outline: none;
-    font-family: inherit;
   }
 
   .breadcrumb-meta {
@@ -664,7 +645,8 @@
     gap: 6px;
   }
 
-  .meta-group + .meta-group::before {
+  .meta-group + .meta-group::before,
+  .meta-groups + .meta-group::before {
     content: "\00b7";
     width: 6px;
     text-align: center;
@@ -683,7 +665,8 @@
     visibility: hidden;
   }
 
-  .meta-group + .meta-group:global([data-wraps]) {
+  .meta-group + .meta-group:global([data-wraps]),
+  .meta-groups + .meta-group:global([data-wraps]) {
     position: relative;
     left: -10px;
   }
@@ -776,7 +759,8 @@
      side padding only keeps their spacing. SessionUsageStats gives the
      usage figures the same look. */
   .session-time,
-  .model-badge {
+  .model-badge,
+  .cost-badge {
     font-size: 12px;
     font-weight: 400;
     color: var(--text-muted);
@@ -791,7 +775,8 @@
     font-variant-numeric: normal;
   }
 
-  .session-time {
+  .session-time,
+  .cost-badge {
     flex-shrink: 0;
   }
 
@@ -847,6 +832,33 @@
     margin-left: 4px;
   }
 
+  /* Where the model is tapped for its full name. The padding makes a 24px
+     target. */
+  button.model-badge {
+    padding-block: 4px;
+    border: 0;
+    font-family: inherit;
+    line-height: 16px;
+    cursor: pointer;
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  button.model-badge:hover,
+  button.model-badge:global([aria-expanded="true"]) {
+    color: var(--text-secondary);
+    text-decoration-color: currentColor;
+  }
+
+  /* The padding keeps the underline inside each span's clip. */
+  .model-badge__model,
+  .model-badge__effort {
+    padding-bottom: 3px;
+    margin-bottom: -3px;
+  }
+
   .actions-wrapper {
     position: relative;
     display: flex;
@@ -873,7 +885,9 @@
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
     flex-shrink: 0;
   }
 
@@ -933,11 +947,7 @@
   }
 
   .actions-menu-item.danger:hover {
-    background: color-mix(
-      in srgb,
-      var(--accent-red, #e55) 10%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-red, #e55) 10%, transparent);
   }
 
   /* Above phone width the strip becomes two lines: the session title with
@@ -970,8 +980,16 @@
     /* The metadata row's figures share the chips' 16px line, so the
        second row costs 18px instead of 20px. */
     .model-badge,
-    .session-time {
+    .session-time,
+    .cost-badge {
       line-height: 16px;
+    }
+
+    /* The target grows downward, as the grade's does, so the row keeps its
+       height. */
+    button.model-badge {
+      margin-block: -1px -7px;
+      padding-block: 1px 7px;
     }
 
     /* In a very narrow pane the buttons wrap below the View trigger rather
@@ -1117,13 +1135,13 @@
     /* The title, or the rename input in its place, takes the room the
        transcript controls leave. */
     .breadcrumb-current,
-    .rename-input {
+    .session-breadcrumb :global(.rename-field) {
       flex: 1 1 6em;
       min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
     }
 
     /* Keep the full error readable without taking space from the header. */
-    .rename-error {
+    .session-breadcrumb :global(.kit-inline-rename__error) {
       position: absolute;
       top: 100%;
       left: 6px;
@@ -1139,32 +1157,58 @@
       pointer-events: none;
     }
 
-    /* The model name takes its full width when the strip has room. */
-    .model-badge {
-      max-width: none;
-    }
-
     .breadcrumb-meta {
       gap: 1px;
       flex: 1 1 0;
-      flex-wrap: wrap;
-      min-width: min(100%, 150px);
+      /* At 320px, Resume and the session actions leave 148px. */
+      min-width: min(100%, 144px);
+      margin-right: 6px;
     }
 
-    /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
-       track height below the badges so it cannot intercept their clicks. */
+    /* The strip keeps 40 screen pixels at any interface zoom and takes what
+       the cost and grade leave. Reserve the track height below the badges so
+       it cannot intercept their clicks. */
     .meta-groups {
       display: flex;
       align-items: center;
       gap: 1px;
-      min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
       min-height: calc(30px + var(--scrollbar-track-size));
-      flex: 1 1 0;
-      container-type: inline-size;
-      margin-right: 6px;
+      flex: 1 0 calc(40px * var(--agentsview-zoom-compensation, 1));
       padding-bottom: var(--scrollbar-track-size);
       margin-bottom: calc(-1 * var(--scrollbar-track-size));
       overflow-x: auto;
+    }
+
+    /* Their items sit directly in the strip, so the model's widest is the
+       strip's width. */
+    .meta-identity,
+    .meta-stats {
+      display: contents;
+    }
+
+    /* The model fills the strip and the other details scroll in after it. */
+    .model-badge {
+      max-width: 100%;
+      flex-shrink: 0;
+      box-sizing: border-box;
+      height: 24px;
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+
+    /* The effort shows whole beside at least five characters' width of the
+       name, or wraps out of sight. */
+    .model-badge__model {
+      flex: 1 1 5ch;
+      max-width: max-content;
+    }
+
+    /* A very large cost wraps inside the row. */
+    .cost-badge {
+      flex-shrink: 1;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 12px;
     }
 
     .meta-identity > .agent-badge {
@@ -1180,32 +1224,10 @@
       max-width: none;
     }
 
-    /* Short of room, the model name ellipsizes so the figures and grade
-       stay in view. The warning badges keep their widths, and the strip
-       scrolls to them. */
-    .meta-identity {
-      flex-shrink: 1;
-      min-width: min-content;
-    }
-
-    /* The model leads the group here, so only its column can narrow. */
-    .meta-identity:has(.model-badge) {
-      display: grid;
-      grid-auto-flow: column;
-      grid-template-columns: minmax(min(6em, 30cqi), max-content);
-      grid-auto-columns: max-content;
-    }
-
-    .meta-stats :global(.cost-badge) {
-      max-width: 100cqi;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      line-height: 12px;
-    }
-
     /* The phone strip scrolls sideways and may start with an empty
        identity group, so it drops the separators. */
-    .meta-group + .meta-group::before {
+    .meta-group + .meta-group::before,
+    .meta-groups + .meta-group::before {
       display: none;
     }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -30,11 +31,11 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 	cases := []struct {
 		name, query string
 		want        []string
-		counts      *db.SessionExclusionCounts
+		counts      *listingdb.SessionExclusionCounts
 	}{
 		{"raw", "ids=codex:shared", []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}, nil},
 		{"qualified", "ids=node-a~codex:shared", []string{"node-a~codex:shared"}, nil},
-		{"child with exclusion counts", "ids=node-b~codex:shared&exclusion_counts=true", []string{"node-b~codex:shared"}, &db.SessionExclusionCounts{}},
+		{"child with exclusion counts", "ids=node-b~codex:shared&exclusion_counts=true", []string{"node-b~codex:shared"}, &listingdb.SessionExclusionCounts{}},
 		{"unknown", "ids=missing", []string{}, nil},
 		{"intersection", "ids=codex:shared&project=app", []string{"codex:shared", "node-a~codex:shared"}, nil},
 		{"duplicates whitespace", "ids=" + url.QueryEscape(" codex:shared , node-a~codex:shared,missing,codex:shared"), []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}, nil},
@@ -44,7 +45,7 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.get(t, "/api/v1/sessions?"+tt.query)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			var page db.SessionPage
+			var page listingdb.SessionPage
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 			ids := make([]string, 0, len(page.Sessions))
 			for _, s := range page.Sessions {
@@ -92,14 +93,14 @@ func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions?model=gpt-6.1-sol")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "used", page.Sessions[0].ID)
 
 	w = te.get(t, "/api/v1/sessions/sidebar-index?model=gpt-6.1-sol")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var index db.SidebarSessionIndex
+	var index listingdb.SidebarSessionIndex
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &index))
 	assert.Equal(t, 2, index.Total)
 	assert.ElementsMatch(t, []string{"used", "other"}, sidebarIndexRowIDs(index.Sessions))

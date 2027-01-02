@@ -348,16 +348,35 @@ func TestImportCollectionBoundaries(t *testing.T) {
 	}
 }
 
+// decodeCheckpointPages decodes a checkpoint the way an import does: the
+// header first, then one page of sessions at a time.
+func decodeCheckpointPages(
+	data []byte, name string, pageSize int,
+) (int, [][]importCheckpointSession, error) {
+	sequence, sessions, err := decodeImportCheckpointHeader(
+		data, contractOrigin, name,
+	)
+	if err != nil {
+		return 0, nil, err
+	}
+	var pages [][]importCheckpointSession
+	for offset, done := int64(0), false; !done; {
+		var page []importCheckpointSession
+		page, offset, done, err = decodeImportCheckpointSessionPage(
+			sessions, contractOrigin, offset, pageSize,
+		)
+		if err != nil {
+			return 0, nil, err
+		}
+		pages = append(pages, page)
+	}
+	return sequence, pages, nil
+}
+
 func TestDecodeImportCheckpointAcceptsSemanticCurrentJSON(t *testing.T) {
 	t.Parallel()
 
 	hash := strings.Repeat("a", 64)
-	want := importCheckpoint{
-		Version:  1,
-		Origin:   contractOrigin,
-		Sequence: 7,
-		Sessions: map[string]string{contractOrigin + "~session": hash},
-	}
 	tests := []struct {
 		name string
 		body string
@@ -388,11 +407,14 @@ func TestDecodeImportCheckpointAcceptsSemanticCurrentJSON(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := decodeImportCheckpoint(
-				[]byte(tc.body), contractOrigin, "cp-0000000007.json",
+			sequence, pages, err := decodeCheckpointPages(
+				[]byte(tc.body), "cp-0000000007.json", 128,
 			)
 			require.NoError(t, err)
-			assert.Equal(t, want, got)
+			assert.Equal(t, 7, sequence)
+			assert.Equal(t, [][]importCheckpointSession{{{
+				GID: contractOrigin + "~session", ManifestHash: hash,
+			}}}, pages)
 		})
 	}
 }
@@ -400,7 +422,7 @@ func TestDecodeImportCheckpointAcceptsSemanticCurrentJSON(t *testing.T) {
 func TestDecodeImportCheckpointStreamsBoundedSessionPages(t *testing.T) {
 	t.Parallel()
 
-	const sessionCount = 300
+	const sessionCount = 5
 	var body strings.Builder
 	fmt.Fprintf(&body, `{"origin":%q,"seq":7,"sessions":{`, contractOrigin)
 	for i := range sessionCount {
@@ -413,22 +435,15 @@ func TestDecodeImportCheckpointStreamsBoundedSessionPages(t *testing.T) {
 	}
 	body.WriteString(`},"v":1}`)
 
-	header, sessions, err := decodeImportCheckpointHeader(
-		[]byte(body.String()), contractOrigin, "cp-0000000007.json",
+	sequence, pages, err := decodeCheckpointPages(
+		[]byte(body.String()), "cp-0000000007.json", 2,
 	)
 	require.NoError(t, err)
-	assert.Equal(t, 7, header.Sequence)
-	var pageSizes []int
-	count, err := streamImportCheckpointSessions(
-		sessions, contractOrigin, 128,
-		func(page []importCheckpointSession) error {
-			pageSizes = append(pageSizes, len(page))
-			return nil
-		},
-	)
-	require.NoError(t, err)
-	assert.Equal(t, sessionCount, count)
-	assert.Equal(t, []int{128, 128, 44}, pageSizes)
+	assert.Equal(t, 7, sequence)
+	require.Len(t, pages, 3)
+	assert.Len(t, pages[0], 2)
+	assert.Len(t, pages[1], 2)
+	assert.Len(t, pages[2], 1)
 }
 
 func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
@@ -436,7 +451,7 @@ func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
 
 	var body strings.Builder
 	fmt.Fprintf(&body, `{"origin":%q,"seq":7,"sessions":{`, contractOrigin)
-	for i := range 128 {
+	for i := range 2 {
 		if i > 0 {
 			body.WriteByte(',')
 		}
@@ -453,10 +468,10 @@ func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
 	)
 	require.NoError(t, err)
 	page, _, done, err := decodeImportCheckpointSessionPage(
-		sessions, contractOrigin, 0, 128,
+		sessions, contractOrigin, 0, 2,
 	)
 	require.NoError(t, err)
-	assert.Len(t, page, 128)
+	assert.Len(t, page, 2)
 	assert.False(t, done)
 }
 
@@ -529,50 +544,18 @@ func TestDecodeImportCheckpointRejectsInvalidCurrentJSON(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := decodeImportCheckpoint(
-				[]byte(tc.body), contractOrigin, tc.file,
-			)
+			_, _, err := decodeCheckpointPages([]byte(tc.body), tc.file, 128)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrArtifactInvalid)
 		})
 	}
 }
 
-func TestDecodeImportCheckpointBoundsTopLevelFieldState(t *testing.T) {
-	t.Parallel()
-
-	// Retained state is observable through fields, so a handful of unknown
-	// fields before the future version proves none are kept.
-	var body strings.Builder
-	body.WriteByte('{')
-	for i := range 20 {
-		if i > 0 {
-			body.WriteByte(',')
-		}
-		fmt.Fprintf(&body, "%q:0", fmt.Sprintf("unknown-%05d", i))
-	}
-	body.WriteString(`,"v":2}`)
-	data := []byte(body.String())
-
-	fields, version, future, err := decodeImportCheckpointFields(data)
-	require.NoError(t, err)
-	assert.Empty(t, fields)
-	assert.Equal(t, 2, version)
-	assert.True(t, future)
-
-	_, err = decodeImportCheckpoint(
-		data, contractOrigin, "cp-0000000007.json",
-	)
-	require.ErrorIs(t, err, errFutureArtifactVersion)
-}
-
 func TestDecodeImportCheckpointRejectsCurrentExtraField(t *testing.T) {
 	t.Parallel()
 
 	valid := fmt.Appendf(nil, `{"v":1,"origin":%q,"seq":7,"sessions":{}}`, contractOrigin)
-	_, err := decodeImportCheckpoint(
-		valid, contractOrigin, "cp-0000000007.json",
-	)
+	_, _, err := decodeCheckpointPages(valid, "cp-0000000007.json", 128)
 	require.NoError(t, err)
 
 	withExtra := fmt.Appendf(
@@ -580,9 +563,7 @@ func TestDecodeImportCheckpointRejectsCurrentExtraField(t *testing.T) {
 		`{"v":1,"extra":{"nested-00000":0,"nested-00001":1},"origin":%q,"seq":7,"sessions":{}}`,
 		contractOrigin,
 	)
-	_, err = decodeImportCheckpoint(
-		withExtra, contractOrigin, "cp-0000000007.json",
-	)
+	_, _, err = decodeCheckpointPages(withExtra, "cp-0000000007.json", 128)
 	require.ErrorIs(t, err, ErrArtifactInvalid)
 	assert.ErrorContains(t, err, "current-version fields are not exact")
 }
@@ -602,9 +583,7 @@ func BenchmarkDecodeImportCheckpointRejectsCurrentExtraField(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_, err := decodeImportCheckpoint(
-			data, contractOrigin, "cp-0000000007.json",
-		)
+		_, _, err := decodeCheckpointPages(data, "cp-0000000007.json", 128)
 		require.ErrorIs(b, err, ErrArtifactInvalid)
 		require.ErrorContains(b, err, "current-version fields are not exact")
 	}
@@ -621,8 +600,8 @@ func TestDecodeImportCheckpointDefersExtensibleFutureJSON(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := decodeImportCheckpoint(
-				[]byte(body), contractOrigin, "cp-0000000007.json",
+			_, _, err := decodeCheckpointPages(
+				[]byte(body), "cp-0000000007.json", 128,
 			)
 			require.ErrorIs(t, err, errFutureArtifactVersion)
 			var future *futureArtifactVersionError
@@ -638,9 +617,8 @@ func TestDecodeImportCheckpointFutureVersionDoesNotMaskMalformedJSON(
 ) {
 	t.Parallel()
 
-	_, err := decodeImportCheckpoint(
-		[]byte(`{"sessions":{"broken":},"v":2}`),
-		contractOrigin, "cp-0000000007.json",
+	_, _, err := decodeCheckpointPages(
+		[]byte(`{"sessions":{"broken":},"v":2}`), "cp-0000000007.json", 128,
 	)
 	require.ErrorIs(t, err, ErrArtifactInvalid)
 	assert.NotErrorIs(t, err, errFutureArtifactVersion)

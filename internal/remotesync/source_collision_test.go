@@ -8,11 +8,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+// Refresh the curated file list whenever a fixture moves or is replaced.
+func (r *mirrorTestRemote) refreshCollisionTargets(t *testing.T) {
+	t.Helper()
+	targets := resolveTargetsForTest(t, config.Config{AgentDirs: r.targets.Dirs})
+	targets.ForbiddenRoots = r.targets.ForbiddenRoots
+	r.targets = targets
+}
 
 func writeRemoteCollisionSession(t *testing.T, root string, agent parser.AgentType, location string, count int) string {
 	t.Helper()
@@ -66,6 +75,7 @@ func TestHTTPSourceCollisionOwnership(t *testing.T) {
 				remote.manifestStatus = http.StatusNotImplemented
 			}
 			oldPath := writeRemoteCollisionSession(t, remote.dir, tc.agent, "old", 2)
+			remote.refreshCollisionTargets(t)
 			database, hs := newMirrorSync(t, remote, t.TempDir())
 			_, err := hs.Run(t.Context())
 			require.NoError(t, err)
@@ -90,6 +100,7 @@ func TestHTTPSourceCollisionOwnership(t *testing.T) {
 				remote.targets.Dirs[tc.agent] = []string{newRoot}
 			}
 			newPath := writeRemoteCollisionSession(t, newRoot, tc.agent, "new", tc.count)
+			remote.refreshCollisionTargets(t)
 			if tc.rebuild {
 				hs.Full = true
 				hs.FullReason = FullImportDataRebuild

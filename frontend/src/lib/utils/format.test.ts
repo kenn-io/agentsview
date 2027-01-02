@@ -6,6 +6,7 @@ import {
   formatTimestamp,
   sanitizeSnippet,
   highlightTerms,
+  shortenLeadIn,
   _resetNonceCounter,
   formatCost,
   formatCount,
@@ -215,11 +216,18 @@ describe("highlightTerms", () => {
       { text: 'parser"', match: true },
       { text: " b", match: false },
     ]);
-    expect(highlightTerms("the goldmark v2 api", '"goldmark v2"')).toEqual([
-      { text: "the ", match: false },
-      { text: "goldmark v2", match: true },
-      { text: " api", match: false },
-    ]);
+    for (const query of [
+      '"goldmark v2"',
+      "“goldmark v2”",
+      "„goldmark v2“",
+      "«\u202fgoldmark v2\u202f»",
+    ]) {
+      expect(highlightTerms("the goldmark v2 api", query)).toEqual([
+        { text: "the ", match: false },
+        { text: "goldmark v2", match: true },
+        { text: " api", match: false },
+      ]);
+    }
   });
 
   it("uses phrase syntax only when the query starts with a quote, like the backend", () => {
@@ -269,5 +277,15 @@ describe("highlightTerms", () => {
     expect(highlightTerms("nothing here", "goldmark")).toEqual([
       { text: "nothing here", match: false },
     ]);
+  });
+});
+
+describe("shortenLeadIn", () => {
+  it("keeps grapheme clusters intact when cutting at the lead-in boundary", () => {
+    const combining = "a".repeat(30) + "e\u0301" + "b".repeat(23);
+    expect(shortenLeadIn(combining)).toBe("...e\u0301" + "b".repeat(23));
+
+    const zwj = "a".repeat(30) + "👨‍👩‍👧‍👦" + "b".repeat(23);
+    expect(shortenLeadIn(zwj)).toBe("...👨‍👩‍👧‍👦" + "b".repeat(23));
   });
 });

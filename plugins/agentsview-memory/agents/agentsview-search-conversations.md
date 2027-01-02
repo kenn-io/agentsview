@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.6 hash:ccf299c57eac0d0d261c366a79d287603d8071b014da5bc1a54399461941fa2b — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:cdfeb092ef0e3fb6dfea4930d005cd7e6b84ee8c07698bc9d51843d1d5caf302 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -32,7 +32,9 @@ decision.
    `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
    GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-   results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
+   results once and use the matches without retry.
+   For `effective_mode: hybrid_semantic`, disclose meaning-only results once;
+   exact words may be missing. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
 4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.
@@ -52,8 +54,15 @@ decision.
 
 A `search_content` hit located in `thinking`, `tool_input`, or `tool_result` cannot be
 opened through `get_messages`, which returns message text and a `has_tool_use`
-flag but not tool payloads. Report such hits as incomplete evidence. Name the
-hit, its location, and what could not be verified.
+flag but not tool payloads. The exception is tool output an agent saved as its
+own `user` or `assistant` message, which also reports `tool_result`: read the
+hit's ordinal, and cite the message only if it has no `has_tool_use` flag and
+contains the match. Report other `thinking`, `tool_input`, and `tool_result`
+hits as incomplete evidence. Name the hit, its location, and what could not be
+verified.
+
+Attached files, and shell output some agents save under the `tool` role, report
+`message`. Add `tool` to `roles` in `get_messages` to read them.
 
 Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an

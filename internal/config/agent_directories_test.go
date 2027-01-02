@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestPiHomesAddSessionRoots(t *testing.T) {
@@ -58,7 +59,7 @@ func TestPiHomesAddSessionRoots(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 				require.NoError(t, os.WriteFile(path, []byte(`{"type":"session","version":3,"cwd":"/project-a"}`+"\n"), 0o600))
 			}
-			provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: cfg.ResolveDirs(parser.AgentPi)})
+			provider, ok := providers.New(parser.AgentPi, parser.ProviderConfig{Roots: cfg.ResolveDirs(parser.AgentPi)})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -87,8 +88,6 @@ pi_dirs = ["~/pi-sessions"]
 gemini_dirs = ["~/gemini-a", "~/gemini-b"]
 [agents.pi]
 homes = ["~/pi-work/agent"]
-[terminal]
-mode = "auto"
 `
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 			if !readOnly && runtime.GOOS != "windows" {
@@ -116,9 +115,8 @@ mode = "auto"
 				assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 			}
 			var saved struct {
-				Port     int                             `toml:"port"`
-				Agents   map[string]AgentDirectoryConfig `toml:"agents"`
-				Terminal TerminalConfig                  `toml:"terminal"`
+				Port   int                             `toml:"port"`
+				Agents map[string]AgentDirectoryConfig `toml:"agents"`
 			}
 			_, err = toml.Decode(string(after), &saved)
 			require.NoError(t, err)
@@ -127,7 +125,6 @@ mode = "auto"
 			assert.Equal(t, []string{"~/codex-work"}, saved.Agents["codex"].Homes)
 			assert.Equal(t, []string{"~/pi-sessions"}, saved.Agents["pi"].Dirs)
 			assert.Equal(t, 9191, saved.Port)
-			assert.Equal(t, "auto", saved.Terminal.Mode)
 			_, err = load()
 			require.NoError(t, err)
 			again, err := os.ReadFile(path)

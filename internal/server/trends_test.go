@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func TestTrendsTermsEndpoint(t *testing.T) {
@@ -39,7 +40,7 @@ func TestTrendsTermsEndpoint(t *testing.T) {
 		"term":        {"load bearing | load-bearing", "seam"},
 	}))
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.TrendsTermsResponse](t, w)
+	resp := decode[analyticsdb.TrendsTermsResponse](t, w)
 	require.True(t, slices.Equal(trendBucketDates(resp.Buckets), []string{"2024-05-27"}),
 		"bucket dates = %#v", trendBucketDates(resp.Buckets))
 	byTerm := trendSeriesByTerm(resp.Series)
@@ -99,7 +100,7 @@ func TestTrendsTermsProjectFilter(t *testing.T) {
 		"term":     {"seam"},
 	}))
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.TrendsTermsResponse](t, w)
+	resp := decode[analyticsdb.TrendsTermsResponse](t, w)
 	assert.Equal(t, 1, trendSeriesByTerm(resp.Series)["seam"].Total, "project-filtered total")
 }
 
@@ -107,7 +108,7 @@ func trendsURL(q url.Values) string {
 	return "/api/v1/trends/terms?" + q.Encode()
 }
 
-func trendBucketDates(buckets []db.TrendBucket) []string {
+func trendBucketDates(buckets []analyticsdb.TrendBucket) []string {
 	dates := make([]string, len(buckets))
 	for i, bucket := range buckets {
 		dates[i] = bucket.Date
@@ -115,8 +116,8 @@ func trendBucketDates(buckets []db.TrendBucket) []string {
 	return dates
 }
 
-func trendSeriesByTerm(series []db.TrendSeries) map[string]db.TrendSeries {
-	byTerm := make(map[string]db.TrendSeries, len(series))
+func trendSeriesByTerm(series []analyticsdb.TrendSeries) map[string]analyticsdb.TrendSeries {
+	byTerm := make(map[string]analyticsdb.TrendSeries, len(series))
 	for _, entry := range series {
 		byTerm[entry.Term] = entry
 	}

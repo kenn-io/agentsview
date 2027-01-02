@@ -85,8 +85,6 @@ type PushProgress struct {
 }
 
 // PushResult summarizes a replica push.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type PushResult struct {
 	SessionsPushed   int
 	MessagesPushed   int
@@ -101,8 +99,8 @@ type PushResult struct {
 	// already held the local content, so the push rewrote only the session
 	// row. SessionsPushed includes them.
 	SessionRowsOnly int
-	// SessionsAppended counts pushed sessions that only grew, so the push
-	// kept the replica rows of their earlier messages and wrote the rest.
+	// SessionsAppended counts pushed sessions whose earlier messages did not
+	// change, so the push kept those replica rows and wrote the rest.
 	// SessionsPushed includes them, and MessagesPushed counts only the
 	// messages written.
 	SessionsAppended int
@@ -170,6 +168,10 @@ type VectorPushResult struct {
 	DocsDeleted        int
 	SessionsEvicted    int
 	Conflicts          int
+	// SessionsUncleared counts sessions this push deleted from the replica
+	// whose vectors its role may not remove. It is set even when the phase
+	// was skipped.
+	SessionsUncleared int
 	// GenerationID is the replica id of the generation this phase
 	// reconciled, zero when the phase was skipped or found no active
 	// generation. The watch orchestrator records it after a clean

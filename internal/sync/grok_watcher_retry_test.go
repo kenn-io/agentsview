@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const (
@@ -62,7 +63,7 @@ func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
 				if removed {
 					require.NoError(t, os.Remove(path))
 				}
-				factory, ok := parser.ProviderFactoryByType(parser.AgentGrok)
+				factory, ok := providers.FactoryByType(parser.AgentGrok)
 				require.True(t, ok)
 				var calls atomic.Int32
 				database := openTestDB(t)
@@ -207,7 +208,7 @@ func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
 				require.NoError(t, os.WriteFile(paths[i], []byte("{}"), 0o600))
 				require.NoError(t, os.Remove(paths[i]))
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGrok)
+			factory, ok := providers.FactoryByType(parser.AgentGrok)
 			require.True(t, ok)
 			var calls atomic.Int32
 			engine := NewEngine(t.Context(), database, EngineConfig{

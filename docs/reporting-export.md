@@ -28,9 +28,9 @@ pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
 evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code, Codex,
 and Antigravity CLI replies to repositories their tools touched. Schema 9 keeps
-schema 8's attribution and adds optional start folder attribution. Versions 1, 2,
-and 4 are no longer available. Any unsupported schema version fails before the
-command opens the archive or writes output. If your integration is pinned to
+schema 8's attribution and adds optional start folder attribution. Versions 1,
+2, and 4 are no longer available. Any unsupported schema version fails before
+the command opens the archive or writes output. If your integration is pinned to
 version 1 or 2, update it to version 3; if it is pinned to version 4, update it
 to version 5. In either case, refresh your saved digests.
 
@@ -45,26 +45,28 @@ reply. A reply without an attributing touch stays under the session's starting
 project.
 
 - A tool call's working directory counts before its file target, and a relative
-  file target resolves against that working directory. A directory change in
-  command text alone does not count.
+  file target resolves against that working directory. Paths in command text,
+  including `cd`, never move usage or agent time to another repository, even
+  when the [conversation export](conversation-export.md) lists that
+  repository.
 - Sync saves the branch, remote, and worktree it finds in a session's checkout,
   and repository evidence with each tool call while the checkout exists. A
-  saved remote can remain available after the checkout is deleted.
-  A checkout deleted before sync first saw it supplies no touch evidence.
+  saved remote can remain available after the checkout is deleted. A checkout
+  deleted before sync first saw it supplies no touch evidence.
 - The upgrade reparses affected Claude, Codex, Grok, OpenCode-family, Crush,
   Devin, and Antigravity CLI sessions in place. A session whose source is gone
   keeps its stored evidence.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
-- Verified session repositories without a configured remote appear as
-  "Local repository" with opaque project keys. An ambiguous remote remains
-  ambiguous. A local touch saved since data version 229 counts under its
-  repository; one not re-read since, including one whose transcript is gone,
-  remains unknown. A unique local saved name and identity retain the schema 7
-  project key. Schema 8 cannot restore a
-  missing name-to-identity pair for old data or checkouts deleted before sync.
-  Ambiguous names, imported identities, and repositories without a saved match
-  use a generic key; a checkout that later gains a remote has a new identity.
+- Verified session repositories without a configured remote appear as "Local
+  repository" with opaque project keys. An ambiguous remote remains ambiguous.
+  A local touch saved since data version 229 counts under its repository; one
+  not re-read since, including one whose transcript is gone, remains unknown.
+  A unique local saved name and identity retain the schema 7 project key.
+  Schema 8 cannot restore a missing name-to-identity pair for old data or
+  checkouts deleted before sync. Ambiguous names, imported identities, and
+  repositories without a saved match use a generic key; a checkout that later
+  gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
   Windows drive path recorded on another platform stays under the session's
   project. Sessions imported through artifact folder sync retain saved remote
@@ -110,7 +112,7 @@ under the original installation's key in `machines`, so a downstream report does
 not credit it to two computers. The value must be a 32-character hexadecimal
 machine identity.
 
-Every machine snapshot uses the same read transaction, bucket resolution,
+Every machine snapshot uses the same session versions, bucket resolution,
 project selection, pricing, and usage-survivor selection as the combined hour.
 The local machine stays present even during quiet hours, so a downstream report
 can replace an earlier nonempty copy. Both machine membership and each machine's
@@ -156,23 +158,29 @@ in the whole-hour total but are omitted from machine parts. Schema 7 has no
 `cursor-account:*` parts, so consumers reconcile the ledger before summing.
 Other standalone usage stays in the archive part.
 
-To combine schema 7 reports for an hour, union events by
-`(key, conversation_id)`. When any event with a given key has a conversation ID,
-drop copies with that key and an empty ID. Otherwise union the empty-ID events
-by key. Choose the event copy with the newest `polled_at`, breaking ties by the
-lowest source device ID. Credit its account only when its stamp matches the
-newest poll for that account across all sources. Otherwise count it under the
-archive of the lowest-ID device holding the event. Consumers must implement this
-reconciliation to count shared events once. Schemas 5 and 6 lack the event
-identities needed for it. Use one schema version across reporters. Schema 7 uses
-the same machine ID hashing as schema 6, and also hashes machine IDs starting
-with `codex-cloud-account:`.
+To combine schema 7 reports for an hour and count shared events once, consumers
+must reconcile each hour's ledger in these steps:
+
+1. Union events by `(key, conversation_id)`.
+1. When any event with a given key has a conversation ID, drop copies with that
+   key and an empty ID. Otherwise, union the empty-ID events by key.
+1. Choose the event copy with the newest `polled_at`, breaking ties by the
+   lowest source device ID.
+1. Credit that copy's account only when its stamp matches the newest poll for
+   that account across all sources. Otherwise, count the event under the
+   archive of the lowest-ID device holding it.
+
+Schemas 5 and 6 cannot be combined this way because they lack the event
+identities needed for reconciliation. Use one schema version across reporters.
+Schema 7 keeps schema 6's machine ID hashing and also hashes machine IDs
+starting with `codex-cloud-account:`.
 
 Events without a conversation ID and older rows that have not been fetched again
-retain fingerprint-only ambiguity. Each archive stores events with distinct
-conversation IDs separately. Mirrors apply the same reconciliation rule, and
-`key` remains the fingerprint for every conversation. A later fetch fills a
-missing conversation ID.
+retain fingerprint-only ambiguity, though a later fetch fills a missing
+conversation ID. Each archive stores events with distinct conversation IDs
+separately, and `key` remains the fingerprint for every conversation. Mirrors
+apply only the part of this reconciliation that drops the empty-ID copy of an
+event when a conversation ID is known for its key.
 
 Schemas 7 through 10 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
@@ -331,7 +339,7 @@ abs(original - derived) <= 1e-9 * max(1, abs(original), abs(derived))
 This boundary is inclusive, and any larger difference is rejected.
 
 Usage totals include input, output, cache-creation, and cache-read tokens along
-with cost. In one read transaction, reporting gathers activity-eligible
+with cost. Reporting gathers activity-eligible
 sessions, usage-eligible sessions, and standalone observations independently,
 then merges session-linked and standalone rows before ordering, deduplication,
 cost allocation, and aggregation. That complete usage stream drives usage totals
@@ -354,19 +362,38 @@ byte-for-byte the same canonical hour element you get inside `export day D`.
 
 ## Session cells (version 10)
 
-Use `--schema-version 10 --by-machine` to split joint cells by `session_id`. A session that touches two repositories appears under the same ID in each repository's cell. A cell without `session_id` represents usage without a session. Standalone Cursor billing appears in the combined hour without a session ID, and `cursor_events` lists the same billing events. Machine parts omit Cursor billing; schema 10 has no Cursor account part, which exists only in schema 6.
+Use `--schema-version 10 --by-machine` to split joint cells by `session_id`. A
+session that touches two repositories appears under the same ID in each
+repository's cell. A cell without `session_id` represents usage without a
+session. Standalone Cursor billing appears in the combined hour without a
+session ID, and `cursor_events` lists the same billing events. Machine parts
+omit Cursor billing; schema 10 has no Cursor account part, which exists only in
+schema 6.
 
-Archive-wide cells carry each cloud copy's own `session_id`; a `codex-cloud-account:` part uses the surviving copy's ID for both activity and usage, so join sessions within each view.
+Archive-wide cells carry each cloud copy's own `session_id`; a
+`codex-cloud-account:` part uses the surviving copy's ID for both activity and
+usage, so join sessions within each view.
 
-`max_agents` is per session, so summing it across sessions overstates concurrency. When Claude records the same message snapshot in several sessions, usage is counted once under the earliest session; activity minutes remain with each session.
+`max_agents` is per session, so summing it across sessions overstates
+concurrency. When Claude records the same message snapshot in several sessions,
+usage is counted once under the earliest session; activity minutes remain with
+each session.
 
-Join `session_id` to `id` in a sessions export for the project, agent, times, parent, and start folder. There is no title field, and start folders are available only for local Claude Code and Codex sessions. Include child, automated, and one-shot sessions and all pages to retrieve available metadata. The sessions export omits deleted sessions and their descendants. Sessions with no messages or a missing parent may also be absent, so some reporting cells have no matching session:
+Join `session_id` to `id` in a sessions export for the project, agent, times,
+parent, and start folder. There is no title field, and start folders are
+available only for local Claude Code and Codex sessions. Include child,
+automated, and one-shot sessions and all pages to retrieve available metadata.
+The sessions export omits deleted sessions and their descendants. Sessions with
+no messages or a missing parent may also be absent, so some reporting cells have
+no matching session:
 
 ```sh
 agentsview export sessions --all --include-children --include-automated --include-one-shot --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
 ```
 
-`--fields` accepts the listed field names. Without `--all`, use `--cursor` to fetch subsequent pages of at most 500 sessions, repeating `--fields` on each page:
+`--fields` accepts the listed field names. Without `--all`, use `--cursor` to
+fetch subsequent pages of at most 500 sessions, repeating `--fields` on each
+page:
 
 ```sh
 agentsview export sessions --cursor '<cursor>' --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
@@ -377,7 +404,8 @@ agentsview export sessions --cursor '<cursor>' --fields id,project,agent,started
 Version 5 keeps version 3's accounting rules and adds a `joint` object to every
 hour. Separate project, model, and agent breakdowns cannot answer a combined
 query like "model A on project B". Joint cells preserve those combinations
-without exporting session IDs in schemas 5 through 9, or titles, messages, or tool content.
+without exporting session IDs in schemas 5 through 9, or titles, messages, or
+tool content.
 
 ```sh
 agentsview export day --schema-version 5 2026-07-28
@@ -445,22 +473,23 @@ Repaired sessions clear obsolete ambiguity from the project catalog while
 leaving ambiguity backed by another session in place.
 
 `joint.projects` maps each nonempty cell project key to a safe `display_label`,
-a `resolution`, and an `identity` when resolved. The exporter reads it in the
-same SQLite transaction as activity and usage, and includes it in the hour
-digest. It never contains session IDs or raw filesystem paths. Empty hours carry
-an empty catalog, and standalone usage has no project identity.
+a `resolution`, and an `identity` when resolved. The exporter reads each
+session's identity with its activity and usage and includes the catalog in
+the hour digest. The catalog never contains session IDs or raw filesystem
+paths. Empty hours carry an empty catalog, and standalone usage has no
+project identity.
 
-For a schema 9 or 10 export with `--by-machine`, repeat `--mark-start-folder PATH`
-to mark projects whose contributors all started in one of those exact local
-folders and were charged to their own project. Marked entries contain
-`start_folder_only: true` in the combined hour and local machine part. Remote
-machine parts remain unmarked. An absent field means the condition was not
-proven. Paths are not included in the export.
-The folders change hour and day digests, so pass the same ones to `hour`, `day`,
-and `digest`.
-Start-folder evidence currently comes from Claude Code and Codex sessions.
-Projects with contributions from other agents or sessions without stored start
-folders, including older sessions awaiting reparse, remain unmarked.
+When you run a schema 9 or 10 export with `--by-machine`, you can repeat
+`--mark-start-folder PATH` to mark projects whose contributors all started in
+one of those exact local folders and were charged to their own project. Marked
+entries include `start_folder_only: true` in the combined hour and the local
+machine part; remote machine parts remain unmarked, and no paths appear in the
+export. An absent field means the condition was not proven. Because these marks
+change hour and day digests, pass the same folders to `hour`, `day`, and
+`digest`. Start-folder evidence currently comes from Claude Code and Codex
+sessions. Projects with contributions from other agents or from sessions without
+stored start folders, including older sessions awaiting reparse, remain
+unmarked.
 
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved
@@ -474,8 +503,8 @@ lacks evidence. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 
 An eligible live checkout refresh can update a session's stored remote.
-Repository URLs recorded by the session source stay fixed. A remote refresh
-does not rewrite saved tool-call touches; a saved remote touch keeps its remote.
+Repository URLs recorded by the session source stay fixed. A remote refresh does
+not rewrite saved tool-call touches; a saved remote touch keeps its remote.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.
@@ -519,8 +548,8 @@ keep separate labels that consumers can group by verified repository identity.
 and `--project-key` filters across all three along with totals and concurrency.
 Usage deduplication and cost allocation still run before selection. Display
 labels stay labels and never establish identity, and standalone usage remains
-unattributed. Schemas through 9 omit session IDs. Exports omit raw checkout paths, never
-inspect live checkouts, and never modify the archive.
+unattributed. Schemas through 9 omit session IDs. Exports omit raw checkout
+paths, never inspect live checkouts, and never modify the archive.
 
 Version 5 keys come from the archive's saved evidence. When a sync, resync, or
 upgrade changes a session's saved identity, its contributions move to a new key,
@@ -611,15 +640,24 @@ document's identity.
 
 ## Snapshot and digest guarantees
 
-The exporter builds each day inside one SQLite read transaction, so sessions,
-messages, usage rows, pricing, and project identity reflect a single coherent
-snapshot even while a sync writes concurrently. Usage deduplication and
-authoritative session-cost allocation run before rows split into hours. For a
-Copilot session with a reported total, allocation covers the whole session,
-including usage on other days. A newly reported total changes the digests of
-earlier affected days. All dates in one `digest` call share that read
-transaction. Each session with a reported total selects duplicates across its
-own full history.
+The exporter reads sessions in groups so SQLite can empty its write log
+during a long report. It reloads changed sessions in groups once. If more
+changes arrive during that pass, the exporter reads them together with
+pricing and project names in a final transaction. This lets the report
+finish even while sessions keep changing. A second large sync can delay
+emptying the log until that transaction ends. All dates and machines in
+one export reflect the same moment.
+
+Until this version of AgentsView opens an archive for writing, the exporter
+reads it in one transaction. The report still reflects one moment, but
+SQLite can't empty the write log until that read ends.
+
+Before rows split into hours, the exporter runs
+usage deduplication and authoritative session-cost allocation. For a Copilot
+session with a reported total, cost allocation covers the whole session,
+including usage on other days, so a newly reported total changes the digests of
+earlier affected days. Each session with a reported total also selects
+duplicates across its own full history.
 
 Before generic deduplication, usage picks the snapshot with the most output
 tokens for each Claude message or request identity, keeps the earliest session
@@ -758,5 +796,5 @@ For the same UTC date and filters, the sum of a completed export day's usage
 fields reconciles with the **Usage** view. Usage-session selection follows usage
 timestamps independently of the session activity window.
 
-Checked-in fixtures under `cmd/agentsview/testdata/reporting/` freeze version 3
-bytes and their SHA-256 manifest for portable contract tests.
+Checked-in fixtures under `internal/cli/exportcmd/testdata/reporting/` freeze
+version 3 bytes and their SHA-256 manifest for portable contract tests.

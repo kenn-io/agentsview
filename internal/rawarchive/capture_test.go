@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -22,7 +23,7 @@ import (
 func captureFixture(t *testing.T) CaptureOptions {
 	t.Helper()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	root := t.TempDir()
@@ -101,6 +102,51 @@ func TestCaptureIdentityContinuity(t *testing.T) {
 				assert.NoDirExists(t, opts.Destination)
 			}
 		})
+	}
+}
+
+func TestCaptureOmitsSettingsCopiesAndShellSnapshots(t *testing.T) {
+	opts := captureFixture(t)
+	root := t.TempDir()
+	opts.Roots = []RootSpec{{Provider: "files", Path: root}}
+	want := map[string]string{
+		"backups/.claude.json.backup.1735000000000": "credential or runtime settings file",
+		"settings.json.bak":                         "credential or runtime settings file",
+		"config.toml~":                              "credential or runtime settings file",
+		"shell-snapshots":                           "shell environment snapshots",
+		"shell_snapshots":                           "shell environment snapshots",
+	}
+	for name := range want {
+		if strings.HasPrefix(name, "shell") {
+			name += "/snapshot.sh"
+		}
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("synthetic setting"))
+	}
+	kept := []string{
+		"config.toml-notes.md", "projects/p/session.jsonl", "projects/p/credentials.jsonl",
+		"projects/credentials.dev/session.jsonl", "projects/shell-snapshots/session.jsonl",
+	}
+	for _, name := range kept {
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("retained"))
+	}
+
+	descriptor, err := Capture(t.Context(), opts)
+
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, omission := range descriptor.Omissions {
+		if omission.RootID == descriptor.Source.Roots[0].ID {
+			got[omission.Path] = omission.Reason
+		}
+	}
+	assert.Equal(t, want, got)
+	captured := filepath.Join(opts.Destination, descriptor.Source.Roots[0].Path)
+	for _, name := range kept {
+		assert.FileExists(t, filepath.Join(captured, filepath.FromSlash(name)))
+	}
+	for name := range want {
+		_, err := os.Lstat(filepath.Join(captured, filepath.FromSlash(name)))
+		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 }
 
@@ -255,7 +301,7 @@ func TestCapturePreflightBlocksUnknownAndDeletedProjection(t *testing.T) {
 			if condition == "absent" {
 				require.NoError(t, os.Remove(filepath.Join(opts.DataDir, "sessions.db")))
 			} else {
-				database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "project-a", Machine: "source"}))
 				require.NoError(t, database.SoftDeleteSession(t.Context(), "trashed"))
@@ -328,7 +374,7 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 			case "invalid-identity":
 				dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), nil)
 			case "missing-asset":
-				database, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "image", Agent: "claude", Machine: "source", Project: "project-a"}))
 				require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "image", Ordinal: 0, Role: "user", Content: "![image](asset://" + strings.Repeat("a", 64) + ".png)"}}))

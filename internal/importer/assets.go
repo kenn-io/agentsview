@@ -49,10 +49,7 @@ func scanAssetDir(dir string, entries map[string]string) {
 			continue
 		}
 		name := f.Name()
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
-		}
+		indexAsset(entries, dir, name)
 	}
 }
 
@@ -72,9 +69,25 @@ func scanAssetFiles(dir string, entries map[string]string) {
 			!strings.HasPrefix(name, "file_") {
 			continue
 		}
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
+		indexAsset(entries, dir, name)
+	}
+}
+
+func indexAsset(entries map[string]string, dir, name string) {
+	prefix := extractAssetPrefix(name)
+	if prefix == "" {
+		return
+	}
+	path := filepath.Join(dir, name)
+	entries[prefix] = path
+
+	// Uploads can append the original filename or "-sanitized" to the ID.
+	if strings.HasPrefix(name, "file-") || strings.HasPrefix(name, "file_") {
+		if i := strings.IndexByte(name[5:], '-'); i > 0 {
+			id := name[:5+i]
+			if _, exists := entries[id]; !exists {
+				entries[id] = path
+			}
 		}
 	}
 }

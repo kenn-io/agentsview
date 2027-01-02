@@ -19,11 +19,7 @@
     categoryFilter?: string | null;
   }
 
-  let {
-    timing,
-    barScalePct,
-    categoryFilter = null,
-  }: Props = $props();
+  let { timing, barScalePct, categoryFilter = null }: Props = $props();
 
   // Nested-nested expansion is intentionally disabled in v1.
   // expandable={false} on the inner CallRow / CallGroup cuts the
@@ -62,26 +58,24 @@
   </div>
   <div class="calls">
     {#each timing.turns as turn, i (turn.message_id)}
-      {@const isLive =
-        turn.duration_ms == null && isLastTurn(i) && timing.running}
+      {@const isLive = turn.duration_ms == null && isLastTurn(i) && timing.running}
       {@const liveElapsed = isLive ? liveElapsedFor(turn) : undefined}
       {#if turn.calls.length === 1}
         {@const call = turn.calls[0]!}
         <CallRow
           {call}
           barWidthPct={barScalePct(call)}
-          isLive={isLive}
+          {isLive}
           liveDurationMs={liveElapsed}
           expandable={false}
           {showTiming}
-          dimmed={categoryFilter !== null &&
-            call.category !== categoryFilter}
+          dimmed={categoryFilter !== null && call.category !== categoryFilter}
         />
       {:else}
         <CallGroup
           calls={turn.calls}
           {barScalePct}
-          isLive={isLive}
+          {isLive}
           liveDurationMs={liveElapsed}
           expandable={false}
           {showTiming}

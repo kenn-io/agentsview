@@ -13,9 +13,11 @@ AgentsView builds the report from timestamped session activity and usage rows.
 By default, it includes one-shot and automated sessions, and you can narrow the
 results with the page controls.
 
-The CLI report follows the configured [default remote](/docs/configuration/#default-remote-reads).
-Use `--local`, `--server`, or `--server-token-file` to select a target.
-`--offline` selects the local archive unless a remote target is explicit.
+The CLI report follows your configured
+[default remote](/docs/configuration/#default-remote-reads). To select a target,
+pass `--local` or `--server`; `--server-token-file` only supplies the token for
+`--server` or the saved remote and does not select a target. Unless a remote
+target is explicit, `--offline` selects the local archive.
 
 On a local archive, reopening an ended range reuses its finished report while
 later sessions sync. Changes to report sessions, matching Claude usage, pricing,
@@ -163,14 +165,14 @@ transcript messages in the same time buckets as concurrency. Each view uses its
 own scale, so high assistant volume cannot hide sparse user prompts. The label
 above the chart shows the bucket size and the total for the selected range.
 
-User messages count only interactive conversations, excluding automated runs and
-subagent instructions. Assistant messages include all sessions selected by the
-page filters. Both counts exclude system entries, tool results, stop-hook
-replies, and T3 Code deliveries. Assistant messages can contain tool calls or
-thinking; they represent transcript messages, not completed turns. Messages
-without timestamps cannot appear on the chart.
-Hover over a bucket in either message view to compare both counts. A Claude
-fork marked with `forkedFrom` counts only the prompts it wrote itself.
+User messages count only interactive conversations, leaving out automated runs
+and subagent instructions, while assistant messages include all sessions
+selected by the page filters. Both counts exclude system entries, tool results,
+stop-hook replies, and T3 Code deliveries, and messages without timestamps
+cannot appear on the chart. Assistant messages represent transcript messages
+rather than completed turns and can contain tool calls or thinking. A Claude
+fork marked with `forkedFrom` counts only the prompts it wrote itself. To
+compare both counts, hover over a bucket in either message view.
 
 ![Activity showing assistant-message frequency](/docs/assets/generated/screenshots/activity-message-frequency.png)
 

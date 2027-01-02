@@ -178,11 +178,12 @@ calls. Because the token is scoped to both project and branch, `app-a/main` and
 `GET /api/v1/branch-names` is the bounded name-search contract used by filter
 pickers. It deduplicates same-named branches after applying project scope and
 orders names by the most recent matching session activity, then branch name.
-Search is case-insensitive and matches branch-name substrings.
+Search is case-insensitive and matches branch-name substrings. In a local archive
+it also ignores accents.
 
 | Query parameter | Meaning |
 |-----------------|---------|
-| `search` | Optional case-insensitive branch-name substring |
+| `search` | Optional case-insensitive branch-name substring; a local archive also ignores accents |
 | `projects` | Optional repeated project filter applied before branch-name deduplication |
 | `project_key` | Optional opaque project key; with `projects`, only projects named by both remain |
 | `exclude_projects` | Optional repeated project names to leave out before deduplication |
@@ -503,12 +504,13 @@ sessions. Repeat `--exclude-label` to skip sessions carrying any listed label
 (exact match after paging). Use `--latest-only` for the newest valid summary per
 session.
 
-With `--active-since`, `--max-bytes` sets a JSON byte budget for the page (0
-means unlimited). AgentsView returns whole sessions in order and always keeps
-the first session with summaries, even if it exceeds the budget. Sessions with
-only ambiguous labels use the remaining space. Dropping those labels sets
-`truncated`, but `omitted_sessions` lists only IDs with omitted summaries. Read
-those IDs individually: the cursor advances past the whole page.
+When you use `--active-since`, pass `--max-bytes` to set a JSON byte budget for
+the page (0 means unlimited). AgentsView returns whole sessions in order and
+always keeps the first session with summaries, even if it exceeds the budget.
+Sessions that have only ambiguous labels use the remaining space; dropping
+those labels sets `truncated`, though `omitted_sessions` lists only IDs with
+omitted summaries. Read those omitted IDs individually, because the cursor
+advances past the whole page.
 
 ```bash
 agentsview session compactions <id> --json
@@ -627,8 +629,9 @@ ______________________________________________________________________
 
 ### `POST /api/v1/sessions/{id}/resume`
 
-Resume a local session in its native agent, or return the command that
-AgentsView would run. This HTTP-only endpoint backs the web UI's resume menu.
+Build the command string to resume a session in its native agent. This HTTP-only
+endpoint backs the web UI's resume menu and never spawns a local terminal or
+process on the server.
 
 ```http
 POST /api/v1/sessions/{id}/resume
@@ -640,9 +643,7 @@ Request body:
 {
   "skip_permissions": false,
   "fork_session": false,
-  "from_ordinal": 17,
-  "command_only": false,
-  "opener_id": ""
+  "from_ordinal": 17
 }
 ```
 
@@ -650,8 +651,6 @@ Response:
 
 ```json
 {
-  "launched": true,
-  "terminal": "Terminal",
   "command": "cd /repo && claude --resume abc-123",
   "cwd": "/repo"
 }
@@ -661,31 +660,13 @@ For a session recorded in a Windows folder, `command` uses PowerShell syntax,
 such as
 `Set-Location -LiteralPath 'C:\repo' -ErrorAction Stop; claude --resume abc-123`.
 
-Setting `command_only: true` returns the command without launching a terminal.
-If a launch attempt fails, the response still includes the command along with
-`launched: false` and an `error` code such as `no_terminal_found`,
-`terminal_launch_failed`, `desktop_launch_failed`, `unsupported_opener`, or
-`launch_failed`. Read-only local mode can still return commands, while remote
-sessions and read-only remote serving cannot launch local programs.
-
-Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
-installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
-use the default terminal configured in [Settings](/docs/usage/#settings); on
-Windows, Auto opens a PowerShell window in the session folder, including for
-message-point forks. On
-macOS, `opener_id: "rex"` focuses an existing
-[Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
-resume record for it, or starts the resume command in a new Rex tab;
-`fork_session: true` always opens a new tab. See
-[Resuming in Rex](/docs/usage/#resuming-in-rex) for Rex setup and limits.
-
 For Claude Code sessions, passing `fork_session: true` without `from_ordinal`
 appends Claude's native `--fork-session` flag to the normal resume command.
 Passing both `fork_session: true` and `from_ordinal` creates a message-point
 fork: AgentsView renders the transcript through that message ordinal into a
-temporary prompt and runs `claude < prompt` from the resolved session working
-directory. Message-point forks work only for Claude, require `fork_session`,
-reject `opener_id`, and return `404` if the ordinal is not present.
+temporary prompt file and returns `claude < prompt` from the resolved session
+working directory. Message-point forks work only for Claude, require
+`fork_session`, and return `404` if the ordinal is not present.
 
 ______________________________________________________________________
 
@@ -733,8 +714,14 @@ and private keys, using the same detector and masked form as search results.
 It reads the whole source before writing. For a JSON Lines source, it masks
 inside each record's decoded strings so JSON escapes like `\n` cannot hide a
 key and every record stays valid JSON. For any other source, it masks the file
-as a whole so a key block spanning multiple lines is still caught. Pass
-`--reveal` to stream the source unchanged.
+as a whole so a key block spanning multiple lines is still caught. A source that
+the agent compressed is decompressed first. Pass `--reveal` to stream the source
+unchanged.
+
+Masking needs text, so a session stored in a binary file, such as a database of
+its own or an Antigravity CLI `.pb` file, needs `--reveal`. A Cursor IDE chat shares one database with every other
+chat and cannot be exported this way; read it with
+[`session messages`](#agentsview-session-messages).
 
 ```bash
 agentsview session export <id>
@@ -748,6 +735,8 @@ Exit states:
 | Session in local archive, file on disk | Streams bytes, secrets masked unless `--reveal`  |
 | Session in local archive, file missing | Exit 1: error prefixed `source file not found`   |
 | Session in local archive, path empty   | Exit 1: `source file not found for session <id>` |
+| Source is a binary file                | Exit 1 unless `--reveal`                         |
+| Cursor IDE session                     | Exit 1: points to `session messages`             |
 | Session not in local archive           | Exit 1: `session not in local archive: <id>`     |
 
 For a DB-derived HTML or Markdown export, use the HTTP endpoints
@@ -854,36 +843,43 @@ Because Claude Code records these links for the whole transcript, every session
 split from that transcript, such as a rewind's fork, carries them like its name
 and git branch.
 
-A number requires an explicit repository. `-R owner/repo` uses `github.com`,
-including on GitHub Enterprise installations. Use a full URL or `-R
-host/owner/repo` for another host. A command containing `GH_HOST` does not
-produce a hostless `-R` link. Transcript-only and usage-only archives do not
-retain tool inputs, so they cannot recover command or child-agent prompt links.
+A pull request number requires an explicit repository. `-R owner/repo` uses
+`github.com`, including on GitHub Enterprise installations; to target another
+host, use a full URL or `-R host/owner/repo`. A command containing `GH_HOST`
+does not produce a hostless `-R` link. Because transcript-only and usage-only
+archives do not retain tool inputs, they cannot recover command or child-agent
+prompt links.
 
-Set `resolve_push_links = true` in `config.toml` to look up pull requests
-for successful pushes to existing GitHub branches. AgentsView sends repository
-and branch names to GitHub using `gh` and its token. A PR must be open at the
-timestamp on the message containing the shell call. Calls without a timestamp
-are skipped. If a PR opens later while the command is still running, that push
-stays unlinked.
+To look up pull requests for successful pushes to existing GitHub branches, set
+`resolve_push_links = true` in `config.toml`. AgentsView sends repository and
+branch names to GitHub using `gh` and its token. A pull request must be open at
+the timestamp on the message containing the shell call: AgentsView skips calls
+without a timestamp, and if a pull request opens later while the command is
+still running, that push stays unlinked.
 
-Only a `git push --porcelain` report can prove a branch update. A shell call
-is skipped when it runs a literal push alongside an `sh -c`, `bash -c`, or
-`zsh -c` script whose text cannot be read. Stored output is not split by
-command, so output from other opaque commands in the same call, such as
-`eval`, sourced scripts, or other executables, may still be read as a push
-report. Ordinary push output and commands with dynamic option arguments are
-skipped. Only `github.com` remotes are supported.
-For forks, lookup searches the fork and its parent. Failed lookups remain
-eligible for the next pass. Lookups run at startup and every ten minutes,
-processing up to 100 branches per pass. Each pass first retries the least
-recently attempted failed branch, then the oldest and newest untried pushes.
-It processes the remaining untried pushes oldest first, followed by other
-failed branches, newest push first. A failed pass logs how many branches await
-links and how many have failed a lookup.
+Only a `git push --porcelain` report can prove a branch update. AgentsView
+skips ordinary push output and skips any command where a variable or
+substitution could expand to an extra option. AgentsView also skips a shell
+call that runs a literal push alongside an `sh -c`, `bash -c`, or `zsh -c`
+script whose text cannot be read. Stored output is not split by command, so
+output from other opaque commands in the same call, such as `eval`, sourced
+scripts, or other executables, may still be read as a push report.
 
-All transcript-only and usage-only archives omit the inputs and results
-needed to derive push links. Hosted raw projection does not perform lookups;
+Push lookups support only `github.com` remotes, and for forks, AgentsView
+searches the fork and its parent. Lookups run at startup and every ten minutes,
+processing up to 100 branches per pass, while failed lookups remain eligible
+for the next pass. Each pass works through branches in this order:
+
+1. The least recently attempted failed branch.
+1. The oldest and newest untried pushes.
+1. The remaining untried pushes, oldest first.
+1. Other failed branches, newest push first.
+
+If a pass fails, AgentsView logs how many branches await links and how many
+have failed a lookup.
+
+All transcript-only and usage-only archives omit the inputs and results needed
+to derive push links. Hosted raw projection does not perform lookups, and
 replicas receive links from the local archive.
 
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
@@ -1061,7 +1057,8 @@ agentsview session search <pattern> [flags]
 Every content match includes `machine` and `display_name` across all supported
 search modes and sources. `display_name` uses the user title, falls back to the
 provider session name, and is `null` when neither exists. Session search at
-`GET /api/v1/search` also includes `machine` alongside its existing `name`.
+`GET /api/v1/search` also includes `machine` alongside its existing `name`. It
+matches message text, session titles, opening messages, and project names.
 
 The content-search response includes `active_filter_applied`, which is `true`
 when `exclude_active_since` ran before pagination. All current stores support
@@ -1085,13 +1082,21 @@ When source files are available, AgentsView reparses existing sessions from
 these providers. Other providers and parser paths, sessions without source
 files, imported v4 artifacts, and unpaired OpenHands observations keep
 searching their stored content as `message` hits. On the first writable open,
-SQLite refreshes its full-text indexes once; startup waits for this scan, and
-later opens reuse the indexes. Every message indexes its full rendered text in
-`rendered` and `COALESCE(dialogue_text, content)` in `content`. Ordinary
+SQLite refreshes its full-text indexes once. The daemon runs this scan in
+the background. Full-text and ranked multiword searches are temporarily
+unavailable during the scan. Later opens reuse the indexes. SQLite indexes
+the rendered text in `rendered` and the searchable dialogue in `content`. Ordinary
 session search matches `rendered` unless your query names an FTS column, while
 FTS content search and hybrid's keyword leg match `content`. Session-search
 ordering may shift as a result. After upgrading, the first ClickHouse push is a
 full push to populate dialogue.
+
+Substring, literal, regex, and keyword content searches skip inline image
+data URLs with at least 200 base64 characters. Each URL counts as a space,
+so text on either side remains searchable. This applies to messages,
+reasoning, tool inputs, tool result summaries, and individual result events.
+The archive and transcript still contain the original images. Searches may
+run more slowly while the daemon rebuilds its indexes in the background.
 
 PostgreSQL schema setup adds the dialogue column and builds trigram indexes on
 dialogue and reasoning beside the existing `content` index. The dialogue index
@@ -1124,6 +1129,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--fts`               | `mode=fts`             | Tokenized FTS5 search; messages-only                                                                                                                                              |
 | `--semantic`          | `mode=semantic`        | Vector search over user/assistant messages; messages-only — see [Semantic Search](/docs/semantic-search/)                                                                         |
 | `--hybrid`            | `mode=hybrid`          | Semantic + FTS reciprocal rank fusion; messages-only — see [Semantic Search](/docs/semantic-search/)                                                                              |
+| `--require-both`      | —                      | With `--hybrid`, omit `allow_keyword_fallback` to wait for both lookups or return an error.                                                                                       |
 | `--scope`             | `scope`                | `top`, `all`, or `subordinate`; CLI: semantic/hybrid only, default `all`. HTTP: substring/regex/terms/semantic/hybrid; explicit scope supersedes `include_children`                                                                     |
 | `--context`           | `context`              | int — N messages of context before/after each match (max 10)                                                                                                                      |
 | `--in`                | `in`                   | Comma-separated: `messages,thinking,tool_input,tool_result` (default all); `thinking` requires SQLite, PostgreSQL, or ClickHouse substring/regex                                                                                                                          |
@@ -1153,10 +1159,22 @@ filters and exempts child sessions from the one-shot exclusion.
 
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
-Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. `--failed`
-(`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
-ClickHouse in substring and regex modes only; passing them with other modes or
+Substring (the default), literal, and regex modes also scan `tool_calls.input_json`,
+`tool_calls.result_content`, and `tool_result_events` rows.
+
+Some agents, including Aider, gptme, and Pi, record tool output as separate user
+or assistant messages with no tool name or status. Substring, literal, and regex
+searches return that output as `tool_result`, so `--in tool_result` finds it and
+`--in messages` does not. `--failed`, `--tool`, `--operation`, `--fts`,
+`--semantic`, `--hybrid`, and HTTP `mode=terms` skip it. A command typed with
+`!` in Pi stays searchable as a message and doesn’t count as a prompt.
+
+Attached files, and shell output that some agents save under the `tool` role,
+count as messages. Substring, literal, regex, `--fts`, and `mode=terms` searches
+find them; `--semantic` and `--hybrid` do not.
+
+`--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
+ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
 require API version 55 or later. `--semantic` and
 `--hybrid` require an embedding index and return a single ranked page (passing
@@ -1572,28 +1590,45 @@ still absent while work remains pending returns a retry error.
 
 Daemon API 15 adds `sync_pending`, which stays true while ingestion catches up
 after an idle period, so older local clients must upgrade to interpret it. The
-field and catch-up warning clear when the pass finishes or fails, and failures
-are logged. API 31 adds `upgrade_pending` for scoped parser freshness and
-`writes_paused` for an active writer handoff. An incomplete upgrade keeps the
-freshness warning after writes resume. `archive_stale` remains the full-rebuild
-signal. Archive-data API responses include `X-Agentsview-Archive-Stale: true`
-when a catch-up of changes held back by the background sync interval or an
-idle pause does not finish within the read's wait. A read within two minutes
-of another archive read starts no catch-up; the watcher keeps syncing at
-`sync_interval` during that time, so the read can miss up to that interval
-of changes. If an earlier read's catch-up is still running, the read shares
-its remaining wait and is marked stale if that wait runs out. Otherwise, it
-answers at once and is not marked stale. A required parser rebuild sets the
-stale header independently. API 44 adds `collection_off` to sync status and
+field and catch-up warning clear when the pass finishes or fails, and
+AgentsView logs any failure. API 31 adds `upgrade_pending` for scoped parser
+freshness and `writes_paused` for an active writer handoff; if an upgrade is
+incomplete, the freshness warning stays active after writes resume.
+`archive_stale` remains the full-rebuild signal.
+
+Archive-data API responses include `X-Agentsview-Archive-Stale: true` when a
+catch-up of changes held back by the background sync interval or an idle pause
+does not finish within the read's wait. A read within two minutes of another
+archive read starts no catch-up; the watcher keeps syncing at `sync_interval`
+during that time, so the read can miss up to that interval of changes. If an
+earlier read's catch-up is still running, the new read shares its remaining
+wait and is marked stale if that wait runs out. Otherwise, the read answers at
+once and is not marked stale. A required parser rebuild sets the stale header
+independently.
+
+API 44 adds `collection_off` to sync status and sets
 `X-Agentsview-Not-Collecting: true` when local session collection is off. The
-header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
-`/session-ids/resolve`, `/recent-edits`, `/search`, `/search/*`,
-`/usage/summary`, `/usage/summary/stream`, `/usage/pairwise-comparison`,
-`/activity/report`, and `/activity/report/{report_id}/sessions`, and POST
-requests to `/commits/sessions` and `/sessions/{id}/messages/changes` (all under
-`/api/v1`). Newer sessions may be missing from those results, including usage
-totals, activity reports, and model comparisons. An older explicit `--server`
-target may omit the header even when collection is off.
+header marks these endpoints:
+
+- `GET /api/v1/sessions`
+- `GET /api/v1/sessions/*`
+- `GET /api/v1/session-stats`
+- `GET /api/v1/session-ids/resolve`
+- `GET /api/v1/recent-edits`
+- `GET /api/v1/search`
+- `GET /api/v1/search/*`
+- `GET /api/v1/usage/summary`
+- `GET /api/v1/usage/summary/stream`
+- `GET /api/v1/usage/pairwise-comparison`
+- `GET /api/v1/activity/report`
+- `GET /api/v1/activity/report/{report_id}/sessions`
+- `POST /api/v1/commits/sessions`
+- `POST /api/v1/sessions/{id}/messages/changes`
+
+Because local session collection is off, newer sessions may be missing from
+those marked results, including usage totals, activity reports, and model
+comparisons. An older explicit `--server` target may omit the header even when
+collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive
@@ -1744,12 +1779,14 @@ Response excerpt:
     }
   },
   "projects": {
-    "agentsview": {
+    "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f": {
+      "display_label": "agentsview",
       "resolution": "resolved",
       "identity": {
-        "key": "sha256:97879729c8ab311e9d4b28941e3a04830b28c527f00af53f2270212eccdbbd39",
-        "key_source": "git_remote",
-        "normalized_remote": "github.com/acme/agentsview"
+        "key": "p1:sha256:eb8c8bb90c27de41cdfb780f4c756cc4c3b9faf4f7c785c9f6afa7e160c2112c",
+        "kind": "git_remote",
+        "normalized_remote": "github.com/acme/agentsview",
+        "repository_key": "repo1:sha256:8a7da005b67fa8300b6072fd3a38629dc4505097258f7fb4398bf4cfd670df10"
       }
     }
   },
@@ -1771,7 +1808,8 @@ Response excerpt:
     "output_tokens": 84231,
     "cost": {"microdollars": 12340000},
     "automated_sessions": 3,
-    "interactive_sessions": 15
+    "interactive_sessions": 15,
+    "subagent_sessions": 0
   },
   "buckets": [
     {
@@ -1781,17 +1819,19 @@ Response excerpt:
       "agent_minutes": 52.0,
       "output_tokens": 12000,
       "cost": {"microdollars": 1870000},
+      "subagent_at_peak": 0,
       "automated_at_peak": 1,
       "interactive_at_peak": 3
     }
   ],
-  "by_project": [{"key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
+  "by_project": [{"project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f", "key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_model": [{"key": "claude-sonnet-4-6", "agent_minutes": 80.0, "cost": {"microdollars": 3100000}}],
   "by_agent": [{"key": "codex", "agent_minutes": 64.0, "cost": {"microdollars": 2850000}}],
-  "by_branch": [{"project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
+  "by_branch": [{"project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f", "project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_session": [
     {
       "session_id": "codex:abc",
+      "project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f",
       "title": "Update docs",
       "project": "agentsview",
       "agent": "codex",
@@ -1803,7 +1843,8 @@ Response excerpt:
       "first_active": "2026-06-20T15:04:00Z",
       "last_active": "2026-06-20T15:38:00Z",
       "timing_quality": "timed",
-      "is_automated": false
+      "is_automated": false,
+      "is_subagent": false
     }
   ]
 }

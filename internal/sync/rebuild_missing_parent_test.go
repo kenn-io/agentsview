@@ -11,8 +11,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
@@ -45,15 +48,15 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "healthy answer", timestamp),
 	)), 0o600))
 	database := openTestDB(t)
-	var retry WatchBatch
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch WatchBatch) bool { retry = batch; return true }})
+	var retry filewatch.WatchBatch
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch filewatch.WatchBatch) bool { retry = batch; return true }})
 	t.Cleanup(engine.Close)
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Deferred)
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), "codex:"+child, 17))
 	require.NoError(t, os.Remove(parentPath))
 	engine.Close()
-	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch WatchBatch) bool { retry = batch; return true }})
+	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch filewatch.WatchBatch) bool { retry = batch; return true }})
 	t.Cleanup(engine.Close)
 	partialCtx, cancel := context.WithCancel(t.Context())
 	partial := engine.ResyncAll(partialCtx, func(p Progress) {
@@ -63,17 +66,17 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 	})
 	cancel()
 	require.True(t, partial.Aborted)
-	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 	assert.Empty(t, retry.Paths)
-	logs := captureCompressedRolloutLog(t)
+	logs := syncfixture.CaptureCompressedRolloutLog(t)
 	rebuilt := engine.ResyncAll(t.Context(), nil)
 	require.False(t, rebuilt.Aborted)
 	require.True(t, rebuilt.ArchiveRebuilt)
 	assert.Contains(t, logs.String(), "full parse codex "+healthyPath+": archive rebuild")
 	assert.Equal(t, 1, rebuilt.Deferred)
-	assert.Equal(t, []string{"healthy answer"}, messageContents(t, database, "codex:"+healthy))
-	assert.Equal(t, []string{"parent answer"}, messageContents(t, database, "codex:"+parent))
-	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"healthy answer"}, syncfixture.MessageContents(t, database, "codex:"+healthy))
+	assert.Equal(t, []string{"parent answer"}, syncfixture.MessageContents(t, database, "codex:"+parent))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 	assert.Less(t, database.GetSessionDataVersion(t.Context(), "codex:"+child), db.CurrentDataVersion())
 	assert.Equal(t, []string{childPath}, retry.Paths)
 	assert.True(t, engine.StartupReconciled())
@@ -86,24 +89,24 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, usageAfter)
 	assert.Equal(t, 5, usageAfter.TotalOutputTokens)
-	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
-	appendFile(t, childPath, testjsonl.JoinJSONL(
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
+	testutil.AppendFile(t, childPath, testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "later-turn", timestamp),
 		testjsonl.CodexMsgJSON("assistant", "later answer", timestamp),
 	))
 	again := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, again.Deferred)
 	assert.Less(t, database.GetSessionDataVersion(t.Context(), "codex:"+child), db.CurrentDataVersion())
-	assert.Equal(t, []string{"child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 	require.NoError(t, os.WriteFile(parentPath, []byte(parentContent), 0o600))
 	recovered := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, recovered.Deferred)
-	assert.Equal(t, []string{"child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "codex:"+child))
 	require.NoError(t, os.Remove(parentPath))
 	require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
 	assert.Less(t, database.GetSessionDataVersion(t.Context(), "codex:"+child), db.CurrentDataVersion())
-	assert.Equal(t, []string{"child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 	require.NoError(t, os.WriteFile(parentPath, []byte(parentContent), 0o600))
 	assert.Zero(t, engine.SyncAll(t.Context(), nil).Deferred)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "codex:"+child))
@@ -139,7 +142,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 				"resync: 1 session needs retry; why: codex:"+
 					child+" ("+childPath+"): could not read the Codex session it was forked from ("+parent+")",
 			)
-			assert.Equal(t, []string{"replayed answer", "child answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"replayed answer", "child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			usage, err := database.GetSessionUsage(t.Context(), "codex:"+child, true)
 			require.NoError(t, err)
 			require.NotNil(t, usage)
@@ -149,17 +152,17 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 			engine = NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
-			assert.Equal(t, []string{"replayed answer", "child answer"}, messageContents(t, database, "codex:"+child))
-			appendFile(t, childPath, testjsonl.JoinJSONL(
+			assert.Equal(t, []string{"replayed answer", "child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
+			testutil.AppendFile(t, childPath, testjsonl.JoinJSONL(
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "later-turn", timestamp),
 				testjsonl.CodexMsgJSON("assistant", "later answer", timestamp),
 				testjsonl.CodexTokenCountJSON(timestamp, 20, 7, 0),
 			))
 			assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
 			// Available appends stay visible while the parent is unresolved.
-			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
-			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			usage, err = database.GetSessionUsage(t.Context(), "codex:"+child, true)
 			require.NoError(t, err)
 			require.NotNil(t, usage)
@@ -168,7 +171,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 			engine = NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
-			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"replayed answer", "child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp),
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", timestamp),
@@ -176,7 +179,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 			)), 0o600))
 			recovered := engine.SyncAll(t.Context(), nil)
 			assert.Zero(t, recovered.Deferred)
-			assert.Equal(t, []string{"child answer", "later answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"child answer", "later answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			usage, err = database.GetSessionUsage(t.Context(), "codex:"+child, true)
 			require.NoError(t, err)
 			require.NotNil(t, usage)
@@ -230,19 +233,7 @@ func TestRebuildDeferredFilteredAndExcludedSources(t *testing.T) {
 	require.True(t, stats.ArchiveRebuilt, "zero-write rebuild should account for deferred, filtered and excluded files: %+v", stats)
 	assert.False(t, stats.Aborted)
 	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{"retained child"}, messageContents(t, database, "codex:"+child))
-}
-
-func writeOrphanCodexFork(t *testing.T, root, child, parent string) string {
-	t.Helper()
-	const timestamp = "2026-09-01T10:00:00Z"
-	path := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", timestamp),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
-		testjsonl.CodexMsgJSON("assistant", "available child history", timestamp),
-	)), 0o600))
-	return path
+	assert.Equal(t, []string{"retained child"}, syncfixture.MessageContents(t, database, "codex:"+child))
 }
 
 // A row without messages has no history to protect. A fork with a missing
@@ -257,7 +248,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 			t.Run(seed+"/"+route, func(t *testing.T) {
 				t.Parallel()
 				root := t.TempDir()
-				path := writeOrphanCodexFork(t, root, child, parent)
+				path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 				database := openTestDB(t)
 				if seed == "recall-import" {
 					entry := fmt.Sprintf(`{"candidate_id":"c1","type":"fact","scope":"project","title":"Imported fact","body":"An imported memory.","project":"project","agent":"codex","session_id":%q,"label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}`, id)
@@ -265,7 +256,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, imported.Imported)
 				} else {
-					_, err := database.UpsertSessionPendingContent(t.Context(), db.Session{
+					err := database.UpsertSession(t.Context(), db.Session{
 						ID: id, Agent: "codex", Machine: "local", Project: "project",
 						FilePath: &path, Cwd: "/work/project", MessageCount: 1,
 					})
@@ -274,7 +265,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 				placeholder, err := database.GetSession(t.Context(), id)
 				require.NoError(t, err)
 				require.NotNil(t, placeholder, "the seed must create a row without messages")
-				require.Empty(t, messageContents(t, database, id))
+				require.Empty(t, syncfixture.MessageContents(t, database, id))
 				engine := NewEngine(t.Context(), database, EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 					Machine:   "local", DisableFilesystemProjectDiscovery: true,
@@ -291,7 +282,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 				case "single":
 					require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), id))
 				}
-				assert.Equal(t, []string{"available child history"}, messageContents(t, database, id))
+				assert.Equal(t, []string{"available child history"}, syncfixture.MessageContents(t, database, id))
 				assert.Less(t, database.GetSessionDataVersion(t.Context(), id), db.CurrentDataVersion(),
 					"the fallback import must stay marked for retry")
 				if seed == "recall-import" {
@@ -313,10 +304,10 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			path := writeOrphanCodexFork(t, root,
+			path := syncfixture.WriteOrphanCodexFork(t, root,
 				"cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
 			var reconciled SyncStats
-			var retry WatchBatch
+			var retry filewatch.WatchBatch
 			cfg := EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 				Machine:   "local", DisableFilesystemProjectDiscovery: true,
@@ -330,7 +321,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 				},
 			}
 			if queued {
-				cfg.OnRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
+				cfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 			}
 			engine := NewEngine(t.Context(), openTestDB(t), cfg)
 			t.Cleanup(engine.Close)
@@ -353,7 +344,7 @@ func TestMissingParentForkKeepsMessagelessRowWithUsage(t *testing.T) {
 	const child = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	const id = "codex:" + child
 	root := t.TempDir()
-	path := writeOrphanCodexFork(t, root, child, parent)
+	path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: id, Agent: "codex", Machine: "local", Project: "project",
@@ -371,7 +362,7 @@ func TestMissingParentForkKeepsMessagelessRowWithUsage(t *testing.T) {
 	stats := engine.SyncAll(t.Context(), nil)
 
 	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{"available child history"}, messageContents(t, database, id))
+	assert.Equal(t, []string{"available child history"}, syncfixture.MessageContents(t, database, id))
 	events, err := database.GetUsageEvents(t.Context(), id)
 	require.NoError(t, err)
 	require.Len(t, events, 1)

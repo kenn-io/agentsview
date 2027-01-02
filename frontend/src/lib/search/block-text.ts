@@ -5,6 +5,7 @@ import {
   enrichSegments,
   parseMessageContent,
   parseTypedPrompt,
+  splitHarnessFolds,
   type PromptSegment,
 } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
@@ -12,6 +13,7 @@ import {
   delegationSubtype,
   isSystemMessage,
   isTypedPrompt,
+  SEARCHABLE_CARD_SUBTYPES,
   splitUserImageLines,
 } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
@@ -78,12 +80,12 @@ export function collectSearchBlocks(
   cache.set(message, blocks);
   if (message.is_compact_boundary) return blocks;
   if (message.is_system) {
-    if (delegationSubtype(message) === "peer_message") {
+    if (SEARCHABLE_CARD_SUBTYPES.has(delegationSubtype(message) ?? "")) {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
         ordinal: message.ordinal,
         kind: "system",
-        text: message.content,
+        text: splitHarnessFolds(message.content).text,
       });
     }
     return blocks;
@@ -123,9 +125,12 @@ export function collectSearchBlocks(
       add("tool-meta", `${index}.${tagIndex}`, tag.value, name);
     });
     add("tool-input", index, resolveToolInputText(call, content), name);
-    add("tool-output", index, displayToolResult(call?.result_content ?? ""), name);
+    const output = displayToolResult(call?.result_content ?? "");
+    add("tool-output", index, output, name);
     call?.result_events?.forEach((event, eventIndex) => {
-      add("tool-history", `${index}.${eventIndex}`, displayToolResult(event.content), name);
+      const text = displayToolResult(event.content);
+      // The API also returns a call's result as its result event; count it once.
+      if (text !== output) add("tool-history", `${index}.${eventIndex}`, text, name);
     });
   };
   if (message.tool_calls?.length) {

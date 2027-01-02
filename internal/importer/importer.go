@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // ImportStats reports the outcome of an import operation.
@@ -22,7 +26,7 @@ type ImportStats struct {
 	Updated  int `json:"updated"`
 	Skipped  int `json:"skipped"`
 	Errors   int `json:"errors"`
-	// Refusals names each conversation a per-conversation write refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
+	// Refusals names each conversation the import refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
 	Refusals []ImportRefusal `json:"refusals,omitempty"`
 }
 
@@ -33,13 +37,16 @@ const (
 	RefusalDiverged      RefusalReason = "diverged"       // export rewrites archived messages
 	RefusalShorterExport RefusalReason = "shorter_export" // export has fewer messages than the archive
 	RefusalTrashed       RefusalReason = "trashed"        // session is in the trash
+	RefusalUnreadable    RefusalReason = "unreadable"     // invalid conversation data in the export
 	RefusalTransient     RefusalReason = "transient"      // anything else; a later import may succeed
 )
 
 // ImportRefusal identifies one conversation the import did not write.
 type ImportRefusal struct {
+	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
-	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
+	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
+	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,unreadable,transient"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -82,7 +89,7 @@ type lazyFTS struct {
 }
 
 func newLazyFTS(ctx context.Context,
-	store db.Store, onIndexing func(),
+	store archivedb.Store, onIndexing func(),
 ) *lazyFTS {
 	s, ok := store.(ftsSuspender)
 	if !ok || !s.CanSuspendFTSForImport(ctx) {
@@ -136,11 +143,12 @@ func cleanupContext(ctx context.Context) context.Context {
 // has fewer messages than the archive, which is refused unless
 // opts lists the session for replacement (see ImportOptions).
 // User-renamed display names are preserved. Excluded (deleted)
-// sessions are counted as skipped. Refused conversations are
-// counted as errors and listed in Refusals with a reason.
+// sessions are counted as skipped. Refused and unreadable
+// conversations are counted as errors and listed in Refusals
+// with a reason; the rest of the export still imports.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
 	opts ImportOptions,
@@ -153,36 +161,43 @@ func ImportClaudeAIWithOptions(
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaudeAI, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("claude.ai provider unavailable")
 	}
-	exporter, ok := provider.(parser.ClaudeAIExportParser)
+	exporter, ok := provider.(webchat.ClaudeAIExportParser)
 	if !ok {
 		return stats, errors.New("claude.ai provider does not support exports")
 	}
 
 	err := exporter.ParseClaudeAIExport(r, func(
-		result parser.ParseResult,
+		result parser.ParseResult, parseErr error,
 	) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		result.Session.Machine = resolvedImportMachine(
-			result.Session.Machine, machine,
-		)
-		status, err := claudeAIImport.importConversation(
-			ctx, store, result, fts, opts,
-		)
-		stats.record(result.Session.ID, status, err)
+		var status importStatus
+		var err error
+		if parseErr != nil {
+			err = refuse(RefusalUnreadable, parseErr)
+		} else {
+			result.Session.Machine = resolvedImportMachine(
+				result.Session.Machine, machine,
+			)
+			status, err = claudeAIImport.importConversation(
+				ctx, store, result, fts, opts,
+			)
+		}
+		stats.record(result.Session.ID, status, err, result.Session.SessionName)
 		cb.progress(stats)
 		return nil
 	})
 
-	retErr = err
+	nameRefusals(ctx, store, stats.Refusals)
+	retErr = cmp.Or(err, ctx.Err())
 	return
 }
 
@@ -221,11 +236,11 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it when the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error) {
+// record counts one conversation's outcome and lists it under the export's title if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err)})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Title: title, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -239,9 +254,22 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 	}
 }
 
+// nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
+func nameRefusals(ctx context.Context, store archivedb.Store, refusals []ImportRefusal) {
+	for i := range refusals {
+		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
+		if err != nil || archived == nil {
+			continue
+		}
+		if name := cmp.Or(archived.DisplayName, archived.SessionName, archived.FirstMessage); name != nil {
+			refusals[i].Title = cmp.Or(*name, refusals[i].Title)
+		}
+	}
+}
+
 // Read the export title separately from a user's display name. Full reads
 // also return trashed rows, which GetSession hides from importers.
-func existingConversation(ctx context.Context, store db.Store, id string) (*db.Session, error) {
+func existingConversation(ctx context.Context, store archivedb.Store, id string) (*db.Session, error) {
 	s, err := store.GetSessionFull(ctx, id)
 	if s != nil && s.DeletedAt != nil {
 		return nil, err
@@ -249,7 +277,7 @@ func existingConversation(ctx context.Context, store db.Store, id string) (*db.S
 	return s, err
 }
 
-func storedConversation(store db.Store, session db.Session) db.Session {
+func storedConversation(store archivedb.Store, session db.Session) db.Session {
 	db.SanitizeSession(&session)
 	session, _ = db.ProjectSessionForStoragePolicy(session, nil, storeArchiveContent(store))
 	return session
@@ -272,7 +300,7 @@ func sameMetadataExceptName(old *db.Session, next db.Session, usageOnly bool) bo
 // converts, refusing exports shorter than the archive.
 func upsertConversation(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
 	messages func(string, []parser.ParsedMessage) []db.Message,
@@ -318,7 +346,7 @@ func upsertConversation(
 					if !renamed {
 						return importSkipped, nil
 					}
-					if localDB, ok := store.(*db.DB); ok {
+					if localDB, ok := store.(*archivedb.DB); ok {
 						return importUpdated, localDB.RefreshSessionName(ctx, s.ID, stored.SessionName)
 					}
 				}
@@ -333,7 +361,22 @@ func upsertConversation(
 	if metadataOnly {
 		err = store.UpsertSession(ctx, sess)
 	} else {
+		var cleanup func(context.Context) error
+		if local, ok := store.(*archivedb.DB); ok && existing != nil {
+			ctx = local.WithToolPayloadCutoff(ctx, time.Now())
+			cleanup, err = local.ExpiredToolImageCleanup(ctx, local.ToolPayloadWriteCutoff(ctx), s.ID)
+			if err != nil {
+				return importNew, fmt.Errorf("collecting expired tool images: %w", err)
+			}
+		}
 		err = store.UpsertSessionWithMessages(ctx, sess, msgs)
+		if err == nil && cleanup != nil {
+			// The conversation has committed. A cleanup failure is not a
+			// refused import.
+			if cleanupErr := cleanup(cleanupContext(ctx)); cleanupErr != nil {
+				log.Printf("import: removing expired tool images: %v", cleanupErr)
+			}
+		}
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {
@@ -387,7 +430,7 @@ func (a *assetResolverAdapter) Copy(
 // that import refuses them (see ImportOptions).
 func ImportChatGPTWithOptions(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	dir string,
 	assetsDir string,
 	cb *ImportCallbacks,
@@ -407,17 +450,17 @@ func ImportChatGPTWithOptions(
 		assetsDir: assetsDir,
 	}
 
-	if localDB, ok := store.(*db.DB); ok {
+	if localDB, ok := store.(*archivedb.DB); ok {
 		resolver.drop = localDB.ToolResultImages() == config.ToolResultImagesDrop
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentChatGPT, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("chatgpt provider unavailable")
 	}
-	exporter, ok := provider.(parser.ChatGPTExportParser)
+	exporter, ok := provider.(webchat.ChatGPTExportParser)
 	if !ok {
 		return stats, errors.New("chatgpt provider does not support exports")
 	}
@@ -434,12 +477,13 @@ func ImportChatGPTWithOptions(
 			status, err := chatGPTImport.importConversation(
 				ctx, store, result, fts, opts,
 			)
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }
@@ -453,7 +497,7 @@ func ImportChatGPTWithOptions(
 // Sync sets sync, which also fills missing source identities and models.
 func upsertChatGPTConversation(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
 	sync bool,
@@ -492,18 +536,23 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
-	if result.ChatGPTUnvoiced != nil {
-		// Recovering voice replies replaces the stored rows, so carry over
-		// images this export no longer includes.
-		keepChatGPTResultImages(result, archived)
+	if !sync { // Sync has already restored the archived images.
+		keepChatGPTResultImages(&result, archived)
+		keepChatGPTPromptImages(result.Messages, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
-	msgs := identityMessages(s.ID, aligned.Messages)
+	msgs := identityMessages(s.ID, keepChatGPTArchivedRequests(store, aligned.Messages, archived))
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
-	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, policy)
+	// Explicit imports can restore missing inputs after switching from
+	// transcripts to full storage. Only browser sync matches stripped history.
+	var syncHistory []db.Message
+	if sync {
+		syncHistory = archived
+	}
+	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, syncHistory)
 	// Sync replaces rows that diverge itself.
 	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
 		restored := identityMessages(s.ID, result.Messages)
@@ -534,7 +583,7 @@ func upsertChatGPTConversation(
 		// a partial UpsertSession would overwrite first_message,
 		// timestamps, and counts with zero values.
 		name := stored.SessionName
-		if localDB, ok := store.(*db.DB); ok && !ptrEqual(existing.SessionName, name) {
+		if localDB, ok := store.(*archivedb.DB); ok && !ptrEqual(existing.SessionName, name) {
 			if err := localDB.RefreshSessionName(
 				ctx, s.ID, name,
 			); err != nil {
@@ -562,6 +611,13 @@ func upsertChatGPTConversation(
 	// The transcript changed, so stored quality signals and secret findings
 	// describe the older history. Clear them to version zero in the same
 	// write so the signal backfill recomputes them from the new rows.
+	// Completing a model or source identity must not rehydrate tool inputs
+	// that sync excluded from the comparison. Appends still use the source.
+	for _, i := range filled {
+		if sync && archived[i].ToolPayloadStripped() {
+			msgs[i].ToolCalls = canonical[i].ToolCalls
+		}
+	}
 	rows := syncedFillRows(archived, msgs, filled, sync)
 	rows = append(rows, msgs[len(archived):]...)
 	if err := appendSyncedMessages(
@@ -576,14 +632,14 @@ func upsertChatGPTConversation(
 
 // restoresChatGPTVoice reports whether the archive holds what imports saved
 // before voice transcripts were read, and the transcripts change those rows.
-func restoresChatGPTVoice(store db.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
+func restoresChatGPTVoice(store archivedb.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
 	if result.ChatGPTUnvoiced == nil || startsWithArchived(archived, incoming) {
 		return false
 	}
 	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
 	msgs := identityMessages(old.Session.ID, old.Messages)
 	_, canonical := canonicalChatGPTConversation(
-		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+		store, importedSession(old.Session), msgs, nil,
 	)
 	return startsWithArchived(archived, canonical)
 }
@@ -600,7 +656,7 @@ func startsWithArchived(archived, incoming []db.Message) bool {
 // The normal prefix comparison still verifies the resulting history before
 // it can be appended. Usage-only archives have sparse ordinals and only
 // retain the projected metadata.
-func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
+func alignChatGPTLegacyReplies(store archivedb.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
 	if len(result.ChatGPTOmittedReplies) == 0 || len(archived) == 0 {
 		return result
 	}
@@ -701,7 +757,7 @@ func identityMessages(
 
 // storeArchiveContent reports the content policy the store enforces.
 // Stores that do not expose one keep full content.
-func storeArchiveContent(store db.Store) config.ArchiveContent {
+func storeArchiveContent(store archivedb.Store) config.ArchiveContent {
 	if s, ok := store.(interface {
 		ArchiveContent() config.ArchiveContent
 	}); ok {
@@ -710,11 +766,10 @@ func storeArchiveContent(store db.Store) config.ArchiveContent {
 	return config.ArchiveContentFull
 }
 
-// canonicalChatGPTConversation applies the same validation and storage
-// projection the batch write applies, without writing anything.
+// canonicalChatGPTConversation compares each turn using the evidence still
+// stored for it. The original messages remain available for appends.
 func canonicalChatGPTConversation(
-	store db.Store, sess db.Session, msgs []db.Message,
-	policy config.ArchiveContent,
+	store archivedb.Store, sess db.Session, msgs, syncHistory []db.Message,
 ) (db.Session, []db.Message) {
 	out := make([]db.Message, len(msgs))
 	copy(out, msgs)
@@ -722,12 +777,33 @@ func canonicalChatGPTConversation(
 		out[i].ToolCalls = slices.Clone(out[i].ToolCalls)
 	}
 	db.ValidateAndSanitize(&sess, out, nil)
-	if localDB, ok := store.(*db.DB); ok {
-		out, _ = localDB.ProjectToolResultImagesWithPolicy(
+	// Explicit imports can restore individual inputs without changing the
+	// stripped marker. Compare restored fields and omit only missing ones.
+	if syncHistory != nil {
+		for i := range min(len(syncHistory), len(out)) {
+			old := syncHistory[i]
+			if !old.ToolPayloadStripped() || !sameTurn(old, out[i]) {
+				continue
+			}
+			for j := range min(len(old.ToolCalls), len(out[i].ToolCalls)) {
+				if old.ToolCalls[j].InputJSON == "" {
+					out[i].ToolCalls[j].InputJSON = ""
+				}
+				if old.ToolCalls[j].ResultContent == "" {
+					out[i].ToolCalls[j].ResultContent = ""
+				}
+			}
+		}
+	}
+	if localDB, ok := store.(*archivedb.DB); ok {
+		out, _ = localDB.ProjectToolResultImagesForComparison(
 			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
+		if syncHistory == nil {
+			return localDB.ProjectSessionForStorage(sess, out)
+		}
 	}
-	return db.ProjectSessionForStoragePolicy(sess, out, policy)
+	return db.ProjectSessionForStoragePolicy(sess, out, storeArchiveContent(store))
 }
 
 // rewriteSessionMessages replaces a chat's stored messages without the
@@ -735,7 +811,7 @@ func canonicalChatGPTConversation(
 // transcripts policy keeps after dropping result text. It refuses a shorter
 // chat.
 func rewriteSessionMessages(
-	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
+	ctx context.Context, store archivedb.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:                    sess,
@@ -751,7 +827,7 @@ func rewriteSessionMessages(
 // other stored rows untouched. Message changes clear signals for backfill;
 // metadata-only writes preserve them.
 func appendSyncedMessages(
-	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
+	ctx context.Context, store archivedb.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:            sess,
@@ -790,7 +866,7 @@ func syncedFillRows(
 		if !sync {
 			row.SourceUUID, row.SourceParentUUID = "", ""
 		}
-		if missingCodeCall(archived[i], row) {
+		if missingChatGPTRequest(archived[i], row) {
 			rows = append(rows, row)
 			continue
 		}
@@ -808,7 +884,7 @@ func syncedFillRows(
 }
 
 func writeSessionBatch(
-	ctx context.Context, store db.Store, write db.SessionBatchWrite,
+	ctx context.Context, store archivedb.Store, write db.SessionBatchWrite,
 ) error {
 	result, err := store.WriteSessionBatchAtomic(
 		ctx, []db.SessionBatchWrite{write},
@@ -845,7 +921,7 @@ func ptrEqual(a, b *string) bool {
 
 // storedFormMessages applies the validation and archive-content
 // projection the message write applies, without writing anything.
-func storedFormMessages(store db.Store, msgs []db.Message) []db.Message {
+func storedFormMessages(store archivedb.Store, msgs []db.Message) []db.Message {
 	out := slices.Clone(msgs)
 	db.ValidateAndSanitize(nil, out, nil)
 	_, out = db.ProjectSessionForStoragePolicy(
@@ -881,12 +957,12 @@ func sameMessages(existing, incoming []db.Message) bool {
 // result arrives, so text alone would skip that update. Lengths and statuses
 // still differ when the storage policy drops result text or the result is an
 // empty error.
-func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) bool {
+func sameClaudeAIMessages(store archivedb.Store) func(existing, incoming []db.Message) bool {
 	return func(existing, incoming []db.Message) bool {
 		if !sameMessages(existing, incoming) {
 			return false
 		}
-		if localDB, ok := store.(*db.DB); ok {
+		if localDB, ok := store.(*archivedb.DB); ok {
 			incoming, _ = localDB.ProjectToolResultImagesForComparison(
 				incoming, localDB.ToolResultImages(),
 			)
@@ -945,7 +1021,8 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		replaceText := db.CompletesStoredText(a.Content, b)
+		replaceText := db.CompletesStoredText(a.Content, b) ||
+			a.Content == "" && b.Role == "user" && strings.HasPrefix(b.SessionID, "chatgpt:") && strings.HasPrefix(b.Content, "[Attachment: ")
 		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
 			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
@@ -953,17 +1030,17 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := missingCodeCall(a, b)
+		fill := missingChatGPTRequest(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
-			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
-				if tc.InputJSON != "" {
+			if in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.ToolName == "code_interpreter" && tc.InputJSON != "" {
 					return nil, false
 				}
-				fill = true
+				fill = fill || tc.InputJSON == ""
 			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
@@ -976,10 +1053,16 @@ func compareSyncedPrefix(
 	return completed, true
 }
 
-// Older ChatGPT imports kept assistant code as fenced text without a call.
-func missingCodeCall(a, b db.Message) bool {
-	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
-		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
+// Older ChatGPT imports kept tool requests as assistant text without a call.
+func missingChatGPTRequest(a, b db.Message) bool {
+	return strings.HasPrefix(b.SessionID, "chatgpt:") && chatGPTTextMoved(b.Content, b.PriorContent) &&
+		len(b.ToolCalls) > len(a.ToolCalls) && db.CompletesStoredText(a.Content, b)
+}
+
+// chatGPTTextMoved reports whether a row's earlier text moved into a tool call,
+// leaving at most the images that followed it.
+func chatGPTTextMoved(content, prior string) bool {
+	return content == "" || strings.HasSuffix(prior, "\n\n"+content)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

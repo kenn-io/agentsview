@@ -12,28 +12,28 @@ import (
 // representative classifications change. ClickHouse keys cached verdicts on it.
 func SystemPrefixRulesVersion() string {
 	parts := []string{
-		"system-reminder-open:" + strconv.Quote(systemReminderOpenTag),
-		"system-reminder-close:" + strconv.Quote(systemReminderCloseTag),
-		"legacy-goal-prefix:" + strconv.Quote(legacyGoalContextPrefix),
-		"codex-context-prefix:" + strconv.Quote(codexInternalContextTagPrefix),
+		"system-reminder-open:" + strconv.Quote(SystemReminderOpenTag),
+		"system-reminder-close:" + strconv.Quote(SystemReminderCloseTag),
+		"legacy-goal-prefix:" + strconv.Quote(LegacyGoalContextPrefix),
+		"codex-context-prefix:" + strconv.Quote(CodexInternalContextTagPrefix),
 		"goal-source-attribute:" + strconv.Quote(goalContextSourceAttr),
-		"trim-cutset:" + strconv.Quote(systemPrefixTrimCutset),
+		"trim-cutset:" + strconv.Quote(SystemPrefixTrimCutset),
 	}
-	contents := make([]string, 0, len(SystemMsgPrefixes)*2+len(systemPrefixTrimCutset)+5)
+	contents := make([]string, 0, len(SystemMsgPrefixes)*2+len(SystemPrefixTrimCutset)+5)
 	for _, prefix := range SystemMsgPrefixes {
 		parts = append(parts, "system-prefix:"+strconv.Quote(prefix))
 		contents = append(contents, prefix+" classifier version probe")
 	}
-	for _, r := range systemPrefixTrimCutset {
+	for _, r := range SystemPrefixTrimCutset {
 		contents = append(contents, string(r)+"<task-notification> classifier version probe")
 	}
 	contents = append(contents,
-		systemReminderOpenTag+"probe"+systemReminderCloseTag,
-		systemReminderOpenTag+"probe"+systemReminderCloseTag+"<task-notification>",
-		legacyGoalContextPrefix+"probe",
-		codexInternalContextTagPrefix+" "+goalContextSourceAttr+">probe",
-		codexInternalContextTagPrefix+` source="other">probe`,
-		codexInternalContextTagPrefix+` source="goal"/unexpected>probe`,
+		SystemReminderOpenTag+"probe"+SystemReminderCloseTag,
+		SystemReminderOpenTag+"probe"+SystemReminderCloseTag+"<task-notification>",
+		LegacyGoalContextPrefix+"probe",
+		CodexInternalContextTagPrefix+" "+goalContextSourceAttr+">probe",
+		CodexInternalContextTagPrefix+` source="other">probe`,
+		CodexInternalContextTagPrefix+` source="goal"/unexpected>probe`,
 		"<codex_internal_context\vsource=\"goal\">probe",
 		"<codex_internal_context source=\"goal\"\vother>probe",
 	)

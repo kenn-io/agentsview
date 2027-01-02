@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -16,7 +17,7 @@ import (
 
 func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 	now := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
-	setup := func(t *testing.T, days map[string]string) (*db.DB, *Runner) {
+	setup := func(t *testing.T, days map[string]string) (*archivedb.DB, *Runner) {
 		t.Helper()
 		d := dbtest.OpenTestDB(t)
 		for id, date := range days {
@@ -25,13 +26,13 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 		}
 		return d, &Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return now }, BackfillDays: 7}
 	}
-	stamp := func(t *testing.T, d *db.DB, id, rules string) {
+	stamp := func(t *testing.T, d *archivedb.DB, id, rules string) {
 		t.Helper()
 		require.NoError(t, d.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
 			Friction: &db.SessionFrictionUpdate{RulesVersion: rules, Hash: "h-" + rules},
 		}))
 	}
-	reviewer := func(t *testing.T, d *db.DB, reviewed *[]string) func(context.Context, string) error {
+	reviewer := func(t *testing.T, d *archivedb.DB, reviewed *[]string) func(context.Context, string) error {
 		t.Helper()
 		return func(_ context.Context, id string) error {
 			*reviewed = append(*reviewed, id)
@@ -39,7 +40,7 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 			return nil
 		}
 	}
-	rulesOf := func(t *testing.T, d *db.DB, id string) string {
+	rulesOf := func(t *testing.T, d *archivedb.DB, id string) string {
 		t.Helper()
 		s, err := d.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
@@ -133,7 +134,7 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 	})
 	t.Run("newer_rules_are_kept_and_later_days_still_build", func(t *testing.T) {
 		d, r := setup(t, map[string]string{"newer": "2026-09-14", "b": "2026-09-15"})
-		newer := "friction-v10"
+		newer := "friction-v99"
 		stamp(t, d, "newer", newer)
 		var reviewed []string
 		reports, err := runReports(t, r, RunRequest{ReviewSession: reviewer(t, d, &reviewed)})

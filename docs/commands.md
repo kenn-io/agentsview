@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-31
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -16,6 +16,60 @@ resolve configured directory arrays. To print the API schema, run
 
 For common backend and output flags, run `agentsview session --help`. Core
 commands also include examples and note their limits.
+
+## Select a remote server
+
+To use a remote archive for supported CLI reads and `agentsview mcp`, save
+the server in `~/.agentsview/config.toml`.
+
+```toml
+[remote]
+url = "https://hub.example.com/archive"
+token_env = "HUB_TOKEN"
+```
+
+Choose one of `token_env`, `token_file`, `token` or `credential_provider`.
+See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
+for `certificate`, `allow_insecure` and the
+[helper JSON protocol](/docs/remote-access/#credential-provider-protocol).
+
+- `--server URL` selects a server independently of the saved settings.
+  Supply its token with `--server-token-file PATH` or `AGENTSVIEW_SERVER_TOKEN`.
+- `--local` and `--pg` bypass the saved remote where supported. For MCP and
+  hosted-reader memory, explicit target flags take priority over the
+  [memory environment variables](#agentsview-mcp), which precede the saved remote.
+- `AGENTSVIEW_REMOTE_URL` replaces the saved URL while retaining the configured
+  credentials and certificate. An empty value disables the saved remote.
+  For this target `--server-token-file` overrides `AGENTSVIEW_SERVER_TOKEN`,
+  then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the saved credential.
+- Without a remote target, ordinary reads use the local daemon. Local-only
+  operations such as session export, source sync, raw sync, database
+  maintenance and daemon startup keep their own targets.
+
+### `agentsview remote`
+
+Manage the saved server without editing TOML or connecting to the server.
+
+```sh
+printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_env":"HUB_TOKEN"}' |
+  agentsview remote configure --json
+agentsview remote show --json
+agentsview remote remove
+```
+
+- `remote configure [--json]` reads one JSON object from stdin, up to 16 KiB
+  including whitespace; supply `version` (the number `1`), `url`, and any
+  [optional settings](/docs/remote-access/#configure-a-remote-client). It
+  replaces the entire `[remote]` table and clears any omitted settings. If you
+  pass unknown fields, nulls, blank values, or other invalid input, the command
+  exits with code 2 and leaves the file unchanged.
+- `remote show [--json]` reports the saved settings before environment
+  overrides, without reading a token file, resolving a token variable, or
+  running a helper. With `--json`, both `remote configure` and `remote show`
+  return the same redacted status; check `configured` for a saved server and
+  `token_set` for an inline token.
+- `remote remove` deletes only `[remote]` and succeeds if the table is already
+  absent. Environment overrides still apply to later reads.
 
 ## Recover from CLI errors
 
@@ -56,7 +110,7 @@ report can still be present with exit 3.
 | --- | --- |
 | 0 | Success. An empty result can still succeed. |
 | 1 | General error, authentication or policy rejection, a server conflict, or an existing command-specific failure. |
-| 2 | Session not found for `session usage` / `token-use`; `source raw backfill` uses 2 for incomplete/failed runs, and `replica pg raw-parity` uses 2 when parity fails after printing the report. |
+| 2 | Invalid input to `remote configure`, a missing session for `session usage` / `token-use`, an incomplete or failed `source raw backfill`, or a failed `replica pg raw-parity` check after printing the report. |
 | 3 | `session usage` / `token-use` found no usage figures, or `serve --check-data-version` found a newer database format. |
 | 4 | Export cursor reset or conversation reconciliation required. |
 | 5 | An exported conversation revision changed. |
@@ -172,6 +226,11 @@ comment character per commit without telling hooks which one it chose. In that
 case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
+
+If you already have your own version of either hook, the command changes nothing
+and prints the steps to add AgentsView to it. For a hook that isn't a shell
+script, such as one in Python, the steps rename it and call it from a small shell
+wrapper. If that hook checks its own file name, update the check to the new name.
 
 The hooks record the absolute path of the executable that ran `git-hook install`.
 Update the hooks if the executable moves. If the binary is missing or fails, or
@@ -294,13 +353,15 @@ to a new directory outside the source:
 AGENTSVIEW_DATA_DIR=/source/archive agentsview archive copy /new/archive
 ```
 
-The copy keeps sessions, messages, stars, pins, trash, assets, custom model prices, and
-the newest supported usage cache. Its new auth token is in `/new/archive/config.toml` as `auth_token`. It clears source paths, folder and worktree identity,
-credentials, and replica connections. Machine names and labels remain. Project
-labels containing paths become stable aliases. Archive-only mode disables source
-discovery, sync, and publication. Raw archive and artifact vault data and
-external archive bindings are omitted. Transcript text and tool output remain
-intact, so the copy is not a redacted dataset.
+The copy keeps sessions, messages, stars, pins, trash, assets, custom model
+prices, and the newest supported usage cache, and stores its new auth token in
+`/new/archive/config.toml` as `auth_token`. It clears source paths, folder and
+worktree identity, credentials, and replica connections, and omits raw archive
+data, artifact vault data, and external archive bindings. Machine names and
+labels remain, and project labels that contain paths become stable aliases. In
+the copy, archive-only mode disables source discovery, sync, and publication.
+Transcript text and tool output stay intact, so the copy is not a redacted
+dataset.
 
 Passing `--writers-stopped` records your attestation that source writers were
 stopped; it does not stop them for you. A rolling capture is not a final
@@ -451,6 +512,88 @@ online backup are outside this first implementation.
 
 ______________________________________________________________________
 
+### `agentsview backup`
+
+Back up your session archive while AgentsView runs, and restore it on this or
+another machine. The first backup copies the whole database. Each later one
+reads the database but stores only the parts that changed.
+
+```bash
+agentsview backup create /media/backup/agentsview
+agentsview backup list /media/backup/agentsview
+agentsview backup verify /media/backup/agentsview
+agentsview backup restore /media/backup/agentsview ~/agentsview-restored
+agentsview backup forget /media/backup/agentsview SNAPSHOT_ID
+```
+
+`create` makes the repository on first use. It must be outside the AgentsView
+data directory. At the start, `create` waits for running reads to finish and
+holds back saving and new reads. If a read runs for longer than 5 seconds, it
+lets AgentsView continue for 10 seconds and tries again, up to six times. If
+AgentsView is not running, the command does not start it.
+
+During the rest of the backup you can use AgentsView, and it saves new
+sessions. Two things wait until the backup has read the database:
+
+- Changes collect in `sessions.db-wal`, so leave free disk space for them.
+- `agentsview db compact` and a full rebuild can fail. Run them again later.
+
+`create` keeps a cache in `backup-cache` in the data directory. You can delete
+it; the next backup is then slower.
+
+!!! warning
+
+    The repository is not encrypted. It contains your full transcripts, including
+    any secrets in them. Keep it on storage that you encrypt and control.
+
+A snapshot holds `sessions.db`, saved images, and the installation identity. It
+leaves out:
+
+- `config.toml`, which holds credentials. Keep a copy of it yourself.
+  Copy it into the restored directory before you start AgentsView there. Without
+  it, AgentsView uses its defaults, for example for which content it saves.
+  If the archive holds text read from screenshots, `restore` writes a new
+  `config.toml` that keeps this text and pauses further reading. If you copy your
+  own file over it, check that `[image_text]` is on there: AgentsView deletes the
+  text when it starts with that setting off.
+- The search indexes. AgentsView rebuilds them when you first open the restored
+  archive. Until that finishes, some searches are slower or find less. On a large
+  archive, AgentsView cannot save new sessions for the first several minutes, and
+  the whole rebuild can take more than an hour.
+- `vectors.db`. Build the semantic search index again after you restore.
+- The original files that your agents wrote. See
+  [Hosted Raw Sync](/docs/hosted-raw-sync/) or
+  [`agentsview archive`](#agentsview-archive) to keep those.
+- The local artifact repository of
+  [Artifact Folder Sync](/docs/artifact-sync/).
+
+`restore` needs a directory that does not exist yet, outside the repository. It checks each part of the
+database against the snapshot. Add `--integrity-check` to also run SQLite's own check,
+which can take long on a large archive. While it runs, `restore` needs free space for
+the original database and a second copy without the search indexes. Set `AGENTSVIEW_DATA_DIR` to the restored
+directory to use it. It has the identity of the original installation, so do not
+run both.
+
+`verify` reads back every stored part of the latest snapshot. `verify` and
+`restore` take `--snapshot ID` to select an older one. `create` checks that no
+stored files are missing or cut short, but only `verify` reads it all, so
+run `verify` regularly. `verify` and `restore` write a lock file, so mount the
+repository writable for them too.
+
+`forget` deletes snapshots and frees storage. First it reads back the newest
+snapshot that stays, and deletes nothing if that one is damaged. It also
+refuses to delete a snapshot that a later one builds on, and names the later
+one. In `list --json`, `earlier_snapshots_needed` counts how many snapshots
+before it each one needs. It returns to 0 at least every 30 snapshots, and
+everything before that point can go. If `forget` stops early, run it with only
+the repository to free the remaining storage. `create` and `list` accept
+`--json`.
+
+For an archive that [`agentsview archive`](#agentsview-archive) created, use
+`agentsview archive backup`, which also keeps the original files.
+
+______________________________________________________________________
+
 ### `agentsview capture`
 
 Capture and export the usage of one exact non-interactive automation run
@@ -597,6 +740,10 @@ without a Git checkout or access to the file:
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
+Some agents don't record a time for each call. AgentsView sorts those calls,
+and applies `--since` to them, by when their session ended, or when it started
+if no end was recorded.
+
 Each call shows its archived diff with secrets redacted, plus an outcome:
 `errored` when the tool failed, was cancelled, or was denied, `content` when
 it returned output, `empty` when it finished with no output, and `unknown`
@@ -621,10 +768,10 @@ ______________________________________________________________________
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
 and file watchers in a single process. `daemon start` launches the same server
-as `serve --background`, using your saved configuration and without opening a
-browser. You do not need a separate `serve` command. Unlike
-`serve --background`, which exits after `daemon_idle_timeout` when idle,
-`daemon start` stays running until you run `daemon stop`.
+as `serve --background`, using your saved configuration. You do not need a
+separate `serve` command. Unlike `serve --background`, which exits after
+`daemon_idle_timeout` when idle, `daemon start` stays running until you run
+`daemon stop`.
 
 ```bash
 agentsview daemon start
@@ -659,7 +806,11 @@ poll for another 30 seconds. To find the server address, run
 `agentsview serve status` on the server machine and open the address it prints.
 If the server stopped or never came back up, start it the same way you started
 it originally. An automatically chosen port can change if the old port is busy,
-while an explicitly chosen port must be free.
+while an explicitly chosen port must be free. When an upgraded CLI
+automatically replaces an older background server, it preserves the running
+server's bind address and port (printing a notice if the restarted URL or bind
+address changes); run `agentsview daemon restart` to apply a newly changed
+`host` from `config.toml`.
 
 `daemon start` and `daemon restart` load the effective configuration from
 `config.toml` and supported environment variables. They take no serve-specific
@@ -704,8 +855,9 @@ ______________________________________________________________________
 
 Start the HTTP server with the embedded web UI, session sync, and file watchers
 in the foreground. Unless you pass `--background`, the server stays attached to
-your terminal until you press `Ctrl+C`. This is the same writable server that
-`agentsview daemon` manages; the web UI and sync share one lifecycle.
+your terminal until you press `Ctrl+C`. Open the URL it prints to
+use the web UI. This is the same writable server that `agentsview daemon`
+manages; the web UI and sync share one lifecycle.
 
 Foreground `serve` first replaces a same-version nonpersistent background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
@@ -731,7 +883,7 @@ Running plain `agentsview` prints help instead of launching the web UI.
 | ------------------- | ------------------ | -------------------------------------------------------- |
 | `--host`            | `127.0.0.1`        | Host to bind to                                          |
 | `--port`            | `8080`             | Explicit nonzero port must be free; `0` selects any      |
-| `--no-browser`      | `false`            | Don't open browser on startup                            |
+| `--no-browser`      | `false`            | No effect; `serve` never opens a browser                 |
 | `--no-sync`         | `false`            | Disable initial, watched, and periodic sync              |
 | `--no-update-check` | `false`            | Disable automatic update checks                          |
 | `--require-auth`    | `false`            | Require a bearer token for API requests                  |
@@ -770,7 +922,6 @@ proxy flags, see [Remote Access](/docs/remote-access/).
 ```bash
 agentsview serve                                # defaults
 agentsview serve --port 9090                    # custom port
-agentsview serve --no-browser                   # disable browser auto-open
 agentsview serve --background                   # start managed background server
 agentsview serve --replace                      # replace an existing daemon
 agentsview serve --public-url https://agents.example.com
@@ -949,10 +1100,10 @@ changes its file watchers collected, including earlier failures waiting for a
 retry, and retries unfinished archive imports. Because it skips rescanning
 every session source, it stays quick on large archives. The daemon runs a full
 discovery pass instead before its startup sync finishes, when started with
-`--no-sync`, when the archive needs a rebuild, and after a **Settings** change
-to session sources until a full pass completes. Roots that no watcher covers
-follow the daemon's polling schedule. To rescan every source now, pass
-`--rescan`.
+`--no-sync`, when an enabled source is an `s3://` root, when the archive needs a
+rebuild, and after a **Settings** change to session sources until a full pass
+completes. Roots that no watcher covers follow the daemon's polling schedule. To
+rescan every source now, pass `--rescan`.
 
 An incremental local-only sync through the default daemon waits if another sync
 or maintenance pass is active, then runs its pass. It prints a waiting status,
@@ -981,7 +1132,7 @@ agentsview source sync [flags]
 | Flag       | Default | Description                                                  |
 | ---------- | ------- | ------------------------------------------------------------ |
 | `--full`   | `false` | Force a full resync regardless of data version               |
-| `--rescan` | `false` | Rescan every session source instead of the collected changes |
+| `--rescan` | `false` | Rescan every source, not just changes; automatic with S3     |
 | `--target` |         | Exchange normalized artifacts with a trusted folder          |
 | `--host`   |         | Configured remote host name                                  |
 
@@ -1128,6 +1279,9 @@ agentsview session prune [flags]
 Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
 from an unset shell variable.
 
+Prune keeps starred sessions and sessions with pinned messages, along with their
+ancestors and subagents, unless you name them with `--id`.
+
 Filters combine with AND, and a single prune removes matching parents along with
 their descendants. Any descendant that fails a filter keeps all of its
 ancestors. A session that prune keeps also keeps its subagents, even when they
@@ -1140,6 +1294,28 @@ With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
+
+If a chat has its own transcript file, prune skips and names it when that file,
+or the `-wal` file beside it, is newer than the last sync recorded, such as
+after you resume the chat with the daemon stopped. If prune can't check either
+file, it skips the chat and reports the error. Prune also keeps that
+session's ancestors and subagents. With `--id`, a changed session stops the
+whole prune with an error. To prune a skipped session, restore it first if it's
+in the trash, because sync doesn't add new turns to trashed sessions. Then run
+`AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` and prune again. The updated
+session must still match your filters.
+
+For chats split across several files (Cline, Roo Code, Kilo legacy, CodeBuddy,
+and Grok), prune checks only the main file, so it can miss new turns saved in the
+others. Run the same sync command before pruning them.
+
+For chats stored together in one file or database, such as Aider history, prune
+leaves the file in place and doesn't check for new turns. Run the same sync
+command before pruning them.
+
+Prune deletes archive records before transcript files. If a file changes between
+those steps, prune logs a warning and leaves the file, but its session is
+already gone from the archive.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1167,11 +1343,13 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune deletes each matching session's source file, except the shared `state.db`
-used by apps such as Hermes and Augure Desktop, which stays in place. The
-summary reports how many sessions were deleted, how much disk space was
-reclaimed, and how many source files stayed in place. Run with `--dry-run`
-first to preview the matches.
+Prune removes transcript files that belong only to the deleted sessions. For Roo
+Code, Kilo (legacy), CodeBuddy, Cline CLI, Cortex, and Grok Build, that includes
+the separate files that hold the session's messages. Shared
+files, such as Aider history and the `state.db` used by Hermes and Augure
+Desktop, stay in place. The summary reports how many sessions and files were
+deleted and how much disk space was reclaimed. Run with `--dry-run` first to
+preview the matches.
 
 ______________________________________________________________________
 
@@ -1363,6 +1541,9 @@ agentsview db strip --images [flags]
 | `--yes`     | `false` | Skip confirmation                                                                                                    |
 | `--format`  | `human` | Use `json` for machine-readable output                                                                               |
 
+An empty `--project` or `--before`, such as one from an unset shell variable, is
+refused. `db migrate --images` refuses them too.
+
 Applying in JSON mode requires `--yes`. Both `--dry-run` and a declined
 confirmation leave the archive unchanged. The reported stored-content bytes and
 decoded image bytes measure content size, not reclaimed disk space.
@@ -1395,8 +1576,9 @@ chat-imported images already have.
 Migration updates images already in the archive. To store future supported
 images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
-inline images from provider source files; with `drop`, ingestion and full
-resync replace images with text descriptions. `db strip --images` also removes
+inline images from provider source files; with `drop`, reading a source file
+replaces its images with text descriptions, but content that a reparse or resync
+takes from the archive keeps its images. `db strip --images` also removes
 offloaded references and prompt images from selected sessions, then deletes unused
 asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`
@@ -1411,9 +1593,9 @@ payloads. For export and remote-backend limits, see
 
 If a session transaction fails after writing assets, its rows stay unchanged
 while complete, unreferenced asset files remain on disk. Retrying migration
-reuses matching files, and there is no automatic cleanup of unreferenced
-assets. Both `db migrate --images` and `db strip --images` report the sessions
-that committed before a later failure.
+reuses matching files until [image cleanup](/docs/data/#ingest-time-image-offload)
+removes them. Both `db migrate --images` and `db strip --images` report the
+sessions that committed before a later failure.
 
 JPEG assets now use `.jpg` filenames, including `.jpeg` files copied from chat
 imports. Existing `asset://<hash>.jpeg` references still resolve, though
@@ -1551,8 +1733,8 @@ last 30 days by default. For full reporting behavior and agent coverage, see
 [Token Usage & Costs](/docs/token-usage/).
 
 This report reads the configured [default remote](/docs/configuration/#default-remote-reads),
-or the local archive when no remote is configured. Pass `--local`, `--server`,
-or `--server-token-file` to select a target. `--offline` uses the local
+or the local archive when no remote is configured. Pass `--local` or `--server` to choose a target,
+or override the token with `--server-token-file`. `--offline` uses the local
 archive unless a remote target is explicit. If it starts the local daemon, session sync
 runs in the background; to include fresh source changes right away, run
 `agentsview source sync` first. When an older archive needs reparsing, the
@@ -1590,7 +1772,7 @@ agentsview report usage daily [flags]
 | `--timezone`          | system        | IANA timezone name for date bucketing                                    |
 | `--local`             | `false`       | Read the local archive instead of the saved remote                       |
 | `--server`            |               | Remote daemon URL                                                        |
-| `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
+| `--server-token-file` |               | Bearer token file for a saved or explicit server                       |
 
 Report dates start at the first instant of the selected day in the requested
 timezone, even when the clock skips midnight. A day that never occurred has no
@@ -1601,6 +1783,13 @@ report leaves them out of the totals and prints "note: N sessions billed as plan
 usage, not priced, are left out of these totals." Sessions whose turns were
 captured only in part add a second note that their token counts are low. With
 `--json`, the counts are `planOnlySessions` and `partlyCapturedSessions`.
+
+When the totals leave out
+[models without a price](/docs/token-usage/#models-without-a-price), the `TOTAL`
+row names them. A day shows `n/a` for cost when none of its models has a price,
+and so does a `--breakdown` model row with no known cost. With `--json`,
+`unpricedModels` lists the names, and affected model rows have `unpriced: true`,
+as do project and agent rows with `--breakdown`.
 
 **Examples:**
 
@@ -1650,6 +1839,10 @@ $ agentsview report usage statusline --json
 }
 ```
 
+When the total leaves out
+[models without a price](/docs/token-usage/#models-without-a-price), the line
+names them, and the JSON includes `unpricedModels`.
+
 See [Token Usage & Costs](/docs/token-usage/#agentsview-usage-statusline) for
 Starship and tmux integration examples.
 
@@ -1674,6 +1867,9 @@ agentsview source cursor sync-usage [flags]
 | `--page-size` | `100`         | Events requested per Cursor API page |
 | `--email`     | config        | Filter by Cursor team member email   |
 | `--user-id`   | config        | Filter by Cursor team member user ID |
+
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
 
 Cursor allows 60 requests per minute to this API per team, shared across every
 tool using the team's admin keys. The command spaces requests, including
@@ -1729,7 +1925,7 @@ agentsview report activity [flags]
 | `--offline`           | `false`   | Read the local archive with fallback pricing                  |
 | `--local`             | `false`   | Read the local archive instead of the saved remote            |
 | `--server`            |           | Remote daemon URL                                             |
-| `--server-token-file` |           | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |           | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -1819,16 +2015,17 @@ agentsview push codex:example --agent codex \
   --to https://agents.example.com --token-env TEAM_TOKEN --json
 ```
 
-Use the exact archive ID; `--agent` verifies it without ID resolution. The
-sender reads its local archive only and never syncs source files or follows
-session references. Select the archive with `AGENTSVIEW_DATA_DIR`. Supply the
-token through `--token-env` (default `AGENTSVIEW_PUSH_TOKEN`) or `--token-file`.
-Success reports `session_id`, `agent`, and `status` (`created` or `unchanged`).
-Use `--json` or `--format json` for this confirmation. Failures return nonzero
-without success output.
+Pass the exact archive ID; `--agent` verifies it without resolving IDs. The
+sender reads only its local archive (selected with `AGENTSVIEW_DATA_DIR`) and
+never syncs source files or follows session references. Supply the token with
+`--token-env` (default `AGENTSVIEW_PUSH_TOKEN`) or `--token-file`. On success,
+the command reports `session_id`, `agent`, and `status` (`created` or
+`unchanged`); pass `--json` or `--format json` for this confirmation. Failures
+return nonzero without writing success output.
 
 The first accepted transcript is immutable: a changed transcript or an existing
-unowned ID conflicts. HTTPS is required except for loopback receivers. See
+unowned ID conflicts. `agentsview push` requires HTTPS except for loopback
+receivers. See
 [receiver setup and transfer limits](/docs/remote-access/#push-one-archived-session).
 
 <a id="agentsview-pg-push"></a>
@@ -2051,7 +2248,7 @@ agentsview project list [flags]
 | `--json`              | `false` | Alias for `--format json`                                     |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2107,7 +2304,7 @@ agentsview project resolve [path] [flags]
 | `--json`              | `false` | Alias for `--format json`                                     |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2138,7 +2335,7 @@ agentsview session health [session-id] [flags]
 | `--limit`             | `20`    | Number of sessions to list when no session ID is given        |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2160,8 +2357,8 @@ ______________________________________________________________________
 ### `agentsview report stats`
 
 View experimental, window-scoped workspace analytics across sessions and git
-activity. It follows the configured default remote; use `--local`, `--server`,
-or `--server-token-file` to select a target. Servers without session stats
+activity. It follows the configured default remote; use `--local` or `--server` to choose a target,
+or override the token with `--server-token-file`. Servers without session stats
 cannot serve this report. For details, see [Stats](/docs/stats/).
 
 ```bash
@@ -2180,7 +2377,7 @@ agentsview report stats [flags]
 | `--timezone`          | local   | Timezone used for temporal reporting                                  |
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server                    |
 
 `--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
 an exact end.
@@ -2594,19 +2791,21 @@ scratch space for a saved archive database of up to 16 GiB and holds a
 snapshot repository lease; if the repository is busy, retry after the other
 operation finishes.
 
-Archive-only Claude fork sessions cannot be installed; select a session with a
-native Claude UUID. The transcript and companions together are limited to 512
-MiB and are buffered in memory. `--server`, `--server-token-file`, and `--pg`
-are unavailable. Use `--json` for the source, installed paths, checkout,
-command, and installed or unchanged status. Archive recovery reports
+You cannot install archive-only Claude fork sessions; select a session with a
+native Claude UUID instead. The transcript and its companions are buffered in
+memory and limited to 512 MiB in total, and `--server`, `--server-token-file`,
+and `--pg` are unavailable. Pass `--json` to print the source, installed paths,
+checkout, command, and installed or unchanged status; archive recovery reports
 `snapshot:<id>`, `directory:<archive-id>`, or `retained:<archive-id>` as its
-source. Claude's native home and supported environment overrides determine the
-destination, independently of discovery roots. Local companions must resolve
-inside the configured root when the transcript is inside it; an externally
-linked project is confined to that project. Remote mirror files must remain
-inside the mirror root.
-An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
-command preserves its spelling so Claude uses the same credentials.
+source.
+
+When a local transcript is inside the configured root, its companions must
+resolve inside that root; an externally linked project is confined to that
+project, and remote mirror files must stay inside the mirror root. Claude's
+native home and supported environment overrides set the destination,
+independently of discovery roots. If you set `CLAUDE_CONFIG_DIR` explicitly, it
+must be an absolute path, and the printed command preserves its spelling so
+Claude uses the same credentials.
 
 For Pi, the command rewrites only the header `cwd` and a missing, empty, or
 non-string `id`. It installs into `PI_CODING_AGENT_SESSION_DIR`, then Pi's
@@ -2749,7 +2948,8 @@ only messages containing every word and, exactly as written, every quoted phrase
 `matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
-a note. You can scope semantic and hybrid results with
+a note. Use `--hybrid --require-both` to wait for both lookups or get an error.
+You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
 sidechain and subagent content; see
 [Semantic Search](/docs/semantic-search/#scoping-results-scope). HTTP and MCP
@@ -2934,8 +3134,8 @@ ______________________________________________________________________
 
 ### `agentsview agent setup`
 
-Install the conversation search skill, a SessionStart hook, and the focused
-MCP profile for installed Claude Code and Codex clients:
+Install the conversation search skill, a SessionStart hook, and the full
+MCP server entry for installed Claude Code and Codex clients:
 
 ```bash
 agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
@@ -2948,6 +3148,9 @@ to replace a different MCP entry. Setup leaves other MCP entries intact.
 `--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
+If a variable setup forwards to Codex is set, `--print` shows no Codex command,
+because Codex's CLI can't forward variables by name; run
+`agentsview agent setup --agent codex` instead.
 
 The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
@@ -2976,6 +3179,22 @@ Codex then asks you to trust hooks again. To use a remote
 archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
+
+For Codex, setup saves the data folder when `AGENTSVIEW_DATA_DIR` is set.
+Rerunning setup without it keeps the saved folder. To go back to the default,
+rerun setup with `AGENTSVIEW_DATA_DIR=~/.agentsview`.
+
+Codex forwards server, PostgreSQL, and embeddings settings even if you first
+set them after setup. Setup saves only their names, never their values.
+Rerun setup to forward new `PG_` variables set in your shell, such as
+`PG_PASSWORD`. If your PostgreSQL URL refers to a
+variable with another name, add that name to `env_vars` in the `agentsview`
+entry of Codex's `config.toml`; setup keeps it.
+
+Codex opened without a shell, such as from a desktop icon, has none of these
+variables. To use a server there, save it under
+[`[remote]`](/docs/configuration/#default-remote-reads) in AgentsView's
+`config.toml`.
 
 ______________________________________________________________________
 
@@ -3025,7 +3244,7 @@ packages:
 ```bash
 agentsview memory session-start
 agentsview memory session-start --mode hosted-contributor [--target <pg-name>]
-agentsview memory session-start --mode hosted-reader --server <url> \
+agentsview memory session-start --mode hosted-reader [--server <url>] \
   [--server-token-file <path>]
 agentsview memory session-start --mode hosted-reader --pg [--target <pg-name>]
 agentsview memory session-start --hook [--plugin-root <path>]
@@ -3175,12 +3394,11 @@ restricted ingress do not serve error groups. After an upgrade, the writable
 archive backfills from saved transcripts with Friction Log enabled. Run a push
 to publish the new findings to your replica.
 
-Groups keep tool names exact. They ignore source coordinates in recognized
-leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
-output.
-Other error text matches byte for byte. Failures without readable full text or a
-known tool appear separately. The group keys are independent of the pattern
-fingerprints used by Kata.
+Groups keep tool names exact and ignore source coordinates in recognized leading
+TypeScript diagnostics as well as measured wall time in Codex's `apply_patch`
+output; other error text matches byte for byte. Failures without readable full
+text or a known tool appear separately, and group keys are independent of the
+pattern fingerprints Kata uses.
 
 The read commands use the running daemon, starting one when needed, or an
 explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
@@ -3239,7 +3457,10 @@ stdio and StreamableHTTP and does not change backend selection.
 
 Without a `--server`, `--server-token-file`, `--pg`, or `--local` flag,
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
-`AGENTSVIEW_MEMORY_PG` select the archive under either profile.
+`AGENTSVIEW_MEMORY_PG` select the archive under either profile. Otherwise,
+MCP uses the [saved server](#select-a-remote-server) when configured.
+`--server-token-file` works with a saved URL. MCP rejects a token file
+when no server URL resolves.
 
 To point at an explicit running daemon, pass `--server <url>`, and provide
 `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>` when that daemon
@@ -3252,7 +3473,8 @@ its URL with `--server`.
 | `--http <addr>`              |         | Serve StreamableHTTP instead of stdio               |
 | `--http-allow-insecure`      | `false` | Allow non-loopback HTTP binds; requires bearer auth |
 | `--server <url>`             |         | Explicit daemon URL for MCP tool calls              |
-| `--server-token-file <path>` |         | Bearer token file for an explicit daemon URL        |
+| `--local`                    | `false` | Read the local archive                              |
+| `--server-token-file <path>` |         | Bearer token file for a saved or explicit server    |
 | `--pg`                       | `false` | Read from configured PostgreSQL                     |
 | `--profile <name>`           | `full`  | Advertise the `full` or reduced `memory` tool set    |
 
@@ -3414,6 +3636,7 @@ agentsview help
 | Variable                              | Default                                                                         | Description                                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `AIDER_DIR`                           | unset                                                                           | Aider discovery root; set this to opt into scanning a code root                                                 |
+| `ALMA_DATA_DIR`                       | (platform-specific)                                                             | Alma data folder containing `chat_threads.db`                                                                   |
 | `AMP_DIR`                             | `~/.local/share/amp/threads`                                                    | Deprecated; historical local Amp thread JSON files only                                                         |
 | `ANTIGRAVITY_DIR`                     | `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`                            | Google Antigravity IDE sessions directories                                                                     |
 | `ANTIGRAVITY_CLI_DIR`                 | `~/.gemini/antigravity-cli`                                                     | Google Antigravity CLI sessions directory                                                                       |
@@ -3462,6 +3685,7 @@ agentsview help
 | `MIMOCODE_DIR`                        | `~/.local/share/mimocode`                                                       | MiMoCode data directory                                                                                         |
 | `MUSE_SESSIONS_DIR`                   | `~/.local/share/muse/sessions`                                                  | Muse Code sessions directory; defaults to `$XDG_DATA_HOME/muse/sessions` when set                               |
 | `MUSE_PERSONAL_AGENTS_DIR`            | `~/agents`                                                                      | Muse Personal agents directory; scans `agent-<uuid>/sessions/` beneath it                                       |
+| `OCTOP_HOME`                          | `~/.octop`                                                                      | Octop home directory containing `octop.db`                                                                      |
 | `VIBE_SESSIONS_DIR`                   | `~/.vibe/logs/session`                                                          | Mistral Vibe sessions directory                                                                                 |
 | `OMP_DIR`                             | `~/.omp/agent/sessions`                                                         | OhMyPi sessions directory                                                                                       |
 | `OPENCLAW_DIR`                        | `~/.openclaw/agents` and `~/.kimi_openclaw/agents`                              | OpenClaw agents directory                                                                                       |
@@ -3472,6 +3696,7 @@ agentsview help
 | `PI_DIR`                              | `~/.pi/agent/sessions`                                                          | Pi sessions directory                                                                                           |
 | `PI_CODING_AGENT_DIR`                 | unset                                                                           | Pi agent home that re-roots the default `sessions/` discovery path                                              |
 | `PI_CODING_AGENT_SESSION_DIR`         | unset                                                                           | Pi session directory override; `PI_DIR` takes precedence                                                        |
+| `PI_ROAM_DIR`                         | (platform-specific)                                                             | Pi Roam directory that holds one folder per Pi                                                                  |
 | `DIRECT_API_DIR`                      | `~/.agentsview/direct-api`                                                      | Direct API sessions directory                                                                                   |
 | `STEPCODE_DIR`                        | `~/.stepcode/agent/sessions`                                                    | StepCode sessions directory                                                                                     |
 | `STEP_CODING_AGENT_DIR`               | unset                                                                           | StepCode agent home that re-roots the default `sessions/` discovery path                                        |
@@ -3484,9 +3709,10 @@ agentsview help
 | `QCLAW_DIR`                           | `~/.qclaw/agents`                                                               | QClaw agents directory                                                                                          |
 | `QODER_PROJECTS_DIR`                  | Legacy and platform-specific roots                                              | Qoder projects directory; see [Session Discovery](/docs/configuration/#session-discovery)                       |
 | `QWEN_PROJECTS_DIR`                   | `~/.qwen/projects`                                                              | Qwen Code projects directory                                                                                    |
-| `QWENPAW_DIR`                         | `~/.copaw/workspaces`                                                           | QwenPaw workspaces directory                                                                                    |
+| `QWENPAW_DIR`                         | `~/.copaw/workspaces` if `~/.copaw` exists, else `~/.qwenpaw/workspaces`        | QwenPaw workspaces directory                                                                                    |
 | `REASONIX_DIR`                        | `~/.reasonix` and `~/AppData/Roaming/reasonix`                                  | Reasonix data directory                                                                                         |
 | `ROOCODE_DIR`                         | (platform-specific)                                                             | RooCode VS Code extension data directory                                                                        |
+| `ROVO_SESSIONS_DIR`                   | `~/.rovo/sessions` and `~/.rovodev/sessions`                                    | Rovo CLI sessions directory; replaces both defaults                                                             |
 | `SHELLEY_DIR`                         | `~/.config/shelley`                                                             | Shelley data directory                                                                                          |
 | `TRAE_DIR`                            | (platform-specific)                                                             | Trae editor user-data directory                                                                                 |
 | `VISUALSTUDIO_COPILOT_DIR`            | (platform-specific)                                                             | Visual Studio Copilot traces directory                                                                          |
@@ -3499,11 +3725,14 @@ agentsview help
 | `ZED_DIR`                             | (platform-specific)                                                             | Zed data directory (contains `threads/threads.db`)                                                              |
 | `ZENCODER_DIR`                        | `~/.zencoder/sessions`                                                          | Zencoder sessions directory                                                                                     |
 | `AGENTSVIEW_DATA_DIR`                 | `~/.agentsview`                                                                 | Data directory (database, config)                                                                               |
+| `AGENTSVIEW_REMOTE_URL`               |                                 | Override the saved remote URL. An empty value disables it. |
+| `AGENTSVIEW_REMOTE_TOKEN_FILE`        |                                 | Token file for the saved remote, relative to the working directory |
+| `AGENTSVIEW_SERVER_TOKEN`             |                                 | Bearer token for a saved or explicit server. `--server-token-file` takes priority. |
 | `AGENTSVIEW_AUTH_TOKEN`               |                                                                                 | Bearer token for `require_auth`; overrides `auth_token` in `config.toml`                                        |
 | `AGENTSVIEW_MODE`                     |                                                                                 | `serve` or `pg-serve`; turns on the [container deployment](/docs/configuration/#container-deployment) variables |
 | `AGENTSVIEW_HOST`                     |                                                                                 | Listener address under `AGENTSVIEW_MODE`; non-loopback needs authentication                                     |
 | `AGENTSVIEW_REQUIRE_AUTH`             |                                                                                 | Require bearer authentication under `AGENTSVIEW_MODE`                                                           |
-| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | Do not open a browser under `AGENTSVIEW_MODE`                                                                   |
+| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | No effect; the server never opens a browser. Must be a boolean when `AGENTSVIEW_MODE` is set                    |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`          |                                                                                 | Bearer token file under `AGENTSVIEW_MODE`; overrides `auth_token` in `config.toml`                              |
 | `AGENTSVIEW_SKILLS_SERVER`            |                                                                                 | Remote daemon URL baked into `skills install` examples; not a default for `session` commands                    |
 | `AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE` |                                                                                 | Token file path baked into `skills install` examples with `AGENTSVIEW_SKILLS_SERVER`                            |
@@ -3518,8 +3747,9 @@ agentsview help
 | `AGENTSVIEW_CLICKHOUSE_URL`           |                                                                                 | ClickHouse connection URL for the default target                                                                |
 | `AGENTSVIEW_CLICKHOUSE_DATABASE`      | `agentsview`                                                                    | ClickHouse database name for the default target                                                                 |
 | `AGENTSVIEW_CLICKHOUSE_MACHINE`       |                                                                                 | Machine name for ClickHouse push                                                                                |
-| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Gist publishing fallback and `agentsview report stats` PR aggregation               |
+| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Outcomes pull-request totals and `agentsview report stats` PR aggregation           |
 | `AGENTSVIEW_DISABLE_UPDATE_CHECK`     |                                                                                 | Set to `1` to disable the update check                                                                          |
+| `KENN_NO_PROMO` | | Set to `1` to never show the one-time Kenn app notice |
 | `AGENTSVIEW_ARCHIVE_CONTENT`          | `full`                                                                          | Archive storage policy when `config.toml` sets none: `full`, `transcripts`, or `usage`                          |
 | `AGENTSVIEW_PUSH_TOKEN`               |                                                                                 | Default receiver bearer token for `agentsview push` (overridable with `--token-env` or `--token-file`)          |
 | `AGENTSVIEW_RAW_SYNC_HOSTED`          |                                                                                 | Boolean override for `[raw_sync] hosted` to stop local derivation while keeping `source raw` uploads running    |
@@ -3535,19 +3765,30 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 
 ### Search text in images
 
-AgentsView can index text inside retained tool-result images using a local
-GLM-OCR service. Enable it in [configuration](configuration.md#image-text) and
-restart the daemon.
+AgentsView can find text inside pasted screenshots and retained tool-result
+images. Choose **Settings → Screenshot search → Turn on**, or edit
+[`[image_text]`](configuration.md#image-text) in `config.toml` and restart the
+daemon. For example, this finds a pasted screenshot of a terminal showing that
+error:
 
-The endpoint must be an `http://` URL on a loopback host with an explicit port
-and the path `/glmocr/parse`. It defaults to
-`http://127.0.0.1:30004/glmocr/parse` and must serve the
+```bash
+agentsview session search 'connection refused' --in messages
+```
+
+The local reader needs no GPU. It reads PNG and JPEG images up to 20 MiB and
+8,192 pixels per side, and skips others.
+
+If you run a GLM-OCR service with vLLM, omit `local` and set `endpoint` if yours
+isn't the default, `http://127.0.0.1:30004/glmocr/parse`. The endpoint must be
+an `http://` URL on a loopback host with an explicit port and the path
+`/glmocr/parse`. It must serve the
 [Docbank v0.17.0 deployment](https://github.com/kenn-io/docbank/tree/v0.17.0/deploy/glmocr),
-which requires an NVIDIA GB10 host. AgentsView reads PNG, JPEG, and WebP
-images up to 64 MiB stored inline or in the asset directory. It skips and logs
-larger images, and it skips images in other formats. Indexing starts with the
-daemon and continues in the background, so searches can return partial results
-at first. AgentsView checks for new images every minute and retries missing or
+which requires an NVIDIA GB10 host. This service reads PNG, JPEG, and WebP
+images up to 64 MiB stored inline or in the asset directory. AgentsView skips and logs
+larger images, and it skips images in other formats.
+
+Indexing starts when you turn on screenshot search and continues in the
+background, so searches can return partial results at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text
 from the web palette or the CLI, for example with
 `agentsview session search 'invoice 42' --in tool_result`. Substring and regex searches include text from tool-result images (`tool_result`) and prompt screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't. Substring searches match image text only as the exact query text; any-order word matching for multiword queries doesn't search image text. Other `--in` sources and

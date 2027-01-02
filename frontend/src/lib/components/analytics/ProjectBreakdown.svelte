@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import type { DbProjectAnalytics as ProjectAnalytics } from "../../api/generated/index.js";
@@ -14,9 +14,7 @@
     const projects = analytics.projects?.projects;
     if (!projects || projects.length === 0) return [];
 
-    const sorted = [...projects].sort(
-      (a, b) => b.messages - a.messages,
-    );
+    const sorted = [...projects].sort((a, b) => b.messages - a.messages);
 
     if (sorted.length <= MAX_PROJECTS) return sorted;
 
@@ -36,19 +34,10 @@
     return [...top, other];
   });
 
-  const maxMessages = $derived(
-    rows.length > 0
-      ? Math.max(...rows.map((r) => r.messages), 1)
-      : 1,
-  );
+  const maxMessages = $derived(rows.length > 0 ? Math.max(...rows.map((r) => r.messages), 1) : 1);
 
   function barWidth(messages: number): number {
     return (messages / maxMessages) * 100;
-  }
-
-  function truncateName(name: string, max: number): string {
-    if (name.length <= max) return name;
-    return name.slice(0, max - 1) + "\u2026";
   }
 
   function handleClick(project: ProjectAnalytics) {
@@ -103,13 +92,10 @@
 
 {#snippet rowContent(project: ProjectAnalytics)}
   <span class="project-name" title={project.name} aria-hidden="true">
-    {truncateName(project.name, 24)}
+    {truncate(project.name, 24)}
   </span>
   <span class="bar-track" aria-hidden="true">
-    <span
-      class="bar-fill"
-      style="width: {barWidth(project.messages)}%"
-    ></span>
+    <span class="bar-fill" style="width: {barWidth(project.messages)}%"></span>
   </span>
   <span class="bar-value" aria-hidden="true">
     {formatCount(project.messages)}
@@ -144,10 +130,7 @@
           onmouseleave={handleLeave}
         >
           {#if isOther(project)}
-            <div
-              class="bar-row"
-              class:dimmed={analytics.project !== ""}
-            >
+            <div class="bar-row" class:dimmed={analytics.project !== ""}>
               {@render rowContent(project)}
             </div>
           {:else}
@@ -169,10 +152,7 @@
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -231,9 +211,7 @@
   }
 
   .bar-row.selected {
-    background: color-mix(
-      in srgb, var(--accent-blue) 12%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
   }
 
   .bar-row.dimmed {

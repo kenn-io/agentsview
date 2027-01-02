@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kata/katatest"
@@ -152,7 +152,7 @@ func TestFrictionIssueRoutesRefuse(t *testing.T) {
 
 // linksUnwritableStore is an archive that reports, like a read-only
 // PostgreSQL role, that it cannot write Kata issue links.
-type linksUnwritableStore struct{ *db.DB }
+type linksUnwritableStore struct{ *archivedb.DB }
 
 func (linksUnwritableStore) FrictionIssueLinksWritable() bool { return false }
 

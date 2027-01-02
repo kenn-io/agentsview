@@ -310,14 +310,14 @@ func EnsureServeBaseSchema(
 	if err := migrateMoneyColumnsPG(ctx, pg, existingColumns); err != nil {
 		return result, err
 	}
-	if err := migrateAccountUsageCountersPG(ctx, pg); err != nil {
-		return result, err
-	}
 	if err := migratePricingLayoutPG(ctx, pg); err != nil {
 		return result, err
 	}
 	addedColumns, err := ensureColumns(ctx, pg, existingColumns, alters)
 	if err != nil {
+		return result, err
+	}
+	if err := widenTokenColumnsPG(ctx, pg); err != nil {
 		return result, err
 	}
 	usageColumnsAdded := slices.Contains(addedColumns, "usage_output_tokens") ||
@@ -555,12 +555,30 @@ func createServeTrigramIndexesPG(ctx context.Context, pg *sql.DB, schema string)
 	if version == "crdb_internal_mvcc_timestamp" {
 		return nil
 	}
-	return withServeIndexAdvisoryLockPG(ctx, pg, schema, func(conn *sql.Conn, quotedSchema string) error {
+	err = withServeIndexAdvisoryLockPG(ctx, pg, schema, func(conn *sql.Conn, quotedSchema string) error {
 		if err := createContentSearchIndexesConcurrentPG(ctx, conn, schema, quotedSchema); err != nil {
 			log.Printf("pg serve: concurrent content search indexes unavailable, search will scan: %v", err)
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// Tool indexing is opt-in. Any remaining index identifies an existing
+	// installation, even if a previous concurrent rebuild was interrupted.
+	for _, index := range toolSearchIndexesPG {
+		exists, _, err := pgServeIndexState(ctx, pg, schema, index.name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if err := BuildToolSearchIndexes(ctx, pg, schema, true); err != nil {
+				log.Printf("pg serve: concurrent tool search indexes unavailable, search will scan: %v", err)
+			}
+			break
+		}
+	}
+	return nil
 }
 
 func ensureConcurrentIndexPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema, name, createSQL string) error {
@@ -596,14 +614,8 @@ func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn,
 	if err != nil {
 		return err
 	}
-	for _, index := range contentSearchIndexesPG {
-		createSQL := fmt.Sprintf(
-			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`,
-			index.name, quotedSchema, index.expression, quotedExt,
-		)
-		if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, index.name, createSQL); err != nil {
-			return err
-		}
+	if err := ensureTrigramIndexesPG(ctx, conn, schema, quotedSchema, quotedExt, contentSearchIndexesPG); err != nil {
+		return err
 	}
 	_, err = conn.ExecContext(ctx, `ALTER INDEX `+quotedSchema+`.idx_messages_content_trgm SET (fastupdate = off)`)
 	return err

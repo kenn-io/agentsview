@@ -13,11 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // outcomeGHStub answers `gh auth token` with failure (no ambient credential)
 // and logs every `gh pr list` call as "<GH_TOKEN>", returning one open PR.
 const outcomeGHStub = `#!/bin/sh
+if [ "$*" = "auth token" ]; then echo enterprise-token; exit 0; fi
 if [ "$1" = "auth" ]; then exit 1; fi
 printf '%s\n' "$GH_TOKEN" >> "$OUTCOME_GH_LOG"
 echo '[{"state":"OPEN"}]'
@@ -89,10 +91,10 @@ func TestSessionStatsOutcomeTotalsUseSavedToken(t *testing.T) {
 	te.srv.SetGithubToken("synthetic-token")
 
 	const base = "/api/v1/session-stats?since=28d&include_git_outcomes=true"
-	getOutcome := func(query string) *db.StatsOutcomeStats {
+	getOutcome := func(query string) *analyticsdb.StatsOutcomeStats {
 		w := te.get(t, base+query)
 		assertStatus(t, w, 200)
-		out := decode[db.SessionStats](t, w).OutcomeStats
+		out := decode[analyticsdb.SessionStats](t, w).OutcomeStats
 		require.NotNil(t, out)
 		return out
 	}
@@ -107,4 +109,8 @@ func TestSessionStatsOutcomeTotalsUseSavedToken(t *testing.T) {
 	raw, err := os.ReadFile(logPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "synthetic-token")
+
+	te.srv.SetGithubToken("")
+	out = getOutcome("&include_github_outcomes=true")
+	assert.Nil(t, out.PRsOpened, "server does not invoke gh auth token")
 }

@@ -10,9 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // writeDevinMessageNodeOnlyFixture builds a Devin root whose session has no
@@ -100,7 +102,7 @@ func devinSourceFingerprint(t *testing.T, root string) parser.SourceFingerprint 
 	t.Helper()
 
 	var factory parser.ProviderFactory
-	for _, candidate := range parser.ProviderFactories() {
+	for _, candidate := range providers.Factories() {
 		if candidate.Definition().Type == parser.AgentDevin {
 			factory = candidate
 			break
@@ -155,7 +157,7 @@ func writeStaleDevinTimestamps(t *testing.T, archivePath string, userVersion int
 	require.NoError(t, err)
 }
 
-func requireOnlyStoredSession(t *testing.T, database *db.DB) db.Session {
+func requireOnlyStoredSession(t *testing.T, database *archivedb.DB) db.Session {
 	t.Helper()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
@@ -186,7 +188,7 @@ func TestDevinMessageNodeSessionResyncsDespiteUnchangedFingerprint(t *testing.T)
 	writeDevinMessageNodeOnlyFixture(t, root, sessionID, nodeCreatedAtSec)
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
 
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentDevin: {root}},
@@ -210,7 +212,7 @@ func TestDevinMessageNodeSessionResyncsDespiteUnchangedFingerprint(t *testing.T)
 	// An incremental sync cannot repair this. The source bytes never changed,
 	// so its fingerprint is what it always was, and the fix lives entirely in
 	// how the parser interprets integers the fingerprint hashes raw.
-	currentVersioned, err := db.Open(t.Context(), archivePath)
+	currentVersioned, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	require.False(t, currentVersioned.NeedsResync())
 	incremental := NewEngine(t.Context(), currentVersioned, EngineConfig{
@@ -230,7 +232,7 @@ func TestDevinMessageNodeSessionResyncsDespiteUnchangedFingerprint(t *testing.T)
 
 	// The data-version bump is the only thing that reaches this session.
 	writeStaleDevinTimestamps(t, archivePath, staleUserVersion(true))
-	reopened, err := db.Open(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	require.True(t, reopened.NeedsResync(),

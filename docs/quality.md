@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-09
+last_edited: 2026-12-30
 title: Quality
 description: Deterministic quality signals and recommendations computed from session data
 ---
@@ -52,6 +52,10 @@ a model response.
 The Friction Log shows where sessions went wrong each day, so you can fix what
 keeps failing. Each finding links to the exact message. Because findings come
 from rules rather than a model, check the session before acting on one.
+
+The Friction Log skips corrections and frustration in subagent sessions because
+the parent agent supplies the prompts. It still reports other findings, such as
+failed tool calls.
 
 ![Friction Log daily digest with alerts, new patterns, and recurring patterns](/docs/assets/generated/screenshots/friction-log.png)
 

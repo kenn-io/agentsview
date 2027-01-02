@@ -19,11 +19,12 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 type artifactPublicationStreamer interface {
-	StreamArtifactPublications(context.Context, string, func(db.ArtifactPublication) error) (int64, error)
+	StreamArtifactPublications(context.Context, string, func(artifactdb.ArtifactPublication) error) (int64, error)
 }
 
 // artifactCreator also lets an explicit single-session transfer capture only
@@ -37,18 +38,18 @@ type artifactExportStore interface {
 	ListOwnedSessionIDsForExport(context.Context) ([]string, error)
 	SessionPushReservations(context.Context, []string) (map[string]bool, error)
 	CountPendingArtifactExports(context.Context) (int, error)
-	PendingArtifactExports(context.Context, int) ([]db.ArtifactExportQueueItem, error)
-	ArtifactExportClaims(context.Context, []string) ([]db.ArtifactExportQueueItem, error)
+	PendingArtifactExports(context.Context, int) ([]artifactdb.ArtifactExportQueueItem, error)
+	ArtifactExportClaims(context.Context, []string) ([]artifactdb.ArtifactExportQueueItem, error)
 	GetArtifactExportSession(context.Context, string) (*db.Session, error)
 	LoadArtifactExportData(
-		context.Context, string, db.ArtifactExportLoadLimits,
-	) (db.ArtifactExportData, error)
-	ApplyArtifactPublicationChanges(context.Context, string, []db.ArtifactPublicationChange) (int64, bool, error)
-	FinalizeArtifactExports(context.Context, []db.ArtifactExportOutcome) error
-	GetArtifactCheckpointHead(context.Context, string) (db.ArtifactCheckpointHead, bool, error)
+		context.Context, string, artifactdb.ArtifactExportLoadLimits,
+	) (artifactdb.ArtifactExportData, error)
+	ApplyArtifactPublicationChanges(context.Context, string, []artifactdb.ArtifactPublicationChange) (int64, bool, error)
+	FinalizeArtifactExports(context.Context, []artifactdb.ArtifactExportOutcome) error
+	GetArtifactCheckpointHead(context.Context, string) (artifactdb.ArtifactCheckpointHead, bool, error)
 	ArtifactLocalMachines(context.Context) ([]string, error)
 	RecordArtifactCheckpointHeadOutcomes(
-		context.Context, db.ArtifactCheckpointHead, []db.ArtifactExportOutcome,
+		context.Context, artifactdb.ArtifactCheckpointHead, []artifactdb.ArtifactExportOutcome,
 	) error
 	GetArtifactCheckpointFloor(context.Context, string) (int, bool, error)
 	ReserveArtifactCheckpointSequence(context.Context, string, int) (int, error)
@@ -68,10 +69,15 @@ type ExportOptions struct {
 
 // ExportResult summarizes one canonical store export.
 type ExportResult struct {
+	Omitted            []SessionOmission
 	ExportedSessions   int
 	RejectedSessions   int
 	CheckpointCreated  bool
 	CheckpointSequence int
+}
+
+func (r *ExportResult) addOmission(id, reason string) {
+	r.Omitted = append(r.Omitted, SessionOmission{id, reason})
 }
 
 // ExportToStore publishes generation-guarded work into the canonical artifact
@@ -122,7 +128,7 @@ func exportToStoreWithLimits(
 		return ExportResult{}, fmt.Errorf("reading artifact local machines: %w", err)
 	}
 
-	var claims []db.ArtifactExportQueueItem
+	var claims []artifactdb.ArtifactExportQueueItem
 	if len(opts.SessionIDs) > 0 {
 		claims, err = database.ArtifactExportClaims(ctx, opts.SessionIDs)
 	} else {
@@ -135,7 +141,7 @@ func exportToStoreWithLimits(
 	if err != nil {
 		return ExportResult{}, fmt.Errorf("reading artifact export queue: %w", err)
 	}
-	claimByID := make(map[string]db.ArtifactExportQueueItem, len(claims))
+	claimByID := make(map[string]artifactdb.ArtifactExportQueueItem, len(claims))
 	for _, claim := range claims {
 		claimByID[claim.SessionID] = claim
 	}
@@ -148,8 +154,8 @@ func exportToStoreWithLimits(
 	if err != nil {
 		return ExportResult{}, fmt.Errorf("checking pushed session reservations: %w", err)
 	}
-	changes := make([]db.ArtifactPublicationChange, 0, len(claims))
-	outcomes := make([]db.ArtifactExportOutcome, 0, len(claims))
+	changes := make([]artifactdb.ArtifactPublicationChange, 0, len(claims))
+	outcomes := make([]artifactdb.ArtifactExportOutcome, 0, len(claims))
 	result := ExportResult{}
 	for _, sessionID := range selected {
 		if err := ctx.Err(); err != nil {
@@ -162,10 +168,10 @@ func exportToStoreWithLimits(
 		}
 		if reserved[sessionID] || sess == nil || !slices.Contains(localMachines, sess.Machine) || sess.DeletedAt != nil {
 			if claimed {
-				changes = append(changes, db.ArtifactPublicationChange{
+				changes = append(changes, artifactdb.ArtifactPublicationChange{
 					SessionID: sessionID, Generation: claim.Generation, Delete: true,
 				})
-				outcomes = append(outcomes, db.ArtifactExportOutcome{Item: claim})
+				outcomes = append(outcomes, artifactdb.ArtifactExportOutcome{Item: claim})
 			}
 			continue
 		}
@@ -176,10 +182,10 @@ func exportToStoreWithLimits(
 			if !claimed || !isDeterministicArtifactExportError(err) {
 				return result, err
 			}
-			changes = append(changes, db.ArtifactPublicationChange{
+			changes = append(changes, artifactdb.ArtifactPublicationChange{
 				SessionID: sessionID, Generation: claim.Generation, Delete: true,
 			})
-			outcomes = append(outcomes, db.ArtifactExportOutcome{
+			outcomes = append(outcomes, artifactdb.ArtifactExportOutcome{
 				Item: claim, Rejection: err.Error(),
 			})
 			result.RejectedSessions++
@@ -189,11 +195,11 @@ func exportToStoreWithLimits(
 			result.ExportedSessions++
 		}
 		if claimed {
-			changes = append(changes, db.ArtifactPublicationChange{
+			changes = append(changes, artifactdb.ArtifactPublicationChange{
 				SessionID: sessionID, Generation: claim.Generation,
 				ManifestHash: manifestHash, SourceFingerprint: manifestHash,
 			})
-			outcomes = append(outcomes, db.ArtifactExportOutcome{Item: claim})
+			outcomes = append(outcomes, artifactdb.ArtifactExportOutcome{Item: claim})
 		}
 	}
 
@@ -322,7 +328,7 @@ func exportToStoreWithLimits(
 		return result, fmt.Errorf("cleaning artifact checkpoint spool: %w", err)
 	}
 	checkpointSpool = nil
-	if err := database.RecordArtifactCheckpointHeadOutcomes(ctx, db.ArtifactCheckpointHead{
+	if err := database.RecordArtifactCheckpointHeadOutcomes(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: opts.Origin, Sequence: sequence, PublicationRevision: mapRevision,
 		SessionMapSHA256: mapDigest, CheckpointSHA256: checkpointIdentity.SHA256,
 		CheckpointSize: checkpointIdentity.Size,
@@ -484,8 +490,8 @@ func selectArtifactExportSessionIDs(
 	ctx context.Context,
 	database artifactExportStore,
 	opts ExportOptions,
-	claims []db.ArtifactExportQueueItem,
-	claimByID map[string]db.ArtifactExportQueueItem,
+	claims []artifactdb.ArtifactExportQueueItem,
+	claimByID map[string]artifactdb.ArtifactExportQueueItem,
 ) ([]string, error) {
 	selected := make(map[string]struct{})
 	switch {
@@ -524,13 +530,12 @@ func exportLoadedSessionToStore(
 	store artifactCreator,
 	origin string,
 	sess *db.Session,
-	messages []db.Message,
-	usageEvents []db.UsageEvent,
-	planUsage *db.SessionPlanUsage,
-	storedCodexCloudAccount string,
+	graph artifactdb.ArtifactExportData,
 	limits artifactLimits,
 	allowQualifiedID bool,
 ) (string, bool, error) {
+	messages := graph.Messages
+	usageEvents := graph.UsageEvents
 	if sess.ID == "" || (!allowQualifiedID && strings.Contains(sess.ID, "~")) {
 		return "", false, rejectArtifactExportf(
 			"native session ID %q is invalid: must be non-empty and exclude '~'",
@@ -549,7 +554,7 @@ func exportLoadedSessionToStore(
 			sess.ID, len(usageEvents), limits.manifestUsageEvents,
 		)
 	}
-	wirePlanUsage, wireCoverage := manifestPlanUsageFromDB(planUsage)
+	wirePlanUsage, wireCoverage := manifestPlanUsageFromDB(graph.PlanUsage)
 	if wirePlanUsage != nil && len(wirePlanUsage.Groups) > limits.planUsageGroups {
 		return "", false, rejectArtifactExportf(
 			"manifest plan usage group limit exceeded for %s: got %d, limit %d",
@@ -572,7 +577,7 @@ func exportLoadedSessionToStore(
 		if sess.FilePath != nil {
 			codexCloudAccount = parser.CodexCloudAccountFromPath(*sess.FilePath)
 		}
-		codexCloudAccount = cmp.Or(codexCloudAccount, storedCodexCloudAccount)
+		codexCloudAccount = cmp.Or(codexCloudAccount, graph.CodexCloudAccount)
 	}
 	wireSession := manifestSessionFromDB(*sess)
 	wireSession.Machine = origin
@@ -591,7 +596,9 @@ func exportLoadedSessionToStore(
 		version = manifestFormatVersion
 	}
 	m := manifest{
-		Version: version, Origin: origin, NativeSessionID: sess.ID,
+		ExternalParentSessionID: graph.ExternalParentSessionID,
+		SessionTotal:            graph.SessionTotal,
+		Version:                 version, Origin: origin, NativeSessionID: sess.ID,
 		Session: wireSession, SessionName: sess.SessionName,
 		Segments: segmentHashes, UsageEvents: canonicalUsageEvents(usageEvents),
 		DataVersion: sess.DataVersion, Generation: 1,
@@ -650,8 +657,7 @@ func exportClaimedSessionToStore(
 		)
 	}
 	return exportLoadedSessionToStore(
-		ctx, store, origin, sess, data.Messages, data.UsageEvents,
-		data.PlanUsage, "", limits, false,
+		ctx, store, origin, sess, data, limits, false,
 	)
 }
 
@@ -858,7 +864,7 @@ func spoolArtifactPublicationMap(
 		return nil, "", 0, err
 	}
 	first := true
-	revision, err := database.StreamArtifactPublications(ctx, origin, func(publication db.ArtifactPublication) error {
+	revision, err := database.StreamArtifactPublications(ctx, origin, func(publication artifactdb.ArtifactPublication) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

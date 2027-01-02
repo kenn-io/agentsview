@@ -101,3 +101,63 @@ func TestLoaderDefaultSharesItsEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "default-credential", credential)
 }
+
+func TestLoaderDisablesUpdateCheckFromEnvironmentOrFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		env  string
+		file string
+		want bool
+	}{
+		{name: "neither", file: "port = 8080\n", want: false},
+		{name: "variable without a file", env: "1", want: true},
+		{name: "variable with a file that does not set it", env: "1", file: "port = 8080\n", want: true},
+		{name: "variable over a file that allows checks", env: "true", file: "disable_update_check = false\n", want: true},
+		{name: "file alone", file: "disable_update_check = true\n", want: true},
+		{name: "variable set to 0 keeps the file's opt-out", env: "0", file: "disable_update_check = true\n", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if tc.file != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, configFileName), []byte(tc.file), 0o600))
+			}
+			cfg, err := From(environ.Of(map[string]string{
+				"HOME": dir, "USERPROFILE": dir,
+				"AGENTSVIEW_DATA_DIR":             dir,
+				"AGENTSVIEW_DISABLE_UPDATE_CHECK": tc.env,
+			})).LoadMinimal()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.DisableUpdateCheck)
+		})
+	}
+}
+
+func TestLoaderDisablesPromoFromEnvironmentOrFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		env  string
+		file string
+		want bool
+	}{
+		{name: "neither"},
+		{name: "variable", env: "1", want: true},
+		{name: "variable over a file that allows it", env: "true", file: "disable_promo = false\n", want: true},
+		{name: "file", file: "disable_promo = true\n", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, configFileName), []byte(tc.file), 0o600))
+			cfg, err := From(environ.Of(map[string]string{
+				"HOME": dir, "USERPROFILE": dir,
+				"AGENTSVIEW_DATA_DIR": dir,
+				"KENN_NO_PROMO":       tc.env,
+			})).LoadMinimal()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.DisablePromo)
+		})
+	}
+}

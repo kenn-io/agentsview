@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/server"
@@ -327,7 +328,7 @@ func TestHandleUsageTopSessionsEmpty(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	assert.NotNil(t, entries, "expected non-null JSON array")
 }
@@ -347,7 +348,7 @@ func TestHandleUsageTopSessionsLimit(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	assert.LessOrEqual(t, len(entries), 1)
 }
@@ -399,7 +400,7 @@ func TestHandleUsageTopSessionsRanksBySelectedTokenTypes(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	require.Len(t, entries, 1)
 	assert.Equal(t, "output-heavy", entries[0].SessionID)
@@ -523,7 +524,7 @@ func TestUsageSummaryErrorRedaction(t *testing.T) {
 func TestHandleUsageTopSessionsGroupsByProjectKey(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	conn, err := sql.Open("sqlite3", te.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", te.db.Path())
 	require.NoError(t, err)
 	defer conn.Close()
 	dbtest.SeedUsageGroups(t, conn)
@@ -601,7 +602,7 @@ func TestUsageTopSessionsModelGroup(t *testing.T) {
 		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "model": "group",
 	}))
 	assertStatus(t, w, http.StatusOK)
-	entries := decode[[]db.TopSessionEntry](t, w)
+	entries := decode[[]usagedb.TopSessionEntry](t, w)
 	ids := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		ids = append(ids, entry.SessionID)

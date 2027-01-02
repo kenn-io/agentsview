@@ -67,39 +67,40 @@ var effectiveParentlessRelationshipSQL = unlinkedRelationshipSQL("sessions.spawn
 // applyUsageOnlyMetadataAutomation applies positive metadata-based automation
 // rules in usage-only archives where prompt text has been discarded. Existing
 // prompt-derived verdicts are preserved when metadata does not match.
-func applyUsageOnlyMetadataAutomation(ctx context.Context, w *writerHandle, onlyAudited bool) error {
-	auditFilter := ""
-	if onlyAudited {
-		auditFilter = " AND automation_audit = 1"
-	}
-	if _, err := w.Exec(ctx, `UPDATE sessions
+func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) (int64, error) {
+	result, err := w.Exec(ctx, `UPDATE sessions
 		SET is_automated = 1, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE is_automated = 0
 		  AND (session_kind IN (?, ?) OR entrypoint = ?)`+auditFilter,
-		parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev,
-	); err != nil {
-		return fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
+		append([]any{parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev}, args...)...,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
+	}
+	return result.RowsAffected()
+}
+
+func promoteParentlessWorkers(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
+	clearable := clearableHeadlessWorkerSQL("sessions.is_automated = 1")
+	if _, err := w.Exec(ctx, `UPDATE sessions
+		SET relationship_type = 'subagent', local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE `+ParentlessWorkerSQL+` AND NOT (`+clearable+`)`+auditFilter, args...); err != nil {
+		return fmt.Errorf("promoting parentless workers: %w", err)
 	}
 	return nil
 }
 
-func reconcileParentlessWorkers(ctx context.Context, w *writerHandle, onlyAudited bool) error {
+func reconcileParentlessWorkers(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
+	if err := promoteParentlessWorkers(ctx, w, auditFilter, args...); err != nil {
+		return err
+	}
 	clearable := clearableHeadlessWorkerSQL("sessions.is_automated = 1")
-	if _, err := w.Exec(ctx, `UPDATE sessions
-		SET relationship_type = 'subagent', local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE `+ParentlessWorkerSQL+` AND NOT (`+clearable+`)`); err != nil {
-		return fmt.Errorf("promoting parentless workers: %w", err)
-	}
-	auditFilter := ""
-	if onlyAudited {
-		auditFilter = " AND automation_audit = 1"
-	}
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET relationship_type = '',
 			parser_relationship_type = COALESCE(parser_relationship_type, 'subagent'),
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE relationship_type = 'subagent'
-		  AND `+clearable+auditFilter); err != nil {
+		  AND `+clearable+auditFilter, args...); err != nil {
 		return fmt.Errorf("clearing automated parentless workers: %w", err)
 	}
 	if _, err := w.Exec(ctx, `UPDATE sessions
@@ -107,7 +108,7 @@ func reconcileParentlessWorkers(ctx context.Context, w *writerHandle, onlyAudite
 		WHERE COALESCE(relationship_type, '') = ''
 		  AND COALESCE(parent_session_id, '') = ''
 		  AND parser_relationship_type = 'subagent'
-		  AND NOT (`+clearable+`)`+auditFilter); err != nil {
+		  AND NOT (`+clearable+`)`+auditFilter, args...); err != nil {
 		return fmt.Errorf("restoring parentless workers: %w", err)
 	}
 	return nil
@@ -124,47 +125,6 @@ func (text boundedAutomationText) evidence() AutomationTextEvidence {
 		FullByteLength: text.fullByteLength.Int64,
 		Valid:          text.fullByteLength.Valid,
 	}
-}
-
-func auditAutomatedFull(ctx context.Context,
-	w *writerHandle,
-	patterns automationPatternSnapshot,
-) (setIDs, clearIDs []string, err error) {
-	rows, err := w.Query(ctx,
-		`SELECT
-			s.id,
-			s.session_kind,
-			s.entrypoint,
-			s.first_message,
-			s.user_message_count,
-			s.is_automated,
-			first_user.content AS first_user_message,
-			first_user.source_subtype AS first_user_subtype
-		 FROM sessions s
-		 LEFT JOIN messages first_user ON first_user.id = (
-			SELECT m.id
-			FROM messages m
-			WHERE m.session_id = s.id
-			  AND m.role = 'user'
-			  AND m.source_subtype <> 'tool_result'
-			  AND m.is_system = 0
-			  AND TRIM(m.content) <> ''
-			ORDER BY m.ordinal
-			LIMIT 1
-		)`,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"querying automated backfill candidates: %w", err,
-		)
-	}
-	defer rows.Close()
-
-	setIDs, clearIDs, err = scanFullAutomationCandidates(rows, patterns)
-	if closeErr := rows.Close(); err == nil && closeErr != nil {
-		err = closeErr
-	}
-	return setIDs, clearIDs, err
 }
 
 const auditAutomatedMatchingHashSQL = `SELECT
@@ -200,16 +160,15 @@ const auditAutomatedMatchingHashSQL = `SELECT
 				ORDER BY m.ordinal
 				LIMIT 1
 			) END
-		 WHERE s.automation_audit = 1`
+		 WHERE s.id IN `
 
 func auditAutomatedMatchingHash(ctx context.Context,
-	w *writerHandle,
-	patterns automationPatternSnapshot,
+	w *WriteHandle,
+	patterns automationPatternSnapshot, ph string, args ...any,
 ) (setIDs, clearIDs []string, err error) {
 	rows, err := w.Query(ctx,
-		auditAutomatedMatchingHashSQL,
-		automationAuditPrefixBytes,
-		automationAuditPrefixBytes,
+		auditAutomatedMatchingHashSQL+ph,
+		append([]any{automationAuditPrefixBytes, automationAuditPrefixBytes}, args...)...,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
@@ -274,7 +233,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 		return nil, nil, err
 	}
 
-	err = queryChunked(unresolved, func(ids []string) error {
+	err = QueryChunked(unresolved, func(ids []string) error {
 		placeholders, args := InPlaceholders(ids)
 		fullRows, err := w.Query(ctx,
 			`SELECT

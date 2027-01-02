@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // ChangedPathPlan is the bounded import projection for a set of physical
@@ -23,7 +25,15 @@ type changedPathAttribution struct {
 	files               []parser.DiscoveredFile
 	fallbackProviders   []parser.AgentType
 	failedSummaryStores []string
-	provenIrrelevant    bool
+	resolvedRemoval     bool
+}
+
+// RecognizesPath reports whether the path mapped to a session source or
+// required provider discovery. A removed transcript can still have archived
+// sessions even when no copy remains to import.
+func (plan *ChangedPathPlan) RecognizesPath(path string) bool {
+	a := plan.attribution[filepath.Clean(path)]
+	return a.resolvedRemoval || len(a.files) != 0 || len(a.fallbackProviders) != 0
 }
 
 // ChangedPathPruneScope is the cache-invalidation projection of a plan.
@@ -47,12 +57,9 @@ func (e *Engine) PlanChangedPathsContext(
 		if _, exists := plan.attribution[path]; exists {
 			continue
 		}
-		attribution, claimed, err := e.planOneChangedPath(ctx, path)
+		attribution, err := e.planOneChangedPath(ctx, path)
 		if err != nil {
 			return ChangedPathPlan{}, err
-		}
-		if !claimed {
-			attribution.provenIrrelevant = true
 		}
 		plan.attribution[path] = attribution
 	}
@@ -73,35 +80,33 @@ func normalizeChangedPhysicalPath(path string) (string, error) {
 func (e *Engine) planOneChangedPath(
 	ctx context.Context,
 	path string,
-) (changedPathAttribution, bool, error) {
+) (changedPathAttribution, error) {
 	var attribution changedPathAttribution
-	claimed := false
 	agents := e.sortedAuthoritativeProviderAgents()
 	for _, agent := range agents {
-		roots := e.sources().agentDirs[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if len(roots) == 0 {
 			continue
 		}
-		factory := e.sources().providerFactories[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
 		if factory == nil {
 			continue
 		}
 		if factory.Definition().Type != agent {
-			return changedPathAttribution{}, false, fmt.Errorf(
+			return changedPathAttribution{}, fmt.Errorf(
 				"changed-path provider ownership mismatch for %s", agent,
 			)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agent], PathRewriter: e.pathRewriter,
+			Roots: roots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agent], PathRewriter: e.writer.PathRewriter,
 		})
 		watchRoots, err := e.providerChangedPathWatchRoots(ctx, agent, provider, roots)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, err
+				return changedPathAttribution{}, err
 			}
 			if changedPathWithinAnyRoot(path, roots) {
-				claimed = true
 				attribution.addFallback(agent)
 			}
 			continue
@@ -110,7 +115,6 @@ func (e *Engine) planOneChangedPath(
 			!changedPathWithinAnyRoot(path, watchRoots) {
 			continue
 		}
-		claimed = true
 		if agent == parser.AgentCodex &&
 			filepath.Base(path) == parser.CodexSessionIndexFilename {
 			// The index is global to every Codex rollout. Reuse the DB-aware
@@ -129,7 +133,7 @@ func (e *Engine) planOneChangedPath(
 				ctx, agent, provider, roots, path,
 			)
 			if summaryErr != nil {
-				return changedPathAttribution{}, false, summaryErr
+				return changedPathAttribution{}, summaryErr
 			}
 			attribution.files = append(attribution.files, files...)
 			if summaryReadErr != nil {
@@ -151,7 +155,7 @@ func (e *Engine) planOneChangedPath(
 			matchingWatchRoots = matchingChangedPathRoots(path, roots)
 		}
 		if len(matchingWatchRoots) == 0 {
-			return changedPathAttribution{}, false, fmt.Errorf(
+			return changedPathAttribution{}, fmt.Errorf(
 				"cannot determine %s provider ownership for changed path", agent,
 			)
 		}
@@ -164,7 +168,7 @@ func (e *Engine) planOneChangedPath(
 			relevance, relevanceErr := parser.ResolveChangedPathRelevance(ctx, provider, request)
 			if errors.Is(relevanceErr, context.Canceled) ||
 				errors.Is(relevanceErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, relevanceErr
+				return changedPathAttribution{}, relevanceErr
 			}
 			if relevanceErr != nil {
 				providerUnproven = true
@@ -179,7 +183,7 @@ func (e *Engine) planOneChangedPath(
 			ok, hintErr := e.addPhysicalStoredSourceHints(ctx, provider, &request)
 			if errors.Is(hintErr, context.Canceled) ||
 				errors.Is(hintErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, hintErr
+				return changedPathAttribution{}, hintErr
 			}
 			if hintErr != nil || !ok {
 				providerUnproven = true
@@ -188,7 +192,7 @@ func (e *Engine) planOneChangedPath(
 			sources, sourceErr := provider.SourcesForChangedPath(ctx, request)
 			if errors.Is(sourceErr, context.Canceled) ||
 				errors.Is(sourceErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, sourceErr
+				return changedPathAttribution{}, sourceErr
 			}
 			if sourceErr != nil {
 				providerUnproven = true
@@ -204,7 +208,7 @@ func (e *Engine) planOneChangedPath(
 				)
 				if errors.Is(sourceErr, context.Canceled) ||
 					errors.Is(sourceErr, context.DeadlineExceeded) {
-					return changedPathAttribution{}, false, sourceErr
+					return changedPathAttribution{}, sourceErr
 				}
 				if sourceErr != nil {
 					providerUnproven = true
@@ -214,13 +218,24 @@ func (e *Engine) planOneChangedPath(
 			exactSources := 0
 			for _, source := range sources {
 				if file, ok := e.changedPathDiscoveredFile(provider, source); ok {
-					// An unclassified provider that maps a removal back to the
-					// removed path has not produced importable exact work. A
-					// distinct owning source (for example a database companion)
-					// remains valid without requiring the deleted path to exist.
-					if relevance == parser.ChangedPathUnclassified &&
-						request.EventKind == "remove" &&
-						filepath.Clean(file.Path) == request.Path {
+					// A removal can name a transcript that moved between listing
+					// and download. Resolve just that session before widening the
+					// plan. A surviving companion owner remains exact work.
+					if relevance == parser.ChangedPathUnclassified && request.EventKind == "remove" &&
+						(filepath.Clean(file.Path) == request.Path ||
+							(agent == parser.AgentAntigravity || agent == parser.AgentAntigravityCLI) &&
+								providerChangedPathEventKind(file.Path) == "remove") {
+						replacement, resolved, err := e.removedTranscript(ctx, provider, source)
+						if err != nil {
+							return changedPathAttribution{}, err
+						}
+						if resolved {
+							attribution.resolvedRemoval = true
+							exactSources++
+							if replacement.Path != "" {
+								attribution.files = append(attribution.files, replacement)
+							}
+						}
 						continue
 					}
 					attribution.files = append(attribution.files, file)
@@ -236,9 +251,61 @@ func (e *Engine) planOneChangedPath(
 			attribution.addFallback(agent)
 		}
 	}
-	attribution.files = dedupeDiscoveredFiles(attribution.files)
+	attribution.files = DedupeDiscoveredFiles(attribution.files)
 	attribution.normalize()
-	return attribution, claimed, nil
+	return attribution, nil
+}
+
+// removedTranscript uses the file's primary session ID to locate a surviving
+// copy. With no copy left, the archive keeps all sessions from that path,
+// including forks. An unknown path still needs provider discovery.
+func (e *Engine) removedTranscript(ctx context.Context, provider parser.Provider, source parser.SourceRef) (parser.DiscoveredFile, bool, error) {
+	def := provider.Definition()
+	path := sourcefile.ProviderDiscoveredPath(source)
+	var id string
+	switch def.Type {
+	case parser.AgentCodex:
+		id = parser.CodexSessionUUIDFromPath(path)
+		if source.Key != parser.CodexSourceKey(def.Type, id) {
+			return parser.DiscoveredFile{}, false, nil
+		}
+	case parser.AgentClaude:
+		id = sourcefile.ClaudeSessionIDFromPath(path)
+	case parser.AgentAntigravityCLI:
+		id = source.Key
+	case parser.AgentAntigravity:
+		if filepath.Ext(path) == ".db" {
+			id = strings.TrimSuffix(filepath.Base(path), ".db")
+		}
+	default:
+		return parser.DiscoveredFile{}, false, nil
+	}
+	if !parser.IsValidSessionID(id) {
+		return parser.DiscoveredFile{}, false, nil
+	}
+	fullID := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, def.IDPrefix+id)
+	stored := e.writer.DB.GetSessionFilePath(ctx, fullID)
+	if stored != "" && e.writer.PathRewriter != nil {
+		if e.files.StoredPathResolver != nil {
+			stored, _ = e.files.StoredPathResolver(stored)
+		} else {
+			stored = ""
+		}
+	}
+	if stored != "" && (stored == path || !parser.IsRegularFile(stored)) {
+		stored = ""
+	}
+	candidate, found, err := provider.FindSource(ctx, parser.FindSourceRequest{
+		StoredFilePath: stored, RawSessionID: id, RequireFreshSource: true, PreferStoredSource: true,
+	})
+	if err != nil {
+		return parser.DiscoveredFile{}, false, err
+	}
+	if !found {
+		return parser.DiscoveredFile{}, true, nil
+	}
+	file, ok := e.changedPathDiscoveredFile(provider, candidate)
+	return file, ok, nil
 }
 
 func (e *Engine) resolveClaudeDuplicateAttribution(
@@ -253,14 +320,14 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 	if err != nil {
 		return err
 	}
-	expanded = dedupeDiscoveredFiles(expanded)
+	expanded = DedupeDiscoveredFiles(expanded)
 	preferredFiles := e.dedupeClaudeDiscoveredFiles(ctx, expanded)
 	preferredBySession := make(map[string]parser.DiscoveredFile)
 	for _, file := range preferredFiles {
-		if !isClaudeFormatTranscriptFile(file) {
+		if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 			continue
 		}
-		sessionID := claudeSessionIDFromPath(file.Path)
+		sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 		if sessionID == "" {
 			continue
 		}
@@ -271,17 +338,17 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 	}
 	for path, attribution := range plan.attribution {
 		for i, file := range attribution.files {
-			if !isClaudeFormatTranscriptFile(file) {
+			if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 				continue
 			}
-			sessionID := claudeSessionIDFromPath(file.Path)
+			sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 			key := claudeDiscoveredFileKey(file, sessionID)
 			preferred, ok := preferredBySession[key]
 			if ok {
 				attribution.files[i] = preferred
 			}
 		}
-		attribution.files = dedupeDiscoveredFiles(attribution.files)
+		attribution.files = DedupeDiscoveredFiles(attribution.files)
 		attribution.normalize()
 		plan.attribution[path] = attribution
 	}
@@ -298,15 +365,15 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 ) ([]parser.DiscoveredFile, error) {
 	providers := make(map[parser.AgentType]parser.Provider)
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentIcodemate} {
-		factory := e.sources().providerFactories[agent]
-		roots := e.sources().agentDirs[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if factory == nil || len(roots) == 0 {
 			continue
 		}
 		providers[agent] = factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agent],
-			PathRewriter:   e.pathRewriter,
+			Roots: roots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agent],
+			PathRewriter:   e.writer.PathRewriter,
 		})
 	}
 	if len(providers) == 0 {
@@ -322,23 +389,23 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !isClaudeFormatTranscriptFile(file) {
+		if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 			continue
 		}
 		provider := providers[file.Agent]
 		if provider == nil {
 			continue
 		}
-		sessionID := claudeSessionIDFromPath(file.Path)
+		sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 		if sessionID == "" {
 			continue
 		}
-		idPrefix := e.idPrefix
-		if isS3SourcePath(file.Path) {
-			idPrefix = s3SessionIDPrefix(file.Machine)
+		idPrefix := e.writer.IDPrefix
+		if sessionwrite.IsS3SourcePath(file.Path) {
+			idPrefix = sourcefile.S3SessionIDPrefix(file.Machine)
 		}
-		fullID := applyIDPrefixToID(
-			idPrefix, claudeFormatArchiveSessionID(file.Agent, sessionID),
+		fullID := sessionwrite.ApplyIDPrefixToID(
+			idPrefix, sourcefile.ClaudeFormatArchiveSessionID(file.Agent, sessionID),
 		)
 		sessionKey := discoveredFileIDPrefix(file) + "\x00" + fullID
 		if _, seen := seenSessions[sessionKey]; seen {
@@ -346,17 +413,17 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		}
 		seenSessions[sessionKey] = struct{}{}
 
-		storedPath := e.db.GetSessionFilePath(ctx, fullID)
+		storedPath := e.writer.DB.GetSessionFilePath(ctx, fullID)
 		if storedPath == "" {
 			continue
 		}
 		physicalStoredPath := storedPath
-		if e.pathRewriter != nil {
-			if e.storedPathResolver == nil {
+		if e.writer.PathRewriter != nil {
+			if e.files.StoredPathResolver == nil {
 				continue
 			}
 			var resolved bool
-			physicalStoredPath, resolved = e.storedPathResolver(storedPath)
+			physicalStoredPath, resolved = e.files.StoredPathResolver(storedPath)
 			if !resolved {
 				continue
 			}
@@ -391,9 +458,9 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 }
 
 func (e *Engine) sortedAuthoritativeProviderAgents() []parser.AgentType {
-	agents := make([]parser.AgentType, 0, len(e.sources().providerFactories))
-	for agent := range e.sources().providerFactories {
-		if e.providerMigrationModes[agent] == parser.ProviderMigrationProviderAuthoritative {
+	agents := make([]parser.AgentType, 0, len(e.writer.Sources().ProviderFactories))
+	for agent := range e.writer.Sources().ProviderFactories {
+		if e.files.ProviderMigrationModes[agent] == parser.ProviderMigrationProviderAuthoritative {
 			agents = append(agents, agent)
 		}
 	}
@@ -425,16 +492,16 @@ func (e *Engine) addPhysicalStoredSourceHints(
 	if !ok {
 		return false, nil
 	}
-	scopes := storedSourceDBHintScopes(resolver.StoredSourceHintScopes(*request))
+	scopes := sourcefile.StoredSourceDBHintScopes(resolver.StoredSourceHintScopes(*request))
 	if len(scopes) == 0 {
 		return true, nil
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		for i := range scopes {
-			scopes[i].Path = e.pathRewriter(scopes[i].Path)
+			scopes[i].Path = e.writer.PathRewriter(scopes[i].Path)
 		}
 	}
-	stored, err := e.db.ListStoredSourcePathHintsContext(
+	stored, err := e.writer.DB.ListStoredSourcePathHintsContext(
 		ctx, string(provider.Definition().Type), scopes,
 	)
 	if err != nil {
@@ -442,10 +509,10 @@ func (e *Engine) addPhysicalStoredSourceHints(
 	}
 	physical := make([]string, 0, len(stored))
 	for _, storedPath := range stored {
-		if e.storedPathResolver == nil {
+		if e.files.StoredPathResolver == nil {
 			return false, nil
 		}
-		path, translated := e.storedPathResolver(storedPath)
+		path, translated := e.files.StoredPathResolver(storedPath)
 		if !translated {
 			return false, nil
 		}
@@ -463,7 +530,7 @@ func (e *Engine) changedPathDiscoveredFile(
 	provider parser.Provider,
 	source parser.SourceRef,
 ) (parser.DiscoveredFile, bool) {
-	path := providerDiscoveredPath(source)
+	path := sourcefile.ProviderDiscoveredPath(source)
 	if path == "" {
 		return parser.DiscoveredFile{}, false
 	}
@@ -476,8 +543,8 @@ func (e *Engine) changedPathDiscoveredFile(
 		Path: path, Project: source.ProjectHint, Agent: agent,
 		ProviderSource: &sourceCopy, ProviderProcess: true,
 	}
-	if !isS3SourcePath(path) {
-		file.Machine = e.machineForProviderSource(agent, source, path)
+	if !sessionwrite.IsS3SourcePath(path) {
+		file.Machine = e.files.MachineForProviderSource(agent, source, path)
 	}
 	return file, true
 }
@@ -502,7 +569,7 @@ func (plan *ChangedPathPlan) rebuildAggregates() {
 		files = append(files, attribution.files...)
 		providers = append(providers, attribution.fallbackProviders...)
 	}
-	plan.Files = dedupeDiscoveredFiles(sortAndDedupeChangedPathFiles(files))
+	plan.Files = DedupeDiscoveredFiles(sortAndDedupeChangedPathFiles(files))
 	slices.SortFunc(providers, func(a, b parser.AgentType) int {
 		return strings.Compare(string(a), string(b))
 	})
@@ -642,26 +709,30 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 	selected = slices.Compact(selected)
 	discovery := changedPathFallbackDiscovery{counts: make(map[parser.AgentType]int, len(selected))}
 	for _, agent := range selected {
-		if e.providerMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
+		if e.files.ProviderMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
 			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not authoritative", agent)
 		}
-		factory := e.sources().providerFactories[agent]
-		roots := e.sources().agentDirs[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if factory == nil || len(roots) == 0 {
 			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not configured", agent)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine, PathRewriter: e.pathRewriter,
-			SourceMachines: e.sources().sourceMachines[agent],
+			Roots: roots, Machine: e.writer.Machine, PathRewriter: e.writer.PathRewriter,
+			SourceMachines: e.writer.Sources().SourceMachines[agent],
 		})
 		sources, err := provider.Discover(ctx)
 		if err != nil {
 			wrapped := fmt.Errorf("discover fallback provider %s: %w", agent, err)
 			_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err)
-			if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return changedPathFallbackDiscovery{}, wrapped
 			}
 			discovery.incomplete = append(discovery.incomplete, wrapped)
+			if !incomplete || !provider.Capabilities().Sync.PartialDiscovery {
+				// Keep the journal pending, but let independent providers run.
+				continue
+			}
 		}
 		var providerFiles []parser.DiscoveredFile
 		for _, source := range sources {

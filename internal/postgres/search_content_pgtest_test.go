@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // contentSearchSchema is an isolated schema for content-search tests so
@@ -512,6 +514,11 @@ func TestPGSearchContentSubstringToolResult(t *testing.T) {
 	require.NoError(t, err, "SearchContent")
 	require.Len(t, got.Matches, 1, "matches=%+v", got.Matches)
 	assert.Equal(t, "tool_result", got.Matches[0].Location)
+
+	store.cockroach = true
+	got, err = store.SearchContent(ctx, db.ContentSearchFilter{Pattern: `"topsecretvalue"`, Mode: "substring", Sources: []string{"tool_result"}, Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, got.Matches, 1)
 }
 
 // TestPGSearchContentToolResultEvents verifies that the tool_result_events
@@ -537,6 +544,66 @@ func TestPGSearchContentToolResultEvents(t *testing.T) {
 	require.NoError(t, err, "SearchContent")
 	require.Len(t, got.Matches, 1, "matches=%+v", got.Matches)
 	assert.Equal(t, "tool_result", got.Matches[0].Location)
+}
+
+func TestPGToolSearchInlineImages(t *testing.T) {
+	t.Parallel()
+	store := setupContentSearch(t)
+	ctx := t.Context()
+	pg := store.DB()
+	insertCSSession(t, store, "images", "project", "codex",
+		"2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 1<<17)
+	content := "before (" + image + ") middle (" + image + ") after"
+	short := "caption (data:image/png;base64," + strings.Repeat("payloadA", 50) + ")"
+	insertCSMessage(t, store, "images", 0, "assistant", short, "2026-05-01T10:00:00Z", false)
+	_, err := pg.ExecContext(ctx, "UPDATE messages SET thinking_text=$1, dialogue_text=content", short)
+	require.NoError(t, err)
+	insertCSToolCall(t, store, "images", 0, 0, "exec", "call", "{}", "")
+	insertCSToolCall(t, store, "images", 0, 1, "exec", "summary", short, short)
+	insertCSToolResultEvent(t, store, "images", 0, 0, 0, "call", content)
+	search := func(mode, pattern string) []db.ContentMatch {
+		t.Helper()
+		page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+			Pattern: pattern, Mode: mode, Sources: []string{"messages", "thinking", "tool_input", "tool_result"},
+		})
+		require.NoError(t, err)
+		return page.Matches
+	}
+	require.Empty(t, search("substring", "payloadA"))
+	require.NoError(t, RunServeMaintenance(ctx, pg, contentSearchSchema, serveBaseSchemaResult{}))
+	for _, index := range toolSearchIndexesPG {
+		require.False(t, pgIndexValid(ctx, pg, contentSearchSchema, index.name))
+	}
+	// Reproduce an existing installation, including the expression index
+	// on dialogue. Background maintenance should replace all six in place.
+	indexes := slices.Concat(contentSearchIndexesPG, toolSearchIndexesPG)
+	for _, index := range indexes {
+		_, err := pg.ExecContext(ctx, "DROP INDEX IF EXISTS "+index.name)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(ctx, "CREATE INDEX "+index.name+" ON "+index.table+" USING gin (("+index.column+") gin_trgm_ops)")
+		require.NoError(t, err)
+	}
+	require.NoError(t, RunServeMaintenance(ctx, pg, contentSearchSchema, serveBaseSchemaResult{}))
+	for _, index := range indexes {
+		ready, err := trigramIndexReady(ctx, pg, contentSearchSchema, index)
+		require.NoError(t, err)
+		require.True(t, ready, index.name)
+	}
+	for _, mode := range []string{"substring", "literal", "regex"} {
+		assert.Empty(t, search(mode, "payloadA"), mode)
+		// Message, thinking, tool input, and the separate call summary.
+		require.Len(t, search(mode, "caption"), 4, mode)
+		for _, word := range []string{"before", "middle", "after"} {
+			matches := search(mode, word)
+			require.Len(t, matches, 1, mode)
+			assert.Contains(t, matches[0].Snippet, word)
+			assert.NotContains(t, matches[0].Snippet, "payloadA")
+		}
+	}
+	var stored string
+	require.NoError(t, pg.QueryRowContext(ctx, "SELECT content FROM tool_result_events").Scan(&stored))
+	assert.Equal(t, content, stored)
 }
 
 // TestPGSearchContentToolResultDedup verifies dedup: when a tool_use_id has
@@ -1532,16 +1599,29 @@ func TestPGKeywordIndexes(t *testing.T) {
 		FROM generate_series(1,40000) i`)
 	require.NoError(t, err)
 	check("tailkeyword", 5)
-	_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_keyword_fts")
+	insertCSMessage(t, store, "keywords", 6, "user", "captiondata:image/png;base64,"+strings.Repeat("A", 200), "2026-05-01T10:00:00Z", false)
+	check("caption", 6)
+	_, err = pg.ExecContext(ctx, "DROP INDEX "+wordIndex)
 	require.NoError(t, err)
 	check("tailkeyword", 5)
+	check("caption", 6)
+	_, err = pg.ExecContext(ctx, `CREATE INDEX idx_messages_keyword_fts ON messages USING gin (
+		to_tsvector('simple', CASE WHEN octet_length(COALESCE(dialogue_text, content)) > 262144
+		THEN 'oversizekeyworddocument' ELSE regexp_replace(COALESCE(dialogue_text, content)
+		COLLATE "C", '[^a-zA-Z0-9]+', ' ', 'g') END))`)
+	require.NoError(t, err)
+	check("caption", 6)
 	syncer := newCacheTestSync(t, testPGURL(t), contentSearchSchema, openResumeArchive(t))
 	require.NoError(t, syncer.EnsureSchema(ctx))
-	_, words, _ := db.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
+	var retired bool
+	require.NoError(t, pg.QueryRowContext(ctx, "SELECT to_regclass('idx_messages_keyword_fts') IS NULL").Scan(&retired))
+	assert.True(t, retired)
+	_, words, _ := searchdb.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
 	ready, err := store.wordIndexReady(ctx, words)
 	require.NoError(t, err)
 	require.True(t, ready)
 	check("tailkeyword", 5)
+	check("caption", 6)
 	t.Run("PGroonga", func(t *testing.T) {
 		var available bool
 		require.NoError(t, pg.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_available_extensions WHERE name='pgroonga')").Scan(&available))
@@ -1560,7 +1640,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 		check(`"a検索b"`, 2)
 		hits, err := store.fetchHybridKeywordBatchPG(ctx, db.ContentSearchFilter{
 			Mode: "hybrid", Pattern: `"搜索" NOT "absent"`,
-		}, db.ContentWords{}, false, 10, 0)
+		}, searchdb.ContentWords{}, false, 10, 0)
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		assert.Equal(t, 2, hits[0].ordinal)
@@ -1576,4 +1656,36 @@ func TestPGKeywordIndexes(t *testing.T) {
 		require.Empty(t, op)
 		check("搜索", 2)
 	})
+}
+
+// Every trigram of the absent hex token occurs in each 2 MiB image.
+func BenchmarkPGToolSearchInlineImages(b *testing.B) {
+	for _, images := range []int{2, 16} {
+		b.Run(fmt.Sprintf("images=%d", images), func(b *testing.B) {
+			ctx := b.Context()
+			_, store := prepareUsageSchema(b, contentSearchSchema)
+			pg := store.DB()
+			_, err := pg.ExecContext(ctx, `
+				INSERT INTO sessions(id,machine,project,agent,started_at,message_count,user_message_count)
+				VALUES ('images','machine','project','codex',now(),20000,2);
+				INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,source,status,content)
+				SELECT 'images',n,'stdout','ok','ordinary output '||n FROM generate_series(1,20000) n`)
+			require.NoError(b, err)
+			_, err = pg.ExecContext(ctx, `
+				INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,source,status,content)
+				SELECT 'images',20000+n,'stdout','ok','data:image/png;base64,'||payload
+				FROM generate_series(1,$1::int) n CROSS JOIN
+				(SELECT string_agg(md5(i::text),'') AS payload FROM generate_series(1,65536) i) img`, images)
+			require.NoError(b, err)
+			require.NoError(b, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+			_, err = pg.ExecContext(ctx, `ANALYZE sessions, tool_result_events`)
+			require.NoError(b, err)
+			filter := db.ContentSearchFilter{Pattern: "abcdef9876543210", Mode: "substring", Sources: []string{"tool_result"}}
+			for b.Loop() {
+				page, err := store.SearchContent(ctx, filter)
+				require.NoError(b, err)
+				require.Empty(b, page.Matches)
+			}
+		})
+	}
 }

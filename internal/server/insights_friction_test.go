@@ -13,7 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/insight"
@@ -53,7 +56,7 @@ const (
 `
 )
 
-func replaceTestSessionFriction(ctx context.Context, d *db.DB, id string, findings []db.FrictionFinding, hash string) error {
+func replaceTestSessionFriction(ctx context.Context, d *archivedb.DB, id string, findings []db.FrictionFinding, hash string) error {
 	return d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
 		Findings: findings, RulesVersion: friction.RulesVersion, Hash: hash,
 	}})
@@ -98,7 +101,7 @@ func frictionTestFindings(session string, sigs []friction.Signal) []db.FrictionF
 	return out
 }
 
-func frictionTestDigest(t *testing.T, date, summary string, revision int, sigs []friction.Signal) db.FrictionDigest {
+func frictionTestDigest(t *testing.T, date, summary string, revision int, sigs []friction.Signal) frictiondb.FrictionDigest {
 	t.Helper()
 	snapshot, err := review.EncodeSnapshot(review.Snapshot{
 		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: date, Signals: sigs,
@@ -106,7 +109,7 @@ func frictionTestDigest(t *testing.T, date, summary string, revision int, sigs [
 	require.NoError(t, err)
 	markdown := []byte("# Friction Log — " + date + "\n")
 	sum := sha256.Sum256(markdown)
-	return db.FrictionDigest{
+	return frictiondb.FrictionDigest{
 		Date:            date,
 		Timezone:        "UTC",
 		RulesVersion:    friction.RulesVersion,
@@ -139,12 +142,12 @@ func seedFrictionReviewDigest(t *testing.T, te *testEnv) {
 	require.NoError(t, te.db.SaveFrictionDigest(ctx,
 		frictionTestDigest(t, frictionReviewEarlier, frictionReviewSummary, 1, sigs[:1]),
 		nil,
-		[]db.FrictionPatternUpdate{{
+		[]frictiondb.FrictionPatternUpdate{{
 			Fingerprint: friction.FingerprintTitle(frictionErrTitle), Kind: "error",
 			Title: frictionErrTitle, Date: frictionReviewEarlier, SubjectID: "fr-old", Occurrences: 1,
 		}},
 	))
-	updates := []db.FrictionPatternUpdate{
+	updates := []frictiondb.FrictionPatternUpdate{
 		{Fingerprint: friction.FingerprintTitle(frictionErrTitle), Kind: "error", Title: frictionErrTitle, Date: frictionReviewDate, SubjectID: "fr-2", Occurrences: 2},
 		{Fingerprint: friction.FingerprintTitle(frictionWkTitle), Kind: "workaround", Title: frictionWkTitle, Date: frictionReviewDate, SubjectID: "fr-1", Occurrences: 1},
 		{Fingerprint: friction.FingerprintTitle(frictionPatTitle), Kind: "pattern", Title: frictionPatTitle, Date: frictionReviewDate, SubjectID: "fr-2", Occurrences: 1},
@@ -153,7 +156,7 @@ func seedFrictionReviewDigest(t *testing.T, te *testEnv) {
 	}
 	require.NoError(t, te.db.SaveFrictionDigest(ctx,
 		frictionTestDigest(t, frictionReviewDate, frictionReviewSummary, 1, sigs),
-		[]db.FrictionDigestSubject{
+		[]frictiondb.FrictionDigestSubject{
 			{SubjectID: "fr-1", Date: frictionReviewDate, SubjectKind: "session"},
 			{SubjectID: "fr-2", Date: frictionReviewDate, SubjectKind: "session"},
 		},
@@ -195,13 +198,13 @@ func newFrictionReviewEnv(t *testing.T, calls *atomic.Int32, prompt *string) *te
 	return te
 }
 
-func doneInsight(t *testing.T, body string) (db.Insight, []SSEEvent) {
+func doneInsight(t *testing.T, body string) (annotationdb.Insight, []SSEEvent) {
 	t.Helper()
 	events := parseSSE(body)
 	require.NotEmpty(t, events)
 	last := events[len(events)-1]
 	require.Equal(t, "done", last.Event, body)
-	var saved db.Insight
+	var saved annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(last.Data), &saved))
 	return saved, events
 }
@@ -227,7 +230,7 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 
 	for _, want := range []string{
 		"Template ID: friction_review",
-		frictionErrTitle,
+		`"title":"[friction/error] Bash"`,
 		`"recurring":true`,
 		`"digest_occurrences":2`,
 		`"frustrations":1`,
@@ -242,7 +245,7 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 	} {
 		assert.Contains(t, prompt, want)
 	}
-	for _, notWant := range []string{frictionReviewTextMark, frictionReviewEvidMark, frictionFrustMark, `"signals"`, `"fr-3"`, "diagnostic:event-a", `"kind":"diagnostic"`} {
+	for _, notWant := range []string{"exit status 1", frictionReviewTextMark, frictionReviewEvidMark, frictionFrustMark, `"signals"`, `"fr-3"`, "diagnostic:event-a", `"kind":"diagnostic"`} {
 		assert.NotContains(t, prompt, notWant)
 	}
 
@@ -256,7 +259,7 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 	// changing this digest's revision.
 	require.NoError(t, te.db.SaveFrictionDigest(t.Context(),
 		frictionTestDigest(t, "2025-01-05", frictionReviewSummary, 1, nil), nil,
-		[]db.FrictionPatternUpdate{{
+		[]frictiondb.FrictionPatternUpdate{{
 			Fingerprint: friction.FingerprintTitle(frictionWkTitle), Kind: "workaround",
 			Title: frictionWkTitle, Date: "2025-01-05", SubjectID: "fr-older", Occurrences: 1,
 		}},
@@ -278,9 +281,9 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 }
 
 type frictionStateSnapshot struct {
-	Digest   db.FrictionDigest
-	Digests  []db.FrictionDigest
-	Patterns []db.FrictionPattern
+	Digest   frictiondb.FrictionDigest
+	Digests  []frictiondb.FrictionDigest
+	Patterns []frictiondb.FrictionPattern
 	Findings []db.FrictionFinding
 }
 
@@ -292,9 +295,9 @@ func snapshotFrictionState(t *testing.T, te *testEnv) frictionStateSnapshot {
 	require.NotNil(t, digest)
 	digests, err := te.db.ListFrictionDigests(ctx, "2025-01-01", "2025-12-31")
 	require.NoError(t, err)
-	patterns, _, err := te.db.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Limit: 1000})
+	patterns, _, err := te.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Limit: 1000})
 	require.NoError(t, err)
-	findings, _, err := te.db.ListFrictionFindings(ctx, db.FrictionFindingFilter{Limit: 1000})
+	findings, _, err := te.db.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Limit: 1000})
 	require.NoError(t, err)
 	return frictionStateSnapshot{Digest: *digest, Digests: digests, Patterns: patterns, Findings: findings}
 }
@@ -304,7 +307,7 @@ func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 	before := snapshotFrictionState(t, te)
-	insightsBefore, err := te.db.ListInsights(t.Context(), db.InsightFilter{})
+	insightsBefore, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 
 	w := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
@@ -313,7 +316,7 @@ func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
 
 	assert.Equal(t, before, snapshotFrictionState(t, te),
 		"generation must not write friction_findings, friction_digests or friction_patterns")
-	insightsAfter, err := te.db.ListInsights(t.Context(), db.InsightFilter{})
+	insightsAfter, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 	assert.Len(t, insightsAfter, len(insightsBefore)+1, "only the insights table gains a row")
 }

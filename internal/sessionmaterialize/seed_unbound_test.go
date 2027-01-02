@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawarchive"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -78,7 +80,7 @@ func TestMaterializeUnboundSeededNativeSources(t *testing.T) {
 				data := filepath.Join(root, "data")
 				require.NoError(t, os.MkdirAll(data, 0o700))
 				dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte(device))
-				database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = database.Close() })
 				require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, device))
@@ -133,7 +135,7 @@ func TestMaterializeUnboundSeededNativeSources(t *testing.T) {
 				if scenario == "unowned machine" || scenario == "recorded machine alias" {
 					machine = "old-host"
 				}
-				factory, ok := parser.ProviderFactoryByType(agent)
+				factory, ok := providers.FactoryByType(agent)
 				require.True(t, ok)
 				if scenario == "recorded machine alias" {
 					const priorID = "33333333-3333-4333-8333-333333333333"
@@ -167,7 +169,7 @@ func TestMaterializeUnboundSeededNativeSources(t *testing.T) {
 					roots = []rawarchive.RootSpec{{Provider: string(agent), Path: first}}
 				}
 				seed := captureAndSeedRetainedFixture(t, root, data, roots)
-				reader, err := db.OpenReadOnly(ctx, filepath.Join(seed, "sessions.db"))
+				reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, filepath.Join(seed, "sessions.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = reader.Close() })
 				session, err := reader.GetSessionFull(ctx, nativeID)

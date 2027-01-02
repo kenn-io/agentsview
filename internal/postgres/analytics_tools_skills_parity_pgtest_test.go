@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -68,6 +70,8 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 	require.EqualValues(t, 1, cleared, "no-time session was pushed")
 
 	hour3, monday := 3, 0
+	weekHours, err := db.ParseWeekHours("147,9")
+	require.NoError(t, err)
 	march := func(tz string) db.AnalyticsFilter {
 		return db.AnalyticsFilter{
 			From: "2024-03-01", To: "2024-03-31", Timezone: tz,
@@ -100,6 +104,12 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		{"hour-after-dst", 1, func() db.AnalyticsFilter {
 			f := march("America/New_York")
 			f.Hour = &hour3
+			return f
+		}},
+		// Sunday 03:00 and Monday 09:00, which no single day and hour covers.
+		{"week-hours", 2, func() db.AnalyticsFilter {
+			f := march("America/New_York")
+			f.WeekHours = weekHours
 			return f
 		}},
 		{"monday-model", 2, func() db.AnalyticsFilter {
@@ -164,19 +174,27 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		})
 	}
 
+	t.Run("week-hours-panels", func(t *testing.T) {
+		f := march("America/New_York")
+		f.WeekHours = weekHours
+		assertWeekHoursParity(t, local, remote, f)
+		f.Model = "model-a"
+		assertWeekHoursParity(t, local, remote, f)
+	})
+
 	t.Run("new-york-literal", func(t *testing.T) {
 		f := march("America/New_York")
 		tools, err := remote.GetAnalyticsTools(t.Context(), f)
 		require.NoError(t, err)
 		assert.Equal(t, 10, tools.TotalCalls)
-		assert.Equal(t, []db.ToolUsageAnalysis{
+		assert.Equal(t, []analyticsdb.ToolUsageAnalysis{
 			{ToolName: "Read", Category: "Read", CallCount: 6, SessionCount: 4, Pct: 60, MissingCalls: 6},
 			{ToolName: "Bash", Category: "Bash", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Edit", Category: "Edit", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Grep", Category: "Grep", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 		}, tools.ByTool)
-		assert.Equal(t, []db.ToolTrendEntry{
+		assert.Equal(t, []analyticsdb.ToolTrendEntry{
 			{Date: "2024-03-04", ByCat: map[string]int{"Read": 4, "Bash": 1, "Other": 1, "Grep": 1}},
 			{Date: "2024-03-11", ByCat: map[string]int{"Read": 2}},
 			{Date: "2024-03-25", ByCat: map[string]int{"Edit": 1}},
@@ -185,29 +203,29 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		skills, err := remote.GetAnalyticsSkills(t.Context(), f, "month")
 		require.NoError(t, err)
 		assert.Equal(t, 7, skills.TotalSkillCalls)
-		assert.Equal(t, []db.SkillUsage{
+		assert.Equal(t, []analyticsdb.SkillUsage{
 			{
 				SkillName: "review-code", CallCount: 5, SessionCount: 3,
-				AgentBreakdown: []db.SkillAgentBreakdown{
+				AgentBreakdown: []analyticsdb.SkillAgentBreakdown{
 					{Agent: "claude", Count: 4}, {Agent: "codex", Count: 1},
 				},
-				ProjectBreakdown: []db.SkillProjectBreakdown{
+				ProjectBreakdown: []analyticsdb.SkillProjectBreakdown{
 					{Project: "alpha", Count: 4}, {Project: "beta", Count: 1},
 				},
 				LastUsedAt: "2024-03-11T13:00:00Z", Pct: 71.4,
 			},
 			{
 				SkillName: "write-tests", CallCount: 2, SessionCount: 2,
-				AgentBreakdown: []db.SkillAgentBreakdown{
+				AgentBreakdown: []analyticsdb.SkillAgentBreakdown{
 					{Agent: "claude", Count: 1}, {Agent: "codex", Count: 1},
 				},
-				ProjectBreakdown: []db.SkillProjectBreakdown{
+				ProjectBreakdown: []analyticsdb.SkillProjectBreakdown{
 					{Project: "alpha", Count: 1}, {Project: "beta", Count: 1},
 				},
 				LastUsedAt: "2024-04-01T03:30:00Z", Pct: 28.6,
 			},
 		}, skills.BySkill)
-		assert.Equal(t, []db.SkillTrendEntry{
+		assert.Equal(t, []analyticsdb.SkillTrendEntry{
 			{Date: "2024-03-01", BySkill: map[string]int{"review-code": 5, "write-tests": 2}},
 		}, skills.Trend)
 	})
@@ -252,7 +270,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		f.Hour = &hour3
 		tools, err = remote.GetAnalyticsTools(t.Context(), f)
 		require.NoError(t, err)
-		assert.Equal(t, []db.ToolUsageAnalysis{
+		assert.Equal(t, []analyticsdb.ToolUsageAnalysis{
 			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 100, MissingCalls: 1},
 		}, tools.ByTool, "07:30Z is 03:30 EDT after the spring-forward jump")
 	})
@@ -317,7 +335,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 			assert.Equal(t, 4, got.TotalCalls)
-			assert.Equal(t, []db.ToolTrendEntry{
+			assert.Equal(t, []analyticsdb.ToolTrendEntry{
 				{Date: "2024-10-28", ByCat: map[string]int{"Read": tc.firstWeek}},
 				{Date: "2024-11-04", ByCat: map[string]int{"Read": tc.secondWeek}},
 			}, got.Trend)
@@ -325,7 +343,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 	})
 }
 
-func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
+func seedToolsSkillsParityFixture(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	type call struct{ tool, category, skill string }
 	type msg struct {
@@ -471,7 +489,7 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 	call := func(id string, ordinal int, ts, tool, model, input, result string) db.Message {
 		return db.Message{SessionID: id, Ordinal: ordinal, Timestamp: ts, Role: "assistant", Model: model, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: id, ToolName: tool, Category: tool, InputJSON: input, ResultContent: result}}}
 	}
-	data, err := os.ReadFile("../db/testdata/tool_effectiveness.json")
+	data, err := os.ReadFile("../db/coretest/testdata/tool_effectiveness.json")
 	require.NoError(t, err)
 	var cases []db.SessionBatchWrite
 	require.NoError(t, json.Unmarshal(data, &cases))
@@ -619,4 +637,42 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 	assert.Equal(t, want, got)
 	require.NotNil(t, got.ByTool[0].RecoveryRate)
 	assert.Equal(t, 1.0, *got.ByTool[0].RecoveryRate)
+}
+
+// assertWeekHoursParity requires every dashboard panel to match SQLite for a
+// week-hours filter, and the heatmap itself to ignore the filter.
+func assertWeekHoursParity(t *testing.T, local *archivedb.DB, remote *Store, f db.AnalyticsFilter) {
+	t.Helper()
+	ctx := t.Context()
+	compare := func(panel string, read func(archivedb.Store) (any, error)) {
+		want, err := read(local)
+		require.NoError(t, err, "SQLite %s", panel)
+		got, err := read(remote)
+		require.NoError(t, err, "replica %s", panel)
+		assert.Equal(t, want, got, panel)
+	}
+	compare("summary", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSummary(ctx, f) })
+	compare("activity", func(s archivedb.Store) (any, error) { return s.GetAnalyticsActivity(ctx, f, "day") })
+	compare("heatmap", func(s archivedb.Store) (any, error) { return s.GetAnalyticsHeatmap(ctx, f, "messages") })
+	compare("projects", func(s archivedb.Store) (any, error) { return s.GetAnalyticsProjects(ctx, f) })
+	compare("session shape", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSessionShape(ctx, f) })
+	compare("velocity", func(s archivedb.Store) (any, error) { return s.GetAnalyticsVelocity(ctx, f) })
+	compare("tools", func(s archivedb.Store) (any, error) { return s.GetAnalyticsTools(ctx, f) })
+	compare("skills", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSkills(ctx, f, "week") })
+	compare("top sessions", func(s archivedb.Store) (any, error) {
+		top, err := s.GetAnalyticsTopSessions(ctx, f, "messages")
+		ids := make([]string, 0, len(top.Sessions))
+		for _, session := range top.Sessions {
+			ids = append(ids, session.ID)
+		}
+		return ids, err
+	})
+
+	unfiltered := f
+	unfiltered.WeekHours = db.WeekHours{}
+	want, err := remote.GetAnalyticsHourOfWeek(ctx, unfiltered)
+	require.NoError(t, err)
+	got, err := remote.GetAnalyticsHourOfWeek(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "hour of week keeps the full grid")
 }

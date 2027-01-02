@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
+  import { formatSecondsDuration } from "../../utils/duration.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { router } from "../../stores/router.svelte.js";
@@ -16,15 +17,6 @@
     toolsPerMin: number;
     totalToolCalls: number;
     topCategories: string[];
-  }
-
-  function formatDuration(sec: number): string {
-    if (sec <= 0) return "-";
-    if (sec < 1) return `${Math.round(sec * 1000)}ms`;
-    if (sec < 60) return `${sec.toFixed(1)}s`;
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec % 60);
-    return s > 0 ? `${m}m ${s}s` : `${m}m`;
   }
 
   function formatRate(val: number): string {
@@ -60,28 +52,18 @@
 
     return sorted.map((name): AgentRow => {
       const sa = summaryAgents?.[name];
-      const vb = velocityAgents?.find(
-        (b) => b.label === name,
-      );
-      const ta = toolAgents?.find(
-        (a) => a.agent === name,
-      );
+      const vb = velocityAgents?.find((b) => b.label === name);
+      const ta = toolAgents?.find((a) => a.agent === name);
 
-      const topCats =
-        ta?.categories
-          .slice(0, 3)
-          .map((c) => c.category) ?? [];
+      const topCats = ta?.categories.slice(0, 3).map((c) => c.category) ?? [];
 
       return {
         name,
         sessions: sa?.sessions ?? 0,
         messages: sa?.messages ?? 0,
-        turnCycleP50:
-          vb?.overview.turn_cycle_sec.p50 ?? 0,
-        msgsPerMin:
-          vb?.overview.msgs_per_active_min ?? 0,
-        toolsPerMin:
-          vb?.overview.tool_calls_per_active_min ?? 0,
+        turnCycleP50: vb?.overview.turn_cycle_sec.p50 ?? 0,
+        msgsPerMin: vb?.overview.msgs_per_active_min ?? 0,
+        toolsPerMin: vb?.overview.tool_calls_per_active_min ?? 0,
         totalToolCalls: ta?.total ?? 0,
         topCategories: topCats,
       };
@@ -134,7 +116,9 @@
               type="button"
               class="row-action"
               onclick={() => router.navigateToSessions({ agent: agent.name })}
-            >{agent.name}</button>
+            >
+              {agent.name}
+            </button>
           </span>
           <span class="col-num" role="cell">
             {formatCount(agent.sessions)}
@@ -143,7 +127,7 @@
             {formatCount(agent.messages)}
           </span>
           <span class="col-num" role="cell">
-            {formatDuration(agent.turnCycleP50)}
+            {formatSecondsDuration(agent.turnCycleP50)}
           </span>
           <span class="col-num" role="cell">
             {formatRate(agent.msgsPerMin)}
@@ -239,6 +223,10 @@
     width: 72px;
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+
+  .table-row .col-num {
+    white-space: nowrap;
   }
 
   .col-cats {

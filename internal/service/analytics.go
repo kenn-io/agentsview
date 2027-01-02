@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -185,7 +186,7 @@ func (b *directBackend) analyticsFilter(
 
 func (b *directBackend) ToolAnalytics(
 	ctx context.Context, req AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req)
 	if err != nil {
 		return nil, err
@@ -199,7 +200,7 @@ func (b *directBackend) ToolAnalytics(
 
 func (b *directBackend) SkillAnalytics(
 	ctx context.Context, req SkillAnalyticsRequest,
-) (*db.SkillsAnalyticsResponse, error) {
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
 	granularity, err := NormalizeTrendGranularity(req.Granularity)
 	if err != nil {
 		return nil, err
@@ -217,7 +218,7 @@ func (b *directBackend) SkillAnalytics(
 
 func (b *directBackend) SignalAnalytics(
 	ctx context.Context, req AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req)
 	if err != nil {
 		return nil, err
@@ -231,13 +232,13 @@ func (b *directBackend) SignalAnalytics(
 
 func (b *directBackend) SignalSessions(
 	ctx context.Context, req SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
+) (*analyticsdb.SignalSessionsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req.AnalyticsRequest)
 	if err != nil {
 		return nil, err
 	}
 	res, err := b.db.GetAnalyticsSignalSessions(ctx, f, req.Signal, req.Limit)
-	if errors.Is(err, db.ErrUnsupportedAnalyticsSignal) {
+	if errors.Is(err, analyticsdb.ErrUnsupportedAnalyticsSignal) {
 		return nil, &AnalyticsInputError{Msg: "unsupported signal"}
 	}
 	if err != nil {

@@ -174,7 +174,7 @@ test.describe("Scrollbar layout", () => {
     const scroller = page.locator(".kit-settings__scroll");
     const panel = page.locator(".kit-settings__panel");
     await nav.locator("button", { hasText: "General" }).click();
-    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     expect(await overflows(scroller)).toBe(false);
     const before = await leftEdge(panel);
 
@@ -207,10 +207,10 @@ test.describe("Scrollbar layout", () => {
   test("keeps Analytics' right-aligned controls in place when results make the pane scroll", async ({
     page,
   }) => {
-    // Tall enough that the loading cards (about 2290px of pane) fit without
-    // a scrollbar, and short enough that the loaded charts (about 3790px)
-    // overflow it.
-    await page.setViewportSize({ width: 1600, height: 2600 });
+    // Tall enough that the loading skeletons (about 2940px of pane) fit
+    // without a scrollbar, and short enough that the loaded charts (about
+    // 3850px) overflow it.
+    await page.setViewportSize({ width: 1600, height: 3400 });
     const release = await holdRequests(page, "**/api/v1/analytics/**");
     await page.goto("/sessions");
 

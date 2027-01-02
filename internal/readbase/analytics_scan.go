@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func scanAnalyticsModelTimes(rows *sql.Rows, backend string, formatTime func(any) string, emit func(model, timestamp string)) error {
@@ -45,13 +46,13 @@ func ScanAnalyticsAutonomy(rows *sql.Rows, backend string) (map[string]int, erro
 			return nil, fmt.Errorf("scanning %s autonomy: %w", backend, err)
 		}
 		if userCount > 0 {
-			counts[db.AutonomyBucket(float64(toolCount)/float64(userCount))]++
+			counts[analyticsdb.AutonomyBucket(float64(toolCount)/float64(userCount))]++
 		}
 	}
 	return counts, rows.Err()
 }
 
-func ScanAnalyticsVelocityMessages(rows *sql.Rows, backend string, formatTime func(any) string, loc *time.Location, out map[string][]db.TimingMessage) (map[string][]db.TimingMessage, error) {
+func ScanAnalyticsVelocityMessages(rows *sql.Rows, backend string, formatTime func(any) string, loc *time.Location, out map[string][]searchdb.TimingMessage) (map[string][]searchdb.TimingMessage, error) {
 	for rows.Next() {
 		var sid, role string
 		var ordinal int
@@ -61,7 +62,7 @@ func ScanAnalyticsVelocityMessages(rows *sql.Rows, backend string, formatTime fu
 			return nil, fmt.Errorf("scanning %s velocity message: %w", backend, err)
 		}
 		parsed, ok := analyticsLocalTime(formatTime(ts), loc)
-		out[sid] = append(out[sid], db.TimingMessage{
+		out[sid] = append(out[sid], searchdb.TimingMessage{
 			Role:          role,
 			Time:          parsed,
 			Valid:         ok,
@@ -112,9 +113,9 @@ func ScanAnalyticsSkills(rows *sql.Rows, backend string, formatTime func(any) st
 	return rows.Err()
 }
 
-func scanAnalyticsSignalMessages(rows *sql.Rows, backend string, formatTime func(any) string, emit func(db.SignalMessage)) error {
+func scanAnalyticsSignalMessages(rows *sql.Rows, backend string, formatTime func(any) string, emit func(analyticsdb.SignalMessage)) error {
 	for rows.Next() {
-		var m db.SignalMessage
+		var m analyticsdb.SignalMessage
 		var ts any
 		if err := rows.Scan(
 			&m.SessionID, &m.Ordinal, &m.Role,
@@ -132,7 +133,7 @@ func scanAnalyticsSignalMessages(rows *sql.Rows, backend string, formatTime func
 	return nil
 }
 
-func scanAnalyticsMessageScope(rows *sql.Rows, backend string, formatTime func(any) string, loc *time.Location, reducer *db.ScopeReducer) error {
+func scanAnalyticsMessageScope(rows *sql.Rows, backend string, formatTime func(any) string, loc *time.Location, reducer *searchdb.ScopeReducer) error {
 	for rows.Next() {
 		var (
 			sessionID, role, sourceSubtype, model, content     string
@@ -149,7 +150,7 @@ func scanAnalyticsMessageScope(rows *sql.Rows, backend string, formatTime func(a
 		}
 		tsStr := formatTime(ts)
 		parsed, has := analyticsLocalTime(tsStr, loc)
-		if err := reducer.Push(db.MessageInput{
+		if err := reducer.Push(searchdb.MessageInput{
 			SessionID:       sessionID,
 			Ordinal:         ordinal,
 			Role:            role,

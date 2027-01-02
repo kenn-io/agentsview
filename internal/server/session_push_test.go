@@ -14,9 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
@@ -48,7 +51,7 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	s.cfg.AcceptSessionPush, s.cfg.RequireAuth, s.cfg.AuthToken = true, true, "secret"
-	d := s.db.(*db.DB)
+	d := s.db.(*archivedb.DB)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "source", Agent: "claude", Machine: "source"}))
 	payload, _, err := artifact.EncodeSessionPush(t.Context(), d, "source", "")
 	require.NoError(t, err)
@@ -78,7 +81,7 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 		require.FailNow(t, "accepted session did not broadcast")
 	}
 	assert.Empty(t, events)
-	stored, err := receiver.db.(*db.DB).GetSession(t.Context(), "source")
+	stored, err := receiver.db.(*archivedb.DB).GetSession(t.Context(), "source")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, "claude", stored.Agent)
@@ -88,7 +91,7 @@ const pushFakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
 
 func TestSessionPushScansPrompt(t *testing.T) {
 	ctx := t.Context()
-	source := testServer(t, 30*time.Second).db.(*db.DB)
+	source := testServer(t, 30*time.Second).db.(*archivedb.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: session, ReplaceMessages: true,
@@ -99,7 +102,7 @@ func TestSessionPushScansPrompt(t *testing.T) {
 	require.NoError(t, err)
 	receiver := testServer(t, 30*time.Second)
 	receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
-	d := receiver.db.(*db.DB)
+	d := receiver.db.(*archivedb.DB)
 	d.SetArchiveContent(config.ArchiveContentTranscripts)
 	d.SetBlockedResultFilter(nil, ingest.ComputeSignalsAndSecrets)
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, sessionPushPath, bytes.NewReader(payload))
@@ -108,7 +111,7 @@ func TestSessionPushScansPrompt(t *testing.T) {
 	w := httptest.NewRecorder()
 	receiver.Handler().ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	page, err := d.ListSecretFindings(ctx, db.SecretFindingFilter{Confidence: "definite"})
+	page, err := d.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Confidence: "definite"})
 	require.NoError(t, err)
 	assert.Len(t, page.Findings, 1)
 	stored, err := d.GetSessionFull(ctx, session.ID)
@@ -119,7 +122,7 @@ func TestSessionPushScansPrompt(t *testing.T) {
 
 func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	t.Parallel()
-	source := testServer(t, 30*time.Second).db.(*db.DB)
+	source := testServer(t, 30*time.Second).db.(*archivedb.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	message := db.Message{SessionID: session.ID, Role: "assistant", Content: "deploy with " + pushFakeAWSKey, ToolCalls: []db.ToolCall{
 		{ToolName: "Bash", Category: "Bash", ResultContent: "command not found", ResultEvents: []db.ToolResultEvent{{Source: "tool", Content: "command not found"}}},
@@ -136,7 +139,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeSignalsAndSecrets)
+	receiver.db.(*archivedb.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeSignalsAndSecrets)
 	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -144,7 +147,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	w := httptest.NewRecorder()
 	receiver.Handler().ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
+	messages, err := receiver.db.(*archivedb.DB).GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	require.Len(t, messages[0].ToolCalls, 3)
@@ -155,11 +158,11 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	assert.Equal(t, "file content", messages[0].ToolCalls[1].ResultContent)
 	assert.Empty(t, messages[0].ToolCalls[2].ResultContent)
 	assert.Equal(t, new("unknown"), messages[0].ToolCalls[2].ObservedOutcome)
-	stored, err := receiver.db.(*db.DB).GetSessionFull(t.Context(), session.ID)
+	stored, err := receiver.db.(*archivedb.DB).GetSessionFull(t.Context(), session.ID)
 	require.NoError(t, err)
 	assert.Zero(t, stored.ToolFailureSignalCount)
 	assert.Zero(t, stored.ConsecutiveFailureMax)
-	page, err := receiver.db.(*db.DB).ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	page, err := receiver.db.(*archivedb.DB).ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.Len(t, page.Findings, 1)
 	assert.Equal(t, "message", page.Findings[0].LocationKind)
@@ -172,16 +175,16 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.ResultContentBlockedCategories = []string{"Grep", "Bash"}
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
+	receiver.db.(*archivedb.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
 	receiver = New(cfg, receiver.db, nil)
-	database := receiver.db.(*db.DB)
+	database := receiver.db.(*archivedb.DB)
 	session := db.Session{ID: "source~session", Agent: "claude", Machine: "source", MessageCount: 1}
 	write := db.SessionBatchWrite{Session: session, ReplaceMessages: true, Messages: []db.Message{{
 		SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
 			ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
 		}, {ToolName: "Bash", Category: "Bash", ResultContent: "command not found"}},
 	}}, Signals: db.SessionSignalUpdate{ToolFailureSignalCount: 1, ConsecutiveFailureMax: 1, ToolObservations: []db.ToolObservation{{Outcome: "empty", Repeat: "none"}}}}
-	result, err := database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+	result, err := database.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{
 		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("a", 64),
 	}, write)
 	require.NoError(t, err)
@@ -201,7 +204,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 	write.Messages[0] = db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
 		ToolName: "Edit", Category: "Edit", ResultContent: "FAILED",
 	}}}
-	result, err = database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+	result, err = database.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{
 		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("b", 64),
 	}, write)
 	require.NoError(t, err)
@@ -214,7 +217,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 	t.Parallel()
-	source := testServer(t, 30*time.Second).db.(*db.DB)
+	source := testServer(t, 30*time.Second).db.(*archivedb.DB)
 	require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "selected", Agent: "claude", Machine: "source"}))
 	packet, _, err := artifact.EncodeSessionPush(t.Context(), source, "selected", "")
 	require.NoError(t, err)
@@ -230,7 +233,7 @@ func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 	require.NoError(t, err)
 	receiver := testServer(t, 30*time.Second)
 	receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
-	database := receiver.db.(*db.DB)
+	database := receiver.db.(*archivedb.DB)
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_machine_name", "receiver-box"))
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/ingest", bytes.NewReader(packet))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -245,7 +248,7 @@ func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 
 func TestSessionPushReceiverReportsErrors(t *testing.T) {
 	t.Parallel()
-	source := testServer(t, 30*time.Second).db.(*db.DB)
+	source := testServer(t, 30*time.Second).db.(*archivedb.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	message := db.Message{SessionID: session.ID, Role: "user", Content: "first"}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
@@ -295,7 +298,7 @@ func TestSessionPushReceiverReportsErrors(t *testing.T) {
 	w := send(future)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Equal(t, "future-data-version", w.Header().Get("X-AgentsView-Push-Error"))
-	require.NoError(t, receiver.db.(*db.DB).Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, receiver.db.(*archivedb.DB).Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `PRAGMA user_version = 175`)
 		return err
 	}))
@@ -305,7 +308,7 @@ func TestSessionPushReceiverReportsErrors(t *testing.T) {
 
 	// A receiver that starts during a scoped upgrade closes its writer until
 	// the reparse finishes; the sender must learn that it waits on a rebuild.
-	local := receiver.db.(*db.DB)
+	local := receiver.db.(*archivedb.DB)
 	require.NoError(t, local.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version = %d`, db.CurrentDataVersion()))
 		if err == nil {
@@ -358,16 +361,16 @@ func TestSessionPushRejectsBeforeReadingUnauthorizedOrOversizeBody(t *testing.T)
 				defer s.sessionPushMu.Unlock()
 				want = http.StatusServiceUnavailable
 			case "read-only":
-				readOnly, err := db.OpenReadOnly(t.Context(), s.db.(*db.DB).Path())
+				readOnly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), s.db.(*archivedb.DB).Path()))
 				require.NoError(t, err)
 				defer readOnly.Close()
 				s.db = readOnly
 				want = http.StatusNotImplemented
 			case "usage-only":
-				s.db.(*db.DB).SetArchiveContent(config.ArchiveContentUsage)
+				s.db.(*archivedb.DB).SetArchiveContent(config.ArchiveContentUsage)
 				want = http.StatusForbidden
 			case "archive-only":
-				require.NoError(t, s.db.(*db.DB).EnableArchiveOnly(t.Context()))
+				require.NoError(t, s.db.(*archivedb.DB).EnableArchiveOnly(t.Context()))
 				want = http.StatusForbidden
 			}
 			w := httptest.NewRecorder()

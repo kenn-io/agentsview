@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -40,7 +41,7 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 				testjsonl.CodexMsgJSON("user", "Check this example", "2026-08-01T18:07:04Z"),
 			)
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
+			provider, ok := providers.New(tc.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 			require.True(t, ok)
 			ctx := parser.WithoutFilesystemProjectDiscovery(t.Context())
 			sources, err := provider.Discover(ctx)
@@ -63,7 +64,7 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 			// Both a base URL and an anchored variant must recover the native ID,
 			// without passing a public branch suffix or private row ID to the CLI.
 			for _, id := range []string{outcome.Results[0].Result.Session.ID, f.alias(t, m)} {
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{"command_only":true}`))
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{}`))
 				req.Host = "localhost:8080"
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Origin", "http://localhost:8080")
@@ -71,12 +72,10 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 				app.Handler().ServeHTTP(w, req)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				var response struct {
-					Command  string `json:"command"`
-					Launched bool   `json:"launched"`
+					Command string `json:"command"`
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 				assert.Equal(t, tc.command, response.Command)
-				assert.False(t, response.Launched)
 			}
 		})
 	}

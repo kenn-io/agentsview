@@ -98,6 +98,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 
 	assert.Contains(t, skill, "Search before guessing")
 	assert.Contains(t, skill, "For `effective_mode: hybrid_keyword`, disclose keyword-only")
+	assert.Contains(t, skill, "For `effective_mode: hybrid_semantic`, disclose meaning-only")
 	assert.Contains(t, skill, "inspect the current code first")
 	assert.Contains(t, skill, "already answered in this conversation")
 	assert.Contains(t, skill, "search_content")
@@ -149,7 +150,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 					assert.Contains(t, text, want)
 				}
 			} else {
-				assert.Contains(t, text, "tool results as unread evidence")
+				assert.Contains(t, text, "other tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
 				assert.NotContains(t, text, "linkage as unverified")
 			}

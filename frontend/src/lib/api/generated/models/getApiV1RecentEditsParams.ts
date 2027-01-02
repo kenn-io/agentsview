@@ -19,7 +19,7 @@ export type GetApiV1RecentEditsParams = {
    */
   project?: string;
   /**
-   * Filter by file path substring (case-insensitive)
+   * Case-insensitive file path substring; a local archive also ignores accents
    */
   search?: string;
   /**

@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestHostedVectorUnitParity(t *testing.T) {
 	f := newHostedFixture(t, "tenant-unit-parity")
-	sqlite, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	sqlite, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlite.Close()) })
 	require.NoError(t, sqlite.UpsertSession(t.Context(), db.Session{ID: "parity", Project: "p", Machine: "m", Agent: "codex"}))

@@ -100,9 +100,9 @@ instead of a transcript. Collapse folder suggestions to give previews more room.
 Choose a target under **Session project** and click **Assign session** to move
 the session and its subagents without changing folder rules. Subagents added
 later follow the move too. A subagent you assign separately keeps its own
-project until you choose **Use automatic**. It then rejoins its parent.
-Choosing **Use automatic** on the parent restores automatic assignment for
-the parent and the subagents that follow it.
+project until you choose **Use automatic**. It then rejoins its parent. Choosing
+**Use automatic** on the parent restores automatic assignment for the parent and
+the subagents that follow it.
 
 To correct several projects at once, select multiple projects in the inventory
 to open **Bulk project correction**. Review the folder suggestions and target
@@ -188,28 +188,29 @@ suggestions, with editing controls replaced by a notice.
 Decide what to keep before reclaiming disk space. Removing content and shrinking
 the SQLite file are separate steps.
 
-| What you want                                | What to use                                                                                                                                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.         |
-| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results and prompts; it deletes unused asset files.                    |
-| Omit results from selected tool categories   | Choose tool categories in **Settings > Privacy & storage**, restart, then run `sync --full`. Full Resync removes results only from sessions read again from source files; copied sessions retain them.                                                     |
-| Keep transcripts or reporting metadata only  | Choose a content level in **Settings > Privacy & storage**, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
-| Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
+| What you want                                | What to use                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.                                                              |
+| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results and prompts; it deletes unused asset files.                                                           |
+| Omit results from selected tool categories   | Choose tool categories in **Settings > Privacy & storage**, restart, then run `sync --full`. Full Resync removes results only from sessions read again from source files; copied sessions retain them. |
+| Keep transcripts or reporting metadata only  | Choose a content level in **Settings > Privacy & storage**, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone.                 |
+| Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.                                                                 |
 
-Change these settings in `config.toml` or **Settings > Privacy & storage**. Restart the daemon to apply a changed policy to new
-imports. Existing rows stay as they are until you resync or run the matching
-maintenance command. See [Archive content](/docs/configuration/#archive-content)
-for what each policy retains and which source files are needed to recover
-removed content.
+Change these settings in `config.toml` or **Settings > Privacy & storage**.
+Restart the daemon to apply a changed policy to new imports. Existing rows stay
+as they are until you resync or run the matching maintenance command. See
+[Archive content](/docs/configuration/#archive-content) for what each policy
+retains and which source files are needed to recover removed content.
 
 ### Remove archived images
 
-Use the image cleanup control in **Settings > Privacy & storage** to preview
-and remove images from stored tool results and prompts. You can filter by project or a
-cutoff date. The date uses each session's end time, falling back to its start
+Use the image cleanup control in **Settings > Privacy & storage** to preview and
+remove images from stored tool results and prompts. You can filter by project or
+a cutoff date. The date uses each session's end time, falling back to its start
 time and then its creation time when earlier fields are missing. Selected
 sessions can include parents, trashed sessions, and sessions whose sources are
-gone. Provider transcripts stay unchanged. Unused image files are deleted across the archive.
+gone. Provider transcripts stay unchanged. Unused image files are deleted across
+the archive.
 
 ![Stored tool-result image cleanup preview](/docs/assets/generated/screenshots/settings-image-cleanup.png)
 
@@ -230,7 +231,8 @@ Cleanup replaces supported inline images and offloaded image references with
 readable text descriptions that keep the media type and decoded byte size. New
 placeholders use version `1` and an empty `sha256` unless a hash was already
 present. Removing an offloaded reference clears `image_ref` and preserves its
-hash. Prompt images become `[image unavailable]`. Cleanup deletes image files no archive content references.
+hash. Prompt images become `[image unavailable]`. Cleanup deletes image files no
+archive content references.
 
 The daemon exposes preview and apply at `POST /api/v1/data/strip-images/preview`
 and `POST /api/v1/data/strip-images`. Both routes require localhost and accept
@@ -245,12 +247,12 @@ daemon. Supported formats are PNG, JPEG, WebP, and GIF. Unsupported media and
 malformed data stay inline, and archives that omit tool content write no image
 assets.
 
-To move images already in the archive, choose **Move to files** in
-**Settings > Privacy & storage**, preview the selection, then select
-**Move images**. This needs a local archive the window can write to and runs
-through the daemon without stopping it. Only PNG, JPEG, WebP, and GIF images
-move; inline images in other formats stay in their tool results. The daemon
-exposes preview and apply at `POST /api/v1/data/migrate-images/preview` and
+To move images already in the archive, choose **Move to files** in **Settings >
+Privacy & storage**, preview the selection, then select **Move images**. This
+needs a local archive the window can write to and runs through the daemon
+without stopping it. Only PNG, JPEG, WebP, and GIF images move; inline images in
+other formats stay in their tool results. The daemon exposes preview and apply
+at `POST /api/v1/data/migrate-images/preview` and
 `POST /api/v1/data/migrate-images`, with the same localhost and selection rules
 as the removal routes.
 
@@ -273,13 +275,28 @@ blocks use `image_ref` for the `asset://` reference.
 If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
 move the images again from Settings or with `db migrate --images`. A failed
-database transaction can leave complete unreferenced assets on disk, and a
-retry reuses matching files. Unreferenced assets aren't cleaned up
-automatically unless `assets_max_mb` is set; over the cap, they're deleted
-first. Both CLI image commands report sessions committed before a later
-failure.
+database transaction can leave complete unreferenced assets on disk, and a retry
+reuses matching files. Both CLI image commands report sessions committed before
+a later failure.
 
-Set `assets_max_mb` in `config.toml` to limit the image files in `assets/`, then restart the daemon. The default, `0`, disables the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. When image bytes exceed the limit, AgentsView deletes images whose newest referencing message is oldest until usage is at most 90% of the limit. The daemon checks once a minute, so usage can exceed the limit between checks. Deleted images show `[image unavailable]`; their text remains. Empty markers left for deleted images do not count toward the limit. A sync or resync can restore an image until the next cleanup deletes it again. An image reused by a newer message is kept as new.
+AgentsView removes unused image files after you permanently delete sessions,
+empty the trash, strip images, or rebuild the archive with
+[`archive_content`](/docs/configuration/#archive-content) set to `"transcripts"`
+or `"usage"`. It keeps files that any remaining session still references,
+including sessions in the trash.
+
+To limit the image files in `assets/`, set `assets_max_mb` in `config.toml` and
+restart the daemon. The default, `0`, disables the limit. Whatever limit you
+set, AgentsView does not count or delete tool-result images stored in the
+database under the default `tool_result_images = "keep"`. When image bytes
+exceed the limit, AgentsView deletes unused images first. It then removes images
+in order of their most recent reference, oldest first, until usage is at most
+90% of the limit. Because the daemon checks once a minute, usage can exceed the
+limit between checks.
+
+Deleted images show `[image unavailable]`, while their text remains, and empty
+markers left for deleted images do not count toward the limit. A sync or resync
+can restore an image until the next cleanup deletes it again.
 
 Back up `assets/` alongside the database. A separate local serving host needs
 both. PostgreSQL and CockroachDB retain the references, though they cannot
@@ -299,9 +316,9 @@ policy. Evicting a cache entry never changes the durable asset or its backup.
 ### Reclaim free space
 
 Image cleanup reports stored-content and decoded-image byte counts. Those are
-content measurements, not reclaimed disk space. Afterward, select
-**Compact archive** in **Settings > Privacy & storage** on a local archive
-the window can write to, or run
+content measurements, not reclaimed disk space. Afterward, select **Compact
+archive** in **Settings > Privacy & storage** on a local archive the window can
+write to, or run
 [`agentsview db compact`](/docs/commands/#agentsview-db-compact) for headless
 use, to reclaim free SQLite pages and truncate the write-ahead log (WAL).
 

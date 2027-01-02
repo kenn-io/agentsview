@@ -14,10 +14,14 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/testdata/usagefixture"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/db/usagedb/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -96,7 +100,9 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 		require.NoError(b, err)
 		require.Positive(b, count)
 	}
-	database := usagefixture.SeedPage(b, count)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, count)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -117,7 +123,7 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 	ordinal := 3
 	b.Run("first-totals-read-after-append", func(b *testing.B) {
 		b.StopTimer()
-		filter := db.UsageFilter{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+		filter := usagedb.UsageFilter{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
 		before, err := database.GetDailyUsage(b.Context(), filter)
 		require.NoError(b, err)
 		b.ResetTimer()
@@ -134,7 +140,9 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 }
 
 func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
-	database := usagefixture.SeedPage(b, 30000)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, 30000)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -155,7 +163,9 @@ func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
 }
 
 func BenchmarkUsageTopSessionsBudget(b *testing.B) {
-	database := usagefixture.SeedPage(b, 30000)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, 30000)
 	conn, err := sql.Open("sqlite3", database.Path())
 	require.NoError(b, err)
 	_, err = conn.ExecContext(b.Context(), `UPDATE sessions SET group_key='cron:'||agent||':'||substr(id,9,2), session_name='Daily report · run' WHERE id LIKE 'journal-%' AND CAST(substr(id,9) AS INTEGER)%3=0`)
@@ -213,7 +223,9 @@ func BenchmarkUsageHourly(b *testing.B) {
 		require.NoError(b, err)
 		require.Positive(b, count)
 	}
-	database := usagefixture.SeedPage(b, count)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, count)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, tc := range []struct {
 		name     string
@@ -239,4 +251,25 @@ func BenchmarkUsageHourly(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestUsagePageWhileBulkBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, err := archivedb.Wrap(usagefixture.Open(t), nil)
+		require.NoError(t, err)
+		usagefixture.SeedPage(t, d.Usage, 10)
+		s := &Server{db: d, sessions: service.NewReadOnlyBackend(d)}
+		_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
+			Session:   db.Session{ID: "plan", Project: "project", Agent: "codex-cloud", StartedAt: new("2026-08-10T09:00:00Z"), UserMessageCount: 2},
+			PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
+		}})
+		require.NoError(t, err)
+		for range db.BulkReadSlots {
+			release, err := d.AcquireBulkRead(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+		_, err = readUsageDayTotalsPage(t.Context(), s, "2026-08-04")
+		require.NoError(t, err)
+	})
 }

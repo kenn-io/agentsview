@@ -9,7 +9,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 )
 
@@ -49,14 +51,14 @@ type changeStreamReadyEvent struct {
 }
 
 type changeStreamChangesEvent struct {
-	SchemaVersion int                      `json:"schema_version"`
-	ArchiveID     string                   `json:"archive_id"`
-	DatabaseID    string                   `json:"database_id"`
-	From          string                   `json:"from"`
-	To            string                   `json:"to"`
-	Reset         bool                     `json:"reset"`
-	Sessions      []db.ChangeStreamSession `json:"sessions"`
-	Messages      []db.ChangeStreamMessage `json:"messages"`
+	SchemaVersion int                                  `json:"schema_version"`
+	ArchiveID     string                               `json:"archive_id"`
+	DatabaseID    string                               `json:"database_id"`
+	From          string                               `json:"from"`
+	To            string                               `json:"to"`
+	Reset         bool                                 `json:"reset"`
+	Sessions      []conversationdb.ChangeStreamSession `json:"sessions"`
+	Messages      []conversationdb.ChangeStreamMessage `json:"messages"`
 }
 
 // humaChangeStream replays changes after the caller's cursor, then follows
@@ -66,7 +68,7 @@ type changeStreamChangesEvent struct {
 func (s *Server) humaChangeStream(
 	ctx context.Context, in *changeStreamInput,
 ) (*huma.StreamResponse, error) {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
@@ -147,7 +149,7 @@ func (s *Server) humaChangeStream(
 // initialization step. Heartbeats continue while it runs. It returns false when
 // the stream must end.
 func (s *Server) initializeChangeStreamMessages(
-	ctx context.Context, local *db.DB, stream *SSEStream, heartbeat <-chan time.Time,
+	ctx context.Context, local *archivedb.DB, stream *SSEStream, heartbeat <-chan time.Time,
 ) bool {
 	if local.ReadOnly() {
 		// A read-only daemon cannot build the index; it streams sessions only.
@@ -180,13 +182,13 @@ func (s *Server) initializeChangeStreamMessages(
 }
 
 type changeStreamFollower struct {
-	db     *db.DB
+	db     *archivedb.DB
 	stream *SSEStream
 	// sent is the to cursor of the last event sent; cursor is the position
 	// read through, which moves past ranges that held no changes.
 	sent   string
 	cursor string
-	usage  db.ChangeStreamUsageCache
+	usage  conversationdb.ChangeStreamUsageCache
 }
 
 // catchUp sends every pending change, one bounded event per page. It returns

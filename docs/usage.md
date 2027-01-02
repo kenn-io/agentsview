@@ -32,7 +32,7 @@ The dashboard header gives you quick access to common controls:
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
 - **Sync button.** Runs a manual sync of your session files.
-- **Theme toggle.** Switches between light and dark mode.
+- **Theme button.** Cycles through light, dark, and matching your device.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
 - **Shortcuts button (`?`).** Shows all keyboard shortcuts.
@@ -186,11 +186,14 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+Drag from one day to another to select every date between them. The activity
+timeline highlights the same dates, and the hour of week heatmap shows only
+those days. Select the same dates again or press `Esc` to clear them.
+
 The session list shows every session active on that day, while the dashboard
 counts a session on the day it started.
 
-While a day is selected, [Export CSV](#csv-export) downloads only that day's
-data.
+While days are selected, [Export CSV](#csv-export) downloads only their data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -198,6 +201,13 @@ data.
 
 This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
+
+Drag across cells to filter the dashboard to those hours. Drag across day or
+hour labels to select whole days or hours. Select a day label and then an hour
+label, in either order, to pick the hour where they cross. Hold `Ctrl` or `Cmd` while you select
+to add or remove a block. Select the same block again to clear the filter. From
+the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
+to clear it.
 
 ![Hour of week heatmap](/docs/assets/generated/screenshots/hour-of-week.png)
 
@@ -435,12 +445,12 @@ directory, AgentsView does not find it. Names take precedence in this order:
 2. A non-blank database title.
 3. A file-side name, with a sidecar title ahead of an in-chat rename.
 
-Renames appear at the next sync pass: a watched change in any agent root, a
-manual `agentsview source sync`, or startup. For these two roots, blank database
-titles or read errors preserve the archived name. A missing database, schema, or
-session row falls back to non-empty file-side names, while an empty file-side
-name preserves the archived title. Other Qoder roots use file-side names and
-clear the archived title when empty.
+Renames appear at the next sync pass: a watched change to session data in any
+agent root, a manual `agentsview source sync`, or startup. For these two roots,
+blank database titles or read errors preserve the archived name. A missing
+database, schema, or session row falls back to non-empty file-side names, while
+an empty file-side name preserves the archived title. Other Qoder roots use
+file-side names and clear the archived title when empty.
 
 When a session has a native resume target, the sidebar also shows a direct
 native session link so supported agents can reopen their own session instead of
@@ -505,13 +515,26 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 ### Forks and subagent sessions
 
-When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
+When you rewind a Claude Code, Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. For Claude Code, this applies to recorded rewinds in sessions that don’t split into branches. Hidden turns no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. After you rewind to the very first prompt, the title Claude Code generated can still describe the discarded prompt; renaming the session replaces it. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
 
-AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too. So do the session's tool list, tool sequences, the Friction Log, the repeated calls and large results in `agentsview session diagnose`, and counts of skills run by tool calls in `agentsview export conversations` tool summaries. A failed call in a hidden turn doesn't lower the session's health score. Recent Edits still lists file edits from hidden turns, because a rewind in the conversation doesn't always undo them on disk.
+AgentsView keeps tool calls and results in the archive with their hidden turns,
+while leaving them out of the following:
 
-AgentsView automatically detects conversation forks in Claude Code sessions, for
-example when you use "retry from here" to branch a conversation. Large forks
-(more than 3 user turns) appear as separate session entries grouped with their
+- Search, including `agentsview session search`
+- HTML export and Markdown export
+- The session's tool list and tool sequences
+- The Friction Log
+- Repeated calls and large results in `agentsview session diagnose`
+- Counts of skills run by tool calls in `agentsview export conversations` tool
+  summaries
+
+A failed call in a hidden turn doesn't lower the session's health score. Recent
+Edits still lists file edits from hidden turns, because a rewind in the
+conversation doesn't always undo them on disk.
+
+In other Claude Code sessions, AgentsView detects conversation forks, for
+example when you use "retry from here" to branch a conversation. Forks and rewinds
+of more than three user turns appear as separate session entries grouped with their
 parent, while small retries fold into the main session.
 
 Subagent sessions spawned by the Task tool appear under their parent in the
@@ -581,8 +604,8 @@ As of 0.27.0, the sidebar shares its filter store with the analytics dashboard
 and the Usage page. Agent, machine, branch, project, minimum user-message
 threshold, hide-single-turn, and include-automated selections carry across to
 the dashboard panels and the Usage page header, which mounts the same filter
-widget. The **Status** filter applies only to the sidebar and dashboard; the
-Usage page does not currently filter by termination status. AgentsView persists
+widget. The **Status** filter applies to all three, and the Usage page shows a
+removable `Status: <name>` chip for each selected status. AgentsView persists
 filter state in localStorage and serializes it into the URL.
 
 ### Direct session links
@@ -760,7 +783,8 @@ Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run
 from that point: AgentsView renders the transcript up through that message
 ordinal into a temporary prompt, starts `claude` in the session working
-directory, and deletes the temporary prompt after launch. In read-only local
+directory, and deletes the temporary prompt after launch. When you start from a
+fork session, the prompt also holds the messages before the branch. In read-only local
 mode, the action copies the command instead of launching it. Remote sessions
 cannot be forked from the browser.
 
@@ -880,18 +904,23 @@ in-session search until you turn **Code blocks** back on.
 
 System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
-Hiding **System boundaries** removes all of them without affecting the rest of
-the transcript.
+Messages that T3 Code writes into a session also show as cards: task reports,
+pull request updates, subagent and background command notices, messages from
+other agents, and scheduled prompts. Open a card to read its full text. The
+session's first prompt, any message with an image, and typed text that T3 Code
+joined to another agent's message stay user messages. Text you type while a
+scheduled prompt's turn is still starting is stored joined to that prompt, so it
+shows inside the **Scheduled prompt** card. Hiding **System boundaries** removes
+all of these cards without affecting the rest of the transcript.
 
 T3 Code writes its own agent instructions into user messages for Antigravity
-CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
-`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+CLI, Copilot, fx, Grok, Kiro, Muse, and ACP Registry agents. AgentsView folds
+these instructions whether they come before or after your request. The
+`<t3_code_instructions>`, `<runtime_info>`, and `<pull_request_linking>` blocks show
 folded, as `<t3_code_instructions ... />`. Click one to read its raw text
 between its opening and closing tags, and click the opening tag to fold it
 again. In-session search skips them. Turning off **System boundaries** hides
 them, and turning off **User messages** hides them with the rest of the turn.
-Only the exact layout T3 Code writes folds, so the same tags typed or pasted
-into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
@@ -1181,7 +1210,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1198,7 +1227,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 
@@ -1227,10 +1256,12 @@ sessions are hidden from all listings and analytics.
 
 Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
-Click **Empty Trash** to permanently delete every trashed session at once.
-After restoring a Claude session in a watched local root, ordinary sync picks
-up changes made while it was in Trash. For polled roots, the next fallback poll
-picks up those changes. If the source is gone, the saved copy remains.
+Click **Empty Trash** to permanently delete every trashed session at once. If
+Trash has gained sessions since the page listed them, the first click shows them
+and deletes nothing. After restoring a session that has a file of its own in a
+watched local root, ordinary sync picks up changes made while it was in Trash.
+For polled roots, the next fallback poll picks up those changes. If the source
+is gone, the saved copy remains.
 
 ### Batch selection
 
@@ -1238,8 +1269,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1252,19 +1283,23 @@ shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
 
+If a Claude Code rewind removes a pinned message from a session, the previous
+version of the session stays in [Trash](#trash) with its pins and notes. Pins on
+messages that survive the rewind stay on the current session. Pins on the trashed
+copy don't appear on the Pinned page, and emptying Trash permanently deletes them
+and their notes. When AgentsView instead
+[hides the turns you took back](#forks-and-subagent-sessions), their pins stay on
+the hidden messages in the current session.
+
 ### Session resume menu
 
-Select a session and open **Resume** in the detail header. For supported local
-agents, you can launch the configured terminal, use the default terminal, or
-copy the exact resume command. On Windows, **Default terminal** opens a
-PowerShell window in the session's folder for both **Resume** and Claude **Fork
-from here**. Cursor resume resolves the original workspace path and passes it as
-`--workspace` to `cursor agent --resume`. From the same menu, you can copy the
-session directory and open it under **Open in**: on Windows, **Explorer** and
-**Windows Terminal** (when `wt.exe` is on `PATH`); on macOS, detected editors on
-`PATH` as well as VS Code, Cursor (including `Grok Build.app`), Zed, and Sublime
-Text installed in `/Applications` (launched with `open -a`); and on Linux,
-detected editors and file browsers.
+Select a session and open **Resume** in the detail header. For supported agents,
+choose **Copy command** to copy the exact resume command and paste it into your
+terminal. AgentsView does not launch local terminals, editors, or file managers
+from the HTTP server. Cursor resume resolves the original workspace path and
+passes it as `--workspace` to `cursor agent --resume`. For local sessions, the
+same menu lets you copy the session's working directory path (**Copy directory
+path**).
 
 Pi sessions use `pi --session` with the transcript path when available, or the
 native session ID. For Pi, **Copy command** includes the working directory so
@@ -1281,21 +1316,16 @@ For a session recorded in a Windows folder, **Copy command** gives a PowerShell
 command, such as
 `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
-Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
-stored thread. On macOS, it appears when Codex Desktop is installed as `ChatGPT.app` or `Codex.app` in `/Applications` or `~/Applications`. On other platforms it appears without checking.
-Local Claude sessions add **Open in Claude Code**, which opens a
-new Code session for the stored working directory; when the native Claude
-Desktop opener is detected, it stays available as a separate resume target.
-
-On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an
-already-open session pane when it finds one or starts the session in a new tab.
+Local Codex sessions add **Open in Codex Desktop**, a browser deep link
+(`codex://threads/<id>`) to the stored thread. Local Claude sessions add
+**Open in Claude Code**, a browser deep link (`claude://code/new`) for the
+stored working directory.
 
 ![Session resume menu](/docs/assets/generated/screenshots/session-resume-menu.png)
 
 For supported remote sessions, choose **Copy command** and paste the resume
-command into a shell on the machine that owns the transcript. Launching a
-terminal, opening an editor, and native agent desktop links are local-session
-actions.
+command into a shell on the machine that owns the transcript. Copying the local
+directory path and native agent desktop links are local-session actions.
 
 ![Copy command in a remote session's Resume menu](/docs/assets/generated/screenshots/remote-resume-command.png)
 
@@ -1308,70 +1338,6 @@ the project directory.
 
 Choose **Copy link to message** in a message's controls to copy a link that
 opens that message.
-
-#### Resuming in Rex
-
-On macOS, when [Rex](https://www.superlogical.com/rex) is installed, **Rex**
-appears in the **Resume** menu for supported local sessions. AgentsView drives
-Rex through the [`rex` CLI](https://www.superlogical.com/rex/docs/automate/cli),
-checking `rex` on `PATH` first and then the CLI bundled inside
-`/Applications/Rex.app`.
-
-What **Resume > Rex** does depends on the session state:
-
-- **Already open in Rex.** AgentsView checks open Rex panes for a recorded
-  resume command matching the session ID, focuses that pane, and brings Rex to
-  the front. Clicking **Rex** again returns to the running pane without
-  starting a duplicate session.
-- **Not open in Rex.** AgentsView runs the resume command in a new Rex tab in
-  the session's working directory and brings Rex to the front. It passes
-  `--interactive` so Rex loads your shell startup files and finds the agent on
-  `PATH`.
-- **Forked session.** Passing `fork_session: true` with `opener_id: "rex"` to
-  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume)
-  always opens a new tab, even when the parent session is open.
-
-If a `rex` command fails, AgentsView reports the launch error and copies the
-resume command to your clipboard.
-
-Configure two things in Rex for the full workflow:
-
-- **Automatic tab switching.** By default, the `rex` CLI updates focus on the
-  Rex server while the macOS app stays on its current tab. To let AgentsView
-  switch Rex to the session's tab, turn on **Remote Control** in Rex under
-  **Settings > General > Client Info**, documented in
-  [Rex macOS settings](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-client-info-remote-control).
-  This setting belongs to Rex and is separate from Claude Code's Remote
-  Control. When it is off, Rex still focuses or starts the session and comes to
-  the front, and you select that tab by hand.
-- **Detecting already-open sessions.** Focusing an existing pane works only
-  when the running agent reports its resume command through Rex's
-  [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume).
-  For Claude Code, Rex installs this hook during onboarding; you can also
-  install or update it from Rex's command palette with **Install Rex for
-  Agents** via `Cmd+Shift+P`, or by running `rex skill setup`. See
-  [Rex Agent Setup](https://www.superlogical.com/rex/docs/automate/agent-skill#agent-setup)
-  for setup options, and check
-  [Programs That Resume](https://www.superlogical.com/rex/docs/features/session-restore#programs-that-resume)
-  for which agents currently report resume commands. If an agent does not
-  report its session ID, or if the hook is missing, AgentsView opens a new tab.
-
-Keep these limits in mind:
-
-- **macOS and local sessions only.** Rex appears in the Resume menu only on
-  macOS and only for local sessions. Remote sessions use **Copy command**, as
-  described in [Session resume menu](#session-resume-menu).
-- **Multiple Rex sessions.** Rex groups tabs into sessions, covered in the
-  [Rex CLI taxonomy](https://www.superlogical.com/rex/docs/automate/cli#taxonomy).
-  When more than one Rex session exists, AgentsView opens new tabs in the first
-  Rex session listed by the CLI.
-- **Tab closes on exit.** AgentsView runs the agent directly as the tab's
-  program with `rex run --interactive`, so the tab closes when the agent exits.
-- **Default terminal setting.** Choosing **Default terminal** uses the terminal
-  configured in [Settings > General](#settings) under `[terminal]` in
-  `config.toml`. To focus an existing Rex pane or open a tab through the `rex`
-  CLI, pick **Rex** in the **Resume** menu or pass `opener_id: "rex"` to
-  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume).
 
 ### The agentsview:// URL scheme
 
@@ -1442,7 +1408,8 @@ AgentsView UI.
 HTML and Markdown exports mask detected secrets such as API keys, tokens, and
 private keys. They use the same detector and masked format as search results,
 for example `AKIA…PLJM` for an AWS access key. Message text, thinking text, and
-tool input and output are all masked. Detection is best-effort; see
+tool input and output are all masked, and so is the text of an exported insight.
+Detection is best-effort; see
 [SECURITY.md](https://github.com/kenn-io/agentsview/blob/main/SECURITY.md#secrets-subsystem)
 for its limits.
 
@@ -1453,58 +1420,16 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
   -o session-context.md
 ```
 
-Only a request made directly from localhost can use `reveal`. A remote or
-proxied request that asks for it receives HTTP 403, the same rule as revealing
-secrets in search and the secrets list.
-
-______________________________________________________________________
-
-## Publish to Gist
-
-To share a session on GitHub Gist, press `p` or open the **More actions** menu
-in the header. The menu offers **Publish public Gist** and
-**Publish secret Gist**; pressing `p` publishes publicly. A dialog first asks
-you to confirm, because the Gist includes each command's output and written file
-contents, with only detected secrets masked.
-
-![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
-
-For local publishing, AgentsView prefers your existing GitHub CLI login. If no
-token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
-`gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once.
-
-For remote or proxied AgentsView access, save a GitHub token in AgentsView
-before publishing. Remote requests do not fall back to the server process
-environment or GitHub CLI credentials.
-
-If neither a saved token, `AGENTSVIEW_GITHUB_TOKEN`, nor `gh auth token` is
-available for local publishing, the publish modal asks for a GitHub personal
-access token with the `gist` scope. AgentsView saves that token to your config
-file and reuses it for future publishes.
-
-!!! warning
-
-    Secret gists are unlisted, not access-controlled: they don't appear in your
-    public gist list or in search, but anyone who has the URL can read them.
-
-After publishing, the modal displays two URLs:
-
-- **View URL.** Rendered view of the gist.
-- **Gist URL.** Direct GitHub link.
-
-Both URLs include copy buttons and an **Open in Browser** action.
-
-The published gist masks detected secrets in the transcript and in the gist
-description, matching [session export](#secrets-in-exports). The publish
-endpoint, `POST /api/v1/sessions/{id}/publish`, accepts the same localhost-only
-`reveal=true` parameter, though the UI does not use it.
+Only a direct localhost request can use `reveal=true`. Remote requests and
+requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
+such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
+applies to revealing secrets in search and the secrets list.
 
 ______________________________________________________________________
 
 ## Session upload
 
-Upload session JSONL files from other machines through the API:
+Upload Claude Code session JSONL files from other machines through the API:
 
 ```bash
 curl -F "file=@session.jsonl" \
@@ -1514,6 +1439,13 @@ curl -F "file=@session.jsonl" \
 AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
 including any content your archive settings exclude. Resync doesn't read these
 files. Database rows follow the selected archive content policy.
+
+Uploading a file with no Claude Code messages, such as an empty file or a Codex
+session, returns `400 Bad Request` and saves nothing.
+
+An upload can replace an earlier upload of the same session. When the archive
+already has the session from another source, such as this machine's own agent
+folder, the upload returns `409 Conflict` and changes nothing.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
@@ -1530,7 +1462,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |
@@ -1544,7 +1476,6 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Del`     | Delete / archive selected session |
 | `r`       | Trigger sync                      |
 | `e`       | Export session                    |
-| `p`       | Publish to Gist                   |
 | `?`       | Show shortcuts                    |
 
 Use `Ctrl` instead of `Cmd` on Windows and Linux. Most shortcuts are disabled
@@ -1562,19 +1493,20 @@ into three groups:
 | Group       | Section            | What You Can Configure                                                                                                                                    |
 | ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preferences | Appearance         | Theme (Match device, light, or dark), high-contrast mode, chart colors, message colors, message layout, reading width, zoom, always show year, block visibility |
-| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
+| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese) and browser-local **Link date ranges across pages** toggle |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
 | Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images, compact the archive, and turn automatic update checks on or off |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
+| Data        | Screenshot search  | Turn on search of text in screenshots, see the download size and how many are left to read, and pause or resume reading                                   |
 | Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
-| Connections | GitHub             | Personal access token for Gist publishing and Outcomes pull-request totals                                                                                |
+| Connections | GitHub             | Personal access token for Outcomes pull-request totals                                                                                                    |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |
 
-Older Settings URLs (`/settings?panel=language`, `/settings?panel=date-ranges`,
-and `/settings?panel=terminal`) open **General**, and searching Settings for
-previous names such as "Embeddings", "language", or "terminal" still finds the
-matching section.
+Older Settings URLs (`/settings?panel=language` and
+`/settings?panel=date-ranges`) open **General**, and searching Settings for
+previous names such as "Embeddings" or "language" still finds the matching
+section.
 
 Choose **Español** in **Settings > General** for Spanish. A browser set to
 Spanish selects it on first load, and a saved language preference takes
@@ -1657,8 +1589,9 @@ ______________________________________________________________________
 Open **Settings > Appearance > Theme** to choose **Match device**, **Light**, or
 **Dark**. **Match device** follows the light or dark setting reported by your
 browser or desktop app and switches live when that setting changes. You can also
-click the theme toggle in the header to switch directly between light and dark
-mode. Your choice persists across sessions.
+click the theme button in the header to cycle through **Light**, **Dark**, and
+**Match device**; its icon shows the current choice. Your choice persists across
+sessions.
 
 ![Light theme](/docs/assets/generated/screenshots/theme-light.png)
 

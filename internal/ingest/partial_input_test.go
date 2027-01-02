@@ -2,6 +2,7 @@ package ingest_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,10 +147,13 @@ func TestSummarizeToolResultEvents(t *testing.T) {
 	}
 }
 
+// oversizedTranscript shares one string across its messages, so it crosses the
+// 128 MiB text budget while holding 1 MiB.
 func oversizedTranscript(sessionID string) []db.Message {
-	messages := make([]db.Message, 2001)
+	content := strings.Repeat("x", 1<<20)
+	messages := make([]db.Message, 129)
 	for i := range messages {
-		messages[i] = db.Message{SessionID: sessionID, Ordinal: i, Role: "user", Content: "x"}
+		messages[i] = db.Message{SessionID: sessionID, Ordinal: i, Role: "user", Content: content}
 	}
 	return messages
 }

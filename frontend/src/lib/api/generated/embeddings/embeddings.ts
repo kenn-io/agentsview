@@ -198,6 +198,22 @@ export const postApiV1EmbeddingsGenerationsByIdRetire = async (
   });
 };
 
+export const getDeleteApiV1EmbeddingsSetupUrl = () => {
+  return `/api/v1/embeddings/setup`;
+};
+
+/**
+ * @summary Turn off search by meaning
+ */
+export const deleteApiV1EmbeddingsSetup = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  return orvalFetch<void>(getDeleteApiV1EmbeddingsSetupUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
 export const getPostApiV1EmbeddingsSetupUrl = () => {
   return `/api/v1/embeddings/setup`;
 };

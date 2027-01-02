@@ -33,7 +33,8 @@ const CorpusFingerprintParam = "corpus_fingerprint"
 
 const corpusFingerprintMetaKey = "corpus_fingerprint"
 
-const runMaxRunesMetaKey = "run_max_runes"
+// The old key covered runs that included standalone tool output. Rescan those mirrors once.
+const runMaxRunesMetaKey = "run_max_runes_v2"
 
 const completedCorpusRevisionMetaKey = "completed_corpus_revision:"
 
@@ -114,7 +115,7 @@ type BuildResult struct {
 // Build runs one embedding pass against gen (the desired vector space, from
 // config: Model, Dimensions, and the fingerprinted Params — max_input_chars,
 // doc_unit_scheme, and chunk_overlap_chars; see vectorGeneration in
-// cmd/agentsview/embeddings.go). It
+// internal/cli/vectors/embeddings.go). It
 // Ordinary builds refresh the mirror, resolve which generation to fill
 // (top-up the active one, start a new building generation, or reset and
 // refill the active one for FullRebuild), fill pending documents, and

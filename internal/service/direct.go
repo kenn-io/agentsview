@@ -9,17 +9,29 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
-	stdsync "sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -30,14 +42,14 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// directBackend implements SessionService by wrapping a db.Store
-// and, optionally, a *sync.Engine + local *db.DB for on-demand
+// directBackend implements SessionService by wrapping a archivedb.Store
+// and, optionally, a *sync.Engine + local *archivedb.DB for on-demand
 // syncs. When local or engine is nil (e.g. the `pg serve` read
 // daemon), Sync returns db.ErrReadOnly.
 //
 // The db field services all read methods through the Store
 // interface, so the same type works for both SQLite and the PG
-// read store. The local field holds the same *db.DB when present
+// read store. The local field holds the same *archivedb.DB when present
 // and exposes file_path-keyed helpers that aren't on the Store
 // interface (GetSessionFilePath, Reader). Structural nil checks
 // on local+engine replace runtime type assertions.
@@ -47,25 +59,22 @@ type directBackend struct {
 	fileLookupBudget time.Duration
 	t3State          string
 	modelGroups      ModelGroups
-	db               db.Store
-	local            *db.DB
+	db               archivedb.Store
+	local            *archivedb.DB
 	engine           *sync.Engine
 	evidenceSource   string
 	skipUnindexed    bool
 	// localMachine names the machine whose project mapping rules resolve a
 	// directory when there is no sync engine to ask.
-	localMachine   string
-	memoryStatusMu stdsync.Mutex
-	memoryStatus   MemoryStatus
-	memoryStatusAt time.Time
+	localMachine string
 }
 
 // NewDirectBackend returns a full read/write SessionService
 // backed by a local SQLite store and optional sync engine. When
 // engine is nil, Sync returns db.ErrReadOnly but reads still
-// work. Use NewReadOnlyBackend for stores that are not *db.DB
+// work. Use NewReadOnlyBackend for stores that are not *archivedb.DB
 // (e.g. a PostgreSQL reader).
-func NewDirectBackend(d *db.DB, engine *sync.Engine, opts ...DirectBackendOption) SessionService {
+func NewDirectBackend(d *archivedb.DB, engine *sync.Engine, opts ...DirectBackendOption) SessionService {
 	b := &directBackend{db: d, local: d, engine: engine, evidenceSource: newEvidenceSource()}
 	for _, opt := range opts {
 		opt(b)
@@ -74,9 +83,9 @@ func NewDirectBackend(d *db.DB, engine *sync.Engine, opts ...DirectBackendOption
 }
 
 // NewReadOnlyBackend returns a read-only SessionService over any
-// db.Store (e.g. a PostgreSQL reader used by `pg serve`). Sync
+// archivedb.Store (e.g. a PostgreSQL reader used by `pg serve`). Sync
 // returns db.ErrReadOnly unconditionally.
-func NewReadOnlyBackend(d db.Store, opts ...DirectBackendOption) SessionService {
+func NewReadOnlyBackend(d archivedb.Store, opts ...DirectBackendOption) SessionService {
 	b := &directBackend{db: d, evidenceSource: newEvidenceSource()}
 	for _, opt := range opts {
 		opt(b)
@@ -108,25 +117,17 @@ func (b *directBackend) SupportsRecallQueries() bool { return b.local != nil }
 func (b *directBackend) LocalContentScan() bool { return b.local != nil }
 
 func (b *directBackend) MemoryStatus(ctx context.Context) (MemoryStatus, error) {
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
+	return b.computeMemoryStatus(ctx, true)
 }
 
-func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, error) {
+func (b *directBackend) computeMemoryStatus(ctx context.Context, counts bool) (MemoryStatus, error) {
 	now := time.Now().UTC()
 	backend := "unknown"
 	if named, ok := b.db.(db.MemoryBackendNamer); ok {
 		backend = named.MemoryBackendName()
 	}
 	archive := MemoryArchiveStatus{Backend: backend, ReadOnly: b.db.ReadOnly()}
-	if b.local != nil {
+	if counts && b.local != nil {
 		identity, err := b.local.GetSyncState(ctx, "artifact_local_installation_id")
 		if err != nil {
 			return MemoryStatus{}, fmt.Errorf("read memory archive identity: %w", err)
@@ -138,7 +139,7 @@ func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, 
 	lexical := MemoryCapabilityStatus{Status: MemoryReady}
 	semantic := MemoryVectorStatus{Status: MemoryUnknown, Reason: "status_unsupported"}
 	if provider, ok := b.db.(db.SemanticReadinessProvider); ok {
-		status, err := provider.SemanticReadiness(ctx)
+		status, err := provider.SemanticReadiness(ctx, counts)
 		if err != nil {
 			return MemoryStatus{}, fmt.Errorf("read semantic readiness: %w", err)
 		}
@@ -156,29 +157,6 @@ func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, 
 			Status: MemoryUnknown, Reason: "source_telemetry_unavailable",
 		},
 	}, nil
-}
-
-const memorySearchStatusTTL = 30 * time.Second
-
-func (b *directBackend) memoryStatusForSearch(
-	ctx context.Context,
-) (MemoryStatus, error) {
-	b.memoryStatusMu.Lock()
-	if !b.memoryStatusAt.IsZero() && time.Since(b.memoryStatusAt) < memorySearchStatusTTL {
-		status := b.memoryStatus
-		b.memoryStatusMu.Unlock()
-		return status, nil
-	}
-	b.memoryStatusMu.Unlock()
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
 }
 
 func (b *directBackend) MachineLabels(
@@ -278,7 +256,7 @@ func buildSessionDetail(s *db.Session) *SessionDetail {
 		// Derive-on-read: no persisted column. Computed once here from the
 		// session's agent and source_version so MarshalJSON just passes the
 		// field through and the HTTP backend round-trips it.
-		DecodeConfidence: parser.DecodeConfidence(s.Agent, s.SourceVersion),
+		DecodeConfidence: antigravity.DecodeConfidence(s.Agent, s.SourceVersion),
 	}
 	if s.HealthScore != nil {
 		result := signals.ComputeHealthScore(signals.ScoreInput{
@@ -350,7 +328,7 @@ func (b *directBackend) List(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.ParseSortSpec(f.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(f.OrderBy); err != nil {
 		return nil, fmt.Errorf(
 			"list: invalid sort %q: %w (valid keys: %s)",
 			f.OrderBy, err, strings.Join(db.SortKeys(), ", "),
@@ -431,8 +409,8 @@ func listFilterToDB(f ListFilter) db.SessionFilter {
 	// direction of any term that carries no explicit :asc/:desc suffix; it is
 	// also carried through so an empty order_by + descending still flips the
 	// implicit default recent key.
-	if keys, err := db.ParseSortSpec(f.OrderBy); err == nil {
-		filter.Sort = db.ApplyFallbackDirection(keys, f.Descending)
+	if keys, err := listingdb.ParseSortSpec(f.OrderBy); err == nil {
+		filter.Sort = listingdb.ApplyFallbackDirection(keys, f.Descending)
 	}
 	filter.Descending = f.Descending
 	if f.Outcome != "" {
@@ -656,8 +634,8 @@ func (b *directBackend) ChildSessions(
 
 func (b *directBackend) RecentFileActivity(
 	ctx context.Context, f RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
-	res, err := b.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
+) (*analyticsdb.RecentFileActivityResult, error) {
+	res, err := b.db.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{
 		Project:         f.Project,
 		Search:          f.Search,
 		Category:        f.Category,
@@ -675,7 +653,7 @@ func (b *directBackend) RecentFileActivity(
 // given session (or an explicit path in SyncInput.Path) and
 // returns the resulting session detail. Returns db.ErrReadOnly
 // when this backend was constructed without a sync engine or
-// local *db.DB (i.e. NewReadOnlyBackend).
+// local *archivedb.DB (i.e. NewReadOnlyBackend).
 func (b *directBackend) Sync(
 	ctx context.Context, in SyncInput,
 ) (*SessionDetail, error) {
@@ -743,7 +721,7 @@ func (b *directBackend) Sync(
 		// conversation lives on in a sibling. The single-session path keeps the
 		// conversation scope and follows it across sibling trace files.
 		// S3 objects also need the single-session reader: local path discovery skips them.
-		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
+		_, _, vsCopilot := visualstudio.SplitVisualStudioCopilotVirtualPath(storedPath)
 		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
 		if host != "" || strings.HasPrefix(storedPath, "archive://") || strings.HasPrefix(storedPath, "s3://") || vsCopilot || windsurf {
 			if err := b.engine.SyncSingleSessionContext(
@@ -827,7 +805,7 @@ func (b *directBackend) resolveSyncPaths(ctx context.Context, path string) (sess
 	if err != nil {
 		return "", "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
 	}
-	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+	if !plan.RecognizesPath(sourcePath) {
 		return "", "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
 	}
 	return path, sourcePath, nil
@@ -918,7 +896,7 @@ func (b *directBackend) resolveSessionIDByPath(
 		ORDER BY created_at DESC`
 	queryArgs := []any{path}
 	// Some providers store file_path as a virtual sync key
-	// <container>#<sessionID>, so an exact match on the physical container path
+	// <container>#<SessionID>, so an exact match on the physical container path
 	// never resolves. Also match every session synced from that container;
 	// multiple matches fall through to the ambiguity error below, exactly like a
 	// multi-session JSONL file.
@@ -1011,7 +989,7 @@ func isVisualStudioCopilotVirtualContainerPath(path string) bool {
 	if parser.IsVisualStudioCopilotTraceFile(path) {
 		return true
 	}
-	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(
+	_, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(
 		parser.VisualStudioCopilotVirtualPath(path, filepath.Base(path)),
 	)
 	return ok
@@ -1096,8 +1074,8 @@ func (b *directBackend) Watch(
 // Search runs a full-text session search, mirroring the logic in
 // internal/server.humaSearch so both transports return identical
 // results: the raw query is normalized via db.PrepareFTSQuery, the
-// limit is clamped to [1, db.MaxSearchLimit] (defaulting to
-// db.DefaultSearchLimit), and a store without an FTS index yields
+// limit is clamped to [1, searchdb.MaxSearchLimit] (defaulting to
+// searchdb.DefaultSearchLimit), and a store without an FTS index yields
 // ErrSearchUnavailable rather than an opaque failure.
 func (b *directBackend) Search(
 	ctx context.Context, req SearchRequest,
@@ -1126,6 +1104,9 @@ func (b *directBackend) Search(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if b.local == nil {
+			return nil, ErrSearchUnavailable
+		}
 		return nil, b.local.FTSUnavailableError(ErrSearchUnavailable)
 	}
 	// Match the HTTP handler's clampLimit semantics: <=0 -> default,
@@ -1134,9 +1115,9 @@ func (b *directBackend) Search(
 	// path, which clamps before calling the store.)
 	limit := req.Limit
 	if limit <= 0 {
-		limit = db.DefaultSearchLimit
-	} else if limit > db.MaxSearchLimit {
-		limit = db.MaxSearchLimit
+		limit = searchdb.DefaultSearchLimit
+	} else if limit > searchdb.MaxSearchLimit {
+		limit = searchdb.MaxSearchLimit
 	}
 	page, err := b.db.Search(ctx, db.SearchFilter{
 		DateFrom: req.DateFrom,
@@ -1154,9 +1135,11 @@ func (b *directBackend) Search(
 	if err != nil {
 		return nil, err
 	}
-	results := page.Results
-	if results == nil {
-		results = []db.SearchResult{}
+	// The store may keep this page for other callers.
+	results := append([]searchdb.SearchResult{}, page.Results...)
+	for i := range results {
+		results[i].Name = secrets.Redact(results[i].Name)
+		results[i].Snippet = maskSnippet(results[i].Snippet)
 	}
 	return &SessionSearchResult{
 		Results:    results,
@@ -1164,10 +1147,18 @@ func (b *directBackend) Search(
 	}, nil
 }
 
+var snippetTag = regexp.MustCompile(`</?mark>`)
+
+// maskSnippet masks detected secrets in a search snippet and keeps its
+// highlights, unless one stands inside a secret.
+func maskSnippet(snippet string) string {
+	return secrets.RedactTagged(snippet, snippetTag.FindAllStringIndex(snippet, -1))
+}
+
 // UsageSummary validates the request, runs the daily-usage query
 // through the store, and folds the per-day breakdowns into range-wide
 // totals. It works over SQLite and the PG read store because
-// db.GetDailyUsage is on db.Store; a read store that cannot serve usage
+// db.GetDailyUsage is on archivedb.Store; a read store that cannot serve usage
 // returns db.ErrReadOnly, which callers surface as 501.
 func (b *directBackend) UsageSummary(
 	ctx context.Context, req UsageRequest,
@@ -1190,8 +1181,8 @@ func (b *directBackend) UsageSummary(
 		planFilter.ModelAliases = b.modelGroups.Aliases()
 	}
 	// Both aggregates read the same filter and neither needs the other.
-	var result db.DailyUsageResult
-	var planUsage db.PlanUsageSessionCounts
+	var result usagedb.DailyUsageResult
+	var planUsage usagedb.PlanUsageSessionCounts
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
 		var readErr error
@@ -1222,7 +1213,7 @@ func (b *directBackend) UsageSummary(
 	}
 	if !result.CatchingUp &&
 		parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
-		db.NoTokenData(result.Totals) {
+		usagedb.NoTokenData(result.Totals) {
 		matchingSessions, err := b.db.GetUsageMatchingSessionCount(ctx, f)
 		if err != nil {
 			return nil, err
@@ -1272,7 +1263,7 @@ func (b *directBackend) SessionUsage(
 func (b *directBackend) UsagePairwiseComparison(
 	ctx context.Context, req UsagePairwiseComparisonRequest,
 ) (*UsagePairwiseComparisonResponse, error) {
-	ctx = db.WithUsageWindowMemo(ctx)
+	ctx = usagedb.WithUsageWindowMemo(ctx)
 	var err error
 	req.Machine, err = db.ResolveMachineFilter(ctx, b.db, req.Machine)
 	if err != nil {
@@ -1287,7 +1278,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var sides *db.UsagePairwiseSides
+	var rankingResult usagedb.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1307,11 +1298,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		rankingFilter := base
 		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
-		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
+		rankingResult, err = b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
-		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1334,7 +1324,7 @@ func (b *directBackend) UsagePairwiseComparison(
 			req.LeftDimension, req.LeftValue, req.RightDimension, req.RightValue = defaultUsagePairwiseSelection(summary)
 		}
 		if req.LeftDimension == "" {
-			out, err := BuildUsagePairwiseComparisonResult(db.DailyUsageResult{}, db.DailyUsageResult{})
+			out, err := BuildUsagePairwiseComparisonResult(usagedb.DailyUsageResult{}, usagedb.DailyUsageResult{})
 			return &out, err
 		}
 	}
@@ -1364,14 +1354,14 @@ func (b *directBackend) UsagePairwiseComparison(
 	leftFilter.SkipSessionCounts = false
 	rightFilter.SkipSessionCounts = false
 
-	var leftResult db.DailyUsageResult
-	var rightResult db.DailyUsageResult
-	readSide := func(ctx context.Context, dimension string, filter db.UsageFilter) (db.DailyUsageResult, error) {
+	var leftResult usagedb.DailyUsageResult
+	var rightResult usagedb.DailyUsageResult
+	readSide := func(ctx context.Context, dimension string, filter usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 		values := splitCSVTokens(filter.Model)
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok {
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && !usagePairwiseSideUnpriced(rankingResult, dimension, values) && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)
@@ -1404,11 +1394,34 @@ func (b *directBackend) UsagePairwiseComparison(
 	return &out, nil
 }
 
+// usagePairwiseSideUnpriced reports whether a selected project has unpriced
+// usage. Ranked sides already mark unpriced models inexact.
+func usagePairwiseSideUnpriced(ranking usagedb.DailyUsageResult, dimension string, values []string) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day usagedb.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p usagedb.ProjectBreakdown) bool {
+			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
+		})
+	})
+}
+
 // maxContentSearchContext is the largest --context value SearchContent
 // accepts. Larger requests are rejected rather than silently clamped, so a
 // caller who asks for more context than the store will give is told, rather
 // than getting a page that quietly carries less than requested.
 const maxContentSearchContext = 10
+
+func keywordFallbackReason(err error) (string, bool) {
+	switch unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); {
+	case ok:
+		return unavailable.Reason, true
+	case errors.Is(err, db.ErrSemanticUnavailable):
+		return "not set up", true
+	case errors.Is(err, db.ErrSemanticTransient):
+		log.Printf("search by meaning: %v", err)
+		return db.SemanticTransientReason, true
+	}
+	return "", false
+}
 
 // SearchContent maps the transport-neutral request to a
 // db.ContentSearchFilter, calls the store, and redacts secret-shaped
@@ -1464,6 +1477,7 @@ func (b *directBackend) SearchContent(
 	}
 	req.ProjectKey = ""
 	filter := db.ContentSearchFilter{
+		AllowPartial:       req.KeywordFallback,
 		Pattern:            req.Pattern,
 		Mode:               req.Mode,
 		Sources:            req.Sources,
@@ -1496,6 +1510,9 @@ func (b *directBackend) SearchContent(
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
 	}
+	if req.Mode == "fts" || req.Mode == "hybrid" {
+		filter.Pattern = db.StraightSearchQuotes(req.Pattern)
+	}
 	var page db.ContentSearchPage
 	candidateTruncated := false
 	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "" || req.Operation != "") {
@@ -1507,22 +1524,29 @@ func (b *directBackend) SearchContent(
 		page, err = b.db.SearchContent(ctx, filter)
 	}
 	var effectiveMode, note string
-	if err != nil && req.Mode == "hybrid" && req.KeywordFallback && errors.Is(err, db.ErrSemanticUnavailable) {
-		reason := "not set up"
-		if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
-			reason = unavailable.Reason
-		}
-		filter.KeywordOnly, effectiveMode, note = true, "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
+	if reason, ok := keywordFallbackReason(cmp.Or(err, page.SemanticErr)); ok && req.Mode == "hybrid" && req.KeywordFallback {
+		effectiveMode, note = "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Showing word matches only."
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 		}
 		if reason == "not set up" {
 			note += " To enable search by meaning, run `agentsview index embeddings build` or turn it on in Settings → Embeddings → Turn on."
 		}
-		page, err = b.db.SearchContent(ctx, filter)
+		if err != nil {
+			filter.KeywordOnly = true
+			page, err = b.db.SearchContent(ctx, filter)
+		}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if page.KeywordLate {
+		effectiveMode, note = "hybrid_semantic", "Search by words is unavailable: it took too long or its index is rebuilding. Showing matches by meaning only, so messages with your exact words may be missing. Try again in a few minutes."
+	}
+	for i := range page.Matches {
+		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
+			page.Matches[i].DisplayName = new(secrets.Redact(*name))
+		}
 	}
 	ctx, cancelFollowup := ContentSearchFollowupContext(ctx, b, req)
 	defer cancelFollowup()
@@ -1542,7 +1566,7 @@ func (b *directBackend) SearchContent(
 		}
 		revisionBound = revisionBound && contextBound
 	}
-	status, statusErr := b.memoryStatusForSearch(ctx)
+	status, statusErr := b.computeMemoryStatus(ctx, false)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1576,8 +1600,8 @@ const contentContextConcurrency = 8
 // archive answers in-process, and its small concurrent reads are slower
 // than the same reads in order: on a 12,600-session archive, 50 context
 // windows took 11 ms in order and 19 ms four at a time.
-func readsOverlap(store db.Store) bool {
-	_, local := store.(*db.DB)
+func readsOverlap(store archivedb.Store) bool {
+	_, local := store.(*archivedb.DB)
 	return !local
 }
 
@@ -1629,19 +1653,16 @@ func (b *directBackend) enrichContentContext(
 		}
 		group.Go(func() error {
 			anchor := m.Ordinal
-			revision := ""
+			var revision string
 			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
-				Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+				Around: &anchor, Before: n, After: n, ExcludeSystem: excludeSystem, ObservedRevision: &revision,
 			})
 			if err != nil {
 				return fmt.Errorf("content search context: %w", err)
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
-				// The search's system filter covers its context too, so a
-				// caller that excluded hook output does not get it back as
-				// a neighbouring message.
-				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn {
 					continue
 				}
 				if !reveal {
@@ -1705,10 +1726,10 @@ func (b *directBackend) ListRecallEntries(
 		return nil, err
 	}
 	query := recallFilterToDB(f)
-	if err := db.ValidateRecallQuery(query); err != nil {
+	if err := recalldb.ValidateRecallQuery(query); err != nil {
 		return nil, err
 	}
-	query = db.NormalizeRecallQuery(query)
+	query = recalldb.NormalizeRecallQuery(query)
 	if err := ValidateRecallListQuery(query); err != nil {
 		return nil, err
 	}
@@ -1716,8 +1737,15 @@ func (b *directBackend) ListRecallEntries(
 		var cursor *RecallListCursor
 		if f.Cursor != "" {
 			decoded, err := DecodeRecallListCursor(f.Cursor)
-			if err != nil || decoded.FilterHash != RecallListFilterHash(query) {
-				return nil, db.ErrInvalidRecallQuery
+			if err != nil {
+				return nil, recalldb.ErrInvalidRecallQuery
+			}
+			filterHash, err := RecallListFilterHash(query)
+			if err != nil {
+				return nil, err
+			}
+			if decoded.FilterHash != filterHash {
+				return nil, recalldb.ErrInvalidRecallQuery
 			}
 			cursor = &decoded
 		}
@@ -1728,14 +1756,14 @@ func (b *directBackend) ListRecallEntries(
 		return &RecallList{RecallEntries: entries, TrustedOnly: f.TrustedOnly, NextCursor: next}, nil
 	}
 	if f.Cursor != "" {
-		return nil, db.ErrInvalidRecallQuery
+		return nil, recalldb.ErrInvalidRecallQuery
 	}
 	page, err := b.db.QueryRecallEntries(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	if page.RecallEntries == nil {
-		page.RecallEntries = []db.RecallResult{}
+		page.RecallEntries = []recalldb.RecallResult{}
 	}
 	return &RecallList{
 		RecallEntries: page.RecallEntries,
@@ -1745,7 +1773,7 @@ func (b *directBackend) ListRecallEntries(
 
 func (b *directBackend) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return b.db.GetRecallEntry(ctx, id)
 }
 
@@ -1756,8 +1784,8 @@ func (b *directBackend) QueryRecallEntries(
 }
 
 func (b *directBackend) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
@@ -1770,8 +1798,8 @@ func (b *directBackend) ImportRecallEntries(
 	return &result, nil
 }
 
-func recallFilterToDB(f RecallFilter) db.RecallQuery {
-	return db.RecallQuery{
+func recallFilterToDB(f RecallFilter) recalldb.RecallQuery {
+	return recalldb.RecallQuery{
 		Text:                f.Query,
 		UpdatedSince:        f.UpdatedSince,
 		CreatedSince:        f.CreatedSince,
@@ -1807,7 +1835,7 @@ func (b *directBackend) ListSecrets(
 	if confidence == "" {
 		confidence = secrets.ConfidenceDefinite
 	}
-	page, err := b.db.ListSecretFindings(ctx, db.SecretFindingFilter{
+	page, err := b.db.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Project: f.Project, Agent: f.Agent,
 		DateFrom: f.DateFrom, DateTo: f.DateTo,
 		Rule: f.Rule, Confidence: confidence,
@@ -1860,7 +1888,7 @@ func (b *directBackend) ScanSecrets(
 // returns the full value only if the same rule still matches there; otherwise
 // a marker. It never logs or stores the value.
 func (b *directBackend) revealFinding(
-	ctx context.Context, f db.SecretFindingRow,
+	ctx context.Context, f annotationdb.SecretFindingRow,
 ) string {
 	src, ok, err := b.db.SecretFindingSource(ctx, f.SecretFinding)
 	if err != nil || !ok {
@@ -1875,8 +1903,8 @@ func (b *directBackend) revealFinding(
 	return value
 }
 
-// Stats delegates to db.GetSessionStats on the underlying *db.DB.
-// Requires a local *db.DB (not a generic db.Store) because the v1
+// Stats delegates to db.GetSessionStats on the underlying *archivedb.DB.
+// Requires a local *archivedb.DB (not a generic archivedb.Store) because the v1
 // stats computation reaches into SQLite-specific helpers; read-only
 // backends constructed via NewReadOnlyBackend return db.ErrReadOnly.
 func (b *directBackend) Stats(
@@ -1886,7 +1914,7 @@ func (b *directBackend) Stats(
 		return nil, db.ErrReadOnly
 	}
 	f.Agent = normalizeStatsAgentFilter(f.Agent)
-	stats, err := b.local.GetSessionStats(ctx, db.StatsFilter{
+	stats, err := b.local.GetSessionStats(ctx, analyticsdb.StatsFilter{
 		Since:                  f.Since,
 		Until:                  f.Until,
 		Agent:                  f.Agent,
@@ -1919,11 +1947,11 @@ func collectCodeAttribution(ctx context.Context,
 	f StatsFilter,
 	stats *SessionStats,
 	archiveOnly bool,
-) *db.CodeAttribution {
+) *analyticsdb.CodeAttribution {
 	if stats == nil {
 		return nil
 	}
-	sources := []db.CodeAttributionSource{}
+	sources := []analyticsdb.CodeAttributionSource{}
 	if archiveOnly {
 		for _, outcome := range []struct {
 			provider  string
@@ -1932,7 +1960,7 @@ func collectCodeAttribution(ctx context.Context,
 			{"git", f.IncludeGitOutcomes}, {"github", f.IncludeGitHubOutcomes},
 		} {
 			if outcome.requested {
-				sources = append(sources, db.CodeAttributionSource{
+				sources = append(sources, analyticsdb.CodeAttributionSource{
 					Provider: outcome.provider, Scope: "machine_local", Status: "unavailable",
 					Warnings: []string{outcome.provider + " outcomes are unavailable in an archive-only database"},
 				})
@@ -1945,7 +1973,7 @@ func collectCodeAttribution(ctx context.Context,
 	if len(sources) == 0 {
 		return nil
 	}
-	slices.SortFunc(sources, func(a, b db.CodeAttributionSource) int {
+	slices.SortFunc(sources, func(a, b analyticsdb.CodeAttributionSource) int {
 		if n := strings.Compare(a.Provider, b.Provider); n != 0 {
 			return n
 		}
@@ -1954,21 +1982,21 @@ func collectCodeAttribution(ctx context.Context,
 		}
 		return strings.Compare(a.Status, b.Status)
 	})
-	return &db.CodeAttribution{Sources: sources}
+	return &analyticsdb.CodeAttribution{Sources: sources}
 }
 
 func collectCursorAttribution(ctx context.Context,
 	f StatsFilter,
 	stats *SessionStats,
 	archiveOnly bool,
-) (db.CodeAttributionSource, bool) {
+) (analyticsdb.CodeAttributionSource, bool) {
 	decision := cursorAttributionDecision(f)
 	if archiveOnly && decision != cursorAttributionSkip {
 		return cursorAttributionSource("unavailable", "Cursor attribution is unavailable in an archive-only database"), true
 	}
 	switch decision {
 	case cursorAttributionSkip:
-		return db.CodeAttributionSource{}, false
+		return analyticsdb.CodeAttributionSource{}, false
 	case cursorAttributionUnsupportedProjectFilter:
 		return cursorAttributionSource(
 			"unsupported_filter",
@@ -1991,7 +2019,7 @@ func collectCursorAttribution(ctx context.Context,
 			"failed to parse stats window for Cursor attribution",
 		), true
 	}
-	attr, status, err := parser.LoadCursorAttribution(ctx, from, to)
+	attr, status, err := cursor.LoadCursorAttribution(ctx, from, to)
 	if err != nil {
 		return cursorAttributionSource(
 			"error",
@@ -2047,12 +2075,12 @@ func cursorAttributionDecision(f StatsFilter) cursorAttributionLoadDecision {
 }
 
 func mapCursorAttributionSource(
-	attr *parser.CursorAttribution,
-	status parser.CursorAttributionStatus,
-) db.CodeAttributionSource {
+	attr *cursor.CursorAttribution,
+	status cursor.CursorAttributionStatus,
+) analyticsdb.CodeAttributionSource {
 	if attr == nil {
 		out := cursorAttributionSource(string(status), "")
-		if status == parser.CursorAttributionUnavailable {
+		if status == cursor.CursorAttributionUnavailable {
 			out.Warnings = []string{
 				"Cursor attribution database is unavailable on this machine",
 			}
@@ -2060,7 +2088,7 @@ func mapCursorAttributionSource(
 		return out
 	}
 	out := cursorAttributionSource(string(status), "")
-	out.Metrics = &db.CursorAttributionMetrics{
+	out.Metrics = &analyticsdb.CursorAttributionMetrics{
 		ScoredCommits:        attr.ScoredCommits,
 		LinesAdded:           attr.LinesAdded,
 		LinesDeleted:         attr.LinesDeleted,
@@ -2078,14 +2106,14 @@ func mapCursorAttributionSource(
 		return out
 	}
 	out.Metrics.ConversationCounts = make(
-		[]db.CursorConversationCount,
+		[]analyticsdb.CursorConversationCount,
 		0,
 		len(attr.ConversationCounts),
 	)
 	for _, entry := range attr.ConversationCounts {
 		out.Metrics.ConversationCounts = append(
 			out.Metrics.ConversationCounts,
-			db.CursorConversationCount{
+			analyticsdb.CursorConversationCount{
 				Model: entry.Model,
 				Mode:  entry.Mode,
 				Count: entry.Count,
@@ -2095,8 +2123,8 @@ func mapCursorAttributionSource(
 	return out
 }
 
-func cursorAttributionSource(status, warning string) db.CodeAttributionSource {
-	out := db.CodeAttributionSource{
+func cursorAttributionSource(status, warning string) analyticsdb.CodeAttributionSource {
+	out := analyticsdb.CodeAttributionSource{
 		Provider: "cursor",
 		Status:   status,
 		Scope:    cursorAttributionScopeMachineLocal,
@@ -2107,18 +2135,18 @@ func cursorAttributionSource(status, warning string) db.CodeAttributionSource {
 	return out
 }
 
-func (b *directBackend) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
-	reader, ok := b.db.(db.CommitLinkReader)
+func (b *directBackend) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
+	reader, ok := b.db.(annotationdb.CommitLinkReader)
 	if !ok {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return reader.SessionCommitLinks(ctx, id)
 }
 
-func (b *directBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
-	reader, ok := b.db.(db.CommitLinkReader)
+func (b *directBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
+	reader, ok := b.db.(annotationdb.CommitLinkReader)
 	if !ok {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return reader.CommitSessionLinks(ctx, shas, origin)
 }

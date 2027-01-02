@@ -23,20 +23,24 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -78,7 +82,7 @@ type VersionInfo struct {
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
 // See docs/internal/huma-api-routes.md for when to bump it.
 const (
-	APIVersion = 91
+	APIVersion = 95
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -138,7 +142,7 @@ type Server struct {
 	onDemandReconfigureMu gosync.Mutex
 	// pushTurn lets one archive push run at a time.
 	pushTurn              pushTurn
-	db                    db.Store
+	db                    archivedb.Store
 	activityReports       *activityReportCache
 	assetCache            *assetCache
 	activityReportFlights *kept.Flights[activity.CandidateArtifacts]
@@ -148,7 +152,7 @@ type Server struct {
 	onDemandClosed        bool
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
-	syncInterval          *sync.IntervalOverride
+	syncInterval          *filewatch.IntervalOverride
 	mux                   *http.ServeMux
 	api                   huma.API
 	httpSrv               *http.Server
@@ -215,6 +219,7 @@ type Server struct {
 
 	// embeddingsRuntime coordinates live setup and access to embedding managers.
 	embeddingsRuntime EmbeddingsRuntime
+	imageTextRuntime  ImageTextRuntime
 
 	// embeddingsUnavailableReason, when non-empty, replaces the generic
 	// "embeddings manager not available" 501 message on the embeddings
@@ -274,7 +279,7 @@ type Server struct {
 	rawSyncUploads    RawSyncUploads
 	rawSyncJobHealth  RawSyncJobHealth
 
-	ensurePricing func(context.Context, *db.DB) error
+	ensurePricing func(context.Context, *archivedb.DB) error
 }
 
 type insightGenerationOptionsContextKey struct{}
@@ -301,7 +306,7 @@ func (s *Server) defaultInsightGenerateStream(
 
 // New creates a new Server.
 func New(
-	cfg config.Config, database db.Store, engine *sync.Engine,
+	cfg config.Config, database archivedb.Store, engine *sync.Engine,
 	opts ...Option,
 ) *Server {
 	dist, err := web.Assets()
@@ -309,7 +314,7 @@ func New(
 		log.Fatalf("embedded frontend not found: %v", err)
 	}
 
-	// Pick the backend that matches the concrete store. A local *db.DB uses
+	// Pick the backend that matches the concrete store. A local *archivedb.DB uses
 	// the direct backend even when the sync engine is nil; direct Sync already
 	// returns db.ErrReadOnly without an engine, while read APIs such as stats
 	// still need the local handle. Non-SQLite stores use the generic read-only
@@ -320,7 +325,7 @@ func New(
 		service.WithLocalMachine(cfg.LocalSessionMachine()),
 	}
 	var sessions service.SessionService
-	if local, ok := database.(*db.DB); ok {
+	if local, ok := database.(*archivedb.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
 		sessions = service.NewDirectBackend(
 			local, engine, append(backendOptions, service.WithT3Code(cfg.T3StateDB))...,
@@ -360,7 +365,7 @@ func New(
 	if s.kata == nil {
 		// Only a local SQLite archive with no PG push target is its own hub.
 		// pg serve passes its own hub Conn; read-only replicas are not hubs.
-		_, local := database.(*db.DB)
+		_, local := database.(*archivedb.DB)
 		hub := local && filing.EligibleHost(false, cfg.HasPGPushTarget())
 		s.kata = kata.NewConn(kata.ConfigFrom(cfg.Kata, hub))
 	}
@@ -617,12 +622,12 @@ func WithBroadcaster(b *Broadcaster) Option {
 // WithSyncIntervalOverride lets connected change-stream subscribers and open
 // web UIs shorten the minimum interval between watcher-triggered syncs that
 // share override.
-func WithSyncIntervalOverride(override *sync.IntervalOverride) Option {
+func WithSyncIntervalOverride(override *filewatch.IntervalOverride) Option {
 	return func(s *Server) { s.syncInterval = override }
 }
 
 // holdSyncInterval keeps watcher-triggered syncs at most d apart until the
-// returned release runs; sync.LiveInterval asks for each watcher's live
+// returned release runs; filewatch.LiveInterval asks for each watcher's live
 // interval. A server without a shared override holds nothing.
 func (s *Server) holdSyncInterval(d time.Duration) (release func()) {
 	if s.syncInterval == nil {
@@ -711,6 +716,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 // IngestionFreshness tracks the local archive catch-up obligation.
 type IngestionFreshness interface {
 	EnsureFresh(context.Context) bool
+	RecordFullSync()
 	RefreshSessionDuringStartupCatchup(context.Context, string)
 	QueueRestoredSession(context.Context, string)
 	Pending() bool
@@ -846,8 +852,8 @@ func WithMemoryRefreshRequester(fn func()) Option {
 // The daemon injects this runner so the command shares the archive-wide
 // maintenance barrier with sync and resync.
 type LocalCompactRunner func(
-	ctx context.Context, options db.CompactOptions,
-) (db.CompactResult, error)
+	ctx context.Context, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error)
 
 // WithLocalCompactRunner injects the daemon-managed compact runner.
 func WithLocalCompactRunner(r LocalCompactRunner) Option {
@@ -912,6 +918,7 @@ func (s *Server) routes() {
 	s.registerTypedAPIRoutes()
 	s.registerMemoryRefreshRoute()
 	s.registerTelemetryCaptureRoute()
+	s.registerDesktopBetaNoticeRoute()
 
 	if s.pprofEnabled {
 		s.handleHTTP(&huma.Operation{Method: http.MethodGet, Path: "/debug/pprof/", Hidden: true}, httppprof.Index)
@@ -1028,12 +1035,18 @@ func (s *Server) SetGithubToken(token string) {
 	s.cfg.GithubToken = token
 }
 
-// githubToken returns the configured GitHub token or a fallback token
-// from the process environment / GitHub CLI (thread-safe).
+// githubToken returns the configured GitHub token or, for local callers,
+// AGENTSVIEW_GITHUB_TOKEN (thread-safe).
 func (s *Server) githubToken(ctx context.Context) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return resolveGitHubToken(ctx, s.cfg.GithubToken)
+	return publish.ResolveGitHubToken(s.cfg.GithubToken, isLocalhostContext(ctx))
+}
+
+// githubConfigured reports whether githubToken would find a token for this
+// caller, given the saved one.
+func (s *Server) githubConfigured(ctx context.Context, saved string) bool {
+	return publish.ResolveGitHubToken(saved, isLocalhostContext(ctx)) != ""
 }
 
 // Handler returns the http.Handler with middleware applied.
@@ -1059,7 +1072,7 @@ func (s *Server) Handler() http.Handler {
 				s.protectedPath,
 				corsMiddleware(
 					allowedOrigins, bindAll, s.cfg.Port, bindAllIPs,
-					gzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
+					httputil.GzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
 				),
 			),
 		),
@@ -1164,7 +1177,7 @@ func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 				w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				// Session sync returns its stale-archive conflict through the route.
 				if archiveWriteRequest(r) && (s.archiveStale() && r.URL.Path != "/api/v1/sessions/sync" || scopedPending && !s.archiveStale()) {
-					if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
+					if local, ok := s.db.(*archivedb.DB); ok && local.WriterClosed() {
 						response := writerClosedResponse(w.Header().Add, true)
 						writeError(w, response.Status, response.Message)
 						return
@@ -1196,7 +1209,7 @@ func archiveWriteRequest(r *http.Request) bool {
 		return !startupOnly
 	case "/api/v1/recall/import":
 		return r.URL.Query().Get("dry_run") != "true"
-	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
+	case "/api/v1/image-text", "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
 		return false
 	}
 	for _, prefix := range []string{"/api/v1/config/", "/api/v1/telemetry/", "/api/v1/remote-sync/", "/api/v1/embeddings/", "/api/v1/raw-sync/uploads", "/api/v1/import/claude-ai/sync/results/"} {

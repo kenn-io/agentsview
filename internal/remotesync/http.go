@@ -13,8 +13,9 @@ import (
 
 	"go.kenn.io/kit/spill"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // RemoteSyncLifecycle observes the preparation and atomic rebuild work for one
@@ -33,7 +34,7 @@ type RemoteSync struct {
 	Full                    bool
 	FullReason              FullImportReason
 	DataDir                 string
-	DB                      *db.DB
+	DB                      *archivedb.DB
 	BlockedResultCategories []string
 	Progress                syncpkg.ProgressFunc
 	Lifecycle               *RemoteSyncLifecycle
@@ -93,6 +94,7 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 	}
 	prepared, prepareErr := prepare(ctx)
 	if prepareErr != nil {
+		prepareErr = syncLimitError(ctx, prepareErr, "remote sync ran out of time before importing sessions")
 		if prepared == nil {
 			return SyncStats{}, prepareErr
 		}
@@ -111,7 +113,8 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			}
 		}
 	}()
-	return prepared.ImportActive(ctx)
+	stats, err = prepared.ImportActive(ctx)
+	return stats, syncLimitError(ctx, err, "remote sync ran out of time while importing sessions or waiting for another save to finish")
 }
 
 func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
@@ -122,8 +125,8 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
-	// The write turn bounds the lock wait after the pass ends.
-	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
+	// Wait for the archive independently of the sync that just ended.
+	if recordErr := serialize(syncpkg.WithFreshWriteTurn(context.WithoutCancel(ctx)), func() error {
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
@@ -133,7 +136,7 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 }
 
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string, originMetadata syncpkg.OriginMetadataProvider,
+	ctx context.Context, targets TargetSet, root string, originMetadata sessionwrite.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,

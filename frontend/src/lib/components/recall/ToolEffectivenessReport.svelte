@@ -40,7 +40,13 @@
   }
 
   type Citation =
-    | { kind: "call"; key: string; ordinal: number; callIndex: number; detail?: ToolEffectivenessCitedCall }
+    | {
+        kind: "call";
+        key: string;
+        ordinal: number;
+        callIndex: number;
+        detail?: ToolEffectivenessCitedCall;
+      }
     | { kind: "message"; key: string; ordinal: number };
 
   const ASSESSMENTS: ToolEffectivenessAssessment[] = ["helped", "did_not_help", "unknown"];
@@ -169,7 +175,8 @@
       const calls = named.get(ordinal);
       const only = callDetails.byOrdinal.get(ordinal);
       if (calls) out.push(...calls.map((index) => callCitation(ordinal, index)));
-      else if (only?.length === 1 && only[0]!.message_calls === 1) out.push(callCitation(ordinal, only[0]!.call_index));
+      else if (only?.length === 1 && only[0]!.message_calls === 1)
+        out.push(callCitation(ordinal, only[0]!.call_index));
       else out.push({ kind: "message", key: `m${ordinal}`, ordinal });
     }
     for (const [ordinal, calls] of named) {
@@ -179,17 +186,28 @@
   }
 
   const conclusions = $derived(
-    (report?.conclusions ?? []).map((conclusion) => ({ conclusion, citations: citationsOf(conclusion) })),
+    (report?.conclusions ?? []).map((conclusion) => ({
+      conclusion,
+      citations: citationsOf(conclusion),
+    })),
   );
 
   const counts = $derived.by(() => {
-    const out: Record<ToolEffectivenessAssessment, number> = { helped: 0, did_not_help: 0, unknown: 0 };
+    const out: Record<ToolEffectivenessAssessment, number> = {
+      helped: 0,
+      did_not_help: 0,
+      unknown: 0,
+    };
     for (const { conclusion } of conclusions) out[conclusion.assessment]++;
     return out;
   });
 
   const citedCallCount = $derived(
-    new Set(conclusions.flatMap(({ citations }) => citations.filter((c) => c.kind === "call").map((c) => c.key))).size,
+    new Set(
+      conclusions.flatMap(({ citations }) =>
+        citations.filter((c) => c.kind === "call").map((c) => c.key),
+      ),
+    ).size,
   );
 
   const sessionTitle = $derived(
@@ -207,7 +225,11 @@
       });
     }
     // The sequences name their own revision, so a mismatch shows even when the session read fails.
-    if (report.transcript_revision && facts?.transcript_revision && facts.transcript_revision !== report.transcript_revision) {
+    if (
+      report.transcript_revision &&
+      facts?.transcript_revision &&
+      facts.transcript_revision !== report.transcript_revision
+    ) {
       return m.tool_effectiveness_session_revised();
     }
     const current = session?.transcript_revision;
@@ -215,7 +237,11 @@
       return m.tool_effectiveness_session_revised();
     }
     // The status decides whether a trailing sequence reads as open or abandoned.
-    if (report.termination_status !== undefined && session && (session.termination_status ?? "") !== report.termination_status) {
+    if (
+      report.termination_status !== undefined &&
+      session &&
+      (session.termination_status ?? "") !== report.termination_status
+    ) {
       return m.tool_effectiveness_session_revised();
     }
     return null;
@@ -227,18 +253,24 @@
 
   function assessmentLabel(assessment: ToolEffectivenessAssessment): string {
     switch (assessment) {
-      case "helped": return m.tool_effectiveness_assessment_helped();
-      case "did_not_help": return m.tool_effectiveness_assessment_did_not_help();
-      case "unknown": return m.tool_effectiveness_assessment_unknown();
+      case "helped":
+        return m.tool_effectiveness_assessment_helped();
+      case "did_not_help":
+        return m.tool_effectiveness_assessment_did_not_help();
+      case "unknown":
+        return m.tool_effectiveness_assessment_unknown();
     }
   }
 
   function assessmentCount(assessment: ToolEffectivenessAssessment, count: number): string {
     const args = countArgs(count);
     switch (assessment) {
-      case "helped": return m.tool_effectiveness_count_helped(args);
-      case "did_not_help": return m.tool_effectiveness_count_did_not_help(args);
-      case "unknown": return m.tool_effectiveness_count_unknown(args);
+      case "helped":
+        return m.tool_effectiveness_count_helped(args);
+      case "did_not_help":
+        return m.tool_effectiveness_count_did_not_help(args);
+      case "unknown":
+        return m.tool_effectiveness_count_unknown(args);
     }
   }
 
@@ -256,7 +288,9 @@
 
   /** Names the call inside its message when the message holds several. */
   function citationPlace(citation: Citation & { kind: "call" }): string {
-    return sharesMessage(citation) ? callFallback(citation) : m.tool_sequences_message({ ordinal: citation.ordinal });
+    return sharesMessage(citation)
+      ? callFallback(citation)
+      : m.tool_sequences_message({ ordinal: citation.ordinal });
   }
 
   function sharesMessage(citation: Citation & { kind: "call" }): boolean {
@@ -273,7 +307,11 @@
   function citationTarget(citation: Citation): ScrollCall | undefined {
     const detail = citation.kind === "call" ? citation.detail : undefined;
     if (citation.kind === "call" && detail?.tool_use_id) {
-      return { index: citation.callIndex, toolUseId: detail.tool_use_id, fingerprint: detail.call_fingerprint };
+      return {
+        index: citation.callIndex,
+        toolUseId: detail.tool_use_id,
+        fingerprint: detail.call_fingerprint,
+      };
     }
     const revision = report?.transcript_revision;
     if (!revision) return undefined;
@@ -283,7 +321,10 @@
   }
 
   function callFallback(citation: Citation & { kind: "call" }): string {
-    return m.tool_sequences_message_call({ ordinal: citation.ordinal, callNumber: citation.callIndex + 1 });
+    return m.tool_sequences_message_call({
+      ordinal: citation.ordinal,
+      callNumber: citation.callIndex + 1,
+    });
   }
 
   function omissionText(omission: ToolEffectivenessOmission): string {
@@ -300,7 +341,10 @@
       case "no_result":
         return m.tool_effectiveness_omission_no_result(args);
       case "previews":
-        return m.tool_effectiveness_omission_previews({ ...args, charsLabel: formatCount(omission.kept_chars ?? 0) });
+        return m.tool_effectiveness_omission_previews({
+          ...args,
+          charsLabel: formatCount(omission.kept_chars ?? 0),
+        });
     }
   }
 
@@ -320,7 +364,8 @@
   }
 
   function openSession(event: MouseEvent) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
     event.preventDefault();
     router.navigateToSession(sessionId);
   }
@@ -333,9 +378,11 @@
         <div class="report-title">
           <p class="report-name">{sessionTitle}</p>
           <p>
-            <a href={router.buildSessionHref(sessionId)} onclick={openSession}>{m.tool_effectiveness_open_session()}</a>
-            · {session.agent_label || session.agent} · {session.project}
-            · {m.tool_effectiveness_message_count(countArgs(session.message_count))}
+            <a href={router.buildSessionHref(sessionId)} onclick={openSession}>
+              {m.tool_effectiveness_open_session()}
+            </a>
+            · {session.agent_label || session.agent} · {session.project} ·
+            {m.tool_effectiveness_message_count(countArgs(session.message_count))}
           </p>
         </div>
       {/if}
@@ -349,18 +396,30 @@
 
       <div class="summary" data-testid="tool-effectiveness-summary">
         <div class="summary-row">
-          <span class="summary-label">{m.tool_effectiveness_conclusion_count(countArgs(conclusions.length))}</span>
+          <span class="summary-label">
+            {m.tool_effectiveness_conclusion_count(countArgs(conclusions.length))}
+          </span>
           {#each ASSESSMENTS as assessment (assessment)}
             {@render verdict(assessment, assessmentCount(assessment, counts[assessment]))}
           {/each}
           <span class="summary-note">
-            {m.tool_effectiveness_calls_cited({ ...countArgs(report.call_count), citedLabel: formatCount(citedCallCount) })}
+            {m.tool_effectiveness_calls_cited({
+              ...countArgs(report.call_count),
+              citedLabel: formatCount(citedCallCount),
+            })}
           </span>
         </div>
         <div class="bar" aria-hidden="true">
           {#each ASSESSMENTS as assessment (assessment)}
             {#if counts[assessment] > 0}
-              <span data-kit-tone={ASSESSMENT_TONES[assessment] === "neutral" ? undefined : ASSESSMENT_TONES[assessment]} style:flex={counts[assessment]}></span>
+              <span
+                data-kit-tone={
+                  ASSESSMENT_TONES[assessment] === "neutral"
+                    ? undefined
+                    : ASSESSMENT_TONES[assessment]
+                }
+                style:flex={counts[assessment]}
+              ></span>
             {/if}
           {/each}
         </div>
@@ -392,11 +451,17 @@
                     onclick={() => selectCitation(index, citation.key)}
                   >
                     {#if citation.kind === "message"}
-                      <MessageSquareIcon size={12} aria-hidden="true" />{m.tool_sequences_message({ ordinal: citation.ordinal })}
+                      <MessageSquareIcon size={12} aria-hidden="true" />{m.tool_sequences_message({
+                        ordinal: citation.ordinal,
+                      })}
                     {:else if citation.detail}
                       <span class="citation-tool">{citation.detail.tool_name}</span>
-                      <span class="citation-input">{inputLabel(citation.detail.input_preview)}</span>
-                      <span class="citation-at"><span aria-hidden="true">{"· "}</span>{citationPlace(citation)}</span>
+                      <span class="citation-input">
+                        {inputLabel(citation.detail.input_preview)}
+                      </span>
+                      <span class="citation-at">
+                        <span aria-hidden="true">{"· "}</span>{citationPlace(citation)}
+                      </span>
                     {:else}
                       {callFallback(citation)}
                     {/if}
@@ -686,7 +751,9 @@
     font-size: var(--font-size-xs);
     line-height: 14px;
     cursor: pointer;
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
   }
 
   .citation:hover {

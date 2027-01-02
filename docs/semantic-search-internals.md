@@ -157,19 +157,19 @@ exists:
   version, so the next build takes the existing first-ever full-build path.
   `embeddings activate` and `retire` also open read-write on their direct
   (no-daemon) path (`directGenerationAction` in
-  `cmd/agentsview/embeddings.go`), so against a mismatched `vectors.db` they
-  trigger the same reset and then fail with "generation not found", the reset
-  having removed every generation. `vectors.db` is disposable by design;
+  `internal/cli/vectors/embeddings.go`), so against a mismatched `vectors.db`
+  they trigger the same reset and then fail with "generation not found", the
+  reset having removed every generation. `vectors.db` is disposable by design;
   `sessions.db` is never reset this way.
 - **Read path** (read-only `Open`: CLI reads, direct-install search): `Open`
   succeeds without touching any table, but every subsequent `Search`,
   `StaleActive`, `Generations`, or `ResolveMessageUnits` call fails closed
   with the typed sentinel `vector.ErrMirrorVersionMismatch` ("vector index was
-  built by an incompatible version: run `agentsview embeddings build`") rather
-  than risk misreading rows shaped by a different scheme. The search wiring
-  maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces exactly like
-  the stale-fingerprint gate — semantic search stays wired and returns
-  rebuild-required (HTTP 501) instead of silently unwiring.
+  built by an incompatible version: run `agentsview index embeddings build`")
+  rather than risk misreading rows shaped by a different scheme. The search
+  wiring maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces
+  exactly like the stale-fingerprint gate — semantic search stays wired and
+  returns rebuild-required (HTTP 501) instead of silently unwiring.
 
 The mirror version and the generation fingerprint (next section) are two
 independent gates, and both are required: the version resets incompatible mirror
@@ -182,11 +182,11 @@ The vector index moves through kit's generation lifecycle: **building → active
 retired**. A generation's fingerprint is derived from `model` + `dimension` +
 the params map
 `{max_input_chars, doc_unit_scheme: "run_v1", chunk_overlap_chars}`
-(`vectorGeneration` in `cmd/agentsview/embeddings.go`), plus `query_prefix`,
-`document_prefix`, `input_suffix`, and `request_dimensions` when configured — an
-unset value is omitted from the map rather than included as `""`/`false`, so
-configs written before those keys existed keep their fingerprints.
-`chunk_overlap_chars` is computed by `vector.ChunkOverlap` —
+(`VectorGeneration` in `internal/cli/vectors/embeddings.go`), plus
+`query_prefix`, `document_prefix`, `input_suffix`, and `request_dimensions` when
+configured — an unset value is omitted from the map rather than included as
+`""`/`false`, so configs written before those keys existed keep their
+fingerprints. `chunk_overlap_chars` is computed by `vector.ChunkOverlap` —
 `max_input_chars * 15 / 100` — the same function `Open` uses for kit's
 `SplitOptions`, so the split behavior and its fingerprint can never drift apart.
 Changing any input — the model, the dimension, whether reduced output dimensions
@@ -706,18 +706,21 @@ covers the invariants.
 
 ## Error taxonomy
 
-CLI and MCP hybrid requests opt into one keyword-only retry after
-`ErrSemanticUnavailable`. A successful retry returns
-`effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only requests
-and HTTP callers that leave `allow_keyword_fallback` off still receive the
-errors below.
+SQLite runs both hybrid lookups concurrently.
+
+After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
+the palette, CLI, and MCP let the keyword lookup finish or run it once if it
+never started. The response reports `effective_mode: hybrid_keyword` and a
+reason in `note`. Semantic-only requests, HTTP callers that leave
+`allow_keyword_fallback` off, and searches with CLI `--require-both` or MCP
+`require_both: true` still receive the errors below.
 
 Two sentinel errors classify semantic/hybrid failures:
 
-| Sentinel                 | Meaning                                                                                                                                        | HTTP |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `ErrSemanticUnavailable` | Not enabled/configured, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
-| `ErrSemanticTransient`   | Embeddings endpoint unreachable or timed out at query time — retryable                                                                         | 503  |
+| Sentinel                 | Meaning                                                                                                                                                             | HTTP |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| `ErrSemanticUnavailable` | Not enabled/configured, local model missing, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
+| `ErrSemanticTransient`   | Embeddings endpoint unreachable or timed out at query time — retryable                                                                                              | 503  |
 
 `vector.ErrMirrorVersionMismatch` is not a third sentinel at this layer: the
 search wiring translates it onto `ErrSemanticUnavailable`, preserving its

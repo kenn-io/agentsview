@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -18,7 +19,7 @@ func newReplicaCommand(backend storage.Replica, extra ...*cobra.Command) *cobra.
 	cmd := &cobra.Command{
 		Use:          backend.Name(),
 		Short:        backend.DisplayName() + " sync and serve commands",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -42,6 +43,9 @@ func newReplicaPushCommand(backend storage.Replica) *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := cli.RejectBlankLists(cmd, "projects", "exclude-projects"); err != nil {
+				return err
+			}
 			targetName := ""
 			if len(args) == 1 {
 				targetName = args[0]
@@ -143,11 +147,11 @@ func newReplicaServeCommand(backend storage.Replica) *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			appCfg, basePath, err := loadReplicaServeConfig(cmd)
 			if err != nil {
-				fatal("%v", err)
+				cli.Fatal("%v", err)
 			}
 			watch, err := loadReplicaServeWatch(cmd, appCfg)
 			if err != nil {
-				fatal("%v", err)
+				cli.Fatal("%v", err)
 			}
 			runReplicaServe(cmd.Context(), backend, appCfg, basePath, watch, pprofEnabled)
 		},
@@ -157,7 +161,7 @@ func newReplicaServeCommand(backend storage.Replica) *cobra.Command {
 		"",
 		"URL prefix for reverse-proxy subpath (e.g. /agentsview)",
 	)
-	addPprofFlag(cmd, &pprofEnabled)
+	cli.AddPprofFlag(cmd, &pprofEnabled)
 	if backend.Name() == "pg" {
 		cmd.Short = "Serve from PostgreSQL (read-only API; --push-watch also ingests)"
 		cmd.Flags().Bool("push-watch", false, "Ingest and continuously push a local archive in this process")
