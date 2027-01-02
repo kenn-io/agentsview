@@ -24,8 +24,7 @@ func (g jobCaddyGuard) Close() error {
 
 // newCaddyGuard assigns the started Caddy process to a job object configured to
 // kill its processes when the last handle to the job closes. The server holds
-// that handle for its lifetime, so when the server is terminated -- including
-// the uncatchable TerminateProcess that `serve stop` issues on Windows -- the
+// that handle for its lifetime, so even when the server is force-killed, the
 // OS tears down the job and the managed Caddy child with it, instead of leaving
 // Caddy holding the public port. On any failure it returns a no-op guard so the
 // caller can keep running with the prior (leak-prone) behavior.

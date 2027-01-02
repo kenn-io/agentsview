@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/signal"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +115,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		_ = store.Close()
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
-	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
+	ctx, stop := serverShutdownContext(ctx)
 	warmer := vectors.NewQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime

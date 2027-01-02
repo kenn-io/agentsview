@@ -3,9 +3,15 @@
 package daemonctl
 
 import (
+	"context"
+	"errors"
+	"log"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -27,9 +33,50 @@ func configureServeBackgroundCommand(cmd *exec.Cmd) {
 	}
 }
 
-// terminateProcess stops the server. Windows does not deliver POSIX signals to
-// a background process, so there is no graceful equivalent of SIGTERM here; the
-// process is killed and serve stop removes its runtime record afterward.
+func stopEventName(pid int) *uint16 {
+	// A stop over SSH can come from a different Windows session.
+	name, _ := windows.UTF16PtrFromString(`Global\agentsview-stop-` + strconv.Itoa(pid))
+	return name
+}
+
+// NotifyStop cancels the server context when serve stop signals its event.
+// Console signals can't reach the background server's separate console.
+func NotifyStop(ctx context.Context) (context.Context, func()) {
+	event, err := windows.CreateEvent(nil, 0, 0, stopEventName(os.Getpid()))
+	if err != nil {
+		if event != 0 {
+			_ = windows.CloseHandle(event)
+		}
+		log.Printf("creating server stop event: %v", err)
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
+		cancel()
+	}()
+	return ctx, func() {
+		_ = windows.SetEvent(event)
+		<-done
+		_ = windows.CloseHandle(event)
+	}
+}
+
+// Older servers and managed Caddy have no stop event. Kill them immediately.
 func terminateProcess(proc *os.Process) error {
-	return proc.Kill()
+	event, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, stopEventName(proc.Pid))
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return proc.Kill()
+	}
+	if err == nil {
+		err = windows.SetEvent(event)
+		_ = windows.CloseHandle(event)
+	}
+	if err != nil {
+		// Let the caller wait and recheck process identity before forcing exit.
+		log.Printf("signalling server stop event: %v", err)
+	}
+	return nil
 }

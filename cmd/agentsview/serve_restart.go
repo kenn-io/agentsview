@@ -9,14 +9,15 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/server"
 )
 
-// shutdownSignals lists the signals that stop a server.
-func shutdownSignals() []os.Signal {
+func serverShutdownContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	// Closing the terminal sends SIGHUP to serve but not to insight agents,
 	// which run in their own process groups. Catching an ignored SIGHUP would
@@ -24,11 +25,16 @@ func shutdownSignals() []os.Signal {
 	if !signal.Ignored(syscall.SIGHUP) {
 		signals = append(signals, syscall.SIGHUP)
 	}
-	return signals
+	ctx, stop := signal.NotifyContext(ctx, signals...)
+	ctx, cleanup := daemonctl.NotifyStop(ctx)
+	return ctx, sync.OnceFunc(func() {
+		stop()
+		cleanup()
+	})
 }
 
 func runServeLoop(ctx context.Context, cfg config.Config, opts serveOptions, port int, run func(context.Context, config.Config, serveOptions, int) error) error {
-	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
+	ctx, stop := serverShutdownContext(ctx)
 	defer stop()
 	exe := os.Args[0]
 	var release func()
