@@ -203,6 +203,10 @@ The latest release is
   Kenn app private beta once per data directory. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it.
 
+- AgentsView uses less memory on computers with 32 GB or less, at the cost of
+  some CPU time while large pages load. See
+  [Memory Behavior](/docs/configuration/#memory-behavior).
+
 **Bug fixes**
 
 - The Friction Log now reviews your longest sessions. It skips a session only

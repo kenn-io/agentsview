@@ -21,6 +21,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/gofrs/flock"
+	"github.com/shirou/gopsutil/v4/mem"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
@@ -166,25 +167,58 @@ type serveOptions struct {
 	ReloadConfig func() (config.Config, error)
 }
 
-// serveMemoryLimitBytes is the default Go soft memory limit for the
-// long-running serve daemon. It provides a backstop well above
-// the live heap of concurrent large analytics requests, about 350 MB each
-// on a 30k-session archive, so normal GC pacing runs during them. A lower
-// limit made those requests collect back to back. SQLite memory allocated
-// through cgo sits outside the limit.
-const serveMemoryLimitBytes = 4 << 30
+// The serve daemon sizes its Go heap to the computer's memory, so it leaves
+// room for other apps on a laptop. Its soft memory limit is a share of that
+// memory. The ceiling sits well above the live heap of concurrent large
+// analytics requests, about 350 MB each on a 30k-session archive, so normal GC
+// pacing runs during them. The floor sits just above three different Activity
+// reports at once, about 1.8 GB live on that archive. A limit below the live heap
+// cannot be met, so it only makes the daemon collect back to back. SQLite memory
+// allocated through cgo sits outside the limit.
+//
+// Most of the heap during those requests is garbage waiting for a collection, so
+// small computers also collect at half the usual growth.
+const (
+	serveMemoryShare     = 16
+	minServeMemoryLimit  = 2 << 30
+	maxServeMemoryLimit  = 4 << 30
+	smallComputerMemory  = 32 << 30
+	smallComputerPercent = 50
+)
 
-// applyServeMemoryLimit installs the default soft memory limit unless
-// the operator already set one via GOMEMLIMIT. Only the serve daemon
-// is capped: one-shot CLI commands exit immediately, and the resync
-// worker child returns all memory to the OS when it exits, so a cap
-// would only slow its full-archive rebuild down. The serve daemon passes
-// debug.SetMemoryLimit as setLimit.
-func applyServeMemoryLimit(setLimit func(int64) int64) {
-	if os.Getenv("GOMEMLIMIT") != "" {
-		return
+// serveMemoryLimit returns the default limit for a computer with total bytes
+// of memory. Zero means the size is unknown and keeps the ceiling.
+func serveMemoryLimit(total uint64) int64 {
+	if total == 0 {
+		return maxServeMemoryLimit
 	}
-	setLimit(serveMemoryLimitBytes)
+	return int64(min(max(total/serveMemoryShare, minServeMemoryLimit), maxServeMemoryLimit))
+}
+
+// computerMemory returns the installed memory in bytes, or zero when the
+// operating system does not report it.
+func computerMemory() uint64 {
+	stat, err := mem.VirtualMemory()
+	if err != nil {
+		log.Printf("reading installed memory: %v", err)
+		return 0
+	}
+	return stat.Total
+}
+
+// applyServeMemoryDefaults installs the soft memory limit and GC percent for a
+// computer with total bytes of memory. GOMEMLIMIT and GOGC each keep the
+// operator's choice. Only the serve daemon is tuned: one-shot CLI commands exit
+// immediately, and the resync worker child returns all memory to the OS when it
+// exits, so a cap would only slow its full-archive rebuild down. The serve
+// daemon passes debug.SetMemoryLimit and debug.SetGCPercent.
+func applyServeMemoryDefaults(total uint64, setLimit func(int64) int64, setPercent func(int) int) {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		setLimit(serveMemoryLimit(total))
+	}
+	if os.Getenv("GOGC") == "" && total > 0 && total <= smallComputerMemory {
+		setPercent(smallComputerPercent)
+	}
 }
 
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
@@ -206,7 +240,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		cfg.NoSync = true
 	}
 	start := time.Now()
-	applyServeMemoryLimit(debug.SetMemoryLimit)
+	applyServeMemoryDefaults(computerMemory(), debug.SetMemoryLimit, debug.SetGCPercent)
 
 	if err := managedcaddy.ValidateServeConfig(cfg); err != nil {
 		cli.Fatal("invalid serve config: %v", err)
