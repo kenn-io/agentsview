@@ -57,3 +57,54 @@ func TestOmnigentRejectsDamagedToolCallIDs(t *testing.T) {
 	)
 	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 }
+
+func TestOmnigentRejectsDamagedUsageModelKeys(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		payload []byte
+	}{
+		{
+			name:    "surrogate_then_replacement",
+			payload: []byte(`{"by_model":{"m-\ud83d":{"output_tokens":30},"m-\ufffd":{"output_tokens":40}}}`),
+		},
+		{
+			name:    "replacement_then_surrogate",
+			payload: []byte(`{"by_model":{"m-\ufffd":{"output_tokens":40},"m-\ud83d":{"output_tokens":30}}}`),
+		},
+		{
+			name:    "raw_invalid_utf8_then_replacement",
+			payload: append(append([]byte(`{"by_model":{"m-`), 0xff), []byte(`":{"output_tokens":30},"m-\ufffd":{"output_tokens":40}}}`)...),
+		},
+		{
+			name:    "replacement_then_raw_invalid_utf8",
+			payload: append(append([]byte(`{"by_model":{"m-\ufffd":{"output_tokens":40},"m-`), 0xff), []byte(`":{"output_tokens":30}}}`)...),
+		},
+		{
+			name:    "single_damaged_model_key",
+			payload: []byte(`{"by_model":{"m-\ud83d":{"output_tokens":30}}}`),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			events, err := omnigentUsageEvents("omnigent:s1", "fallback", tc.payload)
+			require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+			assert.Nil(t, events)
+		})
+	}
+
+	t.Run("valid_utf8_models_sum_all_tokens", func(t *testing.T) {
+		t.Parallel()
+		events, err := omnigentUsageEvents(
+			"omnigent:s1",
+			"fallback",
+			[]byte(`{"by_model":{"m-a":{"output_tokens":30},"m-b":{"output_tokens":40}}}`),
+		)
+		require.NoError(t, err)
+		require.Len(t, events, 2)
+		assert.Equal(t, 70, events[0].OutputTokens+events[1].OutputTokens)
+	})
+}

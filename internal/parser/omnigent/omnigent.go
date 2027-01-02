@@ -3,6 +3,7 @@
 package omnigent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -742,9 +743,12 @@ func parseOmnigentConversationFromDB(
 		sess.RelationshipType = parser.RelContinuation
 	}
 
-	usageEvents := omnigentUsageEvents(
+	usageEvents, err := omnigentUsageEvents(
 		sess.ID, conv.modelOverride, conv.sessionUsage,
 	)
+	if err != nil {
+		return nil, err
+	}
 	parser.AccumulateMessageTokenUsage(&sess, messages)
 	totalUsageOutput := 0
 	hasUsageOutput := false
@@ -1159,25 +1163,81 @@ func (u omnigentTokenUsage) event(sessionID, model string) parser.ParsedUsageEve
 	}
 }
 
+func validateOmnigentUsageModelKeys(raw []byte) error {
+	dec := jsontext.NewDecoder(
+		bytes.NewReader(raw),
+		jsontext.AllowInvalidUTF8(true),
+		jsontext.AllowDuplicateNames(true),
+	)
+	if dec.PeekKind() != '{' {
+		return nil
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		rawKey, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		var key string
+		if err := jsonutil.Unmarshal(rawKey, &key); err != nil {
+			return err
+		}
+		if key == "by_model" && dec.PeekKind() == '{' {
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+			for dec.PeekKind() != '}' {
+				modelKeyRaw, err := dec.ReadValue()
+				if err != nil {
+					return err
+				}
+				if !modelKeyRaw.IsValid() {
+					return jsonutil.ErrInvalidStrictString
+				}
+				if err := dec.SkipValue(); err != nil {
+					return err
+				}
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := dec.SkipValue(); err != nil {
+			return err
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
 // omnigentUsageEvents decodes the session_usage blob (zstd-framed on newer
 // builds, plaintext JSON on older ones) into a single session-level usage
 // event, plus per-model breakdown when present.
 func omnigentUsageEvents(
 	sessionID, fallbackModel string, raw []byte,
-) []parser.ParsedUsageEvent {
+) ([]parser.ParsedUsageEvent, error) {
 	text, err := decodeOmnigentCompressed(raw)
 	if err != nil || strings.TrimSpace(text) == "" {
-		return nil
+		return nil, nil
+	}
+	if err := validateOmnigentUsageModelKeys([]byte(text)); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, fmt.Errorf("decoding omnigent session_usage: %w", err)
+		}
+		return nil, nil
 	}
 	var usage struct {
 		omnigentTokenUsage
 		ByModel map[string]omnigentTokenUsage `json:"by_model"`
 	}
 	if jsonutil.Unmarshal([]byte(text), &usage) != nil {
-		return nil
+		return nil, nil
 	}
 	if usage.omnigentTokenUsage == (omnigentTokenUsage{}) && len(usage.ByModel) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	if len(usage.ByModel) > 0 {
@@ -1229,14 +1289,14 @@ func omnigentUsageEvents(
 				)
 			}
 		}
-		return events
+		return events, nil
 	}
 
 	fallbackModel = strings.TrimSpace(fallbackModel)
 	if fallbackModel == "" {
 		fallbackModel = "unknown"
 	}
-	return []parser.ParsedUsageEvent{usage.event(sessionID, fallbackModel)}
+	return []parser.ParsedUsageEvent{usage.event(sessionID, fallbackModel)}, nil
 }
 
 // omnigent compression framing (db/compression.py): a value starting with a

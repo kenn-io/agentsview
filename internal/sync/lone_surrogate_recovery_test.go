@@ -1295,6 +1295,80 @@ func TestDamagedContainerAndSiblingIsolation(t *testing.T) {
 		}
 	})
 
+	t.Run("omnigent_damaged_usage_model_keys_preserve_archived_usage", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"full", "watch", "cold_changed_path"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				dbPath := writeOmnigentSplitSyncDB(t, root, 1)
+
+				conn, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE omnigent_conversation_metadata SET session_usage = ? WHERE id = 'conv_0000'`,
+					`{"by_model":{"model-a":{"output_tokens":30},"model-b":{"output_tokens":40}}}`,
+				)
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+
+				archive := dbtest.OpenTestDB(t)
+				eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentOmnigent: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(eng.Close)
+
+				stats := eng.SyncAll(ctx, nil)
+				require.Equal(t, 0, stats.Failed)
+				require.Equal(t, 1, stats.Synced)
+				before, err := archive.GetSessionFull(ctx, "omnigent:0:conv_0000")
+				require.NoError(t, err)
+				require.NotNil(t, before)
+				require.True(t, before.HasTotalOutputTokens)
+				require.Equal(t, 70, before.TotalOutputTokens)
+
+				conn, err = sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE omnigent_conversation_metadata SET session_usage = ? WHERE id = 'conv_0000'`,
+					`{"by_model":{"m-\ud83d":{"output_tokens":30},"m-\ufffd":{"output_tokens":40}}}`,
+				)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(ctx,
+					`UPDATE conversations SET updated_at = 1700000500 WHERE id = 'conv_0000'`,
+				)
+				require.NoError(t, err)
+				require.NoError(t, conn.Close())
+				future := time.Now().Add(2 * time.Second)
+				require.NoError(t, os.Chtimes(dbPath, future, future))
+
+				switch mode {
+				case "full":
+					stats := eng.SyncAll(ctx, nil)
+					assert.GreaterOrEqual(t, stats.Failed, 1)
+				case "watch":
+					err := eng.ReconcileWatchRoots(ctx, []string{root}, false)
+					require.Error(t, err)
+				case "cold_changed_path":
+					coldEng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+						AgentDirs: map[parser.AgentType][]string{parser.AgentOmnigent: {root}},
+						Machine:   "local",
+					})
+					t.Cleanup(coldEng.Close)
+					coldEng.SyncPaths([]string{dbPath})
+				}
+
+				after, err := archive.GetSessionFull(ctx, "omnigent:0:conv_0000")
+				require.NoError(t, err)
+				require.NotNil(t, after)
+				assert.Nil(t, after.SourceMissingAt)
+				assert.True(t, after.HasTotalOutputTokens)
+				assert.Equal(t, 70, after.TotalOutputTokens)
+			})
+		}
+	})
+
 	t.Run("shelley_damaged_tool_call_id_preserves_damaged_and_updates_sibling", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()

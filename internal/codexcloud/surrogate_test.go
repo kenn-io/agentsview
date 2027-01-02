@@ -196,4 +196,50 @@ func TestFetchThreadRejectsDamagedIdentifiers(t *testing.T) {
 		_, err := decodeUsageReply([]byte(`{"data_as_of":"2026-01-01T00:00:00Z","threads":[{"thread_id":"t-\ud83d","credits":"1.0"}]}`))
 		require.ErrorIs(t, err, ErrProtocolChange)
 	})
+
+	t.Run("damaged_saved_descendants_quarantined_and_rebuilt", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		store := NewStore(root)
+		require.NoError(t, store.SaveThread(fetchKey, "child-a", ThreadState{CountedUnder: "root-1"}))
+		require.NoError(t, store.SaveThread(fetchKey, "child-b", ThreadState{CountedUnder: "root-1"}))
+		descPath, err := store.path(fetchKey, "root-1", ".descendants.json")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(descPath, []byte(`["child-\ud83d","child-\ud83e"]`), 0o600))
+
+		ids, err := store.LoadDescendants(fetchKey, "root-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"child-a", "child-b"}, ids)
+		assert.FileExists(t, descPath+".corrupt")
+	})
+
+	t.Run("damaged_saved_account_refresh_key_quarantined", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		store := NewStore(root)
+		require.NoError(t, store.SaveAccount(fetchKey, AccountState{AccountID: "acct-1"}))
+		acctPath, err := store.path(fetchKey, "account", ".json")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(acctPath, []byte(`{"account_id":"acct-1","refresh":{"root-\ud83d":{}}}`), 0o600))
+
+		acct, err := store.LoadAccount(fetchKey)
+		require.NoError(t, err)
+		assert.Empty(t, acct.Refresh)
+		assert.FileExists(t, acctPath+".corrupt")
+	})
+
+	t.Run("saved_thread_listing_with_lone_surrogate_round_trips_strictly", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		st := ThreadState{
+			UpdatedAt: 1700000000,
+			Listing:   jsontext.Value(`{"id":"thread-1","preview":"bad \ud83d title","updatedAt":1700000000}`),
+		}
+		require.NoError(t, store.SaveThread(fetchKey, "thread-1", st))
+		loaded, err := store.LoadThread(fetchKey, "thread-1")
+		require.NoError(t, err)
+		assert.Equal(t, int64(1700000000), loaded.UpdatedAt)
+		assert.True(t, loaded.Listing.IsValid())
+		assert.Contains(t, string(loaded.Listing), "\ufffd")
+	})
 }

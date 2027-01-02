@@ -331,7 +331,7 @@ func (s *Store) loadRebuiltList(key AccountKey, id, suffix string, match func(Th
 		return nil, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
 	var ids []string
-	decodeErr := jsonutil.Unmarshal(data, &ids)
+	decodeErr := json.Unmarshal(data, &ids)
 	if decodeErr == nil {
 		return ids, nil
 	}
@@ -452,7 +452,7 @@ func loadFound[T any](s *Store, path string, v *T) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
-	decodeErr := jsonutil.Unmarshal(data, v)
+	decodeErr := json.Unmarshal(data, v)
 	if decodeErr == nil {
 		return true, nil
 	}
@@ -476,6 +476,9 @@ func save(path string, v any) error {
 	data, err := jsonutil.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", filepath.Base(path), err)
+	}
+	if !jsontext.Value(data).IsValid() {
+		data = []byte(jsonutil.SanitizeRawJSON(jsontext.Value(data)))
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("codex-cloud: create state directory: %w", err)
