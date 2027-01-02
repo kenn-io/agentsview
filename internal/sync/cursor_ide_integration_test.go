@@ -1489,3 +1489,60 @@ func TestCursorIDEIncompleteHeadersAbortEmptyRebuild(t *testing.T) {
 	assert.Equal(t, "b1", messages[0].SourceUUID)
 	assert.Equal(t, "b2", messages[1].SourceUUID)
 }
+
+func TestCursorIDEDamagedToolCallIDPreservesArchiveAndReportsFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "state.vscdb")
+	cleanComposer := cursorIDERetentionComposer("11111111-1111-4111-8111-111111111111", 0, 2)
+	damagedComposer := cursorIDERetentionComposer("22222222-2222-4222-8222-222222222222", 0, 4)
+	createCursorIDEStateDB(t, path, []cursorIDESyncComposer{cleanComposer, damagedComposer})
+
+	engine, database := newCursorIDESyncEngine(t, root)
+	t.Cleanup(engine.Close)
+	initial := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 2, initial.Synced)
+	require.Equal(t, 0, initial.Failed)
+
+	const cleanID = "cursor-ide:11111111-1111-4111-8111-111111111111"
+	const damagedID = "cursor-ide:22222222-2222-4222-8222-222222222222"
+
+	// Introduce a damaged toolCallId in the second archived composer while the
+	// first composer remains clean.
+	execCursorIDEStateDB(t, path,
+		`UPDATE cursorDiskKV SET value = ? WHERE key = ?`,
+		`{"type":2,"text":"","createdAt":"2026-06-21T07:27:30.000Z","toolFormerData":{"toolCallId":"c-\ud83d","name":"read_file","rawArgs":"{}","result":"OUT"}}`,
+		"bubbleId:22222222-2222-4222-8222-222222222222:b2",
+	)
+
+	// Full sync must report incomplete recovery / failure and preserve all four
+	// archived messages of the damaged composer without marking it missing.
+	fullStats := engine.SyncAll(t.Context(), nil)
+	assert.Greater(t, fullStats.Failed, 0)
+	assert.False(t, fullStats.ProcessingComplete())
+
+	checkPreserved := func() {
+		t.Helper()
+		sess, err := database.GetSessionFull(t.Context(), damagedID)
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Nil(t, sess.SourceMissingAt)
+		msgs, err := database.GetMessages(t.Context(), damagedID, 0, 100, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+
+		cleanSess, err := database.GetSessionFull(t.Context(), cleanID)
+		require.NoError(t, err)
+		require.NotNil(t, cleanSess)
+		assert.Nil(t, cleanSess.SourceMissingAt)
+		cleanMsgs, err := database.GetMessages(t.Context(), cleanID, 0, 100, true)
+		require.NoError(t, err)
+		require.Len(t, cleanMsgs, 2)
+	}
+	checkPreserved()
+
+	// Watch reconciliation must likewise preserve the damaged composer's
+	// archived presence and messages instead of tombstoning it.
+	_ = engine.ReconcileProviderRoots(t.Context(), parser.AgentCursorIDE, []string{root})
+	checkPreserved()
+}

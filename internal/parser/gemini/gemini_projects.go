@@ -3,12 +3,12 @@ package gemini
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -62,7 +62,7 @@ func BuildGeminiProjectMap(
 	)
 	if err == nil {
 		var pf geminiProjectsFile
-		if err := jsonutil.Unmarshal(data, &pf); err == nil {
+		if err := json.Unmarshal(data, &pf); err == nil {
 			addProjectPaths(ctx, result, pf.Projects)
 		}
 	}
@@ -72,7 +72,7 @@ func BuildGeminiProjectMap(
 	)
 	if err == nil {
 		var tf geminiTrustedFoldersFile
-		if err := jsonutil.Unmarshal(tfData, &tf); err == nil {
+		if err := json.Unmarshal(tfData, &tf); err == nil {
 			paths := make(
 				map[string]string, len(tf.TrustedFolders),
 			)

@@ -41,7 +41,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithChangedPathClassifier(vsCopilotClassifyPath),
 				sourceset.WithMemberLookup(vsCopilotFindMember),
 				sourceset.WithContextFingerprint(vsCopilotFingerprintSourceContext),
-				sourceset.WithContextContainerParse(vsCopilotParseContainer),
+				sourceset.WithContainerParseOutcome(vsCopilotParseContainerOutcome),
 				sourceset.WithContextMemberParse(vsCopilotParseMemberContext),
 				// Every conversation in a trace shares the trace's content hash.
 				sourceset.WithContainerHashStamping(),
@@ -971,9 +971,9 @@ func vsCopilotParseMemberContext(
 	return &parser.ParseResult{Session: *sess, Messages: msgs}, nil
 }
 
-func vsCopilotParseContainer(
+func vsCopilotParseContainerOutcome(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, error) {
+) (parser.ParseOutcome, error) {
 	seen := map[string]struct{}{}
 	var ids []string
 	err := ForEachVisualStudioCopilotFileConversationID(
@@ -986,33 +986,49 @@ func vsCopilotParseContainer(
 			return nil
 		})
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
 	project := parser.FirstNonEmptyJSONLString(req.Source.ProjectHint, "visualstudio")
-	var firstDamagedErr error
-	results := make([]parser.ParseResult, 0, len(ids))
+	var sourceErrors []parser.SourceError
+	results := make([]parser.ParseResultOutcome, 0, len(ids))
 	for _, id := range ids {
 		sess, msgs, err := parseVisualStudioCopilotConversation(
 			ctx, src.Container, id, project, req.Machine,
 		)
 		if err != nil {
 			if errors.Is(err, errVSCopilotDamagedID) {
-				if firstDamagedErr == nil {
-					firstDamagedErr = err
-				}
+				virtualPath := parser.VisualStudioCopilotVirtualPath(src.Container, id)
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   virtualPath,
+					DisplayPath: virtualPath,
+					SessionID:   "visualstudio-copilot:" + id,
+					Err:         err,
+				})
 				continue
 			}
-			return nil, err
+			return parser.ParseOutcome{}, err
 		}
 		if sess == nil {
 			continue
 		}
-		results = append(results, parser.ParseResult{Session: *sess, Messages: msgs})
+		results = append(results, parser.ParseResultOutcome{
+			Result:      parser.ParseResult{Session: *sess, Messages: msgs},
+			DataVersion: parser.DataVersionCurrent,
+		})
 	}
-	if len(results) == 0 && firstDamagedErr != nil {
-		return nil, firstDamagedErr
+	if len(results) == 0 && len(sourceErrors) == 0 {
+		return parser.ParseOutcome{
+			ResultSetComplete: true,
+			ForceReplace:      parser.IsRegularFile(src.Container),
+			SkipReason:        parser.SkipNoSession,
+		}, nil
 	}
-	return results, nil
+	return parser.ParseOutcome{
+		Results:           results,
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
+		ForceReplace:      true,
+	}, nil
 }
 
 const vsCopilotUncacheableSpanSentinel = "uncacheable"
@@ -1047,11 +1063,13 @@ func visualStudioCopilotTraceUnderRoot(
 }
 
 func visualStudioCopilotProviderCapabilities() parser.Capabilities {
+	source := sourceset.MultiSessionContainerSourceCapabilities(
+		parser.CapabilitySupported,
+		parser.CapabilitySupported,
+	)
+	source.PerSessionErrors = parser.CapabilitySupported
 	return parser.Capabilities{
-		Source: sourceset.MultiSessionContainerSourceCapabilities(
-			parser.CapabilitySupported,
-			parser.CapabilitySupported,
-		),
+		Source: source,
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,

@@ -1402,7 +1402,7 @@ func TestCursorIDEContainerParseSkipsDamagedComposerWithoutBlockingSiblings(t *t
 	})
 
 	var gotIDs []string
-	err := cursorIDEParseContainerEach(t.Context(), sourceset.MultiSessionSource{
+	outcome, err := cursorIDEParseContainerEach(t.Context(), sourceset.MultiSessionSource{
 		Container: dbPath,
 		Path:      dbPath,
 	}, parser.ParseRequest{Machine: "devbox"}, func(res parser.ParseResult) error {
@@ -1410,6 +1410,11 @@ func TestCursorIDEContainerParseSkipsDamagedComposerWithoutBlockingSiblings(t *t
 		return nil
 	})
 	require.NoError(t, err)
+	assert.False(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace)
+	require.Len(t, outcome.SourceErrors, 1)
+	assert.Equal(t, "cursor-ide:22222222-2222-4222-8222-222222222222", outcome.SourceErrors[0].SessionID)
+	assert.ErrorIs(t, outcome.SourceErrors[0].Err, jsonutil.ErrInvalidStrictString)
 	assert.Equal(t, []string{
 		"cursor-ide:11111111-1111-4111-8111-111111111111",
 		"cursor-ide:33333333-3333-4333-8333-333333333333",

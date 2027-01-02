@@ -138,6 +138,8 @@ func TestRejectsGenuineDuplicateKeysWhileDeduplicatingCollidingDamagedKeys(t *te
 			require.Error(t, Unmarshal(raw, &dst))
 			require.Error(t, UnmarshalRead(bytes.NewReader(raw), &dst))
 			require.Error(t, UnmarshalDecode(NewDecoder(bytes.NewReader(raw)), &dst))
+			_, decErr := NewDecoder(bytes.NewReader(raw)).ReadValue()
+			require.Error(t, decErr)
 			assert.False(t, IsValid(raw))
 
 			_, err := Marshal(jsontext.Value(raw))

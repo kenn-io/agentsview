@@ -495,15 +495,14 @@ func UnmarshalDecode(dec *jsontext.Decoder, out any, opts ...json.Options) error
 }
 
 // NewDecoder returns a jsontext.Decoder that replaces invalid UTF-8 and lone
-// UTF-16 surrogates with U+FFFD and allows raw token slicing past colliding
-// damaged object keys so downstream Unmarshal / UnmarshalDecode calls can
-// enforce strict unique-key rules per value.
+// UTF-16 surrogates with U+FFFD while preserving strict duplicate-name checks
+// unless opts explicitly enables jsontext.AllowDuplicateNames.
 func NewDecoder(r io.Reader, opts ...jsontext.Options) *jsontext.Decoder {
 	if len(opts) == 0 {
-		return jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+		return jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true))
 	}
-	all := make([]jsontext.Options, 0, len(opts)+2)
-	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	all := make([]jsontext.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
 	return jsontext.NewDecoder(r, json.JoinOptions(all...))
 }

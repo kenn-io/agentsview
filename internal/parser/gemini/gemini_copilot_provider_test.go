@@ -659,3 +659,16 @@ func TestGeminiProviderCwd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, len(folders), count)
 }
+
+func TestGeminiProjectMetadataRejectsDuplicateKeys(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"), `{"projects":{"/workspace/excluded":"secret","/workspace/excluded":"allowed"}}`)
+	assert.Empty(t, BuildGeminiProjectMap(root))
+
+	provider, ok := newTestProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	testkit.WriteSourceFile(t, filepath.Join(root, "tmp", "allowed", geminiChatsDir, "session-2026-06-19T12-00-test.json"), `{"sessionId":"test","messages":[{"type":"user","content":"hello"}]}`)
+	err := provider.(*geminiProvider).DiscoverEach(t.Context(), func(parser.SourceRef) error { return nil })
+	require.Error(t, err)
+}

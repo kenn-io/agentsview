@@ -63,6 +63,13 @@ linters:
           - forbidigo
         path: '^internal/parser/fx/'
         text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
+      # Gemini project identity metadata uses strict JSON decoding so duplicate keys
+      # or invalid UTF-8 in projects.json / trustedFolders.json fail instead of
+      # misattributing excluded workspaces.
+      - linters:
+          - forbidigo
+        path: '^internal/parser/(discovery_disk_map|gemini/gemini_projects)\.go$'
+        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

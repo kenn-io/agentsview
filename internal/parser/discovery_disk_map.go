@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // DiscoveryDiskMap is a short-lived, disk-backed lookup used when discovery
@@ -330,7 +330,7 @@ func (m *DiscoveryDiskMap) decodeGeminiProjects(ctx context.Context, path string
 			}
 			absolutePath := key.String()
 			var name string
-			if err := jsonutil.UnmarshalDecode(dec, &name); err != nil {
+			if err := json.UnmarshalDecode(dec, &name); err != nil {
 				return err
 			}
 			if err := m.addGeminiPath(ctx, absolutePath, name, true); err != nil {
@@ -346,7 +346,7 @@ func (m *DiscoveryDiskMap) decodeGeminiTrustedFolders(ctx context.Context, path 
 	return decodeJSONArrayField(path, "trustedFolders", func(dec *jsontext.Decoder) error {
 		for dec.PeekKind() != jsontext.KindEndArray {
 			var folder string
-			if err := jsonutil.UnmarshalDecode(dec, &folder); err != nil {
+			if err := json.UnmarshalDecode(dec, &folder); err != nil {
 				return err
 			}
 			if err := m.addGeminiPath(ctx, folder, "", false); err != nil {
@@ -381,7 +381,7 @@ func decodeJSONField(
 		return err
 	}
 	defer file.Close()
-	dec := jsonutil.NewDecoder(file)
+	dec := jsontext.NewDecoder(file)
 	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}

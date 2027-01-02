@@ -157,15 +157,19 @@ func TestVisualStudioCopilotContainerParseIsolatesDamagedSpanIDToAffectedConvers
 		`]}]}]}]}` + "\n"
 	require.NoError(t, os.WriteFile(tracePath, []byte(raw), 0o644))
 
-	results, err := vsCopilotParseContainer(t.Context(), sourceset.MultiSessionSource{
+	outcome, err := vsCopilotParseContainerOutcome(t.Context(), sourceset.MultiSessionSource{
 		Root:      dir,
 		Container: tracePath,
 	}, parser.ParseRequest{Machine: "local"})
 	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, "visualstudio-copilot:conv-good", results[0].Session.ID)
-	require.Len(t, results[0].Messages, 2)
-	assert.Equal(t, "Good reply", results[0].Messages[1].Content)
+	assert.False(t, outcome.ResultSetComplete)
+	require.Len(t, outcome.SourceErrors, 1)
+	assert.Equal(t, "visualstudio-copilot:conv-bad", outcome.SourceErrors[0].SessionID)
+	assert.ErrorIs(t, outcome.SourceErrors[0].Err, errVSCopilotDamagedID)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "visualstudio-copilot:conv-good", outcome.Results[0].Result.Session.ID)
+	require.Len(t, outcome.Results[0].Result.Messages, 2)
+	assert.Equal(t, "Good reply", outcome.Results[0].Result.Messages[1].Content)
 }
 
 func TestVisualStudioCopilotMixedSurrogateEscapesDoNotSynthesizeValidIDs(t *testing.T) {
@@ -195,14 +199,16 @@ func TestVisualStudioCopilotMixedSurrogateEscapesDoNotSynthesizeValidIDs(t *test
 	assert.Empty(t, msgs[0].ToolCalls)
 
 	// Container parse must produce the same result.
-	results, err := vsCopilotParseContainer(t.Context(), sourceset.MultiSessionSource{
+	outcome, err := vsCopilotParseContainerOutcome(t.Context(), sourceset.MultiSessionSource{
 		Root:      dir,
 		Container: tracePath,
 	}, parser.ParseRequest{Machine: "local"})
 	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Messages, 1)
-	assert.Empty(t, results[0].Messages[0].ToolCalls)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.Empty(t, outcome.SourceErrors)
+	require.Len(t, outcome.Results, 1)
+	require.Len(t, outcome.Results[0].Result.Messages, 1)
+	assert.Empty(t, outcome.Results[0].Result.Messages[0].ToolCalls)
 }
 
 func TestWriteVisualStudioCopilotConversationJSONLPreservesRawInvalidUTF8IDs(t *testing.T) {

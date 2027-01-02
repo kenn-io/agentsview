@@ -117,7 +117,10 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
 	onConversation func(parser.ParseResult, error) error,
 ) error {
-	dec := jsonutil.NewDecoder(r)
+	// AllowDuplicateNames lets dec.ReadValue slice past colliding damaged keys
+	// or per-conversation duplicate keys so jsonutil.Unmarshal below enforces
+	// strict unique-key validation per conversation without aborting siblings.
+	dec := jsonutil.NewDecoder(r, jsontext.AllowDuplicateNames(true))
 
 	tok, err := dec.ReadToken()
 	if err != nil {
