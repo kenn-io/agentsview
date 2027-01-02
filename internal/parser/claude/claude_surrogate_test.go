@@ -56,3 +56,39 @@ func TestClaudeStopHookSummaryRejectsDamagedUUID(t *testing.T) {
 	assert.False(t, ok1)
 	assert.False(t, ok2)
 }
+
+func TestClaudeSidecarDoesNotNormalizeDamagedPathsOrAgentIDs(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "sess-path.jsonl")
+	sidecarDir := filepath.Join(dir, "sess-path", "tool-results")
+	require.NoError(t, os.MkdirAll(sidecarDir, 0o755))
+
+	// Create an unrelated file whose name contains U+FFFD.
+	unrelatedPath := filepath.Join(sidecarDir, "out-\ufffd.txt")
+	require.NoError(t, os.WriteFile(unrelatedPath, []byte("unrelated-file-secret"), 0o644))
+	// And a legitimate clean sidecar file.
+	cleanPath := filepath.Join(sidecarDir, "clean.txt")
+	require.NoError(t, os.WriteFile(cleanPath, []byte("clean-output"), 0o644))
+
+	damagedPath := filepath.Join(sidecarDir, "out-\xff.txt")
+	assistantLine := `{"type":"assistant","uuid":"u1","sessionId":"sess-path","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Read","input":{}},{"type":"tool_use","id":"call-2","name":"Agent","input":{}}]}}` + "\n"
+	userDamagedPath := `{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"sess-path","timestamp":"2026-01-01T00:00:02Z","toolUseResult":{"persistedOutputPath":"` + damagedPath + `"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"<persisted-output>Output too large. Full output saved to: ` + damagedPath + `</persisted-output>"}]}}` + "\n"
+	userDamagedAgent := `{"type":"user","uuid":"u3","parentUuid":"u2","sessionId":"sess-path","timestamp":"2026-01-01T00:00:03Z","toolUseResult":{"agentId":"sub-` + "\xff" + `","persistedOutputPath":"` + cleanPath + `"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-2","content":"<persisted-output>Output too large. Full output saved to: ` + cleanPath + `</persisted-output>"}]}}` + "\n"
+	require.NoError(t, os.WriteFile(sessionPath, []byte(assistantLine+userDamagedPath+userDamagedAgent), 0o644))
+
+	results, err := parseClaudeSession(sessionPath, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+
+	for _, msg := range results[0].Messages {
+		for _, tc := range msg.ToolCalls {
+			assert.NotEqual(t, "agent-sub-\ufffd", tc.SubagentSessionID)
+		}
+		for _, tr := range msg.ToolResults {
+			assert.NotContains(t, tr.ContentRaw, "unrelated-file-secret")
+			assert.NotContains(t, tr.ContentText, "unrelated-file-secret")
+		}
+	}
+}

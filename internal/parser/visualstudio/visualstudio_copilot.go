@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -50,25 +49,79 @@ func IsVisualStudioCopilotVS2026SessionPath(path string) bool {
 }
 
 type vsCopilotSpan struct {
-	TraceID           jsonutil.StrictString `json:"traceId"`
-	SpanID            jsonutil.StrictString `json:"spanId"`
-	Name              string                `json:"name"`
-	StartTimeUnixNano string                `json:"startTimeUnixNano"`
-	EndTimeUnixNano   string                `json:"endTimeUnixNano"`
-	Attributes        []vsCopilotTraceAttr  `json:"attributes"`
-	attrMap           map[string]string     `json:"-"`
-	start             time.Time             `json:"-"`
-	end               time.Time             `json:"-"`
+	TraceID           string               `json:"traceId"`
+	SpanID            string               `json:"spanId"`
+	Name              string               `json:"name"`
+	StartTimeUnixNano string               `json:"startTimeUnixNano"`
+	EndTimeUnixNano   string               `json:"endTimeUnixNano"`
+	Attributes        []vsCopilotTraceAttr `json:"attributes"`
+	attrMap           map[string]string    `json:"-"`
+	start             time.Time            `json:"-"`
+	end               time.Time            `json:"-"`
+	strictIDErr       error                `json:"-"`
+}
+
+func (s *vsCopilotSpan) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var raw struct {
+		TraceID           jsontext.Value       `json:"traceId"`
+		SpanID            jsontext.Value       `json:"spanId"`
+		Name              string               `json:"name"`
+		StartTimeUnixNano string               `json:"startTimeUnixNano"`
+		EndTimeUnixNano   string               `json:"endTimeUnixNano"`
+		Attributes        []vsCopilotTraceAttr `json:"attributes"`
+	}
+	if err := jsonutil.UnmarshalDecode(dec, &raw); err != nil {
+		return err
+	}
+	s.Name = raw.Name
+	s.StartTimeUnixNano = raw.StartTimeUnixNano
+	s.EndTimeUnixNano = raw.EndTimeUnixNano
+	s.Attributes = raw.Attributes
+	if len(raw.TraceID) > 0 {
+		var strict jsonutil.StrictString
+		if err := jsonutil.Unmarshal(raw.TraceID, &strict); err != nil {
+			s.strictIDErr = err
+		} else {
+			s.TraceID = string(strict)
+		}
+	}
+	if len(raw.SpanID) > 0 {
+		var strict jsonutil.StrictString
+		if err := jsonutil.Unmarshal(raw.SpanID, &strict); err != nil {
+			if s.strictIDErr == nil {
+				s.strictIDErr = err
+			}
+		} else {
+			s.SpanID = string(strict)
+		}
+	}
+	return nil
+}
+
+func (s *vsCopilotSpan) strictError() error {
+	if s.strictIDErr != nil {
+		return s.strictIDErr
+	}
+	for _, attr := range s.Attributes {
+		if attr.strictIDErr != nil {
+			return attr.strictIDErr
+		}
+	}
+	return nil
 }
 
 type vsCopilotTraceAttr struct {
-	Key   string              `json:"key"`
-	Value vsCopilotTraceValue `json:"value"`
+	Key         string              `json:"key"`
+	Value       vsCopilotTraceValue `json:"value"`
+	strictIDErr error               `json:"-"`
 }
 
-// UnmarshalJSONFrom decodes identifier attributes with jsonutil.StrictString so
-// distinct damaged conversation, request, or tool call IDs cannot collapse to
-// U+FFFD while content attributes remain tolerant.
+// UnmarshalJSONFrom decodes identifier attributes with jsonutil.StrictString
+// without aborting the trace stream, so a damaged identifier in one span or
+// conversation never blocks discovery or parsing of unrelated conversations in
+// the same file or sibling files. Embedded chat message arrays preserve lone
+// surrogate escapes and raw invalid UTF-8 bytes so downstream strict decoding
+// rejects only damaged embedded payloads without collapsing tool IDs.
 func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var raw struct {
 		Key   string `json:"key"`
@@ -90,131 +143,27 @@ func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			"copilot_chat.root_request_id", "copilot_chat.client_id":
 			var strict jsonutil.StrictString
 			if err := jsonutil.Unmarshal(raw.Value.StringValue, &strict); err != nil {
-				return err
+				a.strictIDErr = err
+				return nil
 			}
 			a.Value.StringValue = string(strict)
 		case "gen_ai.input.messages", "gen_ai.output.messages":
-			if err := validateVSCopilotChatMessagesString(raw.Value.StringValue); err != nil {
-				return err
-			}
-			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
-				return err
-			}
-		default:
-			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// validateVSCopilotChatMessagesString checks embedded chat message arrays for
-// damaged tool-call identifiers before outer JSON string decoding replaces
-// lone UTF-16 surrogates or invalid UTF-8 bytes with U+FFFD.
-func validateVSCopilotChatMessagesString(raw jsontext.Value) error {
-	var inner string
-	if raw.IsValid() {
-		if err := jsonutil.Unmarshal(raw, &inner); err != nil {
-			return err
-		}
-	} else {
-		var ok bool
-		inner, ok = unescapeJSONStringPreservingInvalid(raw)
-		if !ok {
-			return nil
-		}
-	}
-	var messages []vsCopilotChatMessage
-	if err := jsonutil.Unmarshal([]byte(inner), &messages); errors.Is(err, jsonutil.ErrInvalidStrictString) {
-		return err
-	}
-	return nil
-}
-
-// unescapeJSONStringPreservingInvalid decodes a JSON string token like
-// encoding/json except lone \uXXXX surrogates remain escaped and raw invalid
-// UTF-8 bytes remain intact so inner jsonutil.StrictString checks still fail.
-func unescapeJSONStringPreservingInvalid(raw jsontext.Value) (string, bool) {
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
-		return "", false
-	}
-	s := raw[1 : len(raw)-1]
-	var out strings.Builder
-	out.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] != '\\' {
-			out.WriteByte(s[i])
-			i++
-			continue
-		}
-		if i+1 >= len(s) {
-			return "", false
-		}
-		switch s[i+1] {
-		case '"', '\\', '/':
-			out.WriteByte(s[i+1])
-			i += 2
-		case 'b':
-			out.WriteByte('\b')
-			i += 2
-		case 'f':
-			out.WriteByte('\f')
-			i += 2
-		case 'n':
-			out.WriteByte('\n')
-			i += 2
-		case 'r':
-			out.WriteByte('\r')
-			i += 2
-		case 't':
-			out.WriteByte('\t')
-			i += 2
-		case 'u':
-			if i+6 > len(s) {
-				return "", false
-			}
-			r1, ok := parseHex4(s[i+2 : i+6])
-			if !ok {
-				return "", false
-			}
-			if utf16.IsSurrogate(r1) {
-				if r1 >= 0xD800 && r1 <= 0xDBFF && i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
-					if r2, ok := parseHex4(s[i+8 : i+12]); ok && r2 >= 0xDC00 && r2 <= 0xDFFF {
-						out.WriteRune(utf16.DecodeRune(r1, r2))
-						i += 12
-						continue
-					}
+			if raw.Value.StringValue.IsValid() {
+				if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
+					return err
 				}
-				out.Write(s[i : i+6])
-				i += 6
-				continue
+			} else if preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(raw.Value.StringValue); ok {
+				a.Value.StringValue = preserved
+			} else if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
+				return err
 			}
-			out.WriteRune(r1)
-			i += 6
 		default:
-			return "", false
+			if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
+				return err
+			}
 		}
 	}
-	return out.String(), true
-}
-
-func parseHex4(b []byte) (rune, bool) {
-	var v rune
-	for _, c := range b {
-		v <<= 4
-		switch {
-		case c >= '0' && c <= '9':
-			v |= rune(c - '0')
-		case c >= 'a' && c <= 'f':
-			v |= rune(c - 'a' + 10)
-		case c >= 'A' && c <= 'F':
-			v |= rune(c - 'A' + 10)
-		default:
-			return 0, false
-		}
-	}
-	return v, true
+	return nil
 }
 
 type vsCopilotTraceValue struct {
@@ -783,6 +732,9 @@ func readVisualStudioCopilotConversationTraceSpans(
 			if sameVisualStudioCopilotConversationID(
 				span.attrMap["gen_ai.conversation.id"], conversationID,
 			) {
+				if err := span.strictError(); err != nil {
+					return err
+				}
 				spans = append(spans, span)
 			}
 			return nil

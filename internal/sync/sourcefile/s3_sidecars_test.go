@@ -878,3 +878,46 @@ func TestProcessS3ClaudeSubagentReadsMetaTitle(t *testing.T) {
 	require.Len(t, res.Results, 1)
 	assert.Equal(t, "Audit auth handler: token checks", res.Results[0].Session.SessionName)
 }
+
+func TestProcessS3ClaudeDamagedToolUseIDDoesNotAttachSidecarToWrongCall(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	path := "s3://bucket/laptop/raw/claude/test-proj/parent-damaged.jsonl"
+	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/parent-damaged/tool-results/out.txt"
+	localResultPath := "/tmp/projects/test-proj/parent-damaged/tool-results/out.txt"
+	content := strings.Join([]string{
+		`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","sessionId":"parent-damaged","message":{"content":"run it"},"cwd":"/tmp/project"}`,
+		`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"parent-damaged","message":{"content":[{"type":"tool_use","id":"c-\ud83d","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"parent-damaged","message":{"content":[{"type":"tool_result","tool_use_id":"c-` + "\xff" + `","content":"<persisted-output>Output too large. Full output saved to: ` + localResultPath + `</persisted-output>","is_error":false}]},"toolUseResult":{"persistedOutputPath":"` + localResultPath + `","persistedOutputSize":12}}`,
+	}, "\n")
+
+	oldFetch := FetchS3Object
+	t.Cleanup(func() { FetchS3Object = oldFetch })
+	FetchS3Object = func(got string) (io.ReadCloser, error) {
+		switch got {
+		case path:
+			return io.NopCloser(strings.NewReader(content)), nil
+		case sidecarPath:
+			return io.NopCloser(strings.NewReader("secret-bytes")), nil
+		default:
+			return nil, errors.New("unexpected s3 fetch: " + got)
+		}
+	}
+
+	e := &Processor{Writer: &sessionwrite.Writer{DB: database, Machine: "central"}}
+	res := e.Process(t.Context(), parser.DiscoveredFile{
+		Agent:       parser.AgentClaude,
+		Path:        path,
+		Project:     "test-proj",
+		Machine:     "laptop",
+		SourceSize:  int64(len(content)),
+		SourceMtime: time.Date(2026, 6, 24, 12, 15, 0, 0, time.UTC).UnixNano(),
+	})
+	require.NoError(t, res.Err)
+	require.Len(t, res.Results, 1)
+	for _, msg := range res.Results[0].Messages {
+		for _, tr := range msg.ToolResults {
+			assert.NotEqual(t, "c-\ufffd", tr.ToolUseID)
+			assert.NotContains(t, tr.DecodedContent(), "secret-bytes")
+		}
+	}
+}

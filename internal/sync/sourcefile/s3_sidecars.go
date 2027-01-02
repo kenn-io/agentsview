@@ -166,6 +166,9 @@ func rewriteS3ClaudeToolResultLine(
 	if err := jsonutil.Unmarshal(msg["content"], &blocks); err != nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
+	if !claude.LineIDsValid(top, blocks) {
+		return line, false, false, nil
+	}
 
 	resolvePath := func(original string) (string, bool, error) {
 		return localS3ClaudeToolResultPath(
@@ -178,8 +181,9 @@ func rewriteS3ClaudeToolResultLine(
 	var toolUseResult map[string]jsontext.Value
 	if err := jsonutil.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil &&
 		toolUseResult != nil {
-		var p string
-		if jsonutil.Unmarshal(toolUseResult["persistedOutputPath"], &p) == nil {
+		var strictPath jsonutil.StrictString
+		if jsonutil.Unmarshal(toolUseResult["persistedOutputPath"], &strictPath) == nil {
+			p := string(strictPath)
 			if _, ok := s3ClaudeToolResultRef(p, sessionURI); ok {
 				sawPersisted = true
 			}
@@ -212,12 +216,8 @@ func rewriteS3ClaudeToolResultLine(
 			blockType != "tool_result" {
 			continue
 		}
-		var content string
-		if err := jsonutil.Unmarshal(block["content"], &content); err != nil {
-			continue
-		}
-		original := persistedOutputPathFromContent(content)
-		if original == "" {
+		content, original, ok := claude.StrictPersistedOutputPathFromBlock(block["content"])
+		if !ok || original == "" {
 			continue
 		}
 		if _, ok := s3ClaudeToolResultRef(original, sessionURI); ok {
@@ -258,19 +258,6 @@ func rewriteS3ClaudeToolResultLine(
 		return "", false, sawPersisted, err
 	}
 	return string(encoded), true, sawPersisted, nil
-}
-
-func persistedOutputPathFromContent(content string) string {
-	const marker = "Full output saved to:"
-	_, after, ok := strings.Cut(content, marker)
-	if !ok {
-		return ""
-	}
-	rest := strings.TrimSpace(after)
-	if before, _, ok := strings.Cut(rest, "\n"); ok {
-		return strings.TrimSpace(before)
-	}
-	return strings.TrimSpace(rest)
 }
 
 func localS3ClaudeToolResultPath(

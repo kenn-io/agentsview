@@ -7,25 +7,25 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
-func TestVisualStudioCopilotRejectsDamagedConversationID(t *testing.T) {
+func TestVisualStudioCopilotSkipsDamagedConversationIDWithoutBlockingCleanConversations(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	tracePath := filepath.Join(dir, "copilot.jsonl")
 	raw := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
-		`{"traceId":"t1","spanId":"s1","name":"chat","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83d"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"First\"}]}]"}}]},` +
-		`{"traceId":"t2","spanId":"s2","name":"chat","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83e"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Second\"}]}]"}}]}` +
+		`{"traceId":"t1","spanId":"s1","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83d"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"First\"}]}]"}}]},` +
+		`{"traceId":"t2","spanId":"s2","name":"chat gpt-4","startTimeUnixNano":"1700000002000000000","endTimeUnixNano":"1700000003000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83e"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Second\"}]}]"}}]},` +
+		`{"traceId":"t3","spanId":"s3","name":"chat gpt-4","startTimeUnixNano":"1700000004000000000","endTimeUnixNano":"1700000005000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-clean"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Clean\"}]}]"}}]}` +
 		`]}]}]}` + "\n"
 	require.NoError(t, os.WriteFile(tracePath, []byte(raw), 0o644))
 
-	_, err := VisualStudioCopilotFileConversationIDs(tracePath)
-	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	ids, err := VisualStudioCopilotFileConversationIDs(tracePath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"conv-clean"}, ids)
 }
 
-func TestVisualStudioCopilotRejectsDamagedOutputMessageToolCallID(t *testing.T) {
+func TestVisualStudioCopilotIsolatesDamagedOutputMessageToolCallID(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -35,26 +35,50 @@ func TestVisualStudioCopilotRejectsDamagedOutputMessageToolCallID(t *testing.T) 
 		{
 			name: "single-escaped outer surrogate",
 			raw: `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
-				`{"traceId":"t1","spanId":"s1","name":"chat","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
+				`{"traceId":"t1","spanId":"s1","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
 				`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-1"}},` +
+				`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Ask 1\"}]}]"}},` +
 				`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-\ud83d\",\"name\":\"read\",\"arguments\":{}},{\"type\":\"tool_call\",\"id\":\"c-\ud83e\",\"name\":\"write\",\"arguments\":{}}]}]"}}` +
 				`]}]}]}]}` + "\n",
 		},
 		{
 			name: "double-escaped inner surrogate",
 			raw: `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
-				`{"traceId":"t1","spanId":"s1","name":"chat","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
+				`{"traceId":"t1","spanId":"s1","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
 				`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-1"}},` +
-				`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-\\ud83d\",\"name\":\"read\",\"arguments\":{}}]}]"}}` +
+				`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Ask 1\"}]}]"}},` +
+				`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-\\ud83d\",\"name\":\"read\",\"arguments\":{}},{\"type\":\"tool_call\",\"id\":\"c-\\ud83e\",\"name\":\"write\",\"arguments\":{}}]}]"}}` +
 				`]}]}]}]}` + "\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			tracePath := filepath.Join(t.TempDir(), "copilot.jsonl")
-			require.NoError(t, os.WriteFile(tracePath, []byte(tc.raw), 0o644))
-			_, _, err := parseVisualStudioCopilotConversation(t.Context(), tracePath, "conv-1", "proj", "local")
-			require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+			dir := t.TempDir()
+			trace1 := filepath.Join(dir, "20260612T194439_11111111_VSGitHubCopilot_traces.jsonl")
+			trace2 := filepath.Join(dir, "20260612T194440_22222222_VSGitHubCopilot_traces.jsonl")
+			require.NoError(t, os.WriteFile(trace1, []byte(tc.raw), 0o644))
+			cleanRaw := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
+				`{"traceId":"t2","spanId":"s2","name":"chat gpt-4","startTimeUnixNano":"1700000002000000000","endTimeUnixNano":"1700000003000000000","attributes":[` +
+				`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-other"}},` +
+				`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Other ask\"}]}]"}},` +
+				`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Other reply\"}]}]"}}` +
+				`]}]}]}]}` + "\n"
+			require.NoError(t, os.WriteFile(trace2, []byte(cleanRaw), 0o644))
+
+			// Sibling conversation must archive cleanly despite the damaged span.
+			otherSess, otherMsgs, err := parseVisualStudioCopilotConversation(t.Context(), trace2, "conv-other", "proj", "local")
+			require.NoError(t, err)
+			require.NotNil(t, otherSess)
+			require.Len(t, otherMsgs, 2)
+			assert.Equal(t, "Other reply", otherMsgs[1].Content)
+
+			// Damaged conversation keeps its clean user prompt without collapsing tool IDs.
+			sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), trace1, "conv-1", "proj", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			for _, m := range msgs {
+				assert.Empty(t, m.ToolCalls, "damaged tool call IDs must not collapse onto U+FFFD")
+			}
 		})
 	}
 

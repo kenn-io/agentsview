@@ -1,12 +1,14 @@
 package jsonutil
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf16"
 )
 
 // ErrInvalidStrictString is returned when a StrictString encounters raw
@@ -58,15 +60,197 @@ func SanitizeRawJSON(raw jsontext.Value) string {
 		return strings.TrimSpace(string(sanitized))
 	}
 	// Distinct damaged object keys (e.g. {"\ud83d":1,"\ud83e":2}) collide on
-	// U+FFFD during direct jsontext re-encoding; decode with duplicate names
-	// allowed and re-encode deterministically so the result is valid JSON.
-	var decoded any
-	if err := Unmarshal(raw, &decoded, jsontext.AllowDuplicateNames(true)); err == nil {
-		if sanitized, err := Marshal(decoded, json.Deterministic(true)); err == nil {
-			return strings.TrimSpace(string(sanitized))
-		}
+	// U+FFFD during direct jsontext re-encoding. Re-encode at the jsontext
+	// token level with duplicate names allowed so exact JSON number tokens
+	// (such as 9007199254740993 or 1e999) are preserved verbatim without
+	// float64 rounding or overflow.
+	if sanitized, ok := sanitizeRawJSONTokens(raw); ok {
+		return sanitized
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+func sanitizeRawJSONTokens(raw []byte) (string, bool) {
+	dec := jsontext.NewDecoder(
+		bytes.NewReader(raw),
+		jsontext.AllowInvalidUTF8(true),
+		jsontext.AllowDuplicateNames(true),
+	)
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf)
+	if err := copySanitizedJSONValue(dec, enc); err != nil {
+		return "", false
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	out := bytes.TrimSpace(buf.Bytes())
+	if !jsontext.Value(out).IsValid() {
+		return "", false
+	}
+	return string(out), true
+}
+
+func copySanitizedJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error {
+	switch dec.PeekKind() {
+	case '{':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		type member struct {
+			key string
+			val jsontext.Value
+		}
+		var members []member
+		index := make(map[string]int)
+		for dec.PeekKind() != '}' {
+			keyTok, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			key := keyTok.String()
+			var valBuf bytes.Buffer
+			valEnc := jsontext.NewEncoder(&valBuf)
+			if err := copySanitizedJSONValue(dec, valEnc); err != nil {
+				return err
+			}
+			val := jsontext.Value(bytes.TrimSpace(valBuf.Bytes()))
+			if pos, exists := index[key]; exists {
+				members[pos].val = val
+			} else {
+				index[key] = len(members)
+				members = append(members, member{key: key, val: val})
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		for _, m := range members {
+			if err := enc.WriteToken(jsontext.String(m.key)); err != nil {
+				return err
+			}
+			if err := enc.WriteValue(m.val); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(jsontext.EndObject)
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+		for dec.PeekKind() != ']' {
+			if err := copySanitizedJSONValue(dec, enc); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		return enc.WriteToken(jsontext.EndArray)
+	case '"':
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		return enc.WriteToken(jsontext.String(tok.String()))
+	default:
+		val, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		return enc.WriteValue(val)
+	}
+}
+
+// UnescapeJSONStringPreservingInvalid decodes a JSON string token like
+// encoding/json except lone \uXXXX surrogates remain escaped and raw invalid
+// UTF-8 bytes remain intact so downstream strict checks still detect them.
+func UnescapeJSONStringPreservingInvalid(raw jsontext.Value) (string, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	s := raw[1 : len(raw)-1]
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) {
+			return "", false
+		}
+		switch s[i+1] {
+		case '"', '\\', '/':
+			out.WriteByte(s[i+1])
+			i += 2
+		case 'b':
+			out.WriteByte('\b')
+			i += 2
+		case 'f':
+			out.WriteByte('\f')
+			i += 2
+		case 'n':
+			out.WriteByte('\n')
+			i += 2
+		case 'r':
+			out.WriteByte('\r')
+			i += 2
+		case 't':
+			out.WriteByte('\t')
+			i += 2
+		case 'u':
+			if i+6 > len(s) {
+				return "", false
+			}
+			r1, ok := parseHex4(s[i+2 : i+6])
+			if !ok {
+				return "", false
+			}
+			if utf16.IsSurrogate(r1) {
+				if r1 >= 0xD800 && r1 <= 0xDBFF && i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
+					if r2, ok := parseHex4(s[i+8 : i+12]); ok && r2 >= 0xDC00 && r2 <= 0xDFFF {
+						out.WriteRune(utf16.DecodeRune(r1, r2))
+						i += 12
+						continue
+					}
+				}
+				out.Write(s[i : i+6])
+				i += 6
+				continue
+			}
+			out.WriteRune(r1)
+			i += 6
+		default:
+			return "", false
+		}
+	}
+	return out.String(), true
+}
+
+func parseHex4(b []byte) (rune, bool) {
+	var v rune
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= rune(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			v |= rune(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
 
 // Marshal encodes in as JSON while replacing invalid UTF-8 and lone UTF-16

@@ -76,13 +76,19 @@ func TestStrictStringAndSanitizeRawJSON(t *testing.T) {
 	assert.Equal(t, `{"a":"x`+"\ufffd"+`y","b":"`+"\ufffd"+`"}`, SanitizeRawJSON(jsontext.Value(`{"a":"x`+"\xff"+`y","b":"\ud83d"}`)))
 
 	// Distinct damaged object keys that collapse to U+FFFD must still produce
-	// valid JSON instead of returning the original invalid input unchanged.
-	for _, raw := range []string{
-		`{"\ud83d":1,"\ud83e":2}`,
-		`{"outer":{"\ud83d":1,"\ud83e":2}}`,
+	// valid JSON instead of returning the original invalid input unchanged,
+	// while preserving large integers and out-of-range float literals verbatim.
+	for _, tc := range []struct {
+		raw      string
+		contains string
+	}{
+		{raw: `{"\ud83d":1,"\ud83e":2}`, contains: "\ufffd"},
+		{raw: `{"outer":{"\ud83d":1,"\ud83e":2}}`, contains: "\ufffd"},
+		{raw: `{"\ud83d":1,"\ud83e":2,"n":9007199254740993}`, contains: `"n":9007199254740993`},
+		{raw: `{"\ud83d":1,"\ud83e":2,"n":1e999}`, contains: `"n":1e999`},
 	} {
-		sanitized := SanitizeRawJSON(jsontext.Value(raw))
-		assert.True(t, jsontext.Value(sanitized).IsValid(), "expected valid JSON for %s, got %s", raw, sanitized)
-		assert.Contains(t, sanitized, "\ufffd")
+		sanitized := SanitizeRawJSON(jsontext.Value(tc.raw))
+		assert.True(t, jsontext.Value(sanitized).IsValid(), "expected valid JSON for %s, got %s", tc.raw, sanitized)
+		assert.Contains(t, sanitized, tc.contains)
 	}
 }
