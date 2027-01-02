@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"slices"
 	gosync "sync"
 	"sync/atomic"
@@ -797,9 +798,7 @@ func ReconcilePrimeAttributedChildren(
 			allOrds = append(allOrds, ord)
 		}
 		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(rec.priorPerOrd))
-		for ord, u := range rec.priorPerOrd {
-			allPerOrd[ord] = u
-		}
+		maps.Copy(allPerOrd, rec.priorPerOrd)
 		totalSuppressed := rec.priorUsage
 		changed := 0
 		for i := range updatedMsgs {

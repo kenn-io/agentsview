@@ -3,6 +3,7 @@ package ingest
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1092,9 +1093,7 @@ func reconcilePrimeArchiveHistory(
 			allOrds = append(allOrds, ord)
 		}
 		allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
-		for ord, u := range priorPerOrd {
-			allPerOrd[ord] = u
-		}
+		maps.Copy(allPerOrd, priorPerOrd)
 		totalSuppressed := priorUsage
 		newSuppressed := false
 
@@ -1339,9 +1338,7 @@ func reconcileTruncatedPrimeArchive(
 				allOrds = append(allOrds, ord)
 			}
 			allPerOrd := make(map[int]parser.PrimeTokenUsage, len(priorPerOrd))
-			for ord, u := range priorPerOrd {
-				allPerOrd[ord] = u
-			}
+			maps.Copy(allPerOrd, priorPerOrd)
 			totalSuppressed := priorUsage
 			changed := false
 			for i := range merged.Messages {
