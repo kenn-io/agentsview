@@ -1398,13 +1398,12 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 	// writing or deleting dependents, and B publishes all 4 messages intact.
 	bPaused := make(chan struct{})
 	bResume := make(chan struct{})
-	var resumeBOnce sync.Once
+	var pauseBOnce, resumeBOnce, joinBOnce sync.Once
 	resumeB := func() { resumeBOnce.Do(func() { close(bResume) }) }
-	t.Cleanup(resumeB)
 
 	syncB.hooks = &pushHooks{
 		beforeSnapshotInsert: func([]db.Session) error {
-			close(bPaused)
+			pauseBOnce.Do(func() { close(bPaused) })
 			<-bResume
 			return nil
 		},
@@ -1419,23 +1418,30 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 		r, e := syncB.Push(ctx, true, nil)
 		bDone <- pushOut{r, e}
 	}()
-	t.Cleanup(func() {
-		resumeB()
-		if bDone != nil {
-			<-bDone
-		}
-	})
-	<-bPaused
+	var outB pushOut
+	joinB := func() pushOut {
+		joinBOnce.Do(func() {
+			resumeB()
+			outB = <-bDone
+		})
+		return outB
+	}
+	t.Cleanup(func() { joinB() })
+
+	select {
+	case <-bPaused:
+	case out := <-bDone:
+		joinBOnce.Do(func() { outB = out })
+		t.Fatalf("archive B finished before pausing (err=%v, res=%+v)", out.err, out.res)
+	}
 
 	resA, err := syncA.Push(ctx, true, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, resA.SkippedConflicts, "A must respect B's active write claim without deleting B's dependents")
 
-	resumeB()
-	outB := <-bDone
-	require.NoError(t, outB.err)
-	bDone = nil
-	assert.Equal(t, 0, outB.res.SkippedConflicts)
+	out := joinB()
+	require.NoError(t, out.err)
+	assert.Equal(t, 0, out.res.SkippedConflicts)
 
 	conn := chtest.Open(t, target.URL, target.Database)
 	var owner string
@@ -1444,8 +1450,24 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 		"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", sharedID).Scan(&owner, &msgCount))
 	assert.Equal(t, syncB.archiveID, owner)
 	assert.Equal(t, uint64(4), msgCount)
-	assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", sharedID),
-		"stored transcript must match the winning session's message count")
+	rows, err := conn.QueryContext(ctx,
+		"SELECT ordinal, content FROM messages FINAL WHERE session_id = ? ORDER BY ordinal", sharedID)
+	require.NoError(t, err)
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var ord int
+		var content string
+		require.NoError(t, rows.Scan(&ord, &content))
+		got = append(got, fmt.Sprintf("%d:%s", ord, content))
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{
+		"0:machine-b msg 0",
+		"1:machine-b msg 1",
+		"2:machine-b msg 2",
+		"3:machine-b msg 3",
+	}, got, "stored transcript must match all 4 messages from the winning archive in ordinal order")
 }
 
 func TestPushFullRecoveryCleansHardDeletedOrphansAfterInterruptedFirstPush(t *testing.T) {
@@ -1618,36 +1640,43 @@ func TestPushOrphanCleanupDoesNotDeleteAnotherArchivesInProgressTranscript(t *te
 	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
 	aPaused := make(chan struct{})
 	aResume := make(chan struct{})
-	var resumeAOnce sync.Once
+	var pauseAOnce, resumeAOnce, joinAOnce sync.Once
 	resumeA := func() { resumeAOnce.Do(func() { close(aResume) }) }
 	syncA.hooks = &pushHooks{
 		beforeSessionRows: func([]db.Session) error {
-			close(aPaused)
+			pauseAOnce.Do(func() { close(aPaused) })
 			<-aResume
 			return nil
 		},
 	}
-	aErr := make(chan error, 1)
+	aErrCh := make(chan error, 1)
 	go func() {
 		_, e := syncA.Push(ctx, true, nil)
-		aErr <- e
+		aErrCh <- e
 	}()
-	t.Cleanup(func() {
-		resumeA()
-		if aErr != nil {
-			<-aErr
-		}
-	})
-	<-aPaused
+	var aErr error
+	joinA := func() error {
+		joinAOnce.Do(func() {
+			resumeA()
+			aErr = <-aErrCh
+		})
+		return aErr
+	}
+	t.Cleanup(func() { _ = joinA() })
+
+	select {
+	case <-aPaused:
+	case e := <-aErrCh:
+		joinAOnce.Do(func() { aErr = e })
+		t.Fatalf("archive A finished before pausing (err=%v)", e)
+	}
 
 	// While A is mid-push, push B's hard-deletion of sharedID.
 	_, err = syncB.Push(ctx, false, nil)
 	require.NoError(t, err)
 
 	// Resume A; both of A's messages must survive and publish cleanly.
-	resumeA()
-	require.NoError(t, <-aErr)
-	aErr = nil
+	require.NoError(t, joinA())
 
 	conn := chtest.Open(t, target.URL, target.Database)
 	var owner string
@@ -2101,7 +2130,10 @@ func TestWatchPushStaysIdleAfterForeignArchiveDeletesLocallyStarredSession(t *te
 		"SELECT push_version FROM sync_metadata FINAL WHERE key = ?",
 		syncB.archiveKey(curationFingerprintKeyBase)).Scan(&beforeVer))
 
-	// Subsequent watch pushes (SkipIfUnchanged) must stay completely idle.
+	// Both consecutive unchanged periodic pushes and watch pushes
+	// (SkipIfUnchanged) must leave curation metadata untouched.
+	_, err = syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
 	_, err = syncB.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
 	var afterVer uint64
@@ -2109,5 +2141,137 @@ func TestWatchPushStaysIdleAfterForeignArchiveDeletesLocallyStarredSession(t *te
 		"SELECT push_version FROM sync_metadata FINAL WHERE key = ?",
 		syncB.archiveKey(curationFingerprintKeyBase)).Scan(&afterVer))
 	assert.Equal(t, beforeVer, afterVer,
-		"watch push must stay idle when another archive deleted a locally starred session")
+		"periodic and watch pushes must stay idle when another archive deleted a locally starred session")
+}
+
+func TestPushCompetingClaimAndStaleSessionPrecedence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("higher-version foreign claim blocks deleteVanishedRows and leaves no missing messages", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		localA, target := seedFixture(t)
+		syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+		_, err := syncA.Push(ctx, true, nil)
+		require.NoError(t, err)
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		require.Equal(t, 2, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+
+		// Shorten fixtureAlphaID locally on archive A so a push would delete ordinal 1.
+		started := "2026-01-10T00:00:00.000Z"
+		_, err = localA.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+			Session: db.Session{
+				ID: fixtureAlphaID, Project: "alpha", Machine: fixtureMachine, Agent: "claude",
+				StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages:        []db.Message{fixtureMessage(fixtureAlphaID, 0, "user", "shortened-by-a", started)},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		}})
+		require.NoError(t, err)
+
+		// Inject a competing foreign claim at push_version > A's published session
+		// (matching the raced-claim state where beforeSessionRows rejects A).
+		vClaim := newPushVersion()
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, ?, ?)",
+			sessionClaimKey(fixtureAlphaID), encodeSessionClaim("archive-competing-b", "host-b"), vClaim)
+		require.NoError(t, err)
+
+		// Even if deleteVanishedRows runs directly at a newer version, its SQL
+		// guard must see the higher-version foreign claim and leave every row intact.
+		vNext := newPushVersion()
+		require.NoError(t, syncA.deleteVanishedRows(ctx, []string{fixtureAlphaID}, []string{"messages"}, nil, vNext))
+		assert.Equal(t, 2, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+			"deleteVanishedRows must not drop older messages when a foreign claim supersedes sessions FINAL")
+
+		// A full or incremental push from A must also mark conflict without
+		// dropping any existing messages.
+		res, err := syncA.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.SkippedConflicts)
+		assert.Equal(t, 2, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+			"conflicted push must leave all prior messages intact")
+	})
+
+	t.Run("higher-version own claim supersedes stale foreign session and cleans vanished rows", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		localA, target := seedFixture(t)
+		started := "2026-01-10T00:00:00.000Z"
+		// Give archive A a 3-message transcript for fixtureAlphaID and publish it at V1.
+		_, err := localA.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+			Session: db.Session{
+				ID: fixtureAlphaID, Project: "alpha", Machine: fixtureMachine, Agent: "claude",
+				StartedAt: &started, MessageCount: 3, UserMessageCount: 2,
+			},
+			Messages: []db.Message{
+				fixtureMessage(fixtureAlphaID, 0, "user", "a-0", started),
+				fixtureMessage(fixtureAlphaID, 1, "assistant", "a-1", started),
+				fixtureMessage(fixtureAlphaID, 2, "user", "a-extra-vanished", started),
+			},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		}})
+		require.NoError(t, err)
+		syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+		_, err = syncA.Push(ctx, true, nil)
+		require.NoError(t, err)
+
+		// Archive B holds a strictly higher-version claim (V2 > V1) and a shorter
+		// 2-message transcript for fixtureAlphaID.
+		localB := seedFixtureArchive(t)
+		_, err = localB.Writer().ExecContext(ctx,
+			`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+			"archive-winner-b", db.ArchiveMetadataArchiveIDKey)
+		require.NoError(t, err)
+		_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+			Session: db.Session{
+				ID: fixtureAlphaID, Project: "alpha", Machine: "machine-b", Agent: "claude",
+				StartedAt: &started, MessageCount: 2, UserMessageCount: 1,
+			},
+			Messages: []db.Message{
+				fixtureMessage(fixtureAlphaID, 0, "user", "b-0", started),
+				fixtureMessage(fixtureAlphaID, 1, "assistant", "b-1", started),
+			},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		}})
+		require.NoError(t, err)
+		syncB, err := New(ctx, target, localB, "machine-b", storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { syncB.Close() })
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		vClaim := newPushVersion()
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, ?, ?)",
+			sessionClaimKey(fixtureAlphaID), encodeSessionClaim(syncB.archiveID, "machine-b"), vClaim)
+		require.NoError(t, err)
+
+		res, err := syncB.Push(ctx, true, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 2, res.SkippedConflicts, "fixtureBetaID and fixtureChildID should conflict; claimed fixtureAlphaID must publish")
+
+		var owner string
+		require.NoError(t, conn.QueryRowContext(ctx,
+			"SELECT source_archive_id FROM sessions FINAL WHERE id = ?", fixtureAlphaID).Scan(&owner))
+		assert.Equal(t, syncB.archiveID, owner)
+
+		rows, err := conn.QueryContext(ctx,
+			"SELECT ordinal, content FROM messages FINAL WHERE session_id = ? ORDER BY ordinal", fixtureAlphaID)
+		require.NoError(t, err)
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var ord int
+			var content string
+			require.NoError(t, rows.Scan(&ord, &content))
+			got = append(got, fmt.Sprintf("%d:%s", ord, content))
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{"0:b-0", "1:b-1"}, got,
+			"winner's deleteVanishedRows must remove stale loser ordinal 2 and leave only winner's messages")
+	})
 }

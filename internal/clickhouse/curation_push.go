@@ -57,21 +57,25 @@ func sortedPinCurationEntries(pinsBySession map[string][]db.PinnedMessage) []ann
 	return pinned
 }
 
-// curationOwnershipFingerprint hashes owned and foreign-owned curation state
-// separately so an ownership transfer (foreign -> owned) invalidates the stored
-// fingerprint even if an earlier push was interrupted between session
-// publication and curation refresh.
-func curationOwnershipFingerprint(owned, foreign curationSnapshot) (string, error) {
+// curationOwnershipFingerprint hashes owned, foreign-owned, and mirror-absent
+// curation state separately so any ownership change (absent -> owned,
+// foreign -> owned, or owned -> absent) invalidates the stored fingerprint
+// while consecutive unchanged pushes with absent sessions stay idempotent.
+func curationOwnershipFingerprint(owned, foreign, absent curationSnapshot) (string, error) {
 	payload := struct {
 		OwnedStarred   []string
 		OwnedPinned    []annotationdb.PinCurationEntry
 		ForeignStarred []string
 		ForeignPinned  []annotationdb.PinCurationEntry
+		AbsentStarred  []string
+		AbsentPinned   []annotationdb.PinCurationEntry
 	}{
 		OwnedStarred:   db.SortedCopy(owned.starred),
 		OwnedPinned:    sortedPinCurationEntries(owned.pinsBySession),
 		ForeignStarred: db.SortedCopy(foreign.starred),
 		ForeignPinned:  sortedPinCurationEntries(foreign.pinsBySession),
+		AbsentStarred:  db.SortedCopy(absent.starred),
+		AbsentPinned:   sortedPinCurationEntries(absent.pinsBySession),
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -114,21 +118,28 @@ func desiredCurationFingerprintFromClassification(
 ) (string, error) {
 	desiredOwned := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	desiredForeign := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
+	desiredAbsent := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	for _, id := range db.SortedCopy(snap.starred) {
-		if foreign[id] && !owned[id] {
-			desiredForeign.starred = append(desiredForeign.starred, id)
-		} else {
+		switch {
+		case owned[id]:
 			desiredOwned.starred = append(desiredOwned.starred, id)
+		case foreign[id]:
+			desiredForeign.starred = append(desiredForeign.starred, id)
+		default:
+			desiredAbsent.starred = append(desiredAbsent.starred, id)
 		}
 	}
 	for id, pins := range snap.pinsBySession {
-		if foreign[id] && !owned[id] {
-			desiredForeign.pinsBySession[id] = pins
-		} else {
+		switch {
+		case owned[id]:
 			desiredOwned.pinsBySession[id] = pins
+		case foreign[id]:
+			desiredForeign.pinsBySession[id] = pins
+		default:
+			desiredAbsent.pinsBySession[id] = pins
 		}
 	}
-	return curationOwnershipFingerprint(desiredOwned, desiredForeign)
+	return curationOwnershipFingerprint(desiredOwned, desiredForeign, desiredAbsent)
 }
 
 func (c curationSnapshot) overlaps(ids map[string]struct{}) bool {
@@ -178,7 +189,7 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !snap.overlaps(pushedIDs) {
 		return nil
 	}
-	written, err := s.replaceCuration(ctx, snap, owned, foreign, version)
+	written, err := s.replaceCuration(ctx, snap, version)
 	if err != nil {
 		return err
 	}
@@ -189,49 +200,73 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 }
 
 func (s *Sync) replaceCuration(
-	ctx context.Context, snap curationSnapshot, owned, foreign map[string]bool, version uint64,
+	ctx context.Context, snap curationSnapshot, version uint64,
 ) (string, error) {
+	// Re-classify current ownership right before inserting so a concurrent
+	// takeover of a legacy unowned session cannot receive this archive's stars
+	// or pins.
+	owned, foreign, err := s.classifyResidentSessions(ctx, snap.sessionIDs())
+	if err != nil {
+		return "", err
+	}
 	pinnedSessions := make([]string, 0, len(snap.pinsBySession))
 	for id := range snap.pinsBySession {
 		pinnedSessions = append(pinnedSessions, id)
 	}
-	// Record owned rows (written by this push) and foreign-owned rows (skipped
-	// because another archive owns them) in distinct buckets so an ownership
-	// transfer always invalidates the stored fingerprint, while leaving
-	// unlanded sessions out so the next push that publishes them or runs full
-	// writes their curation.
-	writtenOwned := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
-	writtenForeign := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	var starRows, pinRows [][]any
+	var insertedIDs []string
 	now := time.Now().UTC()
 	for _, id := range db.SortedCopy(snap.starred) {
-		switch {
-		case owned[id]:
-			writtenOwned.starred = append(writtenOwned.starred, id)
+		if owned[id] {
 			starRows = append(starRows, []any{id, &now, version})
-		case foreign[id]:
-			writtenForeign.starred = append(writtenForeign.starred, id)
+			insertedIDs = append(insertedIDs, id)
 		}
 	}
 	for _, id := range db.SortedCopy(pinnedSessions) {
-		switch {
-		case owned[id]:
-			writtenOwned.pinsBySession[id] = snap.pinsBySession[id]
+		if owned[id] {
+			insertedIDs = append(insertedIDs, id)
 			for _, pin := range snap.pinsBySession[id] {
 				pinRows = append(pinRows, pinnedMessageRow(pin, version))
 			}
-		case foreign[id]:
-			writtenForeign.pinsBySession[id] = snap.pinsBySession[id]
 		}
-	}
-	fingerprint, err := curationOwnershipFingerprint(writtenOwned, writtenForeign)
-	if err != nil {
-		return "", err
 	}
 	if err := insertRows(ctx, s.conn, "starred_sessions", starRows); err != nil {
 		return "", err
 	}
 	if err := insertRows(ctx, s.conn, "pinned_messages", pinRows); err != nil {
+		return "", err
+	}
+	// Verify ownership immediately after insert and retract any row at version
+	// whose session transferred to another archive concurrently.
+	if len(insertedIDs) > 0 {
+		postOwned, postForeign, err := s.classifyResidentSessions(ctx, insertedIDs)
+		if err != nil {
+			return "", err
+		}
+		var retract []string
+		for _, id := range uniqueIDs(insertedIDs) {
+			if postForeign[id] || !postOwned[id] {
+				retract = append(retract, id)
+				delete(owned, id)
+				if postForeign[id] {
+					foreign[id] = true
+				}
+			}
+		}
+		for batch := range idBatches(retract) {
+			placeholders, idArgs := inArgs(batch)
+			args := slices.Concat([]any{version}, idArgs)
+			for _, table := range []string{"starred_sessions", "pinned_messages"} {
+				if _, err := s.conn.ExecContext(ctx,
+					"DELETE FROM "+table+" WHERE push_version = ? AND session_id IN ("+placeholders+")",
+					args...); err != nil {
+					return "", fmt.Errorf("retracting conflicted clickhouse %s rows: %w", table, err)
+				}
+			}
+		}
+	}
+	fingerprint, err := desiredCurationFingerprintFromClassification(snap, owned, foreign)
+	if err != nil {
 		return "", err
 	}
 	for _, table := range []string{"starred_sessions", "pinned_messages"} {
