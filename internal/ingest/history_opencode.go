@@ -650,7 +650,7 @@ func reconcileOpenCodeCutoverRescue(
 			candBoundaries = append(candBoundaries, candBoundaryEntry{tsMs: tsMs})
 		}
 		matchCandBoundary := func(pm db.Message) bool {
-			if !pm.IsCompactBoundary && !(pm.Role == string(parser.RoleAssistant) && pm.IsSystem) {
+			if !pm.IsCompactBoundary && (pm.Role != string(parser.RoleAssistant) || !pm.IsSystem) {
 				return false
 			}
 			pmMs, hasPmMs := openCodeParseTimestampMillis(pm.Timestamp)
