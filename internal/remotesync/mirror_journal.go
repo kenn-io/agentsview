@@ -70,6 +70,7 @@ type MirrorChangeJournal struct {
 	RequiredDataVersion     int                           `json:"required_data_version,omitempty"`
 	DataRebuildCacheVersion int                           `json:"data_rebuild_cache_version,omitempty"`
 	FileScopedDirs          map[parser.AgentType][]string `json:"file_scoped_dirs,omitempty"`
+	FileScopedReady         bool                          `json:"file_scoped_ready,omitzero"`
 	Entries                 []MirrorChangeEntry           `json:"entries,omitempty"`
 }
 

@@ -3690,6 +3690,66 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 	assert.FileExists(t, mirroredStateDB)
 }
 
+func TestHTTPSyncImportsDownloadedWindsurfBeforeRefresh(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []string{"planning", "later Claude download", "corrupt export"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			remote := newMirrorTestRemote(t)
+			stateDB := remote.addWindsurfWorkspace(t, "original")
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			switch stop {
+			case "planning":
+				stopCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				hs.Progress = func(p syncpkg.Progress) {
+					if strings.HasPrefix(p.Detail, "Planning import from") {
+						cancel()
+					}
+				}
+				_, err := hs.Run(stopCtx)
+				require.ErrorIs(t, err, context.Canceled)
+				hs.Progress = nil
+			case "later Claude download":
+				hs.Full = true
+				prepared, err := hs.Prepare(ctx)
+				require.NoError(t, err)
+				require.NoError(t, prepared.Close())
+				hs.Full = false
+				remote.writeSession(t, "one.jsonl", time.Unix(1700000000, 0), "unrelated")
+				fallthrough
+			case "corrupt export":
+				remote.archiveBody = []byte("invalid tar data")
+				_, err := hs.Run(ctx)
+				require.Error(t, err)
+				remote.archiveBody = nil
+			}
+
+			// Replace the conversation without removing its workspace.
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(ctx, `UPDATE ItemTable SET value = replace(value, 'original-session', 'replacement-session')`)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+			hasSession := func(name string) bool {
+				t.Helper()
+				session, err := database.GetSession(ctx, "devbox~windsurf:"+name+"-session")
+				require.NoError(t, err)
+				return session != nil
+			}
+			require.False(t, hasSession("original"))
+			_, err = hs.Run(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, stop != "corrupt export", hasSession("original"))
+			assert.Equal(t, stop == "corrupt export", hasSession("replacement"))
+			_, err = hs.Run(ctx)
+			require.NoError(t, err)
+			assert.True(t, hasSession("replacement"))
+		})
+	}
+}
+
 func TestHTTPSyncReplayAfterExportCleanupFailure(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"removed all", "removed one"} {

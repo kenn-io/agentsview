@@ -1092,7 +1092,7 @@ func (hs RemoteSync) prepareMirror(
 	// process. Full journals cannot retain path entries, so their host-wide flag
 	// selects replay while the saved provider roots protect and classify the
 	// sanitized snapshot if the current target response changed.
-	deferFileScopedRefresh := journal.FullImport && !journal.InvalidateAll
+	deferFileScopedRefresh := journal.FileScopedReady || journal.FullImport && !journal.InvalidateAll
 	if !deferFileScopedRefresh {
 		for _, entry := range journal.Entries {
 			fileScoped, classifyErr := fileScopedChange(entry.Path)
@@ -1314,6 +1314,8 @@ func (hs RemoteSync) prepareMirror(
 	if mutatesMirror || bootstrap || hs.Full {
 		journal.ResumeID = ""
 	}
+	// Unrelated transfers can rearm the journal before the export is imported.
+	journal.FileScopedReady = deferFileScopedRefresh && len(journal.FileScopedDirs) > 0
 	if err := prepared.replaceJournal(journalPath, journal); err != nil {
 		return nil, fmt.Errorf("persist pending mirror changes: %w", err)
 	}
@@ -1353,6 +1355,10 @@ func (hs RemoteSync) prepareMirror(
 			ctx, targets.fileScoped, nil, true, mirrorRoot,
 		); err != nil {
 			return nil, err
+		}
+		journal.FileScopedReady = true
+		if err := prepared.replaceJournal(journalPath, journal); err != nil {
+			return nil, fmt.Errorf("record downloaded file-scoped export: %w", err)
 		}
 	}
 	if journal.FullImport {

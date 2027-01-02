@@ -879,7 +879,9 @@ A timeout (HTTP 408), rate limit (429), or server error (5xx except 501)
 fails the host's sync. The next sync retries the changed files.
 
 Windsurf's curated export is also fetched in full on every sync, independently
-of the directory-scoped archive decision.
+of the directory-scoped archive decision. If a sync stops after saving the export
+but before importing it, the next sync imports that copy and the following sync
+fetches newer Windsurf changes.
 
 `--full` reparses every discovered remote session, while still using the
 manifest comparison to decide which mirror bytes need transferring. It does not
