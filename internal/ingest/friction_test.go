@@ -211,4 +211,26 @@ func TestComputeSessionFrictionMasksSecretsBeforeTruncation(t *testing.T) {
 		assert.NotContains(t, fr.Title, key[:8])
 		assert.Equal(t, (friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: frustText}).Fingerprint(), fr.Fingerprint)
 	})
+
+	t.Run("codex_uuid_session_id_preserved_in_stored_title", func(t *testing.T) {
+		t.Parallel()
+		const sid = "codex:019c9d4a-7b3f-7e21-8c65-4d9f2a1be94b"
+		plainFrust := "wtf why did it fail again"
+		secretFrust := "wtf using --password harbor-orchid-velvet-otter failed"
+		u, err := ComputeSessionFriction(db.Session{ID: sid, Agent: "codex"}, []db.Message{
+			{Ordinal: 0, Role: "user", Content: plainFrust},
+			{Ordinal: 1, Role: "user", Content: secretFrust},
+		}, nil, FrictionOptions{})
+		require.NoError(t, err)
+		require.Len(t, u.Findings, 2)
+
+		plainSig := friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: plainFrust}
+		assert.Equal(t, plainSig.Title(), u.Findings[0].Title)
+		assert.Equal(t, plainSig.Fingerprint(), u.Findings[0].Fingerprint)
+
+		secretSig := friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: secretFrust}
+		assert.Equal(t, "[friction/frustration] "+sid+": wtf using --password …tter failed", u.Findings[1].Title)
+		assert.NotContains(t, u.Findings[1].Title, "harbor-orchid-velvet-otter")
+		assert.Equal(t, secretSig.Fingerprint(), u.Findings[1].Fingerprint)
+	})
 }

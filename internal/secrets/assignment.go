@@ -165,22 +165,18 @@ func findAssignments(text string) []span {
 			}
 		}
 
+		origEnd := end
 		if namesCredentialValue(name, quoted) && end < len(text) && (text[end] == '.' || text[end] == ':') {
-			end = extendStructuredCredential(text, start, end)
-		}
-		value := text[start:end]
-		if !highEntropyValue(value) {
-			continue
-		}
-		if strings.ContainsAny(value, ".:") && isNonSecretPathOrURL(value) {
-			continue
-		}
-		if quoted {
-			if !namesCredential(name) || !quotedCredentialValue(value) {
+			extEnd := extendStructuredCredential(text, start, end)
+			if extEnd > origEnd && validAssignmentValue(name, text[start:extEnd], quoted) {
+				out = append(out, span{start, extEnd})
 				continue
 			}
 		}
-		out = append(out, span{start, end})
+		if !validAssignmentValue(name, text[start:origEnd], quoted) {
+			continue
+		}
+		out = append(out, span{start, origEnd})
 	}
 
 	// Pass 2: space-separated double-dash CLI credential flags (--token <val>).
@@ -195,6 +191,19 @@ func findAssignments(text string) []span {
 	}
 
 	return out
+}
+
+func validAssignmentValue(name, value string, quoted bool) bool {
+	if !highEntropyValue(value) {
+		return false
+	}
+	if strings.ContainsAny(value, ".:") && isNonSecretPathOrURL(value) {
+		return false
+	}
+	if quoted && (!namesCredential(name) || !quotedCredentialValue(value)) {
+		return false
+	}
+	return true
 }
 
 func appendCLIFlagCredentials(out []span, text string) []span {
@@ -250,18 +259,28 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 		if end == start {
 			continue
 		}
+		origEnd := end
 		if end < len(text) && (text[end] == '.' || text[end] == ':') {
-			end = extendStructuredCredential(text, start, end)
-		} else {
-			for eq := 0; eq < 2 && end < len(text) && text[end] == '='; eq++ {
-				end++
+			extEnd := extendStructuredCredential(text, start, end)
+			if extEnd > origEnd {
+				extValue := text[start:extEnd]
+				if isNonSecretPathOrURL(extValue) {
+					continue
+				}
+				if highEntropyValue(extValue) {
+					out = append(out, span{start, extEnd})
+					continue
+				}
 			}
 		}
-		value := text[start:end]
+		for eq := 0; eq < 2 && origEnd < len(text) && text[origEnd] == '='; eq++ {
+			origEnd++
+		}
+		value := text[start:origEnd]
 		if !highEntropyValue(value) || isNonSecretPathOrURL(value) {
 			continue
 		}
-		out = append(out, span{start, end})
+		out = append(out, span{start, origEnd})
 	}
 	return out
 }

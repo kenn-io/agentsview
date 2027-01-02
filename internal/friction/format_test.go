@@ -65,3 +65,28 @@ func TestSanitizeDisplay(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactTitlePreservesProviderSessionID(t *testing.T) {
+	const sid = "codex:019c9d4a-7b3f-7e21-8c65-4d9f2a1be94b"
+	const remoteSID = "remote~codex:019b1df2-99e1-7a65-abc1-281612345678"
+	const pass = "harbor-orchid-velvet-otter"
+
+	assert.Equal(t,
+		"[friction/correction] "+sid+": please stop doing that",
+		RedactTitle("[friction/correction] "+sid+": please stop doing that"),
+	)
+	assert.Equal(t,
+		"[friction/frustration] "+remoteSID+": wtf --password …tter",
+		RedactTitle("[friction/frustration] "+remoteSID+": wtf --password "+pass),
+	)
+	assert.Equal(t,
+		"[friction/interruption] "+sid,
+		RedactTitle("[friction/interruption] "+sid),
+	)
+	// Truncated secret at the 80-rune title cut is still masked while keeping sid.
+	cutBody := strings.Repeat("a", 71) + " AKIA9X8W"
+	assert.Equal(t,
+		"[friction/correction] "+sid+": "+strings.Repeat("a", 71)+" AKIA…",
+		RedactTitle("[friction/correction] "+sid+": "+cutBody),
+	)
+}

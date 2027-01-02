@@ -434,3 +434,66 @@ func TestRedactKeepsNonSecretFlagsPathsAndStructuredValues(t *testing.T) {
 		assert.Empty(t, Scan(text), "must not report %q", text)
 	}
 }
+
+func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
+	t.Parallel()
+	key := fakeSecret(420, 26, testAlnum)
+	slashKey := key[:12] + "/" + key[13:]
+	secondKey := fakeSecret(421, 26, testAlnum)
+	maskOf := func(s string) string { return "…" + s[len(s)-4:] }
+
+	cases := []struct {
+		name   string
+		input  string
+		want   string
+		secret string
+	}{
+		{
+			name:   "dot_low_entropy_suffix_keeps_original",
+			input:  "API_TOKEN=" + key + "." + strings.Repeat("a", 80),
+			want:   "API_TOKEN=" + maskOf(key) + "." + strings.Repeat("a", 80),
+			secret: key,
+		},
+		{
+			name:   "colon_repeating_suffix_keeps_original",
+			input:  "API_TOKEN=" + key + ":" + strings.Repeat("ab", 40),
+			want:   "API_TOKEN=" + maskOf(key) + ":" + strings.Repeat("ab", 40),
+			secret: key,
+		},
+		{
+			name:   "dot_file_extension_path_check_keeps_original",
+			input:  "API_TOKEN=" + slashKey + ".json",
+			want:   "API_TOKEN=" + maskOf(slashKey) + ".json",
+			secret: slashKey,
+		},
+		{
+			name:   "quoted_json_dot_low_entropy_suffix_keeps_original",
+			input:  `{"api_token": "` + key + `.` + strings.Repeat("a", 80) + `"}`,
+			want:   `{"api_token": "` + maskOf(key) + `.` + strings.Repeat("a", 80) + `"}`,
+			secret: key,
+		},
+		{
+			name:   "cli_flag_dot_low_entropy_suffix_keeps_original",
+			input:  "deploy --token " + key + "." + strings.Repeat("a", 80),
+			want:   "deploy --token " + maskOf(key) + "." + strings.Repeat("a", 80),
+			secret: key,
+		},
+		{
+			name:   "qualifying_extended_value_still_preferred",
+			input:  "API_TOKEN=" + key + "." + secondKey,
+			want:   "API_TOKEN=" + maskOf(secondKey),
+			secret: key + "." + secondKey,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, Redact(tc.input))
+			assert.NotContains(t, Redact(tc.input), key)
+			got := Scan(tc.input)
+			require.Len(t, got, 1)
+			assert.Equal(t, tc.secret, tc.input[got[0].Start:got[0].End])
+		})
+	}
+}

@@ -83,7 +83,7 @@ func ComputeSessionFriction(
 		if sig.Evidence != "" {
 			sig.Evidence = friction.RedactText(sig.Kind, sig.Evidence)
 		}
-		title := secrets.Redact(sig.Title())
+		title := friction.RedactTitle(sig.Title())
 		f := db.FrictionFinding{
 			SessionID:      s.ID,
 			Kind:           string(sig.Kind),

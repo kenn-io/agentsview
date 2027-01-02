@@ -108,8 +108,17 @@ func maskDisplaySubject(raw string) (rawSanitized, maskedInner string) {
 
 // RedactTitle redacts a stored friction title, also masking a partial secret
 // cut off at the 80-rune titleContextRunes limit (for example in a legacy
-// pattern row whose source finding is no longer present).
+// pattern row whose source finding is no longer present). Structural
+// session-ID prefixes (such as "[friction/correction] codex:<uuid>: ") are
+// preserved so provider-prefixed session IDs are not mistaken for key:value
+// credentials.
 func RedactTitle(title string) string {
+	if prefix, body, ok := splitSessionTitlePrefix(title); ok {
+		if body == "" {
+			return prefix
+		}
+		return prefix + redactTitleBody(body)
+	}
 	if head, ok := strings.CutSuffix(title, TruncatedMarker); ok {
 		return secrets.RedactTruncated(head) + TruncatedMarker
 	}
@@ -117,6 +126,45 @@ func RedactTitle(title string) string {
 		return secrets.RedactTruncated(title)
 	}
 	return secrets.Redact(title)
+}
+
+func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
+	if rest, found := strings.CutPrefix(title, "[friction/interruption] "); found &&
+		rest != "" && !strings.ContainsAny(rest, " \t\r\n=") {
+		return title, "", true
+	}
+	for _, tag := range [...]string{
+		"[friction/correction] ",
+		"[friction/frustration] ",
+		"[friction/pattern] ",
+		"[friction/deferral] ",
+	} {
+		rest, found := strings.CutPrefix(title, tag)
+		if !found {
+			continue
+		}
+		if id, tail, hasBody := strings.Cut(rest, ": "); hasBody {
+			if id == "" || strings.ContainsAny(id, " \t\r\n=") {
+				return "", "", false
+			}
+			return title[:len(tag)+len(id)+2], tail, true
+		}
+		if rest != "" && !strings.ContainsAny(rest, " \t\r\n=") {
+			return title, "", true
+		}
+		return "", "", false
+	}
+	return "", "", false
+}
+
+func redactTitleBody(body string) string {
+	if head, ok := strings.CutSuffix(body, TruncatedMarker); ok {
+		return secrets.RedactTruncated(head) + TruncatedMarker
+	}
+	if utf8.RuneCountInString(body) >= titleContextRunes {
+		return secrets.RedactTruncated(body)
+	}
+	return secrets.Redact(body)
 }
 
 // RedactMarkdown redacts a rendered Friction Log Markdown document, including
