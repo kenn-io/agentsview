@@ -5,7 +5,9 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,7 +80,7 @@ func TestFullPushResumesAcrossRestarts(t *testing.T) {
 	require.Zero(t, ref.Errors)
 	refConn := chtest.Open(t, refDSN, refDatabase)
 	for _, table := range pushedTables {
-		assert.Equal(t, tableContent(t, refConn, table), tableContent(t, conn, table), table)
+		assert.Equal(t, tableContent(t, refConn, table, "true"), tableContent(t, conn, table, "true"), table)
 	}
 
 	next, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
@@ -186,22 +188,26 @@ var pushTimeColumns = map[string]string{
 	"starred_sessions":         ", created_at",
 }
 
-// tableContent returns every row of table, sorted, without the columns a
-// push stamps with its own time. Snapshot usage events carry a push version
-// in each element and are covered by the usage_events table.
-func tableContent(t *testing.T, conn *sql.DB, table string) []string {
+// tableContent returns the rows of table that match where, sorted, without the
+// columns a push stamps with its own time. Each row is JSON with sorted keys, so
+// mirrors whose columns are in another order compare equal. Snapshot usage
+// events carry a push version in each element and are covered by the
+// usage_events table.
+func tableContent(t *testing.T, conn *sql.DB, table, where string, args ...any) []string {
 	t.Helper()
-	rows, err := conn.QueryContext(t.Context(),
-		"SELECT toString(tuple(* EXCEPT ("+pushVersionCol+pushTimeColumns[table]+"))) AS r FROM "+table+" ORDER BY r")
-	require.NoError(t, err)
+	rows, err := conn.QueryContext(t.Context(), "SELECT formatRow('JSONEachRow', * EXCEPT ("+
+		pushVersionCol+pushTimeColumns[table]+")) FROM "+table+" WHERE "+where, args...)
+	require.NoError(t, err, table)
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
-		var r string
-		require.NoError(t, rows.Scan(&r))
-		out = append(out, r)
+		var row jsontext.Value
+		require.NoError(t, rows.Scan((*[]byte)(&row)))
+		require.NoError(t, row.Format(jsontext.ReorderRawObjects(true)))
+		out = append(out, string(row))
 	}
 	require.NoError(t, rows.Err())
+	slices.Sort(out)
 	return out
 }
 

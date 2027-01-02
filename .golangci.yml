@@ -153,6 +153,7 @@ linters:
       # Tests may drop errors from cleanup and helper calls.
       - linters:
           - errcheck
+          - errchkjson
         path: _test\.go
       # Test files start subprocesses and requests against local fixtures.
       - linters:

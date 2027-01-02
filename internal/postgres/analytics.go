@@ -290,25 +290,6 @@ func analyticsLocation(
 	return loc
 }
 
-// matchesTimeFilter checks whether a local time matches the
-// active hour and/or day-of-week filter.
-func matchesTimeFilter(
-	f db.AnalyticsFilter, t time.Time,
-) bool {
-	if f.DayOfWeek != nil {
-		dow := (int(t.Weekday()) + 6) % 7 // ISO Mon=0
-		if dow != *f.DayOfWeek {
-			return false
-		}
-	}
-	if f.Hour != nil {
-		if t.Hour() != *f.Hour {
-			return false
-		}
-	}
-	return true
-}
-
 // pgDateCol is the date column expression for analytics.
 const pgDateCol = "COALESCE(started_at, created_at)"
 
@@ -369,7 +350,7 @@ func (s *Store) filteredSessionIDs(
 		if !ok {
 			continue
 		}
-		if matchesTimeFilter(f, t) {
+		if f.MatchesTimeFilter(t) {
 			ids[sid] = true
 		}
 	}
@@ -655,7 +636,7 @@ func (s *Store) getAnalyticsModelsForSessionIDsFiltered(
 			}
 			if f.HasTimeFilter() {
 				t, ok := db.LocalTime(ts, loc)
-				if !ok || !matchesTimeFilter(f, t) {
+				if !ok || !f.MatchesTimeFilter(t) {
 					continue
 				}
 			}
@@ -1501,6 +1482,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
+	scopeFilter.WeekHours = db.WeekHours{}
 	scope, err := s.resolveAnalyticsMessageScope(
 		ctx, sessionIDs, scopeFilter, false,
 	)
@@ -1772,6 +1754,11 @@ func pgAnalyticsCallLocalWhere(
 	if f.Hour != nil {
 		preds = append(preds,
 			"EXTRACT(HOUR FROM local_at) = "+pb.add(*f.Hour)+"::int")
+	}
+	if f.WeekHours.Active() {
+		preds = append(preds,
+			"((EXTRACT(ISODOW FROM local_at) - 1) * 24 + EXTRACT(HOUR FROM local_at))::int = ANY("+
+				pb.add(f.WeekHours.Indexes())+"::int[])")
 	}
 	return strings.Join(preds, " AND ")
 }

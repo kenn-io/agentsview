@@ -20,21 +20,14 @@ import (
 func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 	tw := tar.NewWriter(ctxio.Writer{Context: ctx, Writer: w})
 	forbidden := newForbiddenRootMatcher(targets.ForbiddenRoots)
-	snapshotSQLite := make(map[string]string)
-	for stateDB := range sqliteSnapshotTargets(targets) {
-		for _, path := range sqliteSnapshotPaths(stateDB) {
-			snapshotSQLite[path] = stateDB
-		}
-	}
 	writtenSnapshots := make(map[string]struct{})
 	writeFile := func(path string, info os.FileInfo) error {
-		clean := filepath.Clean(path)
-		if stateDB, ok := snapshotSQLite[clean]; ok {
-			if _, written := writtenSnapshots[stateDB]; written {
+		if isSessionDatabase(path) {
+			if _, written := writtenSnapshots[path]; written {
 				return nil
 			}
-			writtenSnapshots[stateDB] = struct{}{}
-			return writeSQLiteStateDBSnapshot(ctx, tw, stateDB)
+			writtenSnapshots[path] = struct{}{}
+			return writeSQLiteStateDBSnapshot(ctx, tw, path)
 		}
 		return writeArchiveFile(tw, path, info)
 	}
@@ -42,10 +35,10 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 		if forbidden.within(path) {
 			return nil
 		}
-		if _, snapshot := snapshotSQLite[filepath.Clean(path)]; snapshot {
-			return writeFile(path, nil)
-		}
 		if optional {
+			if isSessionDatabase(path) {
+				return writeFile(path, nil)
+			}
 			return writeOptionalArchiveFile(tw, path)
 		}
 		return writeArchivePath(tw, agent, path, forbidden, writeFile)
@@ -83,7 +76,7 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 			}
 		}
 	}
-	for _, path := range targets.AllExtraFiles() {
+	for _, path := range targets.exportExtraFiles() {
 		if err := writePath("", path, true); err != nil {
 			return err
 		}
@@ -119,7 +112,17 @@ func stageSQLiteSnapshot(ctx context.Context, root, stateDB string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if err := writeSQLiteSnapshotFile(ctx, filepath.Join(dir, "state.db"), stateDB); err != nil {
+	backup := filepath.Join(dir, "source.db")
+	if err := writeSQLiteSnapshotFile(ctx, backup, stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	if err := exportSessionTables(ctx, dir, stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	// Discard the unfiltered backup before any archive bytes are streamed.
+	if err := os.Remove(backup); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
@@ -288,6 +291,9 @@ func writeArchivePath(
 		return nil
 	}
 	if !info.IsDir() {
+		if !sessionEntry(agent, root, "", false) {
+			return nil
+		}
 		return writeFile(root, info)
 	}
 	cleanRoot := filepath.Clean(root)
@@ -298,7 +304,11 @@ func writeArchivePath(
 			}
 			return err
 		}
-		if forbidden.within(path) || !sessionEntry(agent, root, path, entry.IsDir()) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if forbidden.within(path) || !sessionEntry(agent, root, filepath.ToSlash(rel), entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -318,7 +328,12 @@ func writeArchivePath(
 			return nil
 		}
 		if info.IsDir() {
-			return writeArchiveHeader(tw, path, info, nil)
+			// Extraction creates parent directories for selected files. Only
+			// preserve the root itself if no sessions remain.
+			if rel == "." {
+				return writeArchiveHeader(tw, path, info, nil)
+			}
+			return nil
 		}
 		return writeFile(path, info)
 	})
@@ -439,7 +454,10 @@ func writeArchiveHeader(
 // escape the resolved targets, even if a future caller forgets to
 // validate.
 func WriteArchiveFiles(ctx context.Context, w io.Writer, allowed TargetSet, files []string) error {
-	return writeArchiveFiles(ctx, w, allowed, files, nil)
+	// Direct callers can also pass stale or out-of-scope names. Apply the
+	// same provider rules as PlanArchive before opening any requested file.
+	selected, _ := selectAllowedFiles(allowed, files)
+	return writeArchiveFiles(ctx, w, allowed, selected, nil)
 }
 
 // writeArchiveFiles is WriteArchiveFiles with append bases. A file with an
@@ -452,24 +470,20 @@ func writeArchiveFiles(
 	tw := tar.NewWriter(ctxio.Writer{Context: ctx, Writer: w})
 	forbidden := newForbiddenRootMatcher(allowed.ForbiddenRoots)
 	allowedRoots := allowed.DeltaAllowedRoots()
-	snapshotDBs := sqliteSnapshotTargets(allowed)
 	writtenSnapshots := make(map[string]struct{})
 	for _, path := range files {
 		local, ok := resolveDeltaFilePath(allowedRoots, forbidden, path)
 		if !ok {
 			continue
 		}
-		if stateDB, isSnapshotSQLite := sqliteSnapshotForArchivePath(local); isSnapshotSQLite {
-			stateDB = filepath.Clean(stateDB)
-			if _, allowed := snapshotDBs[stateDB]; allowed {
-				if _, written := writtenSnapshots[stateDB]; !written {
-					writtenSnapshots[stateDB] = struct{}{}
-					if err := writeSQLiteStateDBSnapshot(ctx, tw, stateDB); err != nil {
-						return err
-					}
+		if isSessionDatabase(local) {
+			if _, written := writtenSnapshots[local]; !written {
+				writtenSnapshots[local] = struct{}{}
+				if err := writeSQLiteStateDBSnapshot(ctx, tw, local); err != nil {
+					return err
 				}
-				continue
 			}
+			continue
 		}
 		info, err := os.Lstat(local)
 		if err != nil {

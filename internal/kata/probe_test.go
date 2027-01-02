@@ -251,6 +251,46 @@ func TestResolveEndpoint(t *testing.T) {
 	}
 }
 
+func TestResolveEndpointIgnoresRepoLocalConfigInCWD(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires an executable shell script")
+	}
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".kata.local.toml"), []byte("version = 1\n[server]\nurl = \"http://127.0.0.1:9999\"\n"), 0o600))
+	sub := filepath.Join(repo, "nested")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+
+	// A kata stub that mimics walking up from pwd for .kata.local.toml,
+	// returning the client URL if invoked inside repo and the personal URL
+	// when invoked from a neutral directory.
+	binDir := t.TempDir()
+	cwdFile := filepath.Join(binDir, "locate.cwd")
+	script := "#!/bin/sh\n" +
+		"dir=$(pwd -P)\n" +
+		"printf '%s' \"$dir\" > '" + cwdFile + "'\n" +
+		"while :; do\n" +
+		"  if [ -f \"$dir/.kata.local.toml\" ]; then\n" +
+		"    printf '%s\\n' '{\"network\":\"tcp\",\"request_base_url\":\"http://127.0.0.1:9999\"}'\n" +
+		"    exit 0\n" +
+		"  fi\n" +
+		"  parent=$(dirname \"$dir\")\n" +
+		"  [ \"$parent\" = \"$dir\" ] && break\n" +
+		"  dir=\"$parent\"\n" +
+		"done\n" +
+		"printf '%s\\n' '{\"network\":\"tcp\",\"request_base_url\":\"http://127.0.0.1:7777\"}'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "kata"), []byte(script), 0o700))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Chdir(sub)
+
+	got, err := resolveEndpoint(t.Context(), "")
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:7777", got)
+	recordedCWD, err := os.ReadFile(cwdFile)
+	require.NoError(t, err)
+	assert.Equal(t, locateWorkingDir(), string(recordedCWD))
+}
+
 func TestResolveEndpointHangingCommandIsBounded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires an executable shell script")

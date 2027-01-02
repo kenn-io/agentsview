@@ -511,3 +511,43 @@ func TestCrushParseSessionWithoutOptionalColumns(t *testing.T) {
 		"fingerprint must work without the optional messages.updated_at column")
 	assert.NotEmpty(t, hash)
 }
+
+func TestCrushCountsSubagentCostOnce(t *testing.T) {
+	t.Parallel()
+	const created = int64(1_789_093_626)
+	fixture := newCrushTestFixture(t)
+	// Crush added the grandchild to the child, and the child to the parent. It
+	// adds nothing for a failed or a running subagent.
+	fixture.insertSession(t, "parent", "Parent", "", created, created, 10, 1, 3)
+	fixture.insertSession(t, "m1$$done", "Done", "parent", created, created, 10, 1, 2)
+	fixture.insertSession(t, "m1$$failed", "Failed", "parent", created, created, 10, 1, 0.5)
+	fixture.insertSession(t, "m1$$running", "Running", "parent", created, created, 10, 1, 0.25)
+	fixture.insertSession(t, "m2$$nested", "Nested", "m1$$done", created, created, 10, 1, 1.5)
+	fixture.insertMessage(t, "p1", "parent", "assistant", `[
+		{"type":"tool_call","data":{"id":"done","name":"agent","input":"{}"}},
+		{"type":"tool_call","data":{"id":"failed","name":"agent","input":"{}"}},
+		{"type":"tool_call","data":{"id":"running","name":"agent","input":"{}"}}
+	]`, created, "model", "")
+	fixture.insertMessage(t, "p2", "parent", "tool", `[
+		{"type":"tool_result","data":{"tool_call_id":"done","name":"agent","content":"ready"}},
+		{"type":"tool_result","data":{"tool_call_id":"failed","name":"agent","content":"Failed to generate response: timeout","is_error":true}}
+	]`, created+1, "", "")
+	fixture.insertMessage(t, "d1", "m1$$done", "assistant",
+		`[{"type":"tool_call","data":{"id":"nested","name":"agent","input":"{}"}}]`, created, "model", "")
+	fixture.insertMessage(t, "d2", "m1$$done", "tool",
+		`[{"type":"tool_result","data":{"tool_call_id":"nested","name":"agent","content":"Sub-agent completed but produced no text output.","is_error":true}}]`, created+1, "", "")
+
+	for id, want := range map[string]int64{
+		"parent":      1_000_000,
+		"m1$$done":    500_000,
+		"m2$$nested":  1_500_000,
+		"m1$$failed":  500_000,
+		"m1$$running": 250_000,
+	} {
+		session, _, err := parseCrushSession(t.Context(), fixture.dbPath, id, "m", false, nil)
+		require.NoError(t, err)
+		require.Len(t, session.UsageEvents, 1, id)
+		require.NotNil(t, session.UsageEvents[0].Cost, id)
+		assert.Equal(t, want, session.UsageEvents[0].Cost.Microdollars, id)
+	}
+}

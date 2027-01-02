@@ -16,7 +16,7 @@ import (
 const (
 	SessionNameIndexTable    = "session_name_trigram_fts"
 	SessionNameIndexStateKey = "session_name_index_ready"
-	SessionNameIndexVersion  = "2"
+	SessionNameIndexVersion  = "3"
 	sessionNameIndexReady    = SessionNameIndexVersion + ":ready"
 )
 
@@ -28,7 +28,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS session_name_trigram_fts USING fts5(
 );
 CREATE TRIGGER IF NOT EXISTS session_name_trigram_fts_ai AFTER INSERT ON sessions BEGIN
     INSERT INTO session_name_trigram_fts(rowid, name, first_message)
-        VALUES (new.rowid, agentsview_fold_text(COALESCE(new.display_name, new.session_name, '')), agentsview_fold_text(COALESCE(new.first_message, '')));
+        VALUES (new.rowid, agentsview_fold_text(agentsview_search_text(COALESCE(new.display_name, new.session_name, ''))), agentsview_fold_text(agentsview_search_text(COALESCE(new.first_message, ''))));
 END;
 CREATE TRIGGER IF NOT EXISTS session_name_trigram_fts_ad AFTER DELETE ON sessions BEGIN
     DELETE FROM session_name_trigram_fts WHERE rowid = old.rowid;
@@ -39,7 +39,7 @@ WHEN COALESCE(old.display_name, old.session_name) IS NOT COALESCE(new.display_na
     OR old.first_message IS NOT new.first_message BEGIN
     DELETE FROM session_name_trigram_fts WHERE rowid = old.rowid;
     INSERT INTO session_name_trigram_fts(rowid, name, first_message)
-        VALUES (new.rowid, agentsview_fold_text(COALESCE(new.display_name, new.session_name, '')), agentsview_fold_text(COALESCE(new.first_message, '')));
+        VALUES (new.rowid, agentsview_fold_text(agentsview_search_text(COALESCE(new.display_name, new.session_name, ''))), agentsview_fold_text(agentsview_search_text(COALESCE(new.first_message, ''))));
 END;
 `
 
@@ -72,11 +72,16 @@ func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		return false, err
 	}
 	version, _, _ := strings.Cut(state.String, ":")
-	older := state.Valid && version == "1"
+	older := state.Valid && (version == "1" || version == "2")
 	if state.Valid && !older && version != SessionNameIndexVersion {
 		return false, nil
 	}
 	if older {
+		if hasSessions {
+			if err := detachFTSData(ctx, tx, SessionNameIndexTable, SessionNameIndexTable); err != nil {
+				return false, err
+			}
+		}
 		if err := dropSessionNameIndexTx(ctx, tx); err != nil {
 			return false, err
 		}
@@ -131,8 +136,8 @@ func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO "+SessionNameIndexTable+`(rowid, name, first_message)
-			SELECT rowid, agentsview_fold_text(COALESCE(display_name, session_name, '')),
-				agentsview_fold_text(COALESCE(first_message, ''))
+			SELECT rowid, agentsview_fold_text(agentsview_search_text(COALESCE(display_name, session_name, ''))),
+				agentsview_fold_text(agentsview_search_text(COALESCE(first_message, '')))
 			FROM sessions WHERE rowid > ? AND rowid <= ?`, after, last.Int64,
 		); err != nil {
 			return false, err

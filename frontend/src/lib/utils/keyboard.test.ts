@@ -55,6 +55,8 @@ describe("registerShortcuts", () => {
     ui.selectedOrdinal = null;
     sessions.activeSessionId = null;
     sessions.sessions = [];
+    sessions.selectMode = false;
+    sessions.clearSelection();
     starred.filterOnly = false;
     for (const id of starred.ids) {
       starred.unstar(id);
@@ -163,7 +165,6 @@ describe("registerShortcuts", () => {
       if (fallback) resume.mockRejectedValue(new Error("offline"));
       else
         resume.mockResolvedValue({
-          launched: false,
           command:
             agent === "cursor"
               ? "cursor agent --resume abc-123"
@@ -174,7 +175,7 @@ describe("registerShortcuts", () => {
       await Promise.resolve();
       await Promise.resolve();
       if (agent === "unknown") expect(resume).not.toHaveBeenCalled();
-      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, { command_only: true });
+      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, {});
       if (expected) expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(expected);
       else expect(copyToClipboard).not.toHaveBeenCalled();
     });
@@ -188,7 +189,7 @@ describe("registerShortcuts", () => {
     sessions.activeSessionId = id;
     const resume = vi
       .spyOn(SessionsService, "postApiV1SessionsByIdResume")
-      .mockResolvedValue({ launched: false, command: "" });
+      .mockResolvedValue({ command: "" });
     fireKey("c");
     await Promise.resolve();
     expect(resume).not.toHaveBeenCalled();
@@ -224,12 +225,6 @@ describe("registerShortcuts", () => {
   describe("Escape handling", () => {
     it("should close shortcuts modal on Escape", () => {
       ui.activeModal = "shortcuts";
-      fireKey("Escape");
-      expect(ui.activeModal).toBeNull();
-    });
-
-    it("should close publish modal on Escape", () => {
-      ui.activeModal = "publish";
       fireKey("Escape");
       expect(ui.activeModal).toBeNull();
     });
@@ -279,20 +274,55 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBeNull();
       expect(sessions.activeSessionId).toBe("s1");
     });
-  });
 
-  describe("Publish shortcut", () => {
-    it("opens publish modal with the active session target", () => {
-      sessions.activeSessionId = "sess-123";
+    it("leaves multi-select before it closes the session", () => {
+      router.route = "sessions";
+      sessions.activeSessionId = "s1";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1", "s2"]);
 
-      fireKey("p");
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+      expect(sessions.selectMode).toBe(false);
+      expect(sessions.activeSessionId).toBe("s1");
 
-      expect(ui.activeModal).toBe("publish");
-      expect(ui.publishSecret).toBe(false);
-      expect(ui.publishTarget).toEqual({
-        kind: "session",
-        id: "sess-123",
-      });
+      // A held key repeats. Its repeats belong to the first press.
+      fireCancelableKey("Escape", { repeat: true });
+      expect(sessions.activeSessionId).toBe("s1");
+
+      fireCancelableKey("Escape");
+      expect(sessions.activeSessionId).toBeNull();
+    });
+
+    it("closes a modal and the find bar before it clears selected sessions", () => {
+      router.route = "sessions";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      ui.activeModal = "shortcuts";
+      inSessionSearch.open();
+
+      fireCancelableKey("Escape");
+      expect(ui.activeModal).toBeNull();
+      fireCancelableKey("Escape");
+      expect(inSessionSearch.isOpen).toBe(false);
+      expect(sessions.selectedIds.size).toBe(1);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+    });
+
+    it("keeps selected sessions when Escape is pressed on another page or in a field", () => {
+      router.route = "usage";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
+
+      router.route = "sessions";
+      const input = document.createElement("input");
+      document.body.append(input);
+      input.focus();
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
     });
   });
 
@@ -985,7 +1015,6 @@ describe("registerShortcuts", () => {
       },
     ];
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockResolvedValue({
-      launched: false,
       command: "claude --resume run:keyboard-session",
       cwd: "/tmp/project",
     });

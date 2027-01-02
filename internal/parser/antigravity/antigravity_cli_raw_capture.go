@@ -80,6 +80,12 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source pars
 	}
 	plan := parser.RawCapturePlan{ConfiguredRoot: source.ConfiguredRoot, CaptureRoot: root, SourceKey: source.Key}
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(src.Path), ".db"), ".pb")
+	// The companion paths leave out the artifacts of a folder that cannot be
+	// listed, so check it here instead of uploading an incomplete conversation.
+	brain := filepath.Join(src.Root, "brain", id)
+	if _, err := os.ReadDir(brain); errors.Is(err, os.ErrPermission) {
+		return parser.RawCapturePlan{}, parser.RawCaptureOmittedSourceError{Reason: brain + " cannot be listed"}
+	}
 	paths := append([]string{src.Path}, antigravityCLICompanionPaths(src.Path)...)
 	summaries := filepath.Join(src.Root, parser.AntigravitySummariesDBName)
 	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"), summaries, summaries+"-wal")
@@ -88,7 +94,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source pars
 		if err := ctx.Err(); err != nil {
 			return parser.RawCapturePlan{}, err
 		}
-		if local == src.Path+"-wal" || strings.HasSuffix(local, "-shm") || seen[local] {
+		if local == src.Path+"-wal" || local == src.Path+"-journal" || strings.HasSuffix(local, "-shm") || seen[local] {
 			continue
 		}
 		seen[local] = true

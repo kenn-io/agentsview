@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,6 +197,9 @@ func RunServeBackground(ctx context.Context,
 	)
 	if err != nil {
 		cli.Fatal("%v", err)
+	}
+	if result.Runtime != nil {
+		defer cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, os.Stdout, os.Stderr)
 	}
 	if result.Runtime != nil && !result.Started {
 		fmt.Printf(
@@ -434,34 +438,71 @@ func PrepareBackgroundReplacement(ctx context.Context,
 	return nil
 }
 
-// Implicit launches re-exec serve with cfg.DataDir and no server config flags.
-// Validate what that child will load before stopping a healthy incumbent.
+// Implicit launches re-exec serve with cfg.DataDir and preserve the
+// incumbent's externally visible launch options (host, port, auth, and
+// no-sync) so an upgrade replacement keeps existing bookmarks and bindings
+// working. Validate what that child will load before stopping a healthy
+// incumbent.
 //
 // The child reads require_auth from config.toml and the environment. When only
 // the incumbent's --require-auth flag turned it on, childArgs carries that flag.
 func prepareAutoStartReplacement(
 	ctx context.Context, cfg *config.Config, rt *runtimestate.DaemonRuntime,
-) (childArgs []string, err error) {
+) (childArgs []string, stopCfg config.Config, err error) {
 	effective, err := config.LoadReadOnlyAt(cfg.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("loading replacement config: %w", err)
+		return nil, config.Config{}, fmt.Errorf("loading replacement config: %w", err)
+	}
+	configHost := strings.TrimSpace(effective.Host)
+	if configHost == "" {
+		configHost = "127.0.0.1"
 	}
 	if !effective.RequireAuth && incumbentRequiresAuth(ctx, rt) {
 		effective.RequireAuth = true
-		childArgs = []string{"--require-auth"}
+		childArgs = append(childArgs, "--require-auth")
 	}
 	// Preserve the caller's archive check and discovery credentials. Runtime
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.Temporary())
+	effective.NoSync = cfg.NoSync || (rt != nil && rt.NoSync && !rt.Temporary())
 	effective.PersistentDaemon = cfg.PersistentDaemon
+	// Validate the loaded config first so an invalid config.toml (for example,
+	// non-loopback host without require_auth) cannot be masked by adopting a
+	// loopback incumbent host.
 	if err := PrepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
-		return nil, err
+		return nil, config.Config{}, err
+	}
+	stopCfg = *cfg
+	stopCfg.Host = configHost
+	stopCfg.Port = effective.Port
+	stopCfg.PortExplicit = effective.PortExplicit
+	stopCfg.RequireAuth = effective.RequireAuth
+	stopCfg.NoSync = effective.NoSync
+	stopCfg.PersistentDaemon = effective.PersistentDaemon
+	if rt != nil {
+		// Automatic CLI replacement keeps the running daemon's bind host and
+		// port so open browser tabs and proxies do not break silently; run
+		// `agentsview daemon restart` to switch to a changed host in config.
+		incumbentHost := strings.TrimSpace(rt.Host)
+		if incumbentHost != "" && incumbentHost != configHost &&
+			(managedcaddy.IsLoopbackHost(incumbentHost) || effective.RequireAuth) {
+			candidate := effective
+			candidate.Host = incumbentHost
+			if err := managedcaddy.ValidateServeConfig(candidate); err == nil {
+				childArgs = append(childArgs, "--host", incumbentHost)
+				stopCfg.Host = incumbentHost
+			}
+		}
+		childArgs = append(childArgs, ServeHandoffPortArgs(rt.Port, rt.ExplicitPort)...)
+		if rt.ExplicitPort != nil {
+			stopCfg.Port = *rt.ExplicitPort
+			stopCfg.PortExplicit = true
+		}
 	}
 	cfg.NoSync = effective.NoSync
 	cfg.PersistentDaemon = effective.PersistentDaemon
-	return childArgs, nil
+	return childArgs, stopCfg, nil
 }
 
 // incumbentRequiresAuth reports whether the running daemon asks for a token now.
@@ -496,6 +537,8 @@ func EnsureBackgroundServe(
 
 	var launchLock *flock.Flock
 	var replacementArgs []string
+	var replacedURL string
+	var replacedBind string
 	for {
 		var ok bool
 		launchLock, ok = AcquireBackgroundLaunchLock(cfg.DataDir)
@@ -524,11 +567,11 @@ func EnsureBackgroundServe(
 			}
 			return rt, nil
 		}
-		if _, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
+		if rt, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			if !allowReplacement {
-				return nil, longLivedDaemonCompatibilityError(err)
+				return nil, longLivedDaemonCompatibilityError(err, DaemonRuntimeAhead(rt))
 			}
 			return nil, fmt.Errorf(
 				"incompatible daemon is already running: %w; run "+
@@ -565,12 +608,14 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 			if err != nil {
 				return nil, err
 			}
 			replacementArgs = childArgs
-			if err := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); err != nil {
+			replacedURL = URLFromDaemonRuntime(rt)
+			replacedBind = daemonBindAddress(rt)
+			if err := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); err != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
 					err,
@@ -588,7 +633,7 @@ probeDaemon:
 		cfg.DataDir, cfg.AuthToken,
 	); err != nil {
 		if !allowReplacement {
-			return nil, longLivedDaemonCompatibilityError(err)
+			return nil, longLivedDaemonCompatibilityError(err, DaemonRuntimeAhead(rt))
 		}
 		if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
@@ -602,12 +647,14 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 			if err != nil {
 				return nil, err
 			}
 			replacementArgs = childArgs
-			if stopErr := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
+			replacedURL = URLFromDaemonRuntime(rt)
+			replacedBind = daemonBindAddress(rt)
+			if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
 					stopErr,
@@ -637,7 +684,7 @@ probeDaemon:
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			if !allowReplacement {
-				return nil, longLivedDaemonCompatibilityError(err)
+				return nil, longLivedDaemonCompatibilityError(err, DaemonRuntimeAhead(rt))
 			}
 			if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 				if waited, err := waitForExternalServeStartupBeforeReplacement(
@@ -651,12 +698,14 @@ probeDaemon:
 				if serveReplacementTargetChanged(ctx, *cfg, rt) {
 					goto probeDaemon
 				}
-				childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+				childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 				if err != nil {
 					return nil, err
 				}
 				replacementArgs = childArgs
-				if stopErr := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
+				replacedURL = URLFromDaemonRuntime(rt)
+				replacedBind = daemonBindAddress(rt)
+				if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 					return nil, fmt.Errorf(
 						"stopping daemon with different version before restart: %w",
 						stopErr,
@@ -720,7 +769,35 @@ probeDaemon:
 			waitTimeout, logPath,
 		)
 	}
+	if replacedURL != "" || replacedBind != "" {
+		newURL := URLFromDaemonRuntime(rt)
+		newBind := daemonBindAddress(rt)
+		if replacedURL != "" && newURL != "" && newURL != replacedURL {
+			fmt.Fprintf(
+				runtimestate.DaemonProgressWriter(ctx),
+				"agentsview: background server restarted at %s (previously %s)\n",
+				newURL, replacedURL,
+			)
+		} else if replacedBind != "" && newBind != "" && newBind != replacedBind {
+			fmt.Fprintf(
+				runtimestate.DaemonProgressWriter(ctx),
+				"agentsview: background server restarted on %s (previously bound %s)\n",
+				newBind, replacedBind,
+			)
+		}
+	}
 	return rt, nil
+}
+
+func daemonBindAddress(rt *runtimestate.DaemonRuntime) string {
+	if rt == nil || rt.Port <= 0 {
+		return ""
+	}
+	host := strings.TrimSpace(rt.Host)
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(rt.Port))
 }
 
 func waitForExternalServeStartup(

@@ -91,6 +91,10 @@ func TestSidebarIncludesAutomatedLaunchChild(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO tool_calls (session_id, tool_name, category, message_ordinal, subagent_session_id) VALUES ('launcher', 'Task', 'Task', 0, 'spawned')`)
 	require.NoError(t, err)
+	children, err := store.GetChildSessions(t.Context(), "launcher")
+	require.NoError(t, err)
+	require.Len(t, children, 3)
+	assert.Equal(t, []string{"native", "spawned", "worker"}, []string{children[0].ID, children[1].ID, children[2].ID})
 	for _, limit := range []int{0, 10} {
 		index, err := store.GetSidebarSessionIndex(t.Context(), db.SessionFilter{
 			Project: "launch-project", ExcludeOneShot: true, ExcludeAutomated: true, Limit: limit,

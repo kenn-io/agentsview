@@ -720,6 +720,33 @@ func TestSessionToolCallsVariants(t *testing.T) {
 				"human output should contain %q, got: %q", token, out)
 		}
 	})
+
+	t.Run("masks secrets unless --reveal", func(t *testing.T) {
+		secDataDir := clitest.NewAgentDataDir(t)
+		daemontest.SeedSession(t, secDataDir, "s-tc-secret", "proj")
+		d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(secDataDir, "sessions.db")))
+		require.NoError(t, err)
+		t.Cleanup(func() { d.Close() })
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
+			SessionID: "s-tc-secret", Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "tc-1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"curl -H 'X-Key: ` + clitest.ExportFakeAWSKey + `' https://example.com"}`,
+			}},
+		}}))
+		require.NoError(t, d.Close())
+
+		out, err := clitest.ExecuteCommand(newRootCommand(),
+			"session", "tool-calls", "s-tc-secret", "--json")
+		require.NoError(t, err)
+		assert.NotContains(t, out, clitest.ExportFakeAWSKey)
+		assert.Contains(t, out, "AKIA…PLJM")
+
+		out, err = clitest.ExecuteCommand(newRootCommand(),
+			"session", "tool-calls", "s-tc-secret", "--json", "--reveal")
+		require.NoError(t, err)
+		assert.Contains(t, out, clitest.ExportFakeAWSKey)
+	})
 }
 
 func TestSessionExport_StreamsFromDisk(t *testing.T) {
@@ -749,6 +776,7 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 	// it from a scan of the serialized line.
 	body := "{\"type\":\"user\",\"content\":\"use " + clitest.ExportFakeAWSKey + " now\"}\n" +
 		"{\"type\":\"tool_result\",\"content\":\"creds:\\n" + clitest.ExportFakeAWSKey + "\"}\n" +
+		"{\"type\":\"tool_result\",\"content\":\"color \\u001b[31m" + clitest.ExportFakeAWSKey + "\\u001b[0m\"}\n" +
 		"{\"type\":\"assistant\",\"content\":\"done\"}\n"
 	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
 	daemontest.SeedSessionWithOpts(t, dataDir, "s-secret", "proj",
@@ -756,11 +784,8 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret")
 	require.NoError(t, err)
-	assert.Equal(t,
-		"{\"type\":\"user\",\"content\":\"use AKIA…PLJM now\"}\n"+
-			"{\"type\":\"tool_result\",\"content\":\"creds:\\nAKIA…PLJM\"}\n"+
-			"{\"type\":\"assistant\",\"content\":\"done\"}\n",
-		out)
+	assert.NotContains(t, out, clitest.ExportFakeAWSKey)
+	assert.Equal(t, 3, strings.Count(out, "AKIA…PLJM"))
 
 	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret", "--reveal")
 	require.NoError(t, err)
@@ -2653,33 +2678,37 @@ func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
 }
 
 func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
-	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
-	previous := sessionUsageWaitTimeout
-	sessionUsageWaitTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
-	original := ts.Config.Handler
-	lookups := 0
-	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/sync/status":
-			clitest.WriteJSONResponse(w, `{}`)
-			return
-		case "/api/v1/sessions/codex:absent":
-			lookups++
-			if lookups > 2 {
-				<-r.Context().Done()
+	synctest.Test(t, func(t *testing.T) {
+		clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
+		previous := sessionUsageWaitTimeout
+		sessionUsageWaitTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { sessionUsageWaitTimeout = previous })
+		original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
+		lookups := 0
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/sync/status":
+				clitest.WriteJSONResponse(w, `{}`)
+				return
+			case "/api/v1/sessions/codex:absent":
+				lookups++
+				if lookups > 2 {
+					<-r.Context().Done()
+					return
+				}
+				http.NotFound(w, r)
 				return
 			}
-			http.NotFound(w, r)
-			return
-		}
-		original.ServeHTTP(w, r)
+			original.ServeHTTP(w, r)
+		})
+		// Keep the deadline from expiring while the OS schedules an earlier lookup.
+		clitest.Swap(t, &http.DefaultTransport, http.RoundTripper(sessionUsageHandlerTransport{handler}))
+		out, code, err := HTTPSessionUsageData(t.Context(), "http://usage.test", "", SessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
+		require.ErrorContains(t, err, "waiting for session usage")
+		assert.Equal(t, cli.TokenUseExitErr, code)
+		assert.Nil(t, out)
+		assert.Equal(t, 3, lookups)
 	})
-	out, code, err := HTTPSessionUsageData(t.Context(), ts.URL, "", SessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
-	require.ErrorContains(t, err, "waiting for session usage")
-	assert.Equal(t, cli.TokenUseExitErr, code)
-	assert.Nil(t, out)
 }
 
 func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
@@ -3181,44 +3210,52 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
-			original := ts.Config.Handler
-			starts := 0
-			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/sync/status":
-					clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
-					return
-				case "/api/v1/sync":
-					starts++
-					http.Error(w, "startup failed", http.StatusServiceUnavailable)
-					return
-				case "/api/v1/session-ids/resolve":
-					if missing {
-						clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
-						return
-					}
-				}
-				original.ServeHTTP(w, r)
-			})
 			stderr := clitest.CaptureStderr(t, func() {
-				out, code, err := HTTPSessionUsageData(t.Context(), ts.URL, "", SessionUsageQuery{SessionID: "remote-session", Wait: true})
-				if missing {
-					require.ErrorContains(t, err, "startup failed")
-					require.ErrorContains(t, err, "then retry")
-					assert.Nil(t, out)
-					return
-				}
-				require.NoError(t, err)
-				require.NotNil(t, out)
-				assert.Equal(t, cli.TokenUseExitOK, code)
-				assert.Equal(t, 42, out.TotalOutputTokens)
-				assert.True(t, out.RefreshIncomplete)
+				synctest.Test(t, func(t *testing.T) {
+					original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
+					starts := 0
+					handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.Path {
+						case "/api/v1/sync/status":
+							clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
+							return
+						case "/api/v1/sync":
+							starts++
+							http.Error(w, "startup failed", http.StatusServiceUnavailable)
+							return
+						case "/api/v1/session-ids/resolve":
+							if missing {
+								clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+								return
+							}
+						}
+						original.ServeHTTP(w, r)
+					})
+					// Keep request delivery inside virtual time so the deadline cannot
+					// cancel startup before the fixture returns its failure.
+					previousTransport := http.DefaultTransport
+					http.DefaultTransport = sessionUsageHandlerTransport{handler}
+					t.Cleanup(func() { http.DefaultTransport = previousTransport })
+					started := time.Now()
+					out, code, err := HTTPSessionUsageData(t.Context(), "http://usage.test", "", SessionUsageQuery{SessionID: "remote-session", Wait: true})
+					if missing {
+						require.ErrorContains(t, err, "startup failed")
+						require.ErrorContains(t, err, "then retry")
+						assert.Nil(t, out)
+					} else {
+						require.NoError(t, err)
+						require.NotNil(t, out)
+						assert.Equal(t, cli.TokenUseExitOK, code)
+						assert.Equal(t, 42, out.TotalOutputTokens)
+						assert.True(t, out.RefreshIncomplete)
+					}
+					assert.Equal(t, 100*time.Millisecond, time.Since(started))
+					assert.Equal(t, 1, starts)
+				})
 			})
 			if !missing {
 				assert.Contains(t, stderr, "startup failed")
 			}
-			assert.Equal(t, 1, starts)
 		})
 	}
 }

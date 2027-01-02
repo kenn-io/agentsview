@@ -758,7 +758,7 @@ func pgWatchStartupSync(cfg config.Config, database *archivedb.DB, hosts []confi
 			},
 			nil,
 			func(host config.RemoteHost, _ bool) error {
-				attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
+				attemptCtx, cancel := context.WithTimeout(engine.WithRemoteSignals(ctx), scheduledRemoteSyncTimeout)
 				defer cancel()
 				_, hostErr := fullPulls.run(runBackgroundRemoteSync)(attemptCtx, cfg, database, host, false)
 				if _, ok := errors.AsType[interface {
@@ -1020,6 +1020,9 @@ func coordinateLocalSync(
 	work func(forceFull, rebuilt bool) error,
 ) (didResync bool, stats sync.SyncStats, err error) {
 	didResync = full || database.NeedsResync()
+	if err := checkDeploymentSessionAccess(ctx, appCfg, os.Stderr); err != nil {
+		return didResync, stats, err
+	}
 	for _, def := range parser.Registry {
 		if !appCfg.IsUserConfigured(def.Type) {
 			continue
@@ -1032,6 +1035,13 @@ func coordinateLocalSync(
 
 	cleanResyncTemp(appCfg.DBPath)
 
+	// Direct syncs can run without the daemon. Sweep unchanged sessions
+	// before the coordinator hands the archive to a replica push.
+	if !didResync && database.ToolPayloadRetentionDays > 0 {
+		if _, err := database.ExpireToolPayloads(ctx, time.Now()); err != nil {
+			return false, stats, fmt.Errorf("expiring tool payloads: %w", err)
+		}
+	}
 	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	attached, err := archivesource.NewManager(ctx, appCfg, database, engine, nil)

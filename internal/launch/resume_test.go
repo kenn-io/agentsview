@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -226,97 +225,6 @@ func TestClaudeMessagePointPromptPathIsUniquePerLaunch(t *testing.T) {
 	second, err := claudeMessagePointPromptPath("sess-1", 2)
 	require.NoError(t, err)
 	assert.NotEqual(t, first, second)
-}
-
-func TestDetectTerminalLinux_NoTerminal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Linux-only terminal detection")
-	}
-	// Empty PATH and no $TERMINAL — no terminal should be found.
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("TERMINAL", "")
-	_, _, _, err := detectTerminalLinux("echo test")
-	assert.Error(t, err, "expected error with empty PATH")
-}
-
-func TestDetectTerminalLinux_EnvTerminal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Linux-only terminal detection")
-	}
-	// Create a fake terminal binary on PATH.
-	binDir := t.TempDir()
-	fakeBin := filepath.Join(binDir, "myterm")
-	require.NoError(t, os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0o755))
-	t.Setenv("PATH", binDir)
-	t.Setenv("TERMINAL", "myterm")
-
-	bin, args, name, err := detectTerminalLinux("echo hello")
-	require.NoError(t, err)
-	assert.Equal(t, fakeBin, bin)
-	assert.Equal(t, "myterm", name)
-	assert.NotEmpty(t, args, "expected non-empty args")
-}
-
-func TestDetectTerminalLinux_EnvTerminalWithArgs(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Linux-only terminal detection")
-	}
-	binDir := t.TempDir()
-	fakeBin := filepath.Join(binDir, "kitty")
-	require.NoError(t, os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0o755))
-	t.Setenv("PATH", binDir)
-	t.Setenv("TERMINAL", "kitty --single-instance")
-
-	bin, args, name, err := detectTerminalLinux("echo hello")
-	require.NoError(t, err)
-	assert.Equal(t, fakeBin, bin)
-	assert.Equal(t, "kitty", name)
-	// Should have --single-instance prepended before template args.
-	require.GreaterOrEqual(t, len(args), 2,
-		"args = %v, want --single-instance as first arg", args)
-	assert.Equal(t, "--single-instance", args[0],
-		"args = %v, want --single-instance as first arg", args)
-}
-
-func TestLaunchClaudeDesktop(t *testing.T) {
-	tests := []struct {
-		name      string
-		sessionID string
-		cwd       string
-		wantArg   string
-	}{
-		{
-			name:      "simple session id",
-			sessionID: "abc-123",
-			cwd:       "",
-			wantArg:   "claude://resume?session=abc-123",
-		},
-		{
-			name:      "session id with cwd",
-			sessionID: "abc-123",
-			cwd:       "/Users/test/project",
-			wantArg:   "claude://resume?session=abc-123&cwd=%2FUsers%2Ftest%2Fproject",
-		},
-		{
-			name:      "cwd with spaces",
-			sessionID: "sess-1",
-			cwd:       "/Users/test/my project",
-			wantArg:   "claude://resume?session=sess-1&cwd=%2FUsers%2Ftest%2Fmy+project",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := ClaudeDesktop(t.Context(), tt.sessionID, tt.cwd)
-			require.NotEmpty(t, cmd.Path,
-				"expected non-empty command path")
-			// The command should be "open <url>".
-			args := cmd.Args
-			require.Len(t, args, 2,
-				"args = %v, want 2 elements", args)
-			assert.Equal(t, tt.wantArg, args[1])
-		})
-	}
 }
 
 func TestReadSessionCwd_LargeLine(t *testing.T) {
@@ -1107,77 +1015,6 @@ func TestResolveSessionDirCursorProjectFallbackCanonicalizesSymlink(t *testing.T
 	assertSameDir(t, "resolveSessionDir()", got, realProject)
 }
 
-func TestResumeLaunchCwd(t *testing.T) {
-	cwd := t.TempDir()
-
-	tests := []struct {
-		name     string
-		agent    string
-		openerID string
-		goos     string
-		want     string
-	}{
-		{
-			name:     "claude keeps cwd for auto darwin launch",
-			agent:    "claude",
-			openerID: "auto",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor auto darwin launch keeps cwd",
-			agent:    "cursor",
-			openerID: "auto",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor iterm2 darwin launch keeps cwd",
-			agent:    "cursor",
-			openerID: "iterm2",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor terminal darwin launch keeps cwd",
-			agent:    "cursor",
-			openerID: "terminal",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor ghostty darwin launch keeps cwd",
-			agent:    "cursor",
-			openerID: "ghostty",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor kitty darwin launch keeps cwd flag",
-			agent:    "cursor",
-			openerID: "kitty",
-			goos:     "darwin",
-			want:     cwd,
-		},
-		{
-			name:     "cursor linux launch keeps cwd",
-			agent:    "cursor",
-			openerID: "ghostty",
-			goos:     "linux",
-			want:     cwd,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ResumeLaunchCwd(
-				tt.agent, tt.openerID, tt.goos, cwd,
-			)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func encodeCursorProjectPathForTest(path string) string {
 	clean := filepath.Clean(path)
 	var tokens []string
@@ -1197,56 +1034,6 @@ func encodeCursorProjectPathForTest(path string) string {
 	return strings.Join(tokens, "-")
 }
 
-func TestDetectTerminalWindows(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "cmd.exe")
-	psPath := filepath.Join(dir, "powershell.exe")
-	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
-	require.NoError(t, os.WriteFile(psPath, []byte("x"), 0o755))
-	t.Setenv("PATH", dir)
-	t.Setenv("PATHEXT", ".EXE")
-
-	bin, args, name, err := detectTerminalWindows("claude --resume 'abc'", `C:\work\O'Brien`)
-	require.NoError(t, err)
-	assert.Equal(t, "PowerShell", name)
-	assert.Equal(t, path, bin)
-	require.Len(t, args, 8)
-	assert.Equal(t, []string{
-		"/c", "start", "", psPath, "-NoLogo",
-		"-NoExit", "-EncodedCommand",
-	}, args[:7])
-	assert.Equal(t,
-		"$ErrorActionPreference = 'Stop'; "+
-			"Set-Location -LiteralPath 'C:\\work\\O''Brien'; "+
-			"$ErrorActionPreference = 'Continue'; claude --resume 'abc'",
-		decodePowerShellEncodedCommandForTest(t, args[7]))
-
-	_, args, _, err = detectTerminalWindows("x", "")
-	require.NoError(t, err)
-	assert.Equal(t, "x", decodePowerShellEncodedCommandForTest(t, args[7]))
-
-	require.NoError(t, os.Remove(psPath))
-	_, _, _, err = detectTerminalWindows("x", "")
-	require.EqualError(t, err, "powershell.exe not found")
-
-	require.NoError(t, os.Remove(path))
-	_, _, _, err = detectTerminalWindows("x", "")
-	require.EqualError(t, err, "cmd.exe not found")
-}
-
-func TestDetectTerminalFindsProgramMissingFromPathOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("PATH is only refreshed on Windows")
-	}
-	t.Setenv("PATH", t.TempDir())
-
-	bin, _, _, err := DetectTerminal("x", "", config.TerminalConfig{
-		Mode: "custom", CustomBin: "powershell.exe",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "powershell.exe", strings.ToLower(filepath.Base(bin)))
-}
-
 func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
 	t.Parallel()
 	quote := func(v string) string { return "<" + v + ">" }
@@ -1254,15 +1041,4 @@ func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
 		ResumeCommandQuoted("pi", "pi --session %s", "abc", "", quote))
 	assert.Equal(t, "claude --resume <abc> --model <m>",
 		ResumeCommandQuoted("claude", "claude --resume %s", "abc", "m", quote))
-}
-
-func TestWindowsDefaultTerminal(t *testing.T) {
-	t.Parallel()
-	auto := config.TerminalConfig{Mode: "auto"}
-	custom := config.TerminalConfig{Mode: "custom", CustomBin: "x"}
-	assert.True(t, WindowsDefaultTerminal("windows", auto))
-	assert.False(t, WindowsDefaultTerminal("windows", custom))
-	assert.True(t, WindowsDefaultTerminal("windows",
-		config.TerminalConfig{Mode: "custom"}))
-	assert.False(t, WindowsDefaultTerminal("linux", auto))
 }

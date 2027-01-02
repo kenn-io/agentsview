@@ -10,7 +10,28 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestCodexNestedFailuresAreIndividualFrictionErrors(t *testing.T) {
+	t.Parallel()
+	var msgs []db.Message
+	for i := range 3 {
+		msgs = append(msgs, db.Message{
+			Ordinal: i, Role: "system", IsSystem: true, SourceSubtype: parser.SourceSubtypeCodexCommandFailure,
+			ToolCalls: []db.ToolCall{{
+				ToolName: "exec_command", Category: "Bash", InputJSON: `{"cmd":"make check"}`,
+				ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "Exit code: 2"}},
+			}},
+		})
+	}
+	u, err := ComputeSessionFriction(db.Session{ID: "s", Agent: "codex"}, msgs, nil, FrictionOptions{})
+	require.NoError(t, err)
+	require.Len(t, u.Findings, 3)
+	for _, finding := range u.Findings {
+		assert.Equal(t, string(friction.KindError), finding.Kind)
+	}
+}
 
 func TestComputeSessionFrictionBoundsErrorFindingText(t *testing.T) {
 	const sessionID = "long-error"
@@ -124,4 +145,92 @@ func TestFrictionSinglePatch(t *testing.T) {
 	msgs, calls := FrictionRawInput([]db.Message{m})
 	in := friction.BuildSessionInput("s", friction.Dims{Agent: "codex"}, false, msgs, calls, friction.BuildOptions{})
 	assert.Empty(t, friction.DetectPatterns("s", false, in.Patterns))
+}
+
+func TestComputeSessionFrictionMasksSecretsBeforeTruncation(t *testing.T) {
+	t.Parallel()
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	// Place the key across the 500-rune MaxErrorMessageLength boundary so
+	// truncating before masking would retain an 18-character prefix.
+	errAt500 := strings.Repeat("x", friction.MaxErrorMessageLength-19) + " " + key + " trailing"
+	// Place another key across the 80-rune Signal.Title() boundary.
+	errAt80 := strings.Repeat("y", 70) + " " + key + " failed"
+
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"straddles_500_rune_limit", errAt500},
+		{"straddles_80_rune_title", errAt80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := ComputeSessionFriction(db.Session{ID: "s-" + tc.name, Agent: "claude"}, []db.Message{{
+				Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolName: "Bash", Category: "Bash",
+					ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: tc.body}},
+				}},
+			}}, nil, FrictionOptions{})
+			require.NoError(t, err)
+			require.Len(t, u.Findings, 1)
+			f := u.Findings[0]
+			assert.NotContains(t, f.Text, key)
+			assert.NotContains(t, f.Text, key[:8], "finding text leaked truncated secret prefix")
+			assert.NotContains(t, f.Title, key[:8], "finding title leaked truncated secret prefix")
+			assert.Contains(t, f.Text, "AKIA…PLJM")
+			rawSig := friction.Signal{Kind: friction.KindError, ToolName: "Bash", Text: tc.body}
+			assert.Equal(t, rawSig.Fingerprint(), f.Fingerprint, "pattern identity must match unmasked v11 fingerprint")
+			require.NotNil(t, f.ErrorGroupKey)
+			assert.Equal(t, friction.ErrorGroupKey("Bash", "", tc.body), *f.ErrorGroupKey)
+		})
+	}
+
+	t.Run("workaround_and_frustration_preserve_v11_fingerprint", func(t *testing.T) {
+		t.Parallel()
+		const sid = "s-wk-frust"
+		wkText := "Quick workaround for now using " + key + " " + strings.Repeat("w", 180)
+		frustText := "This is still broken with " + key + " wtf " + strings.Repeat("f", 180)
+		u, err := ComputeSessionFriction(db.Session{ID: sid, Agent: "claude"}, []db.Message{
+			{Ordinal: 0, Role: "assistant", Content: wkText},
+			{Ordinal: 1, Role: "user", Content: frustText},
+		}, nil, FrictionOptions{})
+		require.NoError(t, err)
+		byKind := map[string]db.FrictionFinding{}
+		for _, f := range u.Findings {
+			byKind[f.Kind] = f
+		}
+		require.Contains(t, byKind, string(friction.KindWorkaround))
+		require.Contains(t, byKind, string(friction.KindFrustration))
+
+		wk := byKind[string(friction.KindWorkaround)]
+		assert.NotContains(t, wk.Text, key[:8])
+		assert.NotContains(t, wk.Title, key[:8])
+		assert.Equal(t, (friction.Signal{Kind: friction.KindWorkaround, Label: "for now", Text: wkText}).Fingerprint(), wk.Fingerprint)
+
+		fr := byKind[string(friction.KindFrustration)]
+		assert.NotContains(t, fr.Text, key[:8])
+		assert.NotContains(t, fr.Title, key[:8])
+		assert.Equal(t, (friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: frustText}).Fingerprint(), fr.Fingerprint)
+	})
+
+	t.Run("codex_uuid_session_id_preserved_in_stored_title", func(t *testing.T) {
+		t.Parallel()
+		const sid = "codex:019c9d4a-7b3f-7e21-8c65-4d9f2a1be94b"
+		plainFrust := "wtf why did it fail again"
+		secretFrust := "wtf using --password harbor-orchid-velvet-otter failed"
+		u, err := ComputeSessionFriction(db.Session{ID: sid, Agent: "codex"}, []db.Message{
+			{Ordinal: 0, Role: "user", Content: plainFrust},
+			{Ordinal: 1, Role: "user", Content: secretFrust},
+		}, nil, FrictionOptions{})
+		require.NoError(t, err)
+		require.Len(t, u.Findings, 2)
+
+		plainSig := friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: plainFrust}
+		assert.Equal(t, plainSig.Title(), u.Findings[0].Title)
+		assert.Equal(t, plainSig.Fingerprint(), u.Findings[0].Fingerprint)
+
+		secretSig := friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: secretFrust}
+		assert.Equal(t, "[friction/frustration] "+sid+": wtf using --password …tter failed", u.Findings[1].Title)
+		assert.NotContains(t, u.Findings[1].Title, "harbor-orchid-velvet-otter")
+		assert.Equal(t, secretSig.Fingerprint(), u.Findings[1].Fingerprint)
+	})
 }

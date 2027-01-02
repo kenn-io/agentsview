@@ -21,6 +21,7 @@ type IncrementalUpdate struct {
 	RecordedGitRemote   string // appended lines never carry the source's URL
 	Msgs                []parser.ParsedMessage
 	Links               []parser.ClaudeSubagentLink
+	PRLinks             []parser.PRLink
 	ToolCallUpdates     []parser.ParsedToolCallUpdate
 	MessageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
 	// SessionTotal is the last total the appended lines record for the whole
@@ -62,35 +63,8 @@ type IncrementalUpdate struct {
 // fall back to the debounced full recompute.
 func (inc *IncrementalUpdate) hasSubstantiveUserMessage() bool {
 	for _, m := range inc.Msgs {
-		if m.Role == parser.RoleUser &&
+		if m.Role == parser.RoleUser && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult &&
 			strings.TrimSpace(m.Content) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// hasCompactBoundary reports whether the delta contains a compact-boundary
-// message. Boundaries change the compaction detectors, which the incremental
-// signal maintainer does not fold; they fall back to a full recompute.
-func (inc *IncrementalUpdate) hasCompactBoundary() bool {
-	for _, m := range inc.Msgs {
-		if m.IsCompactBoundary {
-			return true
-		}
-	}
-	return false
-}
-
-// hasResultSubagentLink reports whether the delta carries a subagent link
-// with result content. Linked results update tool_calls.result_content
-// outside ToolCallResultUpdates, so the incremental secret scan never sees
-// them; maintenance must decline and let the debounced full recompute
-// rescan the affected call instead of stamping it current.
-func (inc *IncrementalUpdate) hasResultSubagentLink() bool {
-	for _, link := range inc.Links {
-		if link.HasResult && (link.ResultContentText != "" ||
-			strings.TrimSpace(link.ResultContentRaw) != "") {
 			return true
 		}
 	}

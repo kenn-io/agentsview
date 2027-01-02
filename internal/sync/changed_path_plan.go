@@ -25,7 +25,15 @@ type changedPathAttribution struct {
 	files               []parser.DiscoveredFile
 	fallbackProviders   []parser.AgentType
 	failedSummaryStores []string
-	provenIrrelevant    bool
+	resolvedRemoval     bool
+}
+
+// RecognizesPath reports whether the path mapped to a session source or
+// required provider discovery. A removed transcript can still have archived
+// sessions even when no copy remains to import.
+func (plan *ChangedPathPlan) RecognizesPath(path string) bool {
+	a := plan.attribution[filepath.Clean(path)]
+	return a.resolvedRemoval || len(a.files) != 0 || len(a.fallbackProviders) != 0
 }
 
 // ChangedPathPruneScope is the cache-invalidation projection of a plan.
@@ -49,12 +57,9 @@ func (e *Engine) PlanChangedPathsContext(
 		if _, exists := plan.attribution[path]; exists {
 			continue
 		}
-		attribution, claimed, err := e.planOneChangedPath(ctx, path)
+		attribution, err := e.planOneChangedPath(ctx, path)
 		if err != nil {
 			return ChangedPathPlan{}, err
-		}
-		if !claimed {
-			attribution.provenIrrelevant = true
 		}
 		plan.attribution[path] = attribution
 	}
@@ -75,9 +80,8 @@ func normalizeChangedPhysicalPath(path string) (string, error) {
 func (e *Engine) planOneChangedPath(
 	ctx context.Context,
 	path string,
-) (changedPathAttribution, bool, error) {
+) (changedPathAttribution, error) {
 	var attribution changedPathAttribution
-	claimed := false
 	agents := e.sortedAuthoritativeProviderAgents()
 	for _, agent := range agents {
 		roots := e.writer.Sources().AgentDirs[agent]
@@ -89,7 +93,7 @@ func (e *Engine) planOneChangedPath(
 			continue
 		}
 		if factory.Definition().Type != agent {
-			return changedPathAttribution{}, false, fmt.Errorf(
+			return changedPathAttribution{}, fmt.Errorf(
 				"changed-path provider ownership mismatch for %s", agent,
 			)
 		}
@@ -100,10 +104,9 @@ func (e *Engine) planOneChangedPath(
 		watchRoots, err := e.providerChangedPathWatchRoots(ctx, agent, provider, roots)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, err
+				return changedPathAttribution{}, err
 			}
 			if changedPathWithinAnyRoot(path, roots) {
-				claimed = true
 				attribution.addFallback(agent)
 			}
 			continue
@@ -112,7 +115,6 @@ func (e *Engine) planOneChangedPath(
 			!changedPathWithinAnyRoot(path, watchRoots) {
 			continue
 		}
-		claimed = true
 		if agent == parser.AgentCodex &&
 			filepath.Base(path) == parser.CodexSessionIndexFilename {
 			// The index is global to every Codex rollout. Reuse the DB-aware
@@ -131,7 +133,7 @@ func (e *Engine) planOneChangedPath(
 				ctx, agent, provider, roots, path,
 			)
 			if summaryErr != nil {
-				return changedPathAttribution{}, false, summaryErr
+				return changedPathAttribution{}, summaryErr
 			}
 			attribution.files = append(attribution.files, files...)
 			if summaryReadErr != nil {
@@ -153,7 +155,7 @@ func (e *Engine) planOneChangedPath(
 			matchingWatchRoots = matchingChangedPathRoots(path, roots)
 		}
 		if len(matchingWatchRoots) == 0 {
-			return changedPathAttribution{}, false, fmt.Errorf(
+			return changedPathAttribution{}, fmt.Errorf(
 				"cannot determine %s provider ownership for changed path", agent,
 			)
 		}
@@ -166,7 +168,7 @@ func (e *Engine) planOneChangedPath(
 			relevance, relevanceErr := parser.ResolveChangedPathRelevance(ctx, provider, request)
 			if errors.Is(relevanceErr, context.Canceled) ||
 				errors.Is(relevanceErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, relevanceErr
+				return changedPathAttribution{}, relevanceErr
 			}
 			if relevanceErr != nil {
 				providerUnproven = true
@@ -181,7 +183,7 @@ func (e *Engine) planOneChangedPath(
 			ok, hintErr := e.addPhysicalStoredSourceHints(ctx, provider, &request)
 			if errors.Is(hintErr, context.Canceled) ||
 				errors.Is(hintErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, hintErr
+				return changedPathAttribution{}, hintErr
 			}
 			if hintErr != nil || !ok {
 				providerUnproven = true
@@ -190,7 +192,7 @@ func (e *Engine) planOneChangedPath(
 			sources, sourceErr := provider.SourcesForChangedPath(ctx, request)
 			if errors.Is(sourceErr, context.Canceled) ||
 				errors.Is(sourceErr, context.DeadlineExceeded) {
-				return changedPathAttribution{}, false, sourceErr
+				return changedPathAttribution{}, sourceErr
 			}
 			if sourceErr != nil {
 				providerUnproven = true
@@ -206,7 +208,7 @@ func (e *Engine) planOneChangedPath(
 				)
 				if errors.Is(sourceErr, context.Canceled) ||
 					errors.Is(sourceErr, context.DeadlineExceeded) {
-					return changedPathAttribution{}, false, sourceErr
+					return changedPathAttribution{}, sourceErr
 				}
 				if sourceErr != nil {
 					providerUnproven = true
@@ -216,13 +218,24 @@ func (e *Engine) planOneChangedPath(
 			exactSources := 0
 			for _, source := range sources {
 				if file, ok := e.changedPathDiscoveredFile(provider, source); ok {
-					// An unclassified provider that maps a removal back to the
-					// removed path has not produced importable exact work. A
-					// distinct owning source (for example a database companion)
-					// remains valid without requiring the deleted path to exist.
-					if relevance == parser.ChangedPathUnclassified &&
-						request.EventKind == "remove" &&
-						filepath.Clean(file.Path) == request.Path {
+					// A removal can name a transcript that moved between listing
+					// and download. Resolve just that session before widening the
+					// plan. A surviving companion owner remains exact work.
+					if relevance == parser.ChangedPathUnclassified && request.EventKind == "remove" &&
+						(filepath.Clean(file.Path) == request.Path ||
+							(agent == parser.AgentAntigravity || agent == parser.AgentAntigravityCLI) &&
+								providerChangedPathEventKind(file.Path) == "remove") {
+						replacement, resolved, err := e.removedTranscript(ctx, provider, source)
+						if err != nil {
+							return changedPathAttribution{}, err
+						}
+						if resolved {
+							attribution.resolvedRemoval = true
+							exactSources++
+							if replacement.Path != "" {
+								attribution.files = append(attribution.files, replacement)
+							}
+						}
 						continue
 					}
 					attribution.files = append(attribution.files, file)
@@ -240,7 +253,59 @@ func (e *Engine) planOneChangedPath(
 	}
 	attribution.files = DedupeDiscoveredFiles(attribution.files)
 	attribution.normalize()
-	return attribution, claimed, nil
+	return attribution, nil
+}
+
+// removedTranscript uses the file's primary session ID to locate a surviving
+// copy. With no copy left, the archive keeps all sessions from that path,
+// including forks. An unknown path still needs provider discovery.
+func (e *Engine) removedTranscript(ctx context.Context, provider parser.Provider, source parser.SourceRef) (parser.DiscoveredFile, bool, error) {
+	def := provider.Definition()
+	path := sourcefile.ProviderDiscoveredPath(source)
+	var id string
+	switch def.Type {
+	case parser.AgentCodex:
+		id = parser.CodexSessionUUIDFromPath(path)
+		if source.Key != parser.CodexSourceKey(def.Type, id) {
+			return parser.DiscoveredFile{}, false, nil
+		}
+	case parser.AgentClaude:
+		id = sourcefile.ClaudeSessionIDFromPath(path)
+	case parser.AgentAntigravityCLI:
+		id = source.Key
+	case parser.AgentAntigravity:
+		if filepath.Ext(path) == ".db" {
+			id = strings.TrimSuffix(filepath.Base(path), ".db")
+		}
+	default:
+		return parser.DiscoveredFile{}, false, nil
+	}
+	if !parser.IsValidSessionID(id) {
+		return parser.DiscoveredFile{}, false, nil
+	}
+	fullID := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, def.IDPrefix+id)
+	stored := e.writer.DB.GetSessionFilePath(ctx, fullID)
+	if stored != "" && e.writer.PathRewriter != nil {
+		if e.files.StoredPathResolver != nil {
+			stored, _ = e.files.StoredPathResolver(stored)
+		} else {
+			stored = ""
+		}
+	}
+	if stored != "" && (stored == path || !parser.IsRegularFile(stored)) {
+		stored = ""
+	}
+	candidate, found, err := provider.FindSource(ctx, parser.FindSourceRequest{
+		StoredFilePath: stored, RawSessionID: id, RequireFreshSource: true, PreferStoredSource: true,
+	})
+	if err != nil {
+		return parser.DiscoveredFile{}, false, err
+	}
+	if !found {
+		return parser.DiscoveredFile{}, true, nil
+	}
+	file, ok := e.changedPathDiscoveredFile(provider, candidate)
+	return file, ok, nil
 }
 
 func (e *Engine) resolveClaudeDuplicateAttribution(
@@ -660,10 +725,14 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 		if err != nil {
 			wrapped := fmt.Errorf("discover fallback provider %s: %w", agent, err)
 			_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err)
-			if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return changedPathFallbackDiscovery{}, wrapped
 			}
 			discovery.incomplete = append(discovery.incomplete, wrapped)
+			if !incomplete || !provider.Capabilities().Sync.PartialDiscovery {
+				// Keep the journal pending, but let independent providers run.
+				continue
+			}
 		}
 		var providerFiles []parser.DiscoveredFile
 		for _, source := range sources {

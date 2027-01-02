@@ -920,12 +920,75 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		cfg.Vector.Embeddings, VectorGeneration(cfg.Vector.Embeddings),
 	))
 
+	t.Run("search coverage", func(t *testing.T) {
+		_, err := adapter.SemanticReadiness(t.Context(), false)
+		require.ErrorIs(t, err, vector.ErrMirrorVersionMismatch)
+	})
+
 	_, err = dbtest.SemanticSearch(t.Context(), adapter, "any query", 5)
 	require.Error(t, err)
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable,
 		"a version-mismatched index must surface the semantic-unavailable taxonomy")
 	assert.Contains(t, err.Error(), "embeddings build",
 		"the error must tell the user to rebuild the index")
+}
+
+func TestHybridSearchLetsColdEncoderFinish(t *testing.T) {
+	for _, endpoint := range []string{"http://127.0.0.1:11434/v1", "http://ollama.example.test:11434/v1"} {
+		t.Run(endpoint, func(t *testing.T) {
+			testHybridColdEncoder(t, endpoint)
+		})
+	}
+}
+
+func testHybridColdEncoder(t *testing.T, endpoint string) {
+	t.Helper()
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("fts5 not available")
+	}
+	dbtest.SeedSessionWithMessages(t, d, "found", "project", []db.Message{dbtest.UserMsg("found", 0, "needle")}, dbtest.WithMessageCounts(3, 2))
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
+	_, err = ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{})
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		warmer := NewQueryWarmer(ctx)
+		defer func() { stop(); warmer.Wait() }()
+		setWarmTransport(t, func(*http.Request) (*http.Response, error) { return nil, context.Canceled })
+		loaded := make(chan error, 1)
+		encode := func(ctx context.Context, texts []string) ([][]float32, error) {
+			select {
+			case <-ctx.Done():
+				loaded <- ctx.Err()
+				return nil, ctx.Err()
+			case <-time.After(15 * time.Second):
+				loaded <- nil
+				return clitest.FakePushEncoder()(ctx, texts)
+			}
+		}
+		query := warmer.wrap(vectorEncoder{
+			Encode: encode, Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+		}, config.VectorEmbeddingsConfig{Model: gen.Model, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
+		d.SetVectorSearcher(NewSearcherAdapter(ix, query, generationSpace(gen)))
+		filter := db.ContentSearchFilter{Pattern: "needle", Mode: "hybrid", AllowPartial: true}
+		caller, cancel := context.WithCancel(ctx)
+		time.AfterFunc(time.Second, cancel)
+		_, err := d.SearchContent(caller, filter)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, <-loaded, context.Canceled)
+		synctest.Wait()
+		start := time.Now()
+		page, err := d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.NoError(t, <-loaded)
+	})
 }
 
 func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
@@ -1034,24 +1097,29 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
+	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(gen))
+	missing, err := adapter.SemanticReadiness(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, missing)
+
 	_, err = ix.Build(
 		t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{},
 	)
 	require.NoError(t, err)
-	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(gen))
 
-	ready, err := adapter.SemanticReadiness(t.Context())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+
+	ready, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", ready.State)
 	assert.EqualValues(t, 3, ready.Embedded)
 	assert.Zero(t, ready.Missing)
 
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `DELETE FROM message_vectors_stamps WHERE rowid IN (SELECT rowid FROM message_vectors_stamps LIMIT 1)`)
 	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	partial, err := adapter.SemanticReadiness(t.Context())
+	partial, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "partial", partial.State)
 	assert.Equal(t, "index_incomplete", partial.Reason)
@@ -1061,10 +1129,27 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	mismatched := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(kitvec.Generation{
 		Model: "different-model", Dimensions: 4,
 	}))
-	status, err := mismatched.SemanticReadiness(t.Context())
+	status, err := mismatched.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", status.State)
 	assert.Equal(t, "configuration_mismatch", status.Reason)
+
+	status, err = mismatched.SemanticReadiness(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, status)
+
+	checkUnmeasured := func() {
+		t.Helper()
+		status, err := adapter.SemanticReadiness(t.Context(), false)
+		require.NoError(t, err)
+		assert.Equal(t, db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, status)
+	}
+	checkUnmeasured()
+	_, err = raw.ExecContext(t.Context(), `DROP TABLE message_vectors_stamps`)
+	require.NoError(t, err)
+	checkUnmeasured()
+	_, err = adapter.SemanticReadiness(t.Context(), true)
+	require.ErrorContains(t, err, "message_vectors_stamps")
 }
 
 func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
@@ -1076,8 +1161,19 @@ func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
 	granite := kitvec.Generation{Model: embedlocal.Granite30MModel, Dimensions: 4}
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), nomic, vector.BuildOptions{})
 	require.NoError(t, err)
+	previous := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(nomic))
+	refs := []db.MessageRef{{SessionID: "session-1", Ordinal: 2}}
+	before, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	require.NotEmpty(t, before[0].DocKey)
+
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), granite, vector.BuildOptions{})
 	require.NoError(t, err)
+	// A word lookup started under the old model still needs the same unit keys.
+	after, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
 	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(granite))
 	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
 	require.NoError(t, err)

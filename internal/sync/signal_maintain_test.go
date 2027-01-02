@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -408,6 +409,8 @@ func TestIncrementalSignalMaintainerDeclinesForUserMessage(t *testing.T) {
 
 	loadsBefore := database.MessagesLoads.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, loadsBefore, database.MessagesLoads.Load())
+	engine.FlushSignals()
 	assert.Greater(t, database.MessagesLoads.Load(), loadsBefore,
 		"a user-message delta must fall back to the full recompute")
 	sess, err := database.GetSessionFull(t.Context(), sessionID)
@@ -574,4 +577,190 @@ func TestFullSignalRecomputeRetriesWhenMetadataChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, originalRevision, stored.TranscriptRevision)
+}
+
+func TestIncrementalSignalMaintainerExpiredToolPayloads(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+signalMaintainUUID+".jsonl")
+	const id = "codex:" + signalMaintainUUID
+	const ts = "2024-01-01T10:00:00Z"
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(signalMaintainUUID, "/workspace/project", "codex_cli_rs", ts),
+		testjsonl.CodexMsgJSON("user", "hello", ts),
+		testjsonl.CodexMsgJSON("assistant", "Running a check.", ts))
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	d := openTestDB(t)
+	d.ToolPayloadRetentionDays = 30
+	engine := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	appended := testjsonl.JoinJSONL(
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{"cmd":"make check"}`, ts),
+		testjsonl.CodexFunctionCallOutputJSON("call", "command not found AKIA7QHWN2DKR4FYPLJM", ts))
+	require.NoError(t, os.WriteFile(path, []byte(initial+appended), 0o600))
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.FlushSignals()
+	sess, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.True(t, sess.LastWriteIncremental)
+	findings, err := d.SessionSecretFindings(ctx, id)
+	require.NoError(t, err)
+	assert.Empty(t, findings)
+	msgs, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolCalls, 1)
+	assert.Empty(t, msgs[2].ToolCalls[0].InputJSON)
+	assert.Empty(t, msgs[2].ToolCalls[0].ResultContent)
+	require.NoError(t, engine.BackfillSignalComputer()(ctx, id))
+	rebuilt, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, rebuilt)
+	assert.Equal(t, snapshotSessionSignals(rebuilt), snapshotSessionSignals(sess))
+}
+
+func TestSignalsAcrossToolExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := openTestDB(t)
+	const id = "codex:expiry"
+	const rendering = "[Bash]\n$ make check"
+	const secret = "AKIA7QHWN2DKR4FYPLJM"
+	const resultSecret = "AKIA7QHWN2DKR4FYPLJN"
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Agent: "codex", Project: "example", Machine: "local", MessageCount: 1}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+		SessionID: id, Role: "assistant", Timestamp: "2024-01-01T10:00:00Z", Content: rendering + "\n" + secret, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "call", ToolName: "Bash", Category: "Bash", Rendering: rendering,
+			InputJSON: `{"command":"make check"}`, ResultContent: "output: " + resultSecret,
+		}},
+	}}))
+	engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	d.ToolPayloadRetentionDays = 30
+	checkOffsets := func(want map[string]string) {
+		t.Helper()
+		findings, err := d.SessionSecretFindings(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, findings, len(want))
+		got := make(map[string]string)
+		for _, f := range findings {
+			source, ok, err := d.SecretFindingSource(ctx, f)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.LessOrEqual(t, f.MatchEnd, len(source))
+			got[f.LocationKind] = source[f.MatchStart:f.MatchEnd]
+		}
+		assert.Equal(t, want, got)
+	}
+	check := func(want map[string]string) {
+		t.Helper()
+		require.NoError(t, engine.RecomputeSignals(ctx, id))
+		checkOffsets(want)
+		summary, err := engine.ScanSecrets(ctx, SecretScanInput{}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.Scanned)
+		checkOffsets(want)
+	}
+	check(map[string]string{"message": secret, "tool_result": resultSecret})
+	_, ok, err := d.GetSessionSignalState(ctx, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	n, err := d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	_, ok, err = d.GetSessionSignalState(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	pending, err := d.PendingSignalSessions(ctx, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	require.NoError(t, err)
+	assert.Contains(t, pending, id)
+	remaining := map[string]string{"message": secret}
+	checkOffsets(remaining)
+	check(remaining)
+}
+
+func TestClaudeAppendSignalsMatchFullRecompute(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	const stamp = "2026-01-01T00:00:00Z"
+	const prompt = "Please fix the failing test in src/example.go"
+	path := fx.writeClaudeSession(t, "proj", "signals.jsonl", prompt)
+	require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+	id := fx.sessionIDFor(t, path)
+
+	appendLines := func(lines ...string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.JoinJSONL(lines...))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		require.NoError(t, fx.engine.SyncPathsContext(ctx, []string{path}))
+	}
+	check := func() signalSnapshot {
+		t.Helper()
+		stored, err := fx.db.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		got := snapshotSessionSignals(stored)
+		found, err := fx.db.SessionSecretFindings(ctx, id)
+		require.NoError(t, err)
+		require.NoError(t, fx.engine.RecomputeSignals(ctx, id))
+		full, err := fx.db.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		want, err := fx.db.SessionSecretFindings(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, snapshotSessionSignals(full), got)
+		require.Equal(t, want, found)
+		return got
+	}
+	call := func(id, name string) string {
+		return testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": id, "name": name, "input": map[string]string{"command": "go test"},
+		}}, stamp)
+	}
+	usage := func(id string, tokens int) string {
+		return testjsonl.NewSessionBuilder().AddClaudeAssistantUsage(stamp, "analyzing", testjsonl.ClaudeAssistantUsage{
+			MessageID: id, Model: "claude-3-5-sonnet", InputTokens: tokens, OutputTokens: 10,
+		}).String()
+	}
+	loads := fx.db.MessagesLoads.Load()
+	appendLines(usage("m1", 10000), usage("m2", 1000), call("first", "Bash"))
+	appendLines(testjsonl.ClaudeToolResultUserJSON("first", "command not found AKIA7QHWN2DKR4FYPLJM", stamp))
+	fx.engine.FlushSignals()
+	require.Equal(t, loads, fx.db.MessagesLoads.Load(), "new calls and late results must use the stored signal state")
+	got := check()
+	require.Equal(t, 1, got.ToolFailureSignalCount)
+	require.Equal(t, 1, got.SecretLeakCount)
+	require.Equal(t, 1, got.CompactionCount)
+
+	loads = fx.db.MessagesLoads.Load()
+	appendLines(call("read", "Read"), `{"type":"user","isCompactSummary":true,"message":{"content":"summarized"},"timestamp":"2026-01-01T00:00:00Z"}`)
+	appendLines(call("second", "Bash"), call("reread", "Read"), testjsonl.ClaudeAssistantJSON("key AKIA9XKQV3ZTN8WMB2RC", stamp))
+	fx.engine.FlushSignals()
+	require.Equal(t, loads, fx.db.MessagesLoads.Load())
+	got = check()
+	require.Equal(t, 1, got.CompactionCount)
+	require.Equal(t, 1, got.MidTaskCompactionCount)
+	require.Equal(t, 2, got.SecretLeakCount)
+
+	appendLines(testjsonl.ClaudeUserJSON(prompt, stamp))
+	fx.engine.FlushSignals()
+	require.Equal(t, 1, check().DuplicatePromptCount)
+
+	// Rewrite an earlier result in place. A stale seed would keep its finding.
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	data = bytes.ReplaceAll(data, []byte("AKIA7QHWN2DKR4FYPLJM"), []byte("removed"))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	require.NoError(t, fx.engine.SyncPathsContext(ctx, []string{path}))
+	appendLines(testjsonl.ClaudeAssistantJSON("finished", stamp))
+	fx.engine.FlushSignals()
+	require.Equal(t, 1, check().SecretLeakCount)
 }

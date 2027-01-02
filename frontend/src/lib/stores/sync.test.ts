@@ -1,6 +1,7 @@
 import { reportSyncFailed } from "../utils/telemetry.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { commitsDisagree, sync } from "./sync.svelte.js";
+import type { DataChangedEvent } from "../api/client.js";
 import type {
   SyncSyncStats as SyncStats,
   UpdateCheckResponse as UpdateCheck,
@@ -55,8 +56,17 @@ vi.mock("../api/generated/index", () => ({
   },
 }));
 
+let listener: ((event: DataChangedEvent) => void) | undefined;
+const unsubscribe = vi.fn(() => {
+  listener = undefined;
+});
+
 vi.mock("./events.svelte.js", () => ({
   events: {
+    subscribeDebounced(fn: (event: DataChangedEvent) => void) {
+      listener = fn;
+      return unsubscribe;
+    },
     setAvailable: api.setEventsAvailable,
     settleStartup: api.settleStartup,
   },
@@ -245,23 +255,16 @@ describe("session watch visibility", () => {
     },
   );
 
-  it.each(["hidden", "closed"])("closes a %s stream and refreshes on return", (reason) => {
-    api.watchSession.mockImplementation(() =>
-      Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() }),
-    );
+  it("closes the stream when hidden and refreshes on return", () => {
     const onUpdate = vi.fn().mockResolvedValue(true);
     void sync.watchSession("session-a", onUpdate);
     const first = api.watchSession.mock.results[0]!.value;
     first.dispatchEvent(new Event("session_ready"));
-    if (reason === "hidden") {
-      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      document.dispatchEvent(new Event("visibilitychange"));
-      vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    } else {
-      first.readyState = 2;
-    }
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(first.close).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
     expect(api.watchSession).toHaveBeenCalledTimes(2);
     expect(onUpdate).toHaveBeenCalledTimes(2);
     first.dispatchEvent(new Event("session_ready"));
@@ -384,89 +387,97 @@ describe("SyncStore.loadStats", () => {
     s.serverVersion = null;
   });
 
-  it("discards stale response when a newer request exists", async () => {
-    const older = {
-      session_count: 10,
-      message_count: 50,
-      project_count: 2,
-      machine_count: 1,
-      earliest_session: null,
-    };
-    const newer = {
-      session_count: 5,
-      message_count: 30,
-      project_count: 1,
-      machine_count: 1,
-      earliest_session: null,
-    };
+  it.each(["sessions", "messages"] as const)(
+    "refreshes totals on a %s event without a status poll",
+    async (scope) => {
+      sync.startPolling();
+      try {
+        api.getStats.mockResolvedValueOnce({ session_count: 1200 });
+        listener?.({ scope });
+        await vi.waitFor(() => expect(sync.stats?.session_count).toBe(1200));
+      } finally {
+        sync.stopPolling();
+        api.getStats.mockReset();
+      }
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    },
+  );
 
-    let resolveOlder!: (v: typeof older) => void;
-    let resolveNewer!: (v: typeof newer) => void;
+  it("reads totals once on retry and again on a read-only poll with no sync change", async () => {
+    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
+    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
+    api.getStats.mockResolvedValue({ session_count: 200 });
+    await sync.retryStatus();
+    expect(api.getStats).toHaveBeenCalledOnce();
+    expect(sync.stats?.session_count).toBe(200);
 
-    vi.mocked(api.getStats)
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveOlder = r;
-        }),
-      )
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveNewer = r;
-        }),
-      );
-
-    // Start first request (include one-shot).
-    const p1 = sync.loadStats({ include_one_shot: true });
-    // Start second request (exclude one-shot) before first resolves.
-    const p2 = sync.loadStats({});
-
-    // Resolve newer first, then older.
-    resolveNewer(newer);
-    await p2;
-    expect(sync.stats).toEqual(newer);
-
-    // Now resolve the older request — it should be discarded.
-    resolveOlder(older);
-    await p1;
-    expect(sync.stats).toEqual(newer);
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      api.getStats.mockResolvedValue({ session_count: 1200 });
+      sync.startPolling();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sync.stats?.session_count).toBe(1200);
+    } finally {
+      sync.stopPolling();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
-  it("ignores stale failure when a newer request succeeds", async () => {
-    const newer = {
-      session_count: 5,
-      message_count: 30,
-      project_count: 1,
-      machine_count: 1,
-      earliest_session: null,
-    };
+  it("shows totals while a newer request for the same filters is pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats.mockResolvedValueOnce({ session_count: 200 }).mockReturnValueOnce(pending.promise);
+    const older = sync.loadStats();
+    const newer = sync.loadStats();
+    await older;
+    expect(sync.stats?.session_count).toBe(200);
+    pending.resolve({ session_count: 1200 });
+    await newer;
+  });
 
-    let rejectOlder!: (err: Error) => void;
-    let resolveNewer!: (v: typeof newer) => void;
+  it("keeps newer totals when an earlier request for the same filters finishes last", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ session_count: 1200 });
 
-    vi.mocked(api.getStats)
-      .mockReturnValueOnce(
-        new Promise((_, reject) => {
-          rejectOlder = reject;
-        }),
-      )
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveNewer = r;
-        }),
-      );
+    const older = sync.loadStats();
+    await sync.loadStats();
+    expect(sync.stats?.session_count).toBe(1200);
+    pending.resolve({ session_count: 200 });
+    await older;
+    expect(sync.stats?.session_count).toBe(1200);
+  });
 
-    const p1 = sync.loadStats({ include_one_shot: true });
-    const p2 = sync.loadStats({});
+  it("ignores totals for previous filters while the new totals are pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats.mockResolvedValueOnce({ session_count: 10 }).mockReturnValueOnce(pending.promise);
 
-    resolveNewer(newer);
-    await p2;
-    expect(sync.stats).toEqual(newer);
+    const older = sync.loadStats({ include_one_shot: true });
+    const newer = sync.loadStats({});
+    await older;
+    expect(sync.stats).toBeNull();
+
+    pending.resolve({ session_count: 5 });
+    await newer;
+    expect(sync.stats?.session_count).toBe(5);
+  });
+
+  it("ignores failures for previous filters while the new totals are pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats
+      .mockRejectedValueOnce(new api.ApiError(503, "stale pg outage"))
+      .mockReturnValueOnce(pending.promise);
+
+    const older = sync.loadStats({ include_one_shot: true });
+    const newer = sync.loadStats({});
+    await older;
     expect(sync.backendDegraded).toBe(false);
 
-    rejectOlder(new api.ApiError(503, "stale pg outage"));
-    await p1;
-    expect(sync.stats).toEqual(newer);
-    expect(sync.backendDegraded).toBe(false);
+    pending.resolve({ session_count: 5 });
+    await newer;
+    expect(sync.stats?.session_count).toBe(5);
   });
 });
 

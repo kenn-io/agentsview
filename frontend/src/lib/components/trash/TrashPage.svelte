@@ -9,9 +9,7 @@
   import { onDestroy, onMount } from "svelte";
   import type { Session } from "../../api/types.js";
   import { SessionsService } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { isAbortError } from "../../api/runtime.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { formatRelativeTime, truncate, formatCount } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
@@ -125,7 +123,9 @@
       {#if !loading && trashedSessions.length > 0}
         <button
           class="empty-all-btn"
-          onclick={(event) => { if (event.detail < 2) emptyAll(); }}
+          onclick={(event) => {
+            if (event.detail < 2) emptyAll();
+          }}
           disabled={emptying}
         >
           {emptying ? m.trash_emptying() : m.trash_empty_trash()}
@@ -155,12 +155,16 @@
             <div class="trash-card-meta">
               <span class="trash-agent">{session.agent}</span>
               <span class="trash-project">{session.project}</span>
-              <span class="trash-msgs">{m.trash_msgs({
-                count: session.message_count,
-                countLabel: formatCount(session.message_count),
-              })}</span>
+              <span class="trash-msgs">
+                {m.trash_msgs({
+                  count: session.message_count,
+                  countLabel: formatCount(session.message_count),
+                })}
+              </span>
               {#if session.deleted_at}
-                <span class="trash-deleted">{m.trash_deleted_ago({ time: formatRelativeTime(session.deleted_at) })}</span>
+                <span class="trash-deleted">
+                  {m.trash_deleted_ago({ time: formatRelativeTime(session.deleted_at) })}
+                </span>
               {/if}
             </div>
           </div>
@@ -314,7 +318,9 @@
     border-radius: var(--radius-sm);
     padding: 4px 10px;
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .perm-delete-btn:hover {

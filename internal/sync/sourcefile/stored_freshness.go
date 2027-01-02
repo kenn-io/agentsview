@@ -263,12 +263,18 @@ func (fp *Processor) providerFingerprintHashMatchesDB(ctx context.Context,
 // invalidates every member's stat identity; the per-member hash covers the
 // member's full parse input (session row, messages, selected transcript), so
 // a matching stored hash bounds re-parse and rewrite work to the changed
-// members instead of the whole archive. Providers whose fingerprint stat is
-// per-source stay stat-gated: a stat mismatch there means real change.
+// members instead of the whole archive. Octop threads inherit octop.db's size
+// the same way, and their hash is the thread's change token. Antigravity CLI
+// sessions add the size and mtime of the root's shared history and workspace
+// cache, and their hash covers the session's own files plus its part of the
+// shared ones. Providers whose fingerprint stat is per-source stay stat-gated: a
+// stat mismatch there means real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
 	return agent == parser.AgentHermes ||
 		agent == parser.AgentAugureDesktop ||
-		agent == parser.AgentFreebuffDesktop
+		agent == parser.AgentFreebuffDesktop ||
+		agent == parser.AgentOctop ||
+		agent == parser.AgentAntigravityCLI
 }
 
 // shouldSkipByPath checks file size and mtime against what is
@@ -581,7 +587,7 @@ func (fp *Processor) ProviderFreshDigestSourceCurrentInDB(ctx context.Context,
 		if !active {
 			continue
 		}
-		if parser.NeedsProjectReparse(project) {
+		if fp.projectNeedsRepair(ctx, owned, lookupPath, project) {
 			return false
 		}
 		if dataVersion < db.CurrentDataVersion() {
@@ -589,6 +595,17 @@ func (fp *Processor) ProviderFreshDigestSourceCurrentInDB(ctx context.Context,
 		}
 	}
 	return rowFound
+}
+
+// StatDigestCurrent checks the last confirmed source digest without reading
+// the force-parse settings of a concurrent sync.
+func (fp *Processor) StatDigestCurrent(ctx context.Context, agent parser.AgentType, path string) bool {
+	hash := fp.capturePendingProviderStatHash(ctx, agent, path)
+	if hash == nil || hash.Digest == 0 {
+		return false
+	}
+	stored, ok, err := fp.Writer.DB.GetProviderStatHash(ctx, agent, hash.TargetKey)
+	return err == nil && ok && stored == hash.Digest
 }
 
 func (fp *Processor) providerSourceFreshBeforeFingerprint(

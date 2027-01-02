@@ -131,10 +131,10 @@ class SessionsStore {
    *  the bounds were chosen explicitly. Persisted as intent and
    *  rematerialized on load so the window keeps rolling forward (#1086). */
   dateFiltersWindowDays: number | null = $state(this.#savedFilters.windowDays);
-  /** A heatmap day narrowing the session list. It is a page selection, so the
-   *  saved filters and the URL keep their own dates. Changing or clearing
-   *  those dates ends it. */
-  listDay: string | null = $state(null);
+  /** Days selected on a dashboard chart, narrowing the session list. They are a
+   *  page selection, so the saved filters and the URL keep their own dates.
+   *  Changing or clearing those dates ends it. */
+  listDays: { from: string; to: string } | null = $state.raw(null);
 
   private signalDetailCache = new Map<
     string,
@@ -267,9 +267,9 @@ class SessionsStore {
       git_branch: f.branch || undefined,
       agent: f.agent || undefined,
       termination: f.termination || undefined,
-      date: this.listDay ? undefined : f.date || undefined,
-      date_from: this.listDay ?? (f.dateFrom || undefined),
-      date_to: this.listDay ?? (f.dateTo || undefined),
+      date: this.listDays ? undefined : f.date || undefined,
+      date_from: this.listDays?.from ?? (f.dateFrom || undefined),
+      date_to: this.listDays?.to ?? (f.dateTo || undefined),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       active_since: f.recentlyActive
         ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
@@ -334,7 +334,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = defaultFilters();
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     starred.filterOnly = false;
     this.filterPersistenceHeld = true;
     if (
@@ -373,7 +373,7 @@ class SessionsStore {
       dateFrom: dateParams["date_from"] ?? "",
       dateTo: dateParams["date_to"] ?? "",
     };
-    this.endListDayOnDateChange(next);
+    this.endListDaysOnDateChange(next);
     Object.assign(this.filters, next);
     this.dateFiltersWindowDays = windowDays;
     // Persist immediately: a provenance flip with identical bounds does
@@ -403,7 +403,7 @@ class SessionsStore {
   }
 
   private rollDateFilters(): void {
-    if (this.dateFiltersWindowDays === null || this.listDay !== null) return;
+    if (this.dateFiltersWindowDays === null || this.listDays !== null) return;
     const { from, to } = rollingRange(this.dateFiltersWindowDays);
     this.filters.date = "";
     this.filters.dateFrom = from;
@@ -868,14 +868,14 @@ class SessionsStore {
   // URL write-back re-applies unchanged filters; keep their machine resolution.
   private replaceFilters(next: Filters) {
     if (next.machine !== this.filters.machine) this.resetMachineResolution();
-    this.endListDayOnDateChange(next);
+    this.endListDaysOnDateChange(next);
     this.filters = next;
   }
 
-  private endListDayOnDateChange(next: Pick<Filters, "date" | "dateFrom" | "dateTo">) {
+  private endListDaysOnDateChange(next: Pick<Filters, "date" | "dateFrom" | "dateTo">) {
     const { date, dateFrom, dateTo } = this.filters;
     if (next.date !== date || next.dateFrom !== dateFrom || next.dateTo !== dateTo) {
-      this.listDay = null;
+      this.listDays = null;
     }
   }
 
@@ -1196,7 +1196,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = { ...defaultFilters(), project, agent: prev.agent };
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     this.setActiveSession(null);
     if (
       prev.includeOneShot !== this.filters.includeOneShot ||
@@ -1416,13 +1416,13 @@ class SessionsStore {
     void this.load();
   }
 
-  /** A heatmap day, named exclusions, labels, pull requests, and message counts
+  /** Days selected on a chart, named exclusions, labels, pull requests, and message counts
    *  narrow the session list without being shared filters: the usage page applies
    *  none of them, and analytics applies only its own day selection. */
   get hasSessionListOnlyFilters(): boolean {
     const f = this.filters;
     return (
-      !!this.listDay ||
+      !!this.listDays ||
       f.excludeProjects.length > 0 ||
       f.labels.length > 0 ||
       !!f.pr ||
@@ -1473,7 +1473,7 @@ class SessionsStore {
     this.resetMachineResolution();
     this.filters = filters;
     this.dateFiltersWindowDays = null;
-    this.listDay = null;
+    this.listDays = null;
     this.setActiveSession(null);
     if (wasOneShot !== this.filters.includeOneShot || wasAutomated) {
       this.invalidateFilterCaches();

@@ -95,7 +95,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err := w.ApplyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if AppendOnlyTranscripts(pw.Sess.Agent) {
+	if ComparesCopies(pw.Sess.Agent) {
 		kept, err := w.keepLongerCopy(ctx, &s)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -191,6 +191,9 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	// Keep arguments through repository attribution and timestamp validation.
+	// Fork digests and signals must describe the rows that will be stored.
+	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
 		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
@@ -230,6 +233,11 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
+	if prompts := candidate.Parsed.Session.GrokUndeductedPrompts; len(prompts) > 0 {
+		if err := w.keepGrokDeductions(ctx, &prepared.PreparedSession, prompts); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
 		if err := w.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -242,7 +250,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {
 		prepared.Signals, prepared.Findings = w.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages, imagePolicy,
+			ctx, prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {

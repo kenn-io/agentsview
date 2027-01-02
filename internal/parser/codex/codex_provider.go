@@ -854,6 +854,8 @@ func (p *codexProvider) ParseIncremental(
 		pending:   req.StoredPendingUsageOrdinal,
 		reasoning: req.StoredReasoningOrdinal,
 		exact:     req.StoredUsageTargetsExact,
+		command:   req.StoredCommand,
+		earlier:   req.EarlierUsageTarget,
 	}
 	var result codexIncrementalParseResult
 	if len(req.Seed) > 0 {
@@ -1394,7 +1396,9 @@ func (s codexSourceSet) SourcesForChangedPath(
 			}
 		}
 		if ok {
-			if compressed || isCompressedCodexRolloutPath(req.Path) {
+			// Archiving preserves the rollout name. Probe the dated and flat
+			// locations before a removal needs a lookup by UUID.
+			if compressed || isCompressedCodexRolloutPath(req.Path) || req.EventKind == "remove" {
 				preferred, err := s.preferredKnownRolloutSource(ctx, source)
 				if err != nil {
 					return nil, err
@@ -1722,6 +1726,11 @@ func PreferLabeledCodexSource(candidate, current parser.SourceRef) (preferred, c
 func preferCodexSource(candidate, current parser.SourceRef) bool {
 	if preferred, compared := PreferLabeledCodexSource(candidate, current); compared {
 		return preferred
+	}
+	if candidate.Provider == parser.AgentCodex {
+		if later, compared := LaterRolloutCopy(candidate.DisplayPath, current.DisplayPath); compared {
+			return later
+		}
 	}
 	cand := candidate.Opaque.(codexSource)
 	curr := current.Opaque.(codexSource)

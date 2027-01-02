@@ -29,6 +29,7 @@ import (
 func (w *Writer) WriteIncremental(ctx context.Context,
 	inc *IncrementalUpdate,
 ) error {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	// The full path vetoes filtered sessions in PrepareSessionWrite;
 	// this is the equivalent veto at the incremental write seam, so
 	// no producer can append to a session outside the cwd allow-list.
@@ -59,7 +60,6 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	if err := w.ObserveRepositoryTouches(ctx, session, dbMsgs); err != nil {
 		return err
 	}
-	dbMsgs, _ = w.DB.ProjectToolResultImagesWithPolicy(dbMsgs, w.ToolResultImages)
 	// The incremental append path bypasses PrepareSessionWrite, so run
 	// the central validation/sanitization pass on the new message rows
 	// here to keep coverage uniform across write paths. The fix counts
@@ -192,13 +192,10 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	}
 	var signalsMaintained bool
 	var maintainer db.SignalMaintainer
-	// Fold checkpoint-backed Codex deltas transactionally. Other append paths
-	// retain their debounced recompute instead of paying for state reads and
-	// signal writes on every streamed assistant message.
-	if IsCodexFormatAgent(inc.Agent) && inc.Checkpoint != nil && !w.DisableSignalRecompute &&
-		!inc.hasSubstantiveUserMessage() &&
-		!inc.hasCompactBoundary() &&
-		!inc.hasResultSubagentLink() {
+	// The parser already verified the prefix. A remote append has no local
+	// parser checkpoint, but its stored signal revision is just as useful.
+	if maintainsSignals(inc.Agent) && !w.DisableSignalRecompute &&
+		!inc.SuffixReplace && !inc.hasSubstantiveUserMessage() {
 		preRev, err := w.DB.TranscriptRevision(ctx, inc.SessionID)
 		if err == nil {
 			var preSecrets string
@@ -206,8 +203,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 				inc.SessionID,
 			); err == nil {
 				maintainer = w.newIncrementalSignalMaintainer(
-					inc, dbMsgs, toolCallResultUpdates,
-					messageUsageUpdates, preRev, preSecrets,
+					inc, messageUsageUpdates, preRev, preSecrets,
 				)
 			}
 		}
@@ -230,6 +226,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 			HasTotalOutputTokens:     inc.HasTotalOutputTokens,
 			HasPeakContextTokens:     inc.HasPeakContextTokens,
 			SubagentLinks:            subagentLinks,
+			PRLinks:                  inc.PRLinks,
 			ToolCallResultUpdates:    toolCallResultUpdates,
 			MessageTokenUsageUpdates: messageUsageUpdates,
 			SessionTotal:             ingest.ConvertSessionTotal(inc.SessionTotal),
@@ -284,16 +281,15 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		}
 	}
 
-	// Signal/secret maintenance normally ran inside the incremental write
-	// transaction. When the maintainer declined (user prompts, compact
-	// boundaries, stale state, out-of-window updates), fall back to the
-	// debounced full recompute: the first write after a quiet period
-	// recomputes inline, writes during a streaming burst coalesce into one
-	// recompute per interval plus a trailing flush. Recompute errors are
-	// logged inside RecomputeSignalsFromDB and are non-fatal; a later
-	// write or flush retries.
-	if !signalsMaintained {
-		w.SignalSched.MarkDirty(ctx, inc.SessionID)
+	// Duplicate-prompt detection needs prior prompts. Rewrites, old tool
+	// results and stale state also need a fresh snapshot. Keep those reads
+	// outside both the sync lock and the archive write transaction.
+	if !signalsMaintained && !w.DisableSignalRecompute {
+		if maintainsSignals(inc.Agent) {
+			w.SignalSched.Schedule(ctx, inc.SessionID)
+		} else {
+			w.SignalSched.MarkDirty(ctx, inc.SessionID)
+		}
 	}
 	if inc.ProviderStatHash != nil {
 		w.RecordProviderStatHash(
@@ -301,53 +297,5 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		)
 	}
 
-	return nil
-}
-
-// writeMessages uses an incremental append when possible.
-// Session files are append-only, so if the DB already has
-// messages for this session and the new set is larger, we
-// only insert the new messages (avoiding expensive FTS5
-// delete+reinsert of existing content).
-func (w *Writer) writeMessages(ctx context.Context,
-	sessionID string, msgs []db.Message,
-) error {
-	maxOrd := w.DB.MaxOrdinal(ctx, sessionID)
-
-	// No existing messages — insert all.
-	if maxOrd < 0 {
-		if err := w.DB.InsertMessagesWithToolResultImages(ctx,
-			msgs, w.ToolResultImages,
-		); err != nil {
-			return fmt.Errorf(
-				"insert messages for %s: %w",
-				sessionID, err,
-			)
-		}
-		return nil
-	}
-
-	// Find new messages (ordinal > maxOrd).
-	delta := 0
-	for i, m := range msgs {
-		if m.Ordinal > maxOrd {
-			delta = len(msgs) - i
-			msgs = msgs[i:]
-			break
-		}
-	}
-
-	if delta == 0 {
-		return nil
-	}
-
-	if err := w.DB.InsertMessagesWithToolResultImages(ctx,
-		msgs, w.ToolResultImages,
-	); err != nil {
-		return fmt.Errorf(
-			"append messages for %s: %w",
-			sessionID, err,
-		)
-	}
 	return nil
 }

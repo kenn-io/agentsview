@@ -3206,6 +3206,7 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string,
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
 type GetAPIV1SessionsIDToolCallsRequestOptions struct {
 	PathParams *GetAPIV1SessionsIDToolCallsPath
+	Query      *GetAPIV1SessionsIDToolCallsQuery
 }
 
 // Validate validates all the fields in the options.
@@ -3217,6 +3218,14 @@ func (o *GetAPIV1SessionsIDToolCallsRequestOptions) Validate() error {
 		if v, ok := any(o.PathParams).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
 			}
 		}
 	}
@@ -3234,7 +3243,7 @@ func (o *GetAPIV1SessionsIDToolCallsRequestOptions) GetPathParams() (map[string]
 
 // GetQuery returns the query params as a map.
 func (o *GetAPIV1SessionsIDToolCallsRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return runtime.AsMap[any](o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -3962,6 +3971,210 @@ func (c *Client) GetAPIV1ActivityReportStreamWithResponse(ctx context.Context, o
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1ActivityReportErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+
+		if resp.Raw != nil && resp.Raw.Body != nil {
+			_ = resp.Raw.Body.Close()
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1DataBackupFreezeStreamWithResponse is the envelope form: it populates
+// Stream200 instead of the buffered body field.
+func (c *Client) PostAPIV1DataBackupFreezeStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/data/backup-freeze",
+		Method:     "POST",
+		Stream:     "text/event-stream",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/data/backup-freeze")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1DataBackupFreezeResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		if !resp.Streaming {
+			return out, runtime.NewClientAPIError(
+				fmt.Errorf("expected a text/event-stream stream, got Content-Type %q", resp.Headers.Get("Content-Type")),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		out.Stream200 = runtime.NewEventStream[[]byte](resp.Raw)
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1DataBackupFreezeErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1DataBackupFreezeErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1DataBackupFreezeErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1DataBackupFreezeErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1DataBackupFreezeErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1DataBackupFreezeErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1DataBackupFreezeErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1DataBackupFreezeErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1DataBackupFreezeErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1DataBackupFreezeErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -6907,6 +7120,8 @@ type ClientInterface interface {
 	PostAPIV1DaemonPersistWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DaemonPersistResp, error)
 	GetAPIV1DaemonRawSyncWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1DaemonRawSyncResp, error)
 	PostAPIV1DaemonRestartWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DaemonRestartResp, error)
+	PostAPIV1DataBackupFreezeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error)
+	PostAPIV1DataBackupFreezeStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error)
 	PostAPIV1DataCompactWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
 	PostAPIV1DataCompactStreamWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
 	PostAPIV1DiagnosticsWithResponse(ctx context.Context, options *PostAPIV1DiagnosticsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DiagnosticsResp, error)
@@ -9708,6 +9923,198 @@ func (c *Client) PostAPIV1DaemonRestartWithResponse(ctx context.Context, reqEdit
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "PostAPIV1DaemonRestartErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1DataBackupFreeze Hold archive writes while a backup starts
+func (c *Client) PostAPIV1DataBackupFreezeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataBackupFreezeResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/data/backup-freeze",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/data/backup-freeze")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1DataBackupFreezeResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1DataBackupFreezeErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1DataBackupFreezeErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1DataBackupFreezeErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1DataBackupFreezeErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1DataBackupFreezeErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1DataBackupFreezeErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1DataBackupFreezeErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1DataBackupFreezeErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1DataBackupFreezeErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1DataBackupFreezeErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataBackupFreezeErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -27174,6 +27581,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -27290,6 +27700,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -27386,6 +27799,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27493,6 +27909,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27814,7 +28233,7 @@ type GetAPIV1SearchContentQuery struct {
 	// Mode Search mode
 	Mode *GetAPIV1SearchContentQueryMode `json:"mode,omitempty"`
 
-	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable
+	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
 	AllowKeywordFallback *bool `json:"allow_keyword_fallback,omitempty"`
 
 	// Scope Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)
@@ -28345,6 +28764,11 @@ func (g GetAPIV1SessionsIDMessagesQuery) Validate() error {
 	return errors
 }
 
+type GetAPIV1SessionsIDToolCallsQuery struct {
+	// Reveal Return unredacted tool input JSON for localhost callers
+	Reveal *bool `json:"reveal,omitempty"`
+}
+
 type GetAPIV1SessionsIDUsageQuery struct {
 	// Breakdown Include per-step breakdown rows
 	Breakdown *bool `json:"breakdown,omitempty"`
@@ -28400,6 +28824,9 @@ type GetAPIV1TrendsTermsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -29189,6 +29616,28 @@ type PostAPIV1DaemonRestartErrorResponseJSON502 = APIErrorResponse
 type PostAPIV1DaemonRestartErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1DaemonRestartErrorResponseJSON504 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeResponse = []byte
+
+type PostAPIV1DataBackupFreezeErrorResponse = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON403 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON404 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON409 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON500 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON501 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON502 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON503 = APIErrorResponse
+
+type PostAPIV1DataBackupFreezeErrorResponseJSON504 = APIErrorResponse
 
 type PostAPIV1DataCompactResponse = rebuilddb.CompactResult
 
@@ -31256,6 +31705,23 @@ type PostAPIV1DaemonRestartResp struct {
 	JSON502      *PostAPIV1DaemonRestartErrorResponseJSON502
 	JSON503      *PostAPIV1DaemonRestartErrorResponseJSON503
 	JSON504      *PostAPIV1DaemonRestartErrorResponseJSON504
+}
+
+type PostAPIV1DataBackupFreezeResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	Stream200    *runtime.Stream[[]byte]
+	JSON400      *PostAPIV1DataBackupFreezeErrorResponse
+	JSON401      *PostAPIV1DataBackupFreezeErrorResponseJSON
+	JSON403      *PostAPIV1DataBackupFreezeErrorResponseJSON403
+	JSON404      *PostAPIV1DataBackupFreezeErrorResponseJSON404
+	JSON409      *PostAPIV1DataBackupFreezeErrorResponseJSON409
+	JSON500      *PostAPIV1DataBackupFreezeErrorResponseJSON500
+	JSON501      *PostAPIV1DataBackupFreezeErrorResponseJSON501
+	JSON502      *PostAPIV1DataBackupFreezeErrorResponseJSON502
+	JSON503      *PostAPIV1DataBackupFreezeErrorResponseJSON503
+	JSON504      *PostAPIV1DataBackupFreezeErrorResponseJSON504
 }
 
 type PostAPIV1DataCompactResp struct {
@@ -36231,9 +36697,10 @@ func (r RemotesyncManifest) Validate() error {
 }
 
 type RemotesyncManifestEntry struct {
-	MtimeNs int64  `json:"mtime_ns"`
-	Path    string `json:"path" validate:"required"`
-	Size    int64  `json:"size"`
+	MtimeNs  int64  `json:"mtime_ns"`
+	Path     string `json:"path" validate:"required"`
+	Size     int64  `json:"size"`
+	Snapshot *bool  `json:"snapshot,omitempty"`
 }
 
 func (r RemotesyncManifestEntry) Validate() error {
@@ -36959,7 +37426,6 @@ type SettingsResponse struct {
 	SyncIdleAfter                  string                    `json:"sync_idle_after" validate:"required"`
 	SyncIncludeCwdPrefixes         []string                  `json:"sync_include_cwd_prefixes" validate:"required"`
 	SyncInterval                   string                    `json:"sync_interval" validate:"required"`
-	Terminal                       TerminalResponse          `json:"terminal"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages SettingsResponseToolResultImages `json:"tool_result_images" validate:"required"`
@@ -37015,11 +37481,6 @@ func (s SettingsResponse) Validate() error {
 	if err := typesValidator.Var(s.SyncInterval, "required"); err != nil {
 		errors = errors.Append("SyncInterval", err)
 	}
-	if v, ok := any(s.Terminal).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Terminal", err)
-		}
-	}
 	if v, ok := any(s.ToolResultImages).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("ToolResultImages", err)
@@ -37059,7 +37520,6 @@ type SettingsUpdateRequest struct {
 	ScanDirs                       map[string][]string  `json:"scan_dirs,omitempty"`
 	SyncIncludeCwdPrefixes         []string             `json:"sync_include_cwd_prefixes,omitempty"`
 	SyncInterval                   *string              `json:"sync_interval,omitempty"`
-	Terminal                       *TerminalResponse    `json:"terminal,omitempty"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages *SettingsUpdateRequestToolResultImages `json:"tool_result_images,omitempty"`
@@ -37086,13 +37546,6 @@ func (s SettingsUpdateRequest) Validate() error {
 		if v, ok := any(s.RecallExtract).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("RecallExtract", err)
-			}
-		}
-	}
-	if s.Terminal != nil {
-		if v, ok := any(s.Terminal).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Terminal", err)
 			}
 		}
 	}
@@ -37324,16 +37777,6 @@ type SyncWatchRename struct {
 
 func (s SyncWatchRename) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
-}
-
-type TerminalResponse struct {
-	CustomArgs *string `json:"custom_args,omitempty"`
-	CustomBin  *string `json:"custom_bin,omitempty"`
-	Mode       string  `json:"mode" validate:"required"`
-}
-
-func (t TerminalResponse) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
 type UnsupportedUsage = service.UnsupportedUsage

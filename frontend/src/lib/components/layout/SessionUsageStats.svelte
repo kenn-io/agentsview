@@ -1,5 +1,6 @@
 <script lang="ts">
   import { overlayScrollbars, Table, TableHeaderCell } from "@kenn-io/kit-ui";
+  import type { Snippet } from "svelte";
   import { TriangleAlertIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { modelAliases } from "../../stores/modelAliases.svelte.js";
@@ -10,24 +11,24 @@
 
   // The usage figures in the session header: the per-step breakdown, token
   // totals, cost, and plan usage. The header owns the group around them,
-  // which it shows only when `usage.hasStats` is true.
+  // which it shows only when `usage.hasStats` is true. It also owns the cost,
+  // which phones show outside this group.
   interface Props {
     usage: SessionUsage;
+    cost?: Snippet;
   }
 
-  let { usage }: Props = $props();
+  let { usage, cost }: Props = $props();
 
   function formatBreakdownContext(entry: SessionUsageBreakdownEntry): string {
     const context =
-      entry.input_tokens +
-      entry.cache_creation_input_tokens +
-      entry.cache_read_input_tokens;
+      entry.input_tokens + entry.cache_creation_input_tokens + entry.cache_read_input_tokens;
     return formatCount(Math.max(0, context));
   }
 
   function formatBreakdownTitle(entry: SessionUsageBreakdownEntry): string {
     const parts = [
-      (entry.model ? modelAliases.name(entry.model) : entry.source),
+      entry.model ? modelAliases.name(entry.model) : entry.source,
       `${formatBreakdownContext(entry)} ctx`,
       `${formatCount(Math.max(0, entry.output_tokens))} out`,
     ];
@@ -41,10 +42,7 @@
 {#if usage.breakdownCount > 0}
   <!-- kit-ui-check-ignore: usage statistics open in a floating panel; kit-ui Disclosure expands inline and has no click popover equivalent. -->
   <details class="usage-breakdown" bind:open={usage.breakdownOpen}>
-    <summary
-      class="usage-breakdown-trigger"
-      title={m.session_breadcrumb_usage_breakdown_title()}
-    >
+    <summary class="usage-breakdown-trigger" title={m.session_breadcrumb_usage_breakdown_title()}>
       {m.session_breadcrumb_usage_breakdown_steps({
         count: usage.breakdownCount,
         countLabel: formatCount(usage.breakdownCount),
@@ -65,26 +63,26 @@
             {m.session_breadcrumb_failed()}
           </div>
         {:else}
-        {#each usage.breakdown as row (row.ordinal)}
-          <div class="usage-breakdown-row" title={formatBreakdownTitle(row)}>
-            <span class="usage-breakdown-label">
-              {row.label}
-            </span>
-            <span class="usage-breakdown-model">
-              {row.model ? modelAliases.name(row.model) : row.source}
-            </span>
-            <span class="usage-breakdown-tokens">
-              {formatBreakdownContext(row)} ctx
-              <span aria-hidden="true">/</span>
-              {formatCount(Math.max(0, row.output_tokens))} out
-            </span>
-            {#if row.has_cost}
-              <span class="usage-breakdown-cost">
-                {formatCost(row.cost)}
+          {#each usage.breakdown as row (row.ordinal)}
+            <div class="usage-breakdown-row" title={formatBreakdownTitle(row)}>
+              <span class="usage-breakdown-label">
+                {row.label}
               </span>
-            {/if}
-          </div>
-        {/each}
+              <span class="usage-breakdown-model">
+                {row.model ? modelAliases.name(row.model) : row.source}
+              </span>
+              <span class="usage-breakdown-tokens">
+                {formatBreakdownContext(row)} ctx
+                <span aria-hidden="true">/</span>
+                {formatCount(Math.max(0, row.output_tokens))} out
+              </span>
+              {#if row.has_cost}
+                <span class="usage-breakdown-cost">
+                  {formatCost(row.cost)}
+                </span>
+              {/if}
+            </div>
+          {/each}
         {/if}
       </div>
     {/if}
@@ -94,22 +92,11 @@
   <span class="token-badge token-badge--desktop">
     {usage.tokenSummary}
   </span>
-  <span
-    class="token-badge token-badge--mobile"
-    title={usage.tokenSummary}
-  >
+  <span class="token-badge token-badge--mobile" title={usage.tokenSummary}>
     {usage.tokenSummary}
   </span>
 {/if}
-{#if usage.costLabel}
-  <span class="cost-badge" title={usage.costTitle}>
-    {#if usage.costIsRollup}
-      {m.session_breadcrumb_total_cost()}: {usage.costLabel}
-    {:else}
-      {usage.costLabel}
-    {/if}
-  </span>
-{/if}
+{@render cost?.()}
 {#if usage.planUsageDisplay}
   <!-- kit-ui-check-ignore: plan statistics open in a floating panel with a table and session link; kit-ui Disclosure expands inline and has no click popover equivalent. -->
   <details class="plan-usage" bind:open={usage.planUsageOpen}>
@@ -160,7 +147,8 @@
           </ul>
         {/if}
         {#if usage.planUsageDisplay.groups.length > 0}
-          <Table unsorted
+          <Table
+            unsorted
             class="plan-usage-groups"
             stickyHeader={false}
             aria-label={m.plan_usage_title()}
@@ -205,7 +193,6 @@
      side padding only keeps their spacing. The header gives its own
      figures (date and model) the same look. */
   .token-badge,
-  .cost-badge,
   .usage-breakdown-trigger {
     font-size: 12px;
     font-weight: 400;
@@ -223,10 +210,6 @@
   .token-badge--mobile {
     display: none;
     white-space: nowrap;
-  }
-
-  .cost-badge {
-    flex-shrink: 0;
   }
 
   .usage-breakdown,
@@ -401,12 +384,10 @@
     color: var(--text-muted);
   }
 
-
   @media (min-width: 641px) {
     /* The metadata row's figures share the chips' 16px line, so the
        second row costs 18px instead of 20px. */
     .token-badge,
-    .cost-badge,
     .usage-breakdown-trigger {
       line-height: 16px;
     }

@@ -37,7 +37,6 @@ func TestConfigWritersKeepComments(t *testing.T) {
 		name, extra string
 		save        func(*Config) error
 	}{
-		{"terminal", "", func(c *Config) error { return c.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}) }},
 		{"github", "", func(c *Config) error { return c.SaveGithubToken("new") }},
 		{"vector", "[vector]\nenabled = false\n", (*Config).SaveVectorSetup},
 		{"embeddings", "[vector.embeddings]\nmodel = 'embeddinggemma'\nmax_input_chars = 1234 # keep\n", func(c *Config) error {

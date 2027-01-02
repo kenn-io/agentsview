@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,6 +23,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
@@ -269,7 +273,8 @@ func (t *toolset) searchSessions(
 	now := t.clock()
 	activity := make(map[string]string)
 	out := searchSessionsOut{Timezone: zone, Results: make([]sessionHit, 0, len(res.Results))}
-	for _, r := range res.Results {
+	var positions []int
+	for i, r := range res.Results {
 		if !in.IncludeActive {
 			act := r.SessionEndedAt
 			if act == "" {
@@ -286,6 +291,7 @@ func (t *toolset) searchSessions(
 			}
 		}
 		name, _ := truncate(r.Name, nameMaxChars)
+		positions = append(positions, i+1)
 		out.Results = append(out.Results, sessionHit{
 			SessionID:    r.SessionID,
 			WebURL:       r.WebURL,
@@ -300,6 +306,19 @@ func (t *toolset) searchSessions(
 	if res.NextCursor > 0 && len(res.Results) > 0 {
 		nc := res.NextCursor
 		out.NextCursor = &nc
+	}
+	if len(out.Results) > 1 && !fitsResponse(ctx, out) {
+		hits := out.Results
+		fitRows(len(hits)-1, func(n int) bool {
+			if n == 0 {
+				return true
+			}
+			consumed := positions[n-1]
+			out.Results = hits[:n]
+			out.NextCursor = new(max(in.Cursor, 0) + consumed)
+			out.ExcludedActive = consumed - n
+			return fitsResponse(ctx, out)
+		})
 	}
 	if len(out.Results) == 0 && out.ExcludedActive > 0 {
 		message := fmt.Sprintf("Sessions active in the last %g minutes hidden from this page: %d. "+
@@ -447,7 +466,8 @@ type sessionRow struct {
 	ForkedFromID     string      `json:"forked_from_session_id,omitempty" jsonschema:"Session this one forked from. Search it for history before the fork."`
 	Labels           []string    `json:"labels,omitempty"`
 	Models           []string    `json:"models,omitempty"`
-	PullRequests     []db.PRLink `json:"pull_requests,omitempty" jsonschema:"Pull or merge requests the session's transcript linked to."`
+	PullRequestCount int         `json:"pull_request_count"`
+	PullRequests     []db.PRLink `json:"pull_requests,omitempty" jsonschema:"PR or MR links. Lists show three; page get_session_overview for all."`
 }
 
 type listSessionsOut struct {
@@ -476,7 +496,7 @@ func (t *toolset) listSessions(
 	if err != nil {
 		return nil, listSessionsOut{}, err
 	}
-	res, err := t.svc.List(ctx, service.ListFilter{
+	filter := service.ListFilter{
 		Project:            in.Project,
 		ProjectKey:         in.ProjectKey,
 		Agent:              in.Agent,
@@ -496,21 +516,32 @@ func (t *toolset) listSessions(
 		PR:                 in.PR,
 		Cursor:             in.Cursor,
 		Limit:              clampLimit(in.Limit, defaultListLimit, maxListLimit),
-	})
-	if err != nil {
-		return nil, listSessionsOut{}, err
 	}
-	out := listSessionsOut{
-		Timezone:        zone,
-		Sessions:        make([]sessionRow, 0, len(res.Sessions)),
-		Total:           res.Total,
-		NextCursor:      res.NextCursor,
-		ModelsAvailable: res.ModelsAvailable,
+	for {
+		res, err := t.svc.List(ctx, filter)
+		if err != nil {
+			return nil, listSessionsOut{}, err
+		}
+		out := listSessionsOut{
+			Timezone:        zone,
+			Sessions:        make([]sessionRow, 0, len(res.Sessions)),
+			Total:           res.Total,
+			NextCursor:      res.NextCursor,
+			ModelsAvailable: res.ModelsAvailable,
+		}
+		for _, s := range res.Sessions {
+			out.Sessions = append(out.Sessions, toSessionRow(s))
+		}
+		if len(out.Sessions) <= 1 || fitsResponse(ctx, out) {
+			return nil, out, nil
+		}
+		// Only the store can issue a continuation for the shorter page.
+		rows := out.Sessions
+		filter.Limit = max(1, fitPrefix(len(rows)-1, func(n int) bool {
+			out.Sessions = rows[:n]
+			return fitsResponse(ctx, out)
+		}))
 	}
-	for _, s := range res.Sessions {
-		out.Sessions = append(out.Sessions, toSessionRow(s))
-	}
-	return nil, out, nil
 }
 
 func toSessionRow(s db.Session) sessionRow {
@@ -538,14 +569,16 @@ func toSessionRow(s db.Session) sessionRow {
 		ForkedFromID:     s.ForkedFromSessionID,
 		Labels:           s.Labels,
 		Models:           s.Models,
-		PullRequests:     s.PRLinks,
+		PullRequestCount: len(s.PRLinks),
+		PullRequests:     s.PRLinks[:min(3, len(s.PRLinks))],
 	}
 }
 
 // --- get_session_overview ---
 
 type sessionOverviewIn struct {
-	SessionID string `json:"session_id" jsonschema:"Full session ID or unique raw UUID."`
+	PullRequestsCursor int    `json:"pull_requests_cursor,omitempty" jsonschema:"Resume from pull_requests_next_cursor."`
+	SessionID          string `json:"session_id" jsonschema:"Full session ID or unique raw UUID."`
 }
 
 type overviewMessage struct {
@@ -556,14 +589,16 @@ type overviewMessage struct {
 }
 
 type sessionOverviewOut struct {
-	Session       sessionRow        `json:"session"`
-	CWD           string            `json:"cwd,omitempty"`
-	IsAutomated   bool              `json:"is_automated"`
-	FirstMessage  string            `json:"first_message"`
-	LastMessages  []overviewMessage `json:"last_messages"`
-	LastMessageAt string            `json:"last_message_at,omitempty"`
-	Status        string            `json:"status" jsonschema:"possibly_working, waiting_on_user, ended, or unknown (can't tell)."`
-	StatusGuess   string            `json:"status_guess,omitempty" jsonschema:"Why status is a guess."`
+	PullRequestsNextCursor *int              `json:"pull_requests_next_cursor,omitempty"`
+	FirstMessageTruncated  bool              `json:"first_message_truncated,omitempty"`
+	Session                sessionRow        `json:"session"`
+	CWD                    string            `json:"cwd,omitempty"`
+	IsAutomated            bool              `json:"is_automated"`
+	FirstMessage           string            `json:"first_message"`
+	LastMessages           []overviewMessage `json:"last_messages"`
+	LastMessageAt          string            `json:"last_message_at,omitempty"`
+	Status                 string            `json:"status" jsonschema:"possibly_working, waiting_on_user, ended, or unknown (can't tell)."`
+	StatusGuess            string            `json:"status_guess,omitempty" jsonschema:"Why status is a guess."`
 }
 
 func (t *toolset) sessionOverview(
@@ -574,11 +609,11 @@ func (t *toolset) sessionOverview(
 		return nil, sessionOverviewOut{}, err
 	}
 	out := sessionOverviewOut{
-		Session:      toSessionRow(detail.Session),
-		CWD:          detail.Cwd,
-		IsAutomated:  detail.IsAutomated,
-		FirstMessage: strval(detail.FirstMessage),
+		Session:     toSessionRow(detail.Session),
+		CWD:         detail.Cwd,
+		IsAutomated: detail.IsAutomated,
 	}
+	out.FirstMessage, out.FirstMessageTruncated = truncate(strval(detail.FirstMessage), overviewMaxChars)
 	// Tail of the conversation: how did it end? desc returns
 	// newest-first; collect the newest few then restore chronological
 	// order for display.
@@ -620,13 +655,20 @@ func (t *toolset) sessionOverview(
 	if n := len(out.LastMessages); n > 0 {
 		last := out.LastMessages[n-1]
 		exited = detail.Agent == string(parser.AgentClaude) &&
-			last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
+			last.Role == "user" && !last.Truncated && strings.TrimSpace(last.Content) == "/exit"
 	}
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus),
 		sessionActivity(detail.Session),
 		exited, replyState(detail.Session), t.clock(),
 	)
+	err = fitPage(ctx, in.PullRequestsCursor, len(detail.PRLinks), &out.PullRequestsNextCursor, func(w rowWindow) any {
+		out.Session.PullRequests = takeRows(&w, detail.PRLinks)
+		return out
+	})
+	if err != nil {
+		return nil, sessionOverviewOut{}, errors.New("pull_requests_cursor must not be negative")
+	}
 	return nil, out, nil
 }
 
@@ -787,19 +829,25 @@ func validMessageTextMode(mode string) bool {
 	return mode == "" || mode == "stored" || mode == "visible"
 }
 
-// messageText applies the same filters and chooses the same body for an
-// initial page, its byte-budget accounting, and a body continuation.
+// messageText applies the same filters, masks detected secrets, and chooses
+// the same body for an initial page, its byte-budget accounting, and a body
+// continuation. RedactJSON decodes JSON strings and falls back to whole-text
+// Redact for non-JSON or trailing multiline text (so a JSON line followed by a
+// multiline private key is still masked).
 func messageText(m db.Message, roles []string, mode string) (text, gap string, ok bool) {
 	if isSystemMessage(m) || !roleAllowed(m.Role, roles) {
 		return "", "", false
 	}
 	if mode != "visible" {
-		return m.Content, "", true
+		return secrets.RedactJSON(m.Content), "", true
 	}
 	if m.DialogueText == nil {
-		return m.Content, "visible_text_unavailable", true
+		return secrets.RedactJSON(m.Content), "visible_text_unavailable", true
 	}
-	return *m.DialogueText, "", *m.DialogueText != ""
+	if *m.DialogueText == "" {
+		return "", "", false
+	}
+	return secrets.RedactJSON(*m.DialogueText), "", true
 }
 
 func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int) (messageOut, bool) {
@@ -1243,7 +1291,8 @@ type searchContentIn struct {
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in one session, possibly across messages. Always semantic and unpaged; excludes pattern and query."`
-	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic, or hybrid (best for contextual questions). Without a ready index, hybrid returns keyword matches with a note and semantic fails."`
+	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic (needs a ready index), or hybrid."`
+	RequireBoth      bool     `json:"require_both,omitempty" jsonschema:"Hybrid: fail unless both lookups finish."`
 	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result; requires a pattern or concepts."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
@@ -1343,7 +1392,7 @@ type searchContentOut struct {
 	EffectiveScope     string                  `json:"effective_scope,omitempty"`
 	Exclusions         searchContentExclusions `json:"exclusions"`
 	RevisionBound      bool                    `json:"revision_bound" jsonschema:"True when every returned match was captured with a transcript revision and can be opened with a revision-bound get_messages call."`
-	Coverage           service.MemoryCoverage  `json:"coverage" jsonschema:"Current lexical and semantic memory coverage from the same readiness provider as get_memory_status."`
+	Coverage           service.MemoryCoverage  `json:"coverage" jsonschema:"Lexical and semantic coverage without passage counts. Use get_memory_status to check whether the local semantic index is complete."`
 	CandidateTruncated bool                    `json:"candidate_truncated,omitempty" jsonschema:"With concepts: true when a concept's candidate window filled or more sessions matched than limit, so some sessions may be missing."`
 }
 
@@ -1462,6 +1511,9 @@ func (t *toolset) searchContent(
 		return nil, searchContentOut{}, err
 	}
 	mode := normalized.Mode
+	if in.RequireBoth && mode != "hybrid" {
+		return nil, searchContentOut{}, errors.New("require_both requires hybrid mode with a pattern or query; omit require_both for concepts or session listings")
+	}
 	scope := in.Scope
 	if scope == "" && db.ContentSearchModeSupportsScope(mode) {
 		scope = "all"
@@ -1502,7 +1554,7 @@ func (t *toolset) searchContent(
 		Concepts:           in.Concepts,
 		Mode:               mode,
 		Sources:            in.Sources,
-		KeywordFallback:    mode == "hybrid",
+		KeywordFallback:    mode == "hybrid" && !in.RequireBoth,
 		Scope:              scope,
 		Project:            in.Project,
 		ProjectKey:         in.ProjectKey,
@@ -1615,7 +1667,7 @@ func (t *toolset) searchContent(
 				return nil, searchContentOut{}, err
 			}
 		}
-		n := fitPrefix(len(items), func(k int) bool {
+		fitRows(len(items), func(k int) bool {
 			out.Matches, out.Omitted = items[:k], len(items)-k
 			if !ranked && k > 0 {
 				next := in.Cursor + rawIndexes[k-1] + 1
@@ -1623,9 +1675,6 @@ func (t *toolset) searchContent(
 			}
 			return fitsResponse(ctx, out)
 		})
-		if n == 0 {
-			return nil, searchContentOut{}, errors.New("search metadata exceeds response budget")
-		}
 	}
 	return nil, out, nil
 }
@@ -1661,12 +1710,14 @@ func contentSearchError(err error) error {
 
 func isContentSearchTimeout(err error) bool {
 	status, _, ok := servicehttp.HTTPErrorDetails(err)
-	return errors.Is(err, context.DeadlineExceeded) || (ok && status == http.StatusGatewayTimeout)
+	return !errors.Is(err, db.ErrSemanticTransient) && (errors.Is(err, context.DeadlineExceeded) || (ok && status == http.StatusGatewayTimeout))
 }
 
 // --- get_usage_summary ---
 
 type usageSummaryIn struct {
+	Cursor    int    `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
+	Model     string `json:"model,omitempty" jsonschema:"Filter by model. An alias group name includes all its members; modelTotals lists them separately."`
 	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	From      string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD)."`
 	To        string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD)."`
@@ -1674,11 +1725,25 @@ type usageSummaryIn struct {
 	Agent     string `json:"agent,omitempty" jsonschema:"Filter by agent."`
 	Machine   string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
 	GitBranch string `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project; the branch is scoped to that project."`
-	ByBranch  bool   `json:"by_branch,omitempty" jsonschema:"Add cost per (project, branch) in branchTotals and each day's branchBreakdowns."`
+	ByBranch  bool   `json:"by_branch,omitempty" jsonschema:"Add cost per (project, branch) in branchTotals."`
+}
+
+type usageDay struct {
+	Date                string      `json:"date"`
+	InputTokens         int         `json:"inputTokens"`
+	OutputTokens        int         `json:"outputTokens"`
+	CacheCreationTokens int         `json:"cacheCreationTokens"`
+	CacheReadTokens     int         `json:"cacheReadTokens"`
+	TotalCost           money.Money `json:"totalCost"`
+	Unpriced            bool        `json:"unpriced,omitempty"`
 }
 
 type usageSummaryOut struct {
-	Timezone                    string `json:"timezone"`
+	CostSource                  export.CostSource          `json:"cost_source,omitempty"`
+	Timezone                    string                     `json:"timezone"`
+	NextCursor                  *int                       `json:"next_cursor,omitempty"`
+	Daily                       []usageDay                 `json:"daily"`
+	MachineTotals               []usagedb.MachineBreakdown `json:"machineTotals"`
 	*service.UsageSummaryResult `json:",inline"`
 }
 
@@ -1701,8 +1766,9 @@ func (t *toolset) usageSummary(
 		return nil, nil, err
 	}
 	res, err := t.svc.UsageSummary(ctx, service.UsageRequest{
-		From: in.From,
-		To:   t.reportEnd(in.To, zone), Timezone: zone,
+		Model: in.Model,
+		From:  in.From,
+		To:    t.reportEnd(in.To, zone), Timezone: zone,
 		Project:   in.Project,
 		Agent:     in.Agent,
 		Machine:   in.Machine,
@@ -1717,7 +1783,56 @@ func (t *toolset) usageSummary(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, &usageSummaryOut{Timezone: zone, UsageSummaryResult: res}, nil
+	page := *res
+	page.Projects = map[string]export.ProjectMapEntry{}
+	page.Pricing = nil
+	page.Totals.CopilotUnpricedModels = nil
+	out := &usageSummaryOut{Timezone: zone, UsageSummaryResult: &page}
+	if res.Pricing != nil {
+		out.CostSource = res.Pricing.CostSource
+	}
+	days := make([]usageDay, len(res.Daily))
+	machines := []usagedb.MachineBreakdown{}
+	indices := make(map[string]int)
+	for i, d := range res.Daily {
+		days[i] = usageDay{d.Date, d.InputTokens, d.OutputTokens, d.CacheCreationTokens, d.CacheReadTokens, d.TotalCost, slices.ContainsFunc(d.ModelBreakdowns, func(m usagedb.ModelBreakdown) bool { return m.Unpriced })}
+		for _, m := range d.MachineBreakdowns {
+			j, ok := indices[m.MachineName]
+			if !ok {
+				indices[m.MachineName] = len(machines)
+				machines = append(machines, m)
+				continue
+			}
+			sum := &machines[j]
+			sum.InputTokens += m.InputTokens
+			sum.OutputTokens += m.OutputTokens
+			sum.CacheCreationTokens += m.CacheCreationTokens
+			sum.CacheReadTokens += m.CacheReadTokens
+			sum.Cost, err = money.Add(sum.Cost, m.Cost)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	total := len(res.ModelTotals) + len(res.AgentTotals) + len(res.ProjectTotals) + len(res.BranchTotals) + len(machines) +
+		len(res.UnpricedModels) + len(days)
+	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
+		out.ModelTotals = takeRows(&w, res.ModelTotals)
+		out.AgentTotals = takeRows(&w, res.AgentTotals)
+		out.Daily = takeRows(&w, days)
+		out.ProjectTotals = takeRows(&w, res.ProjectTotals)
+		out.SessionCounts.ByProject = make(map[string]int, len(out.ProjectTotals))
+		for _, p := range out.ProjectTotals {
+			if n, ok := res.SessionCounts.ByProject[p.ProjectKey]; ok {
+				out.SessionCounts.ByProject[p.ProjectKey] = n
+			}
+		}
+		out.BranchTotals = takeRows(&w, res.BranchTotals)
+		out.MachineTotals = takeRows(&w, machines)
+		out.UnpricedModels = takeRows(&w, res.UnpricedModels)
+		return out
+	})
+	return nil, out, err
 }
 
 type fileReferencesIn struct {
@@ -1767,7 +1882,7 @@ type compactionSummariesIn struct {
 	IncludeChildren  *bool    `json:"include_children,omitempty" jsonschema:"Include child sessions (default true)."`
 	ExcludeLabels    []string `json:"exclude_labels,omitempty" jsonschema:"Skip sessions with any of these exact labels."`
 	LatestOnly       *bool    `json:"latest_only,omitempty" jsonschema:"Return just the newest valid summary per session."`
-	MaxBytes         *int     `json:"max_bytes,omitempty" jsonschema:"JSON byte budget (0: unlimited). Always returns the first session with summaries."`
+	MaxBytes         *int     `json:"max_bytes,omitempty" jsonschema:"JSON byte budget (with active_since, default 12000; 0: unlimited). Always returns the first session with summaries."`
 }
 
 func (t *toolset) compactionSummaries(ctx context.Context, call *mcp.CallToolRequest, in compactionSummariesIn) (*mcp.CallToolResult, service.CompactionSummariesResult, error) {
@@ -1782,6 +1897,9 @@ func (t *toolset) compactionSummaries(ctx context.Context, call *mcp.CallToolReq
 	}
 	if in.MaxBytes != nil {
 		req.MaxBytes = *in.MaxBytes
+	} else if in.ActiveSince != "" {
+		req.MaxBytes = responseBudgetBytes
+		req.FinalByteLimit = responseBudget
 	}
 	if err := req.Validate(); err != nil {
 		return nil, service.CompactionSummariesResult{}, err

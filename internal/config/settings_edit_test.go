@@ -23,19 +23,6 @@ func TestUpdateChatGPTReturnsProjectError(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrConfigEdit)
 }
 
-func TestSaveTerminalReplacesMixedCaseKeys(t *testing.T) {
-	dir := setupTestEnv(t)
-	writeRawConfig(t, dir, "[terminal]\nmode = 'auto'\nMode = 'old'\nCUSTOM_BIN = 'old'\nCustom_Args = 'old'\n")
-	cfg, err := Default()
-	require.NoError(t, err)
-	cfg.DataDir = dir
-	require.NoError(t, cfg.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}))
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "old")
-	assert.Equal(t, "clipboard", readConfigFile(t, dir).Terminal.Mode)
-}
-
 func TestSaveSettingsAgentConflict(t *testing.T) {
 	t.Parallel()
 	cfg := Config{DataDir: t.TempDir()}

@@ -73,15 +73,32 @@ function Install-agentsview {
     }
 
     function Add-ToUserPath([string]$Directory) {
-        $currentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $normalized = $Directory.TrimEnd('\', '/')
-        $present = $currentPath -split ';' | Where-Object {
-            $_.TrimEnd('\', '/') -ieq $normalized
-        }
-        if ($present) { return $false }
+        # GetEnvironmentVariable would replace %VARIABLES% with fixed folders.
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        try {
+            $currentPath = ''
+            $kind = 'ExpandString'
+            if ($key.GetValueNames() -contains 'Path') {
+                $currentPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+                # Never write over a value that could not be read.
+                if ($null -eq $currentPath) { throw 'Cannot read your Path from the registry.' }
+                $kind = $key.GetValueKind('Path')
+            }
+            $expanded = if ($kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($currentPath) } else { $currentPath }
+            $normalized = $Directory.TrimEnd('\', '/')
+            $present = $expanded -split ';' | Where-Object {
+                $_.TrimEnd('\', '/') -ieq $normalized
+            }
+            if ($present) { return $false }
 
-        $newPath = if ($currentPath) { "$currentPath;$Directory" } else { $Directory }
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+            $newPath = if ($currentPath) { "$($currentPath.TrimEnd(';'));$Directory" } else { $Directory }
+            $key.SetValue('Path', $newPath, $kind)
+        } finally {
+            $key.Dispose()
+        }
+        # Removing a variable that does not exist tells running programs that the
+        # environment changed, and changes nothing else.
+        [Environment]::SetEnvironmentVariable([guid]::NewGuid().ToString(), [NullString]::Value, 'User')
         $env:Path = "$env:Path;$Directory"
         return $true
     }
@@ -238,6 +255,10 @@ function Install-agentsview {
             if (Add-ToUserPath $installDirectory) {
                 Write-WarningMessage "Added $installDirectory to PATH; restart your terminal to use it."
             }
+        }
+        $first = Get-Command 'agentsview' -CommandType Application, ExternalScript -ErrorAction Ignore | Select-Object -First 1
+        if ($first -and [IO.Path]::GetFullPath($first.Path) -ine [IO.Path]::GetFullPath($destination)) {
+            Write-WarningMessage "Warning: PATH finds agentsview at $($first.Path). The install path is $destination."
         }
         Write-Info 'Get started:'
         Write-Info '  agentsview serve    # Start the server; open the URL it prints'

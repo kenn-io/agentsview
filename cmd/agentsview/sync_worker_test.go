@@ -311,6 +311,14 @@ func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
 }
 
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 0, 30) })
+	t.Run("enabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 30, 0) })
+}
+
+func checkWorkerPrivacyPolicy(t *testing.T, running, saved int) {
+	t.Helper()
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
@@ -327,7 +335,13 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	}
 	// The worker receives the running policy even after different settings are saved.
-	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "sync_include_cwd_prefixes": []string{"/no-match"}, "result_content_blocked_categories": []string{}}))
+	require.NoError(t, cfg.SaveSettings(map[string]any{
+		"tool_payload_retention_days":       saved,
+		"archive_content":                   config.ArchiveContentUsage,
+		"sync_include_cwd_prefixes":         []string{"/no-match"},
+		"result_content_blocked_categories": []string{},
+	}))
+	cfg.ToolPayloadRetentionDays = running
 	cfg.ArchiveContent = config.ArchiveContentFull
 	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}
 	cfg.ResultContentBlockedCategories = []string{"Bash"}
@@ -359,6 +373,11 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 			for _, call := range message.ToolCalls {
 				if call.ToolUseID == "call-bash" {
 					foundBash = true
+					if running == 0 {
+						assert.Contains(t, call.InputJSON, "echo example")
+					} else {
+						assert.Empty(t, call.InputJSON)
+					}
 					assert.Empty(t, call.ResultContent)
 					assert.Positive(t, call.ResultContentLength)
 				}
@@ -732,9 +751,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
-			completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
-				engine.RetainSubagentLinkRetry, engine,
-				func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }, engine.RecordStartupReconciled)
+			engine.RecordStartupReconciled(statsFromWorkerResult(result), nil)
 			assert.True(t, engine.StartupReconciled())
 			require.NotEmpty(t, retries)
 			assert.Contains(t, retries[0].Paths, childPath)
@@ -1104,7 +1121,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state)
 	}))
-	assert.NotEqual(t, "1:ready", state)
+	assert.NotEqual(t, "2:ready", state)
 }
 
 // A restored archive keeps the installation ID of the computer it came from.
@@ -1177,29 +1194,23 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 	})
 	defer restore()
 
-	// Same sequence as runServe's completeWorkerStartup.
 	result, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
 	t.Logf("worker: status=%s failed=%d onlyFile=%v err=%v", result.Status, result.Failed, result.OnlyFileFailures, err)
 	pending, pendingErr := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, pendingErr)
 	assert.True(t, pending, "the worker must leave the marker set until its failed file is queued")
-	wr, _ := startupWorkerOutcome(result, err)
-	stats := statsFromWorkerResult(wr)
-	if !queueWorkerRetries(t.Context(), engine, database, wr, &stats, err, true) {
+	stats := statsFromWorkerResult(result)
+	if !queueWorkerRetries(t.Context(), engine, database, result, &stats, err, true) {
 		stats.Aborted = true
 	}
 	pending, pendingErr = database.ScopedUpgradePending(t.Context())
 	require.NoError(t, pendingErr)
 	assert.False(t, pending, "the daemon may clear the marker after retaining the retry")
-	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), stats,
-		engine.RetainSubagentLinkRetry, engine,
-		func(b filewatch.WatchBatch) bool { batches = append(batches, b); return true },
-		func(s sync.SyncStats, e error) { t.Logf("recorded gapErr=%v", e); engine.RecordStartupReconciled(s, e) })
+	engine.RecordStartupReconciled(stats, nil)
 	assert.True(t, engine.StartupReconciled(), "startup_pending must clear when only a separately retried file failed")
 
 	require.NotEmpty(t, batches)
 	assert.Equal(t, []string{bad}, batches[0].Paths)
 	assert.False(t, batches[0].FullSync)
-	require.Len(t, batches, 2)
-	assert.Equal(t, []string{bad}, batches[1].Paths)
+	require.Len(t, batches, 1)
 }

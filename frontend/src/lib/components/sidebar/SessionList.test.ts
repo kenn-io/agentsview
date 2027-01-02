@@ -916,6 +916,55 @@ describe("SessionList visible hydration", () => {
     },
   );
 
+  it.each(["root", "codex:root", "team:root"])(
+    "shows subagents and teammates as soon as %s is expanded",
+    async (rootId) => {
+      sessions.sessions = [
+        makeSession({ id: rootId, display_name: "Root" }),
+        makeSession({
+          id: "worker",
+          display_name: "Worker",
+          parent_session_id: rootId,
+          relationship_type: "subagent",
+        }),
+        makeSession({
+          id: "mate",
+          display_name: "Mate",
+          parent_session_id: rootId,
+          is_teammate: true,
+        }),
+      ];
+      vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+      clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 10);
+
+      component = mount(SessionList, { target: document.body });
+      await tick();
+      const toggle = async (label: string) => {
+        document
+          .querySelector<HTMLButtonElement>(
+            `[data-session-id="${rootId}"] button[aria-label="${label}"]`,
+          )!
+          .click();
+        await tick();
+      };
+      const childCount = () =>
+        document.querySelectorAll('[data-session-id="worker"], [data-session-id="mate"]').length;
+
+      await toggle("Expand");
+      expect(childCount()).toBe(2);
+
+      for (const header of document.querySelectorAll<HTMLButtonElement>(".sub-group-header")) {
+        header.click();
+      }
+      await tick();
+      expect(childCount()).toBe(0);
+
+      await toggle("Collapse");
+      await toggle("Expand");
+      expect(childCount()).toBe(2);
+    },
+  );
+
   it("uses is_teammate for the collapsed group teammate hint", async () => {
     sessions.sessions = [
       makeSession({ id: "root", display_name: "Root", is_index_only: true }),

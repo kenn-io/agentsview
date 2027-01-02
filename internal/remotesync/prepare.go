@@ -485,6 +485,7 @@ type preparedMirrorImport struct {
 	reported                  bool
 	deferredFileScopedRefresh bool
 	pending                   *PreparedDeltaImport
+	checkpoint                mirrorCheckpoint
 }
 
 // Prepare resolves the remote targets and prepares either the persistent
@@ -662,6 +663,7 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		p.applyActiveOriginMetadata(ctx, &stats, true)
 		return stats, nil
 	}
+	defer p.finishCheckpoint(ctx)
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
 	if err != nil || !stats.ProcessingComplete() {
@@ -808,6 +810,7 @@ func (p *PreparedRemote) RebuildContributor(
 	contributor := syncpkg.RebuildContributor{
 		Name:                     p.sync.Host,
 		Config:                   config,
+		MayBeEmpty:               true, // The host answered. A failed listing never gets here.
 		ForceParse:               forceParse,
 		ForceFullParseAfterCache: forceFullParseAfterCache,
 		Progress: func(progress syncpkg.Progress) syncpkg.Progress {
@@ -1055,6 +1058,7 @@ func (hs RemoteSync) prepareMirror(
 			return nil, fmt.Errorf("persist mirror journal recovery marker: %w", replaceErr)
 		}
 	}
+	resumeID := journal.ResumeID
 	pendingFileScopedDirs := journal.FileScopedDirs
 	fileScopedDirs := targets.fileScoped.Dirs
 	if pendingFileScopedDirs != nil {
@@ -1124,7 +1128,7 @@ func (hs RemoteSync) prepareMirror(
 	}
 	// Protected files are dropped before counting, so a snapshot they fill
 	// never looks like a change.
-	if deferFileScopedRefresh {
+	if deferFileScopedRefresh || pendingFileScopedDirs != nil {
 		kept, filterErr := filterMirrorList(
 			mirrorRoot, "deletions", delta.Deletions, keepDeletions,
 		)
@@ -1185,6 +1189,9 @@ func (hs RemoteSync) prepareMirror(
 			forceFullParseObserved = append(forceFullParseObserved, path)
 		}
 	}
+	// Only physical changes invalidate committed reads. The extra paths below
+	// are candidates for title checks, even when their titles did not change.
+	physicalChanges := observed
 	// Capture the old index's sessions before replacement or deletion loses
 	// their association. Journal transcript paths so replay uses the current
 	// provider metadata, including titles from remaining homes.
@@ -1302,6 +1309,11 @@ func (hs RemoteSync) prepareMirror(
 	if !mutatesMirror && !hasPending && !pendingTitles {
 		return nil, nil
 	}
+	// Revoke the old checkpoint before touching the mirror. If preparation
+	// stops halfway through extraction, the next pass cannot trust it.
+	if mutatesMirror || bootstrap || hs.Full {
+		journal.ResumeID = ""
+	}
 	if err := prepared.replaceJournal(journalPath, journal); err != nil {
 		return nil, fmt.Errorf("persist pending mirror changes: %w", err)
 	}
@@ -1379,6 +1391,8 @@ func (hs RemoteSync) prepareMirror(
 	if err != nil {
 		return nil, err
 	}
+	checkpoint := pending.startCheckpoint(ctx, resumeID, journal, physicalChanges,
+		large || bootstrap || hs.forceParseRequested())
 	pending.Stats.PendingNew = mergeStats.New
 	pending.Stats.PendingRearmed = mergeStats.Rearmed
 	pending.Stats.PendingReplayed = mergeStats.Replayed
@@ -1401,6 +1415,7 @@ func (hs RemoteSync) prepareMirror(
 		outcome:                   JournalAbortedBeforeProcessing,
 		deferredFileScopedRefresh: deferFileScopedRefresh,
 		pending:                   pending,
+		checkpoint:                checkpoint,
 	}, nil
 }
 

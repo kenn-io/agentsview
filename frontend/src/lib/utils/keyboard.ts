@@ -61,7 +61,14 @@ function handleEscape(): void {
     inSessionSearch.close();
     return;
   }
-  if (sessions.activeSessionId && !isInputFocused()) {
+  if (isInputFocused()) return;
+  // Same as Cancel in the session list's batch toolbar, which only the
+  // sessions page shows.
+  if (sessions.selectMode && router.route === "sessions") {
+    sessions.toggleSelectMode();
+    return;
+  }
+  if (sessions.activeSessionId) {
     sessions.deselectSession();
   }
 }
@@ -92,7 +99,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     if (ignoreShortcut(e)) return;
     const meta = e.metaKey || e.ctrlKey;
 
-    // Cmd+K — always works
+    // Cmd+K — works everywhere
     if (meta && e.key === "k") {
       e.preventDefault();
       ui.activeModal = ui.activeModal === "commandPalette" ? null : "commandPalette";
@@ -221,14 +228,6 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
           showFlash(m.export_html_includes_output());
         }
       },
-      p: () => {
-        const id = sessions.activeSessionId;
-        if (id) {
-          ui.publishSecret = false;
-          ui.setPublishTarget({ kind: "session", id });
-          ui.activeModal = "publish";
-        }
-      },
       s: () => {
         if (sessions.activeSessionId) {
           starred.toggle(sessions.activeSessionId);
@@ -239,9 +238,10 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
         if (session && canResumeSession(session)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
-          SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
-            command_only: true,
-          } satisfies ResumeRequest)
+          SessionsService.postApiV1SessionsByIdResume(
+            { id: session.id },
+            {} satisfies ResumeRequest,
+          )
             .then((resp) => {
               const cmd =
                 formatResumeResponseCommand(session.agent, resp) ||
@@ -301,9 +301,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
   // preventDefault; that layer, not the session, is what this press closes.
   function escapeHandler(e: KeyboardEvent) {
     if (e.key !== "Escape" || ignoreShortcut(e)) return;
-    // The palette handles Escape after its nested popovers have had a
-    // chance to claim it.
-    if (ui.activeModal === "commandPalette") return;
+    // A held key's repeats belong to the press that closed the first layer.
+    if (e.repeat) return;
     handleEscape();
   }
 

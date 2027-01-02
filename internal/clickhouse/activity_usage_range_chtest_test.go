@@ -73,7 +73,8 @@ func TestPartialActivityUsageKeptUntilPush(t *testing.T) {
 	_, err = store.DB().ExecContext(ctx, "SYSTEM WAIT VIEW prepare_usage")
 	require.NoError(t, err)
 
-	now := time.Now()
+	// Pin now after the fixture sessions so the partial range stays within one year.
+	now := time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC)
 	q, err := activity.ResolveQuery(activity.QueryInput{
 		Preset: "custom", From: "2026-01-01T00:00:00Z", To: now.AddDate(0, 0, 2).UTC().Format(time.RFC3339), Timezone: "UTC",
 	}, now)
@@ -175,11 +176,13 @@ func TestHostWithoutSnapshotsIsReadRaw(t *testing.T) {
 	day, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: "2026-01-10", Timezone: "UTC"},
 		time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	now := time.Now()
+	// Pin now after the fixture sessions so the partial range stays within one year.
+	now := time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC)
 	partial, err := activity.ResolveQuery(activity.QueryInput{
 		Preset: "custom", From: "2026-01-01T00:00:00Z", To: now.AddDate(0, 0, 2).UTC().Format(time.RFC3339), Timezone: "UTC",
 	}, now)
 	require.NoError(t, err)
+	require.True(t, partial.Partial)
 	filter := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 	usageFilter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	type reads struct {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 func TestReplaceSessionSecretFindings(t *testing.T) {
@@ -496,4 +497,48 @@ func TestSecretFindingSource(t *testing.T) {
 			assert.Equal(t, tc.want, got, "got")
 		})
 	}
+}
+
+func TestScanStoredSecretFindingsTxDeduplicatesMultiFilePatch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	const pat = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+	patchInput := `{"patchText":"*** Begin Patch\n*** Update File: a.go\n+` + pat + `\n*** Update File: b.go\n+ok\n*** End Patch"}`
+
+	coretest.InsertSession(t, d.DB, "patch-sess", "proj")
+	calls := make([]db.ToolCall, 0, 7)
+	for i := range 7 {
+		calls = append(calls, db.ToolCall{
+			ToolUseID:     "patch-1",
+			ToolName:      "patch",
+			Category:      "Edit",
+			FilePath:      string(rune('a'+i)) + ".go",
+			InputJSON:     patchInput,
+			ResultContent: "patched ok",
+			CallIndex:     i,
+		})
+	}
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+		SessionID: "patch-sess", Ordinal: 0, Role: "assistant", Content: "[Patch]", HasToolUse: true, ToolCalls: calls,
+	}}))
+
+	tx, err := d.Writer().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	findings, definite, err := ScanStoredSecretFindingsTx(ctx, tx, "patch-sess")
+	require.NoError(t, err)
+	require.Equal(t, 1, definite)
+	require.Len(t, findings, 1)
+	assert.Equal(t, "tool_input", findings[0].LocationKind)
+	require.NotNil(t, findings[0].CallIndex)
+	assert.Equal(t, 0, *findings[0].CallIndex)
+
+	src, ok, err := d.SecretFindingSource(ctx, findings[0])
+	require.NoError(t, err)
+	require.True(t, ok)
+	val, verified := secrets.Verify(findings[0].RuleName, findings[0].LocationKind, src, findings[0].MatchStart, findings[0].MatchEnd)
+	assert.True(t, verified)
+	assert.Equal(t, pat, val)
 }

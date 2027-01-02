@@ -1,11 +1,14 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -83,11 +86,65 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, daemon.Close()) })
+
+	// Roll back the statistics after SQLite has loaded them into the writer.
+	_, err = daemon.Writer().ExecContext(ctx, `BEGIN; ANALYZE sessions; ROLLBACK`)
+	require.NoError(t, err)
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	var stats int
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
 	assert.Positive(t, stats)
-	require.NoError(t, daemon.Close())
+}
+
+func TestDeferredMaintenanceWriterTurns(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	// Keep the hang guard out of the deadline observed by the first turn.
+	guard := time.AfterFunc(30*time.Second, cancel)
+	defer guard.Stop()
+	defer cancel()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	session := Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}
+	require.NoError(t, d.UpsertSession(ctx, session))
+
+	var done chan struct{}
+	var writeErr error
+	err = d.runDeferredWriterTurns(ctx, func(turnCtx context.Context, w *WriteHandle) error {
+		if done == nil {
+			_, ok := turnCtx.Deadline()
+			require.True(t, ok)
+			done = make(chan struct{})
+			t.Cleanup(func() { <-done })
+			go func() {
+				defer close(done)
+				session.ID = "saved"
+				writeErr = d.UpsertSession(ctx, session)
+			}()
+		}
+		select {
+		case <-done:
+			if writeErr != nil {
+				return writeErr
+			}
+			return optimizeStatisticsLocked(turnCtx, w)
+		default:
+			// Only a SQLite interrupt can end this scan and let the writer in.
+			scanCtx, stop := context.WithTimeout(turnCtx, 20*time.Millisecond) //nolint:kennlint // deadlinetest: interrupt the unbounded scan while it holds the writer.
+			defer stop()
+			_, err := w.Exec(scanCtx, `WITH RECURSIVE n(i) AS (
+				VALUES(1) UNION ALL SELECT i+1 FROM n
+			) SELECT count(*) FROM n`)
+			return err
+		}
+	})
+	require.NoError(t, err)
+	require.NotNil(t, done)
+	var saved bool
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
+	assert.True(t, saved)
 }
 
 func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
@@ -773,4 +830,154 @@ func TestSourceFreshnessIndexDeferredOnUpgrade(t *testing.T) {
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	require.Equal(t, 1, indexCount())
 	require.False(t, daemon.DeferredMaintenancePending())
+}
+
+func TestSettledDaemonStatistics(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	exec := func(query string) {
+		t.Helper()
+		_, err := d.Writer().Exec(ctx, query)
+		require.NoError(t, err)
+	}
+	// SQLite estimates leaf density from the first page. Pack it with
+	// tiny rows, then give each remaining row a page of its own.
+	exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<800)
+		INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, source, status, content, raw_content_digest)
+		SELECT 'a', i, 's', 'ok', zeroblob(CASE WHEN i<=400 THEN 0 ELSE 3800 END), x'01' FROM n`)
+	reopen := func() {
+		t.Helper()
+		require.NoError(t, d.Close())
+		d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		require.False(t, d.DeferredMaintenancePending())
+	}
+	reopen()
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	require.NoError(t, d.RunDeferredStartupRepairs(ctx))
+	rows, err := d.Writer().Query(ctx, `PRAGMA optimize = 0x10013`)
+	require.NoError(t, err)
+	candidates, err := ScanStrings(rows)
+	require.NoError(t, err)
+	require.Contains(t, candidates, `ANALYZE "main"."tool_result_events"`)
+
+	// A rewritten statistic can reuse its old rowid unless a later row exists.
+	check := func(want ...string) {
+		t.Helper()
+		exec(`INSERT INTO sqlite_stat1 VALUES ('zz_sentinel', NULL, '1')`)
+		require.NoError(t, d.RunDeferredStartupRepairs(ctx))
+		rows, err := d.Reader().Query(ctx, `SELECT idx FROM sqlite_stat1
+			WHERE tbl='tool_result_events'
+			AND rowid > (SELECT max(rowid) FROM sqlite_stat1 WHERE tbl='zz_sentinel')`)
+		require.NoError(t, err)
+		got, err := ScanStrings(rows)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, got)
+	}
+	check()
+	exec(`UPDATE tool_result_events SET id=id+10000`)
+	check()
+
+	rows, err = d.Reader().Query(ctx, `SELECT name FROM pragma_index_list('tool_result_events')`)
+	require.NoError(t, err)
+	all, err := ScanStrings(rows)
+	require.NoError(t, err)
+	exec(`UPDATE sqlite_stat1 SET stat='10 1' WHERE tbl='tool_result_events'`)
+	check(all...)
+	exec(`DELETE FROM sqlite_stat1 WHERE idx='idx_tool_result_events_call'`)
+	check("idx_tool_result_events_call")
+
+	// Stop the second analysis. The first must already be committed.
+	exec(`DELETE FROM sqlite_stat1 WHERE idx IN ('idx_tool_result_events_call','idx_tool_result_events_session')`)
+	conn, err := d.Writer().Conn(ctx)
+	require.NoError(t, err)
+	attempts := 0
+	scansBeforeSave := make(chan int, 1)
+	require.NoError(t, conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(op int, name, _, _ string) int {
+			if op == sqlite3.SQLITE_ANALYZE && name == "tool_result_events" {
+				attempts++
+				if attempts == 2 {
+					return sqlite3.SQLITE_DENY
+				}
+				// Queue a save while the first analysis holds the writer.
+				waiting := make(chan struct{})
+				go func() {
+					close(waiting)
+					d.Mu.Lock()
+					scans := attempts
+					d.Mu.Unlock()
+					scansBeforeSave <- scans
+				}()
+				<-waiting
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	require.Error(t, d.RunDeferredStartupRepairs(ctx))
+	require.Equal(t, 2, attempts)
+	assert.Equal(t, 1, <-scansBeforeSave)
+	reopen()
+	rows, err = d.Reader().Query(ctx, `SELECT name FROM pragma_index_list('tool_result_events')
+		EXCEPT SELECT idx FROM sqlite_stat1 WHERE tbl='tool_result_events'`)
+	require.NoError(t, err)
+	missing, err := ScanStrings(rows)
+	require.NoError(t, err)
+	require.Len(t, missing, 1)
+	check(missing...)
+
+	// Leave only the dense pages so SQLite's estimate now looks current.
+	// The last full index loaded hides the stale one from PRAGMA optimize.
+	exec(`DELETE FROM tool_result_events WHERE id>10400;
+		UPDATE sqlite_stat1 SET stat='10 1' WHERE idx='idx_tool_result_events_call';
+		ANALYZE idx_tool_result_events_session`)
+	reopen()
+	rows, err = d.Writer().Query(ctx, `PRAGMA optimize = 0x10013`)
+	require.NoError(t, err)
+	candidates, err = ScanStrings(rows)
+	require.NoError(t, err)
+	require.NotContains(t, candidates, `ANALYZE "main"."tool_result_events"`)
+	check("idx_tool_result_events_call", "idx_tool_result_events_identity", "idx_tool_result_events_terminal", "idx_tool_result_events_reporting_hour")
+
+	// A new index must not short-circuit growth checks for existing indexes.
+	exec(`DELETE FROM sqlite_stat1 WHERE idx='idx_tool_result_events_call';
+		UPDATE sqlite_stat1 SET stat='10 1' WHERE tbl='tool_result_events'`)
+	check(all...)
+}
+
+func TestWholeTableStatisticsTargets(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+
+	_, err = d.Writer().Exec(ctx, `
+		CREATE TABLE keyed(id INTEGER PRIMARY KEY) WITHOUT ROWID;
+		CREATE TABLE "partial""only"(id INTEGER PRIMARY KEY);
+		CREATE INDEX even_ids ON "partial""only"(id) WHERE id%2=0;
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+		INSERT INTO keyed SELECT i FROM n;
+		INSERT INTO "partial""only" SELECT id FROM keyed`)
+	require.NoError(t, err)
+	for _, table := range []string{"keyed", `partial"only`} {
+		check := func(want ...string) {
+			t.Helper()
+			got, err := statisticsTargets(ctx, d.Reader(), table)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, table)
+		}
+		check(table)
+		require.NoError(t, analyzeLocked(ctx, d.Writer(), table))
+		check()
+		_, err := d.Writer().Exec(ctx, `UPDATE sqlite_stat1 SET stat='1' WHERE tbl=? AND (idx IS NULL OR idx=tbl)`, table)
+		require.NoError(t, err)
+		check(table)
+	}
 }

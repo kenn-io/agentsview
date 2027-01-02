@@ -243,14 +243,19 @@ func saveTranscript(
 	t *testing.T, local *archivedb.DB, sessionID, content, ts string, edit func([]db.Message),
 ) {
 	t.Helper()
-	ctx := t.Context()
-	sess, err := local.GetSessionFull(ctx, sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	msgs, err := local.GetAllMessages(ctx, sessionID)
+	msgs, err := local.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	edit(msgs)
-	msgs = append(msgs, fixtureMessage(sessionID, len(msgs), "assistant", content, ts))
+	replaceTranscript(t, local, sessionID, append(msgs, fixtureMessage(sessionID, len(msgs), "assistant", content, ts)), ts)
+}
+
+// replaceTranscript saves msgs as a session's whole transcript, as a reread of
+// its file at ts does.
+func replaceTranscript(t *testing.T, local *archivedb.DB, sessionID string, msgs []db.Message, ts string) {
+	t.Helper()
+	sess, err := local.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
 	sess.MessageCount = len(msgs)
 	sess.EndedAt = &ts
 	sess.LocalModifiedAt = &ts

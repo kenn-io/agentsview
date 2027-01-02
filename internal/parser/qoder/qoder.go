@@ -2,14 +2,17 @@ package qoder
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 )
@@ -206,6 +209,9 @@ func ParseQoderSessionWithExclusions(
 	fileStem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	for i := range results {
 		retagQoderResult(&results[i], fileStem, parentID, subagentID, isSubagent)
+		if err := countQoderCacheOnce(&results[i]); err != nil {
+			return nil, nil, fmt.Errorf("qoder usage %s: %w", path, err)
+		}
 		if !isSubagent {
 			applyQoderMeta(&results[i].Session, meta)
 		}
@@ -223,6 +229,44 @@ func ParseQoderSessionWithExclusions(
 	}
 	parser.InferRelationshipTypes(results)
 	return results, excluded, nil
+}
+
+// countQoderCacheOnce takes the cached tokens out of input_tokens. Qoder counts
+// the whole prompt there, unlike Claude Code. Only Qoder's own records have
+// context_usage_ratio; imported Claude Code records keep Claude's meaning.
+func countQoderCacheOnce(result *parser.ParseResult) error {
+	changed := false
+	for i := range result.Messages {
+		m := &result.Messages[i]
+		usage := gjson.ParseBytes(m.TokenUsage)
+		reads := int(usage.Get("cache_read_input_tokens").Int())
+		writes := int(usage.Get("cache_creation_input_tokens").Int())
+		prompt := int(usage.Get("input_tokens").Int())
+		if !usage.Get("context_usage_ratio").Exists() || reads+writes == 0 || prompt < reads+writes {
+			continue
+		}
+		fields := make(map[string]jsontext.Value)
+		if err := json.Unmarshal(m.TokenUsage, &fields); err != nil {
+			return err
+		}
+		fields["input_tokens"] = jsontext.Value(strconv.Itoa(prompt - reads - writes))
+		raw, err := json.Marshal(fields, json.Deterministic(true))
+		if err != nil {
+			return err
+		}
+		m.TokenUsage, m.ContextTokens = raw, prompt
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	result.Session.PeakContextTokens = 0
+	for _, m := range result.Messages {
+		if m.HasContextTokens {
+			result.Session.PeakContextTokens = max(result.Session.PeakContextTokens, m.ContextTokens)
+		}
+	}
+	return nil
 }
 
 func DecodeQoderProjectDir(encoded string) string {

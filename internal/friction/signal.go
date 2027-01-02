@@ -14,7 +14,7 @@ import (
 
 // RulesVersion identifies the finding rule set. Bump it whenever the
 // persisted output can change for the same input.
-const RulesVersion = "friction-v11"
+const RulesVersion = "friction-v13"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
@@ -113,10 +113,19 @@ type Signal struct {
 	ToolName    string
 	Label       string // workaround pattern, deferral item, or pattern kind
 	Evidence    string
-	Ordinal     *int
-	CallIndex   *int
-	OccurredAt  time.Time
-	Seq         int
+	// StoredFingerprint preserves the pattern identity when Text or Label has
+	// been masked for storage or display, so Fingerprint() continues to return
+	// the SHA-256 hash of the original unmasked title. Empty means hash Title().
+	StoredFingerprint string
+	// Truncated records that Text or Evidence was originally cut at its
+	// detector truncation limit and shortened below that limit when masking an
+	// earlier secret, so Markdown rendering still masks a truncated tail after
+	// display sanitization.
+	Truncated  bool
+	Ordinal    *int
+	CallIndex  *int
+	OccurredAt time.Time
+	Seq        int
 }
 
 // Message is one entry of the detector stream with content flattened to text.

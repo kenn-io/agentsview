@@ -2111,3 +2111,62 @@ func TestPiProviderError(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePiSession_CountsCompactionSummaryAndToolUsage(t *testing.T) {
+	t.Parallel()
+	usage := func(input int) string {
+		return fmt.Sprintf(`"usage":{"input":%d,"output":10,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.25}}`, input)
+	}
+	content := strings.Join([]string{
+		`{"type":"session","version":3,"id":"extra-sess","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/tmp/project"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-14T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-14T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"subagent","arguments":{}}],"provider":"p","model":"m",` + usage(2000) + `}}`,
+		`{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-14T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"t1","content":[{"type":"text","text":"ok"}],"isError":false,` + usage(30000) + `}}`,
+		`{"type":"compaction","id":"c1","parentId":"r1","timestamp":"2026-12-14T10:00:04.000Z","summary":"so far","firstKeptEntryId":"u1","tokensBefore":50000,` + usage(50000) + `}`,
+		`{"type":"branch_summary","id":"b1","parentId":"c1","timestamp":"2026-12-14T10:00:05.000Z","fromId":"a1","summary":"other branch",` + usage(10000) + `}`,
+		`{"type":"message","id":"u2","parentId":"b1","timestamp":"2026-12-14T10:00:06.000Z","message":{"role":"user","content":[{"type":"text","text":"again"}]}}`,
+		"",
+	}, "\n")
+
+	sess, msgs := runPiParserTest(t, content)
+
+	var input, cost int64
+	for i, msg := range msgs {
+		assert.Equal(t, i, msg.Ordinal)
+		input += gjson.GetBytes(msg.TokenUsage, "input_tokens").Int()
+		if recorded, ok := msg.RecordedCost(); ok {
+			cost += recorded.Microdollars
+			assert.Equal(t, "m", msg.Model)
+		}
+	}
+	assert.Equal(t, int64(62000), input)
+	assert.Equal(t, int64(750_000), cost)
+	// A tool reports all its model calls together.
+	require.Len(t, sess.UsageEvents, 1)
+	tool := sess.UsageEvents[0]
+	assert.Equal(t, "session", tool.Source)
+	assert.Nil(t, tool.MessageOrdinal, "the price for one long prompt must not apply")
+	assert.Equal(t, "m", tool.Model)
+	assert.Equal(t, 30000, tool.InputTokens)
+	assert.Equal(t, 10, tool.OutputTokens)
+	assert.Equal(t, int64(250_000), tool.Cost.Microdollars)
+	assert.Equal(t, "2026-12-14T10:00:03Z", tool.OccurredAt)
+	assert.Equal(t, 40, sess.TotalOutputTokens)
+	assert.Equal(t, 2, sess.UserMessageCount)
+
+	require.Len(t, msgs, 6)
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.True(t, msgs[3].IsCompactBoundary)
+	assert.Equal(t, "so far", msgs[3].Content)
+	assert.False(t, msgs[3].HasContextTokens)
+	assert.True(t, msgs[4].IsSystem)
+	assert.Equal(t, msgs[3].SourceUUID, msgs[5].SourceParentUUID)
+
+	// pi-subagents names the child's own session file, which counts itself.
+	ownSession := strings.Replace(content, `"isError":false,`,
+		`"isError":false,"details":{"results":[{"agent":"a"},{"sessionFile":"/work/child/session.jsonl"}]},`, 1)
+	require.NotEqual(t, content, ownSession)
+	sess, _ = runPiParserTest(t, ownSession)
+	assert.Empty(t, sess.UsageEvents)
+	assert.Equal(t, 30, sess.TotalOutputTokens)
+}

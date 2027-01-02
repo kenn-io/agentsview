@@ -112,7 +112,7 @@ under the original installation's key in `machines`, so a downstream report does
 not credit it to two computers. The value must be a 32-character hexadecimal
 machine identity.
 
-Every machine snapshot uses the same read transaction, bucket resolution,
+Every machine snapshot uses the same session versions, bucket resolution,
 project selection, pricing, and usage-survivor selection as the combined hour.
 The local machine stays present even during quiet hours, so a downstream report
 can replace an earlier nonempty copy. Both machine membership and each machine's
@@ -158,23 +158,29 @@ in the whole-hour total but are omitted from machine parts. Schema 7 has no
 `cursor-account:*` parts, so consumers reconcile the ledger before summing.
 Other standalone usage stays in the archive part.
 
-To combine schema 7 reports for an hour, union events by
-`(key, conversation_id)`. When any event with a given key has a conversation ID,
-drop copies with that key and an empty ID. Otherwise union the empty-ID events
-by key. Choose the event copy with the newest `polled_at`, breaking ties by the
-lowest source device ID. Credit its account only when its stamp matches the
-newest poll for that account across all sources. Otherwise count it under the
-archive of the lowest-ID device holding the event. Consumers must implement this
-reconciliation to count shared events once. Schemas 5 and 6 lack the event
-identities needed for it. Use one schema version across reporters. Schema 7 uses
-the same machine ID hashing as schema 6, and also hashes machine IDs starting
-with `codex-cloud-account:`.
+To combine schema 7 reports for an hour and count shared events once, consumers
+must reconcile each hour's ledger in these steps:
+
+1. Union events by `(key, conversation_id)`.
+1. When any event with a given key has a conversation ID, drop copies with that
+   key and an empty ID. Otherwise, union the empty-ID events by key.
+1. Choose the event copy with the newest `polled_at`, breaking ties by the
+   lowest source device ID.
+1. Credit that copy's account only when its stamp matches the newest poll for
+   that account across all sources. Otherwise, count the event under the
+   archive of the lowest-ID device holding it.
+
+Schemas 5 and 6 cannot be combined this way because they lack the event
+identities needed for reconciliation. Use one schema version across reporters.
+Schema 7 keeps schema 6's machine ID hashing and also hashes machine IDs
+starting with `codex-cloud-account:`.
 
 Events without a conversation ID and older rows that have not been fetched again
-retain fingerprint-only ambiguity. Each archive stores events with distinct
-conversation IDs separately. Mirrors apply the same reconciliation rule, and
-`key` remains the fingerprint for every conversation. A later fetch fills a
-missing conversation ID.
+retain fingerprint-only ambiguity, though a later fetch fills a missing
+conversation ID. Each archive stores events with distinct conversation IDs
+separately, and `key` remains the fingerprint for every conversation. Mirrors
+apply only the part of this reconciliation that drops the empty-ID copy of an
+event when a conversation ID is known for its key.
 
 Schemas 7 through 10 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
@@ -333,7 +339,7 @@ abs(original - derived) <= 1e-9 * max(1, abs(original), abs(derived))
 This boundary is inclusive, and any larger difference is rejected.
 
 Usage totals include input, output, cache-creation, and cache-read tokens along
-with cost. In one read transaction, reporting gathers activity-eligible
+with cost. Reporting gathers activity-eligible
 sessions, usage-eligible sessions, and standalone observations independently,
 then merges session-linked and standalone rows before ordering, deduplication,
 cost allocation, and aggregation. That complete usage stream drives usage totals
@@ -467,21 +473,23 @@ Repaired sessions clear obsolete ambiguity from the project catalog while
 leaving ambiguity backed by another session in place.
 
 `joint.projects` maps each nonempty cell project key to a safe `display_label`,
-a `resolution`, and an `identity` when resolved. The exporter reads it in the
-same SQLite transaction as activity and usage, and includes it in the hour
-digest. It never contains session IDs or raw filesystem paths. Empty hours carry
-an empty catalog, and standalone usage has no project identity.
+a `resolution`, and an `identity` when resolved. The exporter reads each
+session's identity with its activity and usage and includes the catalog in
+the hour digest. The catalog never contains session IDs or raw filesystem
+paths. Empty hours carry an empty catalog, and standalone usage has no
+project identity.
 
-For a schema 9 or 10 export with `--by-machine`, repeat
+When you run a schema 9 or 10 export with `--by-machine`, you can repeat
 `--mark-start-folder PATH` to mark projects whose contributors all started in
 one of those exact local folders and were charged to their own project. Marked
-entries contain `start_folder_only: true` in the combined hour and local machine
-part. Remote machine parts remain unmarked. An absent field means the condition
-was not proven. Paths are not included in the export. The folders change hour
-and day digests, so pass the same ones to `hour`, `day`, and `digest`.
-Start-folder evidence currently comes from Claude Code and Codex sessions.
-Projects with contributions from other agents or sessions without stored start
-folders, including older sessions awaiting reparse, remain unmarked.
+entries include `start_folder_only: true` in the combined hour and the local
+machine part; remote machine parts remain unmarked, and no paths appear in the
+export. An absent field means the condition was not proven. Because these marks
+change hour and day digests, pass the same folders to `hour`, `day`, and
+`digest`. Start-folder evidence currently comes from Claude Code and Codex
+sessions. Projects with contributions from other agents or from sessions without
+stored start folders, including older sessions awaiting reparse, remain
+unmarked.
 
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved
@@ -632,15 +640,24 @@ document's identity.
 
 ## Snapshot and digest guarantees
 
-The exporter builds each day inside one SQLite read transaction, so sessions,
-messages, usage rows, pricing, and project identity reflect a single coherent
-snapshot even while a sync writes concurrently. Usage deduplication and
-authoritative session-cost allocation run before rows split into hours. For a
-Copilot session with a reported total, allocation covers the whole session,
-including usage on other days. A newly reported total changes the digests of
-earlier affected days. All dates in one `digest` call share that read
-transaction. Each session with a reported total selects duplicates across its
-own full history.
+The exporter reads sessions in groups so SQLite can empty its write log
+during a long report. It reloads changed sessions in groups once. If more
+changes arrive during that pass, the exporter reads them together with
+pricing and project names in a final transaction. This lets the report
+finish even while sessions keep changing. A second large sync can delay
+emptying the log until that transaction ends. All dates and machines in
+one export reflect the same moment.
+
+Until this version of AgentsView opens an archive for writing, the exporter
+reads it in one transaction. The report still reflects one moment, but
+SQLite can't empty the write log until that read ends.
+
+Before rows split into hours, the exporter runs
+usage deduplication and authoritative session-cost allocation. For a Copilot
+session with a reported total, cost allocation covers the whole session,
+including usage on other days, so a newly reported total changes the digests of
+earlier affected days. Each session with a reported total also selects
+duplicates across its own full history.
 
 Before generic deduplication, usage picks the snapshot with the most output
 tokens for each Claude message or request identity, keeps the earliest session

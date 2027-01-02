@@ -50,6 +50,7 @@ const (
 	AgentVSCopilot      AgentType = "visualstudio-copilot"
 	AgentPi             AgentType = "pi"
 	AgentTau            AgentType = "tau"
+	AgentPiRoam         AgentType = "pi-roam"
 	AgentFx             AgentType = "fx"
 	AgentPrimeAgent     AgentType = "prime-agent"
 	AgentOMP            AgentType = "omp"
@@ -103,6 +104,9 @@ const (
 	AgentFreebuff       AgentType = "freebuff"
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
+	AgentAlma           AgentType = "alma"
+	AgentOctop          AgentType = "octop"
+	AgentRovo           AgentType = "rovo"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -653,6 +657,25 @@ var Registry = []AgentDef{
 		DefaultDirs: []string{".tau/sessions"},
 		IDPrefix:    "tau:",
 		FileBased:   true,
+	},
+	{
+		Type:        AgentPiRoam,
+		DisplayName: "Pi Roam",
+		EnvVar:      "PI_ROAM_DIR",
+		DefaultDirs: []string{
+			"Library/Application Support/Pi/pis",
+			".local/share/pi/pis",
+			"AppData/Local/Pi/pis",
+		},
+		IDPrefix:  "pi-roam:",
+		FileBased: true,
+		// Pi Roam keeps each store open while its session runs, and macOS reports
+		// no file events for writes to an open file.
+		PeriodicReconcile: true,
+		// Each Pi's server/store.sqlite holds credentials beside the session
+		// stores. Remote sync stays disabled until there is an allowlisted
+		// export schema, matching Omnigent's chat.db precedent.
+		RemoteSyncExcluded: true,
 	},
 	{
 		Type:        AgentPrimeAgent,
@@ -1368,6 +1391,52 @@ var Registry = []AgentDef{
 		IDPrefix:          "muse:",
 		FileBased:         true,
 	},
+	{
+		// Alma keeps every thread in chat_threads.db, directly inside its data
+		// folder. ALMA_DATA_DIR is Alma's own variable for that folder.
+		Type:        AgentAlma,
+		GitBranch:   true,
+		DisplayName: "Alma",
+		EnvVar:      "ALMA_DATA_DIR",
+		ConfigKey:   "alma_dirs",
+		DefaultDirs: []string{
+			"Library/Application Support/alma",
+			".config/alma",
+			"AppData/Roaming/alma",
+			".local/share/alma", // the server without a desktop app
+		},
+		IDPrefix:  "alma:",
+		FileBased: false,
+		// The database also holds provider API keys, mail passwords, and other
+		// secrets, so remote sync must not copy it.
+		RemoteSyncExcluded: true,
+		// Database events only report new rows, so edits need this pass.
+		PeriodicReconcile: true,
+	},
+	{
+		// Octop stores every conversation in one shared SQLite database
+		// (octop.db) directly inside OCTOP_HOME.
+		Type:              AgentOctop,
+		DisplayName:       "Octop",
+		EnvVar:            "OCTOP_HOME",
+		DefaultDirs:       []string{".octop"},
+		IDPrefix:          "octop:",
+		FileBased:         true,
+		PeriodicReconcile: true,
+		// octop.db also holds user accounts and provider credentials, so
+		// its raw file must not be copied to another machine.
+		RemoteSyncExcluded: true,
+	},
+	{
+		// The second root is the older Rovo Dev CLI's.
+		Type:        AgentRovo,
+		DisplayName: "Rovo CLI",
+		EnvVar:      "ROVO_SESSIONS_DIR",
+		ConfigKey:   "rovo_dirs",
+		DefaultDirs: []string{".rovo/sessions", ".rovodev/sessions"},
+		IDPrefix:    "rovo:",
+		FileBased:   true,
+	},
 }
 
 // SessionIDCandidates returns the exact ID followed by registered agent prefixes.
@@ -1652,6 +1721,14 @@ const SourceSubtypeToolResult = "tool_result"
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 
+// SourceSubtypeCodexCommandFailure marks a failed command without a model call of its own.
+const SourceSubtypeCodexCommandFailure = "codex_command_failure"
+
+// IsCodexDerivedToolEvent reports whether a row describes work inside a model call.
+func IsCodexDerivedToolEvent(subtype string) bool {
+	return subtype == SourceSubtypeCodexPatchEvent || subtype == SourceSubtypeCodexCommandFailure
+}
+
 // SourceSubtypeInterrupted marks interrupted-request system rows.
 const SourceSubtypeInterrupted = "interrupted"
 
@@ -1754,7 +1831,10 @@ type ParsedSession struct {
 	GroupKey            string            `json:"group_key,omitempty"`
 	KeepStoredGroupKey  bool              `json:"keep_stored_group_key,omitempty"`
 	GrokMissingUsage    *GrokMissingUsage `json:"grok_missing_usage,omitempty"`
-	GrokLegacyTurns     int               `json:"grok_legacy_turns,omitzero"`
+	// GrokUndeductedPrompts are the usage keys of prompts that still include a
+	// subagent whose log is gone. See keepGrokDeductions in sessionwrite.
+	GrokUndeductedPrompts []string `json:"grok_undeducted_prompts,omitempty"`
+	GrokLegacyTurns       int      `json:"grok_legacy_turns,omitzero"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback

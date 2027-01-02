@@ -2966,10 +2966,6 @@ db_path = "~/vectors.db"
 [recall.extract.prompts]
 dir = "~/recall-prompts"
 
-[terminal]
-mode = "custom"
-custom_bin = "~/bin/terminal"
-
 [agent.codex]
 binary = "~/bin/codex"
 sandbox = "~/bin/sandbox"
@@ -2984,8 +2980,6 @@ sandbox = "~/bin/sandbox"
 	assert.Equal(t, filepath.Join(home, "vectors.db"), cfg.Vector.DBPath)
 	assert.Equal(t, filepath.Join(home, "recall-prompts"),
 		cfg.Recall.Extract.Prompts.Dir)
-	assert.Equal(t, filepath.Join(home, "bin", "terminal"),
-		cfg.Terminal.CustomBin)
 	assert.Equal(t, filepath.Join(home, "bin", "codex"),
 		cfg.Agent["codex"].Binary)
 	assert.Equal(t, filepath.Join(home, "bin", "sandbox"),
@@ -3476,6 +3470,33 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	assert.True(t, cfg.AuthSettingsSaved)
 }
 
+func TestAlmaFollowsMovedFolders(t *testing.T) {
+	configVar, position := "XDG_CONFIG_HOME", 1
+	switch runtime.GOOS {
+	case "windows":
+		configVar, position = "APPDATA", 2
+	case "darwin":
+		t.Skip("macOS has no variable for this folder")
+	}
+	writeConfig(t, setupTestEnv(t), map[string]any{})
+	home, configHome, dataHome := canonicalTempDir(t), canonicalTempDir(t), canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ALMA_DATA_DIR", "")
+	t.Setenv(configVar, configHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+
+	want := []string{
+		filepath.Join(home, "Library", "Application Support", "alma"),
+		filepath.Join(home, ".config", "alma"),
+		filepath.Join(home, "AppData", "Roaming", "alma"),
+		filepath.Join(dataHome, "alma"),
+	}
+	want[position] = filepath.Join(configHome, "alma")
+	assert.Equal(t, want, cfg.ResolveDirs(parser.AgentAlma))
+}
+
 func TestMusePersonalRootResolution(t *testing.T) {
 	for _, mode := range []string{"default", "env", "config"} {
 		t.Run(mode, func(t *testing.T) {
@@ -3584,5 +3605,21 @@ func TestResolveDirs_QwenPawDefaults(t *testing.T) {
 		cfg, err := Default()
 		require.NoError(t, err)
 		assert.Equal(t, []string{filepath.Join(home, folder, "workspaces")}, cfg.ResolveDirs(def.Type))
+	}
+}
+
+func TestToolPayloadRetentionDays(t *testing.T) {
+	dir := setupTestEnv(t)
+	cfg, err := loadConfigFromFlags(t)
+	require.NoError(t, err)
+	assert.Zero(t, cfg.ToolPayloadRetentionDays)
+	writeConfig(t, dir, map[string]any{"tool_payload_retention_days": 30})
+	cfg, err = loadConfigFromFlags(t)
+	require.NoError(t, err)
+	assert.Equal(t, 30, cfg.ToolPayloadRetentionDays)
+	for _, days := range []int{-1, 1000000} {
+		writeConfig(t, dir, map[string]any{"tool_payload_retention_days": days})
+		_, err = loadConfigFromFlags(t)
+		require.ErrorContains(t, err, "tool_payload_retention_days")
 	}
 }

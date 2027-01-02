@@ -504,8 +504,25 @@ func NewSearcherAdapter(ix *vector.Index, enc kitvec.EncodeFunc, space embedmode
 
 // SemanticReadiness inspects generation metadata without encoding a query.
 func (a searcherAdapter) SemanticReadiness(
-	ctx context.Context,
+	ctx context.Context, counts bool,
 ) (db.SemanticReadiness, error) {
+	if !counts {
+		fingerprint, ok, err := a.ix.ActiveFingerprint(ctx)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !ok {
+			return db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, nil
+		}
+		matches, err := a.space.Matches(fingerprint)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !matches {
+			return db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, nil
+		}
+		return db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, nil
+	}
 	generations, err := a.ix.Generations(ctx)
 	if err != nil {
 		return db.SemanticReadiness{}, err
@@ -595,12 +612,8 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}, a.ix.MaxSearchCandidates(), nil
 }
 
-// ResolveMessageUnits implements db.VectorSearcher by delegating to the
-// index's resolver, translating its error taxonomy (notably
-// vector.ErrMirrorVersionMismatch from a version-mismatched read-only
-// vectors.db) the same way PrepareSemanticSearch does. It needs no staleness
-// gate of its own: the hybrid path always calls PrepareSemanticSearch, which
-// enforces the gate, before resolving FTS hits.
+// ResolveMessageUnits uses the shared unit table even if the active model
+// changes while hybrid search ranks word and meaning matches in parallel.
 func (a searcherAdapter) ResolveMessageUnits(
 	ctx context.Context, refs []db.MessageRef,
 ) ([]db.UnitRef, error) {

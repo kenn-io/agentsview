@@ -107,6 +107,10 @@ type codexSessionBuilder struct {
 	gitBranch                   string
 	gitRemote                   string
 	callNames                   map[string]string
+	failedCommands              map[string]bool
+	storedCommand               func(string) (*parser.ParsedToolCallPosition, bool, error)
+	earlierUsageTarget          func(int) (*int, error)
+	consumedUsageOrdinal        *int
 	launchedCalls               map[string]*codexLaunchCall
 	launchedRuns                []string
 	agentSpawnCalls             map[string]string
@@ -155,6 +159,7 @@ func newCodexSessionBuilder(
 		resolveParentTurns: resolveParentTurns,
 		project:            "unknown",
 		callNames:          make(map[string]string),
+		failedCommands:     make(map[string]bool),
 		agentSpawnCalls:    make(map[string]string),
 		agentWaitCalls:     make(map[string]string),
 		pendingAgentEvents: make(map[string][]codexPendingEvent),
@@ -353,6 +358,11 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 				b.observeTokenCountPayload(payload)
 			}
 			return false, nil
+		}
+		if payload.Get("type").Str == "item_completed" {
+			if item := payload.Get("item"); item.Get("type").Str == "CommandExecution" {
+				return false, b.recordCommandExit(ctx, item)
+			}
 		}
 		b.handleEventMsg(ctx, payload)
 	case codexTypeHistoryMutation:
@@ -824,6 +834,55 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 	}
 }
 
+func (b *codexSessionBuilder) recordCommandExit(ctx context.Context, item gjson.Result) error {
+	id, code := item.Get("id").Str, item.Get("exit_code")
+	if id == "" || code.Type != gjson.Number || code.Int() == 0 || b.failedCommands[id] {
+		return nil
+	}
+	// The cursor holds pending calls only. Look up just this ID before
+	// synthesizing a nested command or counting a replay as another error.
+	if b.incremental {
+		if b.storedCommand == nil {
+			return parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "command failure")
+		}
+		pos, failed, err := b.storedCommand(id)
+		if err != nil {
+			return err
+		}
+		if failed {
+			b.failedCommands[strings.Clone(id)] = true
+			return nil
+		}
+		if pos != nil && b.toolCallNameForOutput(id) == "" {
+			b.rememberToolCall(strings.Clone(id), "exec_command", pos)
+		}
+	}
+	id = strings.Clone(id)
+	b.failedCommands[id] = true
+	ev := parser.ParsedToolResultEvent{
+		ToolUseID: id, Source: "item_completed", Status: "errored", Timestamp: b.sourceTimestamp,
+	}
+	if b.toolCallNameForOutput(id) == "" {
+		// Keep a nested command separate from the model's response and usage.
+		input := codexLocalShellInput(item.Get("command"))
+		text := parser.CodexHostedRendering("local_shell", input)
+		b.sink.AppendMessage(parser.ParsedMessage{
+			CodexOrigin: parser.CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+			Role:        parser.RoleSystem, IsSystem: true, Timestamp: b.sourceTimestamp,
+			Model: b.Model, SourceSubtype: parser.SourceSubtypeCodexCommandFailure,
+			Content: text, ContentLength: len(text), HasToolUse: true,
+			ToolCalls: []parser.ParsedToolCall{{
+				ToolUseID: id, ToolName: "exec_command", Category: "Bash",
+				InputJSON: input, Rendering: text,
+			}},
+		})
+		ev.Content = "Exit code: " + code.Raw
+	}
+	b.appendToolResultEvent(ctx, id, ev)
+	b.forgetToolCall(id)
+	return nil
+}
+
 func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload gjson.Result) {
 	event := payload
 	id := payload.Get("call_id").Str
@@ -981,6 +1040,14 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	if applied {
 		return
 	}
+	if b.consumedUsageOrdinal != nil && !b.committedUsageBlockedByUser && b.earlierUsageTarget != nil {
+		prev, err := b.earlierUsageTarget(*b.consumedUsageOrdinal)
+		if err == nil {
+			b.committedUsageTarget = prev
+			b.committedUsageExact = true
+		}
+		b.consumedUsageOrdinal = nil
+	}
 	target := b.committedUsageTarget
 	if !sawResponse && b.committedReasoningTarget != nil {
 		target = b.committedReasoningTarget
@@ -1016,6 +1083,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 		},
 	)
 	if target == b.committedUsageTarget {
+		b.consumedUsageOrdinal = target
 		b.committedUsageTarget = nil
 		b.committedUsageExact = false
 	}
@@ -1129,8 +1197,7 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	)
 }
 
-func codexLocalShellInput(payload gjson.Result) string {
-	argv := payload.Get("action.command")
+func codexLocalShellInput(argv gjson.Result) string {
 	commands, ok := parser.ShellInputCommands(`{"command":` + argv.Raw + "}")
 	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
@@ -1157,7 +1224,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			inputJSON = strings.Clone(payload.Get("action").Raw)
 		case "local_shell_call":
 			category = "Bash"
-			inputJSON = codexLocalShellInput(payload)
+			inputJSON = codexLocalShellInput(payload.Get("action.command"))
 		case "tool_search_call":
 			inputJSON = extractCodexInputJSON(payload)
 		}
@@ -1375,6 +1442,10 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 				if status == "" {
 					status = "completed"
 				}
+			}
+			// Tool health uses the last result, even when output follows the exit.
+			if b.failedCommands[callID] {
+				status = "errored"
 			}
 			b.appendToolResultEvent(ctx, callID, parser.ParsedToolResultEvent{
 				ToolUseID: callID,
@@ -3163,6 +3234,8 @@ func (p *codexProvider) parseSessionFromWithReaders(ctx context.Context,
 type codexStoredUsageTargets struct {
 	pending, reasoning *int
 	exact              bool
+	command            func(string) (*parser.ParsedToolCallPosition, bool, error)
+	earlier            func(int) (*int, error)
 }
 
 func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
@@ -3200,6 +3273,8 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	b.committedUsageTarget = targets.pending
 	b.committedReasoningTarget = targets.reasoning
 	b.committedUsageExact = targets.exact
+	b.storedCommand = targets.command
+	b.earlierUsageTarget = targets.earlier
 	var fallbackErr error
 
 	consumed, err := readLines(
@@ -3254,6 +3329,11 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 			return codexIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "tool output for unknown call")
 		}
 	}
+	// Counts fill the newest eligible reply first. The signal maintainer
+	// needs the resulting token measurements in transcript order.
+	slices.SortFunc(b.messageUsageUpdates, func(a, b parser.ParsedMessageTokenUsageUpdate) int {
+		return cmp.Compare(a.Ordinal, b.Ordinal)
+	})
 	result := codexIncrementalParseResult{
 		messages:        b.sink.Messages(),
 		toolCallUpdates: b.sink.ToolCallUpdates(),
@@ -3433,7 +3513,7 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Result) bool {
 	switch payload.Get("type").Str {
 	case "local_shell_call":
-		return parser.LaunchedRunID(codexLocalShellInput(payload), "") != ""
+		return parser.LaunchedRunID(codexLocalShellInput(payload.Get("action.command")), "") != ""
 	case "function_call", "custom_tool_call":
 		name := payload.Get("name").Str
 		// Only a full parse records launched runs on the session.

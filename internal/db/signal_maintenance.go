@@ -126,9 +126,7 @@ func SignalInputSnapshot(s Session) (SessionSignalInputSnapshot, error) {
 // applied but before the transaction commits. It may return a nil delta to
 // decline maintenance: the write then invalidates the signal version as
 // before and the caller debounces a full recompute.
-type SignalMaintainer interface {
-	MaintainTx(ctx context.Context, q SignalQuery) (*SignalDelta, error)
-}
+type SignalMaintainer func(ctx context.Context, q SignalQuery, appended []Message) (*SignalDelta, error)
 
 // SignalQuery is the read-only in-transaction view the maintainer uses.
 // Every read reflects the transaction's uncommitted writes.
@@ -154,7 +152,7 @@ type SignalQuery interface {
 	// InsertedResultEvents returns only the result events this transaction
 	// just inserted for the exact call occurrence, with their assigned event
 	// indexes. Previously stored events already carry findings.
-	InsertedResultEvents(position ToolCallPosition) []ToolResultEvent
+	InsertedResultEvents() map[ToolCallPosition][]ToolResultEvent
 	// MessageTokenUsageUpdated reports whether this transaction actually
 	// changed the token metadata of the named committed message. Identical
 	// replays must not fold the same token-drop compaction twice.
@@ -529,12 +527,9 @@ func (q signalTxQuery) CallResultEvents(
 	return events, rows.Err()
 }
 
-// InsertedResultEvents returns the result events this transaction inserted
-// for one exact call occurrence.
-func (q signalTxQuery) InsertedResultEvents(
-	position ToolCallPosition,
-) []ToolResultEvent {
-	return q.insertedResultEvents[position]
+// InsertedResultEvents groups new events by the resolved stored occurrence.
+func (q signalTxQuery) InsertedResultEvents() map[ToolCallPosition][]ToolResultEvent {
+	return q.insertedResultEvents
 }
 
 func (q signalTxQuery) MessageTokenUsageUpdated(ordinal int) bool {

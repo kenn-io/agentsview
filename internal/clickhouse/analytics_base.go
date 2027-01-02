@@ -244,6 +244,7 @@ func (s analyticsSQL) HourOfWeekSQL(f db.AnalyticsFilter) (string, []any) {
 	sessionFilter := f
 	sessionFilter.DayOfWeek = nil
 	sessionFilter.Hour = nil
+	sessionFilter.WeekHours = db.WeekHours{}
 	where, args := chBuildAnalyticsWhere(
 		sessionFilter, "COALESCE(s.started_at, s.created_at)", "s.", true, false)
 	dowExpr, dowArgs := chAnalyticsDayOfWeekExpr("m.timestamp", f)

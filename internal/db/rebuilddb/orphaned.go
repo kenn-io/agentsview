@@ -1471,6 +1471,14 @@ func (store *Rebuild) CopySessionMetadataFrom(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Orphans may still need their archived fast-mode prices corrected.
+	if db.OldDBHasTable(ctx, tx, "stats") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO main.stats(key, value)
+			SELECT key, value FROM old_db.stats WHERE key = ?`, db.ClaudeFastStatsKey); err != nil {
+			return fmt.Errorf("copying Claude fast pricing state: %w", err)
+		}
+	}
+
 	// Copy user-managed metadata from the quiesced old DB. User-owned
 	// deleted_at is copied for all rows. Legacy source_missing deletion state
 	// must not re-hide a row that the fresh sync revived after its source
@@ -2806,7 +2814,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	}
 	toolCallCols = append(toolCallCols, "call_index")
 	toolCallSelect = append(toolCallSelect, callIndex)
-	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
+	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches", "payload_stripped"} {
 		toolCallCols = append(toolCallCols, column)
 		if db.OldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)

@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
@@ -79,7 +81,7 @@ type SessionBatchWrite struct {
 	ResultsFiltered bool
 }
 
-func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
+func (db *DB) projectSessionBatchMessages(write SessionBatchWrite, cutoff time.Time) []Message {
 	policy := db.ToolResultImages()
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
@@ -88,7 +90,7 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if !write.ResultsFiltered {
 		messages = db.FilterBlockedResults(messages)
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(messages, policy)
+	projected, _ := db.ProjectToolResultImagesForWrite(messages, policy, cutoff)
 	return projected
 }
 
@@ -107,12 +109,12 @@ func (db *DB) FilterBlockedResults(messages []Message) []Message {
 }
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.
-func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
-	write.Messages = db.projectSessionBatchMessages(write)
+func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time) SessionBatchWrite {
+	write.Messages = db.projectSessionBatchMessages(write, cutoff)
 	if db.ArchiveContent().OmitsToolContent() {
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
-	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages)
+	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages, cutoff)
 	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
@@ -121,9 +123,13 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 	return write
 }
 
-func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
-	write = db.storageSessionBatchWrite(write)
-	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
+func (db *DB) StorageImportedSessionBatchWrite(ctx context.Context, write SessionBatchWrite) SessionBatchWrite {
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	expired := !cutoff.IsZero() && slices.ContainsFunc(write.Messages, func(m Message) bool {
+		return (len(m.ToolCalls) > 0 || isToolOutputRow(m)) && ToolPayloadExpired(m.Timestamp, cutoff)
+	})
+	write = db.storageSessionBatchWrite(write, cutoff)
+	if !db.UsageOnlyStorage() && (db.ArchiveContent().OmitsToolContent() || expired) {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
@@ -292,6 +298,7 @@ func (db *DB) WriteSessionBatchContext(
 	if len(writes) == 0 {
 		return result, nil
 	}
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -310,7 +317,7 @@ func (db *DB) WriteSessionBatchContext(
 		if err != nil {
 			return result, err
 		}
-		write = db.storageSessionBatchWrite(write)
+		write = db.storageSessionBatchWrite(write, db.ToolPayloadWriteCutoff(ctx))
 		savepoint := fmt.Sprintf("session_batch_%d", i)
 		if _, err := ctxTx.Exec("SAVEPOINT " + savepoint); err != nil {
 			return result, fmt.Errorf(
@@ -424,6 +431,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	if len(writes) == 0 {
 		return result, nil
 	}
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -438,10 +446,23 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 
 	// First for all sessions, because a write also saves images to disk, which a
 	// rollback does not remove.
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	var replacing []string
 	for _, write := range writes {
 		if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
 			result.FailedSessions++
 			result.Errors = append(result.Errors, err)
+			return result, err
+		}
+		if !cutoff.IsZero() && (write.ReplaceMessages || write.ReplaceIfStale) {
+			replacing = append(replacing, write.Session.ID)
+		}
+	}
+	// Capture the old references once, before any member replaces its rows.
+	var images map[string]bool
+	if len(replacing) > 0 {
+		images, err = db.ExpiredToolImageFiles(ctx, cutoff, replacing...)
+		if err != nil {
 			return result, err
 		}
 	}
@@ -450,7 +471,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var messagesWritten int
 		var copyID string
 		if err == nil {
-			write = db.storageSessionBatchWrite(sanitized)
+			write = db.storageSessionBatchWrite(sanitized, cutoff)
 			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
@@ -498,6 +519,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing batch tx: %w", err)
 	}
+	db.RemoveExpiredToolImagesAfterCommit(ctx, images)
 	db.NotifyUsageSessions(writtenUsageIDs)
 	pendingRecallRevocations.Flush()
 	return result, nil
@@ -651,6 +673,7 @@ func (db *DB) writeOneSessionBatchTx(
 	usageOnly bool,
 	prior *sessionCopyData,
 ) (int, error) {
+	start := time.Now()
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err
@@ -935,6 +958,23 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 
+	if elapsed := time.Since(start); elapsed > slowOpThreshold {
+		mode, inserted := "append", len(msgs)
+		switch {
+		case !sessionExists:
+			mode = "initial"
+		case useDiff:
+			mode, inserted = "diff", len(diffPlan.inserts)
+		case replaceMessages:
+			mode = "replace"
+		}
+		var size int64
+		if write.Session.FileSize != nil {
+			size = *write.Session.FileSize
+		}
+		log.Printf("db: session batch agent=%s mode=%s bytes=%d messages=%d inserted=%d updated=%d duration=%s",
+			write.Session.Agent, mode, size, len(write.Messages), inserted, len(diffPlan.Updates), elapsed.Round(time.Millisecond))
+	}
 	if useDiff {
 		return len(write.Messages), nil
 	}

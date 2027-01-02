@@ -8,6 +8,10 @@ the legacy names in the [command migration](commands.md#command-migration).
 
 ## Install
 
+AgentsView works on its own, and even better with the Kenn app, which is free and
+adds persistent tasks, background commit review, and PR triage to your coding
+agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ### Desktop app
 
 On macOS, the easiest way to install the desktop app is with Homebrew Cask:
@@ -111,6 +115,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | i
 The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
+Upgrade with `agentsview update`. It runs the downloaded program with `--help`
+before replacing your copy. If that fails, you keep your current version.
+
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
 writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
 to your bash, zsh, or fish startup files. To leave those files alone, set
@@ -200,10 +207,10 @@ variable.
 A containerized AgentsView sees only agent sessions from directories you
 explicitly bind-mount into the container. Mount each agent's session root
 read-only and point the matching
-[directory env var](/docs/configuration/#session-discovery) at it. Because root
-owns the data volume (`/data`) inside the container, prefer a named Docker
-volume over a host bind mount, or pre-create the host directory with the
-ownership you want.
+[directory env var](/docs/configuration/#session-discovery) at it. The
+container runs as UID and GID 1000, so prefer a named Docker volume for `/data`,
+or create a host directory that this user can write to. See
+[Container user](/docs/configuration/#container-user).
 
 A production-style Compose example lives in the repo at
 [`docker-compose.prod.yaml`](https://github.com/kenn-io/agentsview/blob/main/docker-compose.prod.yaml).
@@ -379,6 +386,7 @@ export QWEN_PROJECTS_DIR=~/custom/qwen/projects
 export QWENPAW_DIR=~/custom/qwenpaw
 export REASONIX_DIR=~/custom/reasonix
 export ROOCODE_DIR=~/custom/roocode
+export ROVO_SESSIONS_DIR=~/custom/rovo/sessions
 export SHELLEY_DIR=~/custom/shelley
 export TRAE_DIR=~/custom/trae/User
 export VISUALSTUDIO_COPILOT_DIR=~/custom/visualstudio-copilot/traces
@@ -421,8 +429,8 @@ Once AgentsView is running, the web UI gives you:
 - **Analytics.** Explore activity heatmaps, tool usage, and velocity charts.
 - **Activity reporting.** Track concurrency, agent-minutes, cost, and session
   rows.
-- **Session export.** Export to standalone HTML, markdown export links for agent
-  handoff, or GitHub Gist.
+- **Session export.** Export to standalone HTML or markdown export links for
+  agent handoff.
 
 For navigation and resume controls, see the [Usage Guide](/docs/usage/). To
 correct project assignments, see the [Data page](/docs/data/) and its opt-in

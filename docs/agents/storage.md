@@ -48,21 +48,25 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
+outside it, as do reads scoped to one session. Usage updates of at most 64
+sessions and counts over at most 65 plan rows also stay outside the lane.
+The lane uses `AcquireBulkRead`
 and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
-lane capped at three concurrent searches. Archive-wide substring, terms, and
-regex content scans share a separate lane capped at three concurrent scans. The
-three FTS slots, three content-scan slots, and three bulk-read slots leave two
-of the eleven reader connections available for quick reads.
+`DB.Search`, archive-wide FTS content searches, and the word lookup in
+archive-wide hybrid searches share three FTS slots. Archive-wide substring,
+terms, and regex content scans share a separate lane capped at three concurrent
+scans. When all three bulk slots are busy, Recent Edits, Recent Reads, and
+Activity share one extra slot. Filling missing usage still requires a bulk slot.
+The pool allows 28 connections, including 16 for read-ahead and two for quick
+reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eleven connections.
+closes with its connection. The serving pool keeps at most 12 idle connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
@@ -85,9 +89,8 @@ memory counters, and `PRAGMA soft_heap_limit` or `hard_heap_limit` therefore do
 nothing in a process that imports it. Do not open SQLite from a package `init`;
 the setting must be applied before SQLite initializes.
 
-The startup worker snapshots freshness for digest-capable providers while it
-holds the archive write lock, before the daemon opens the archive; later passes
-query live state.
+A sole writer can snapshot freshness for digest-capable providers. The daemon
+queries live state during startup because watchers can write between files.
 
 A parser upgrade normally requires a full resync. A parser change that needs a
 full resync must build a fresh database, sync source files, copy orphaned
@@ -126,7 +129,8 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
-  the condition cannot change.
+  the condition cannot change. Reserve an empty data version before each new
+  transcript check so sync can distinguish unchecked sessions from retries.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -144,16 +148,26 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
-When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version. Provider-wide scopes delete their
-providers' skip and failure cache entries. A session condition deletes skip
-entries for sources holding stale sessions and retries failed sources. Skipped
-files with no stored session remain skipped; use a provider-wide scope when a
-parser change can create a session from one. Rows already below the archive
-version are retry markers and also stay stale. Matching sessions whose sources
-are gone keep their old parser version. Session conditions apply to local
-sources; attached archive targets and remote mirror imports continue to reparse
-affected providers in full.
+A writable open stamps sessions from unaffected agents and checks members of
+shared databases. Sync checks individual transcripts as it reaches them and
+stamps unaffected sessions without reparsing them. The version immediately below
+the current one marks failed writes for retry.
+
+Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
+When a disabled provider returns, sync can still check its sessions without
+reparsing unaffected ones. A later data version replaces the starting point, so
+sync rereads sessions the earlier pass hadn't reached.
+
+Provider-wide scopes delete their providers' skip and failure cache entries. A
+session condition deletes skip entries for sources holding stale sessions and
+retries failed sources. Skipped files with no stored session remain skipped; use
+a provider-wide scope when a parser change can create a session from one. Rows
+already below the archive version are retry markers and also stay stale.
+Unchecked sessions whose sources are gone keep their old parser version, except
+that full sync corrects Claude output totals below version 290 from saved
+messages and marks sessions that still need other parser changes for retry.
+Session conditions apply to local sources; attached archive targets and remote
+mirror imports continue to reparse affected providers in full.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and
 notifies open views after each committed batch.
@@ -161,7 +175,7 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon finishes any pending
+reparsing affected sessions in place, the daemon finishes any pending
 visible-text backfill on an active conversation export index. A full,
 authoritative sync pass deletes the key, even when individual sources failed to
 parse. Incremental passes, aborted passes, and passes with provider failures or
@@ -170,9 +184,10 @@ while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
-separately as `writes_paused`. A failed pass can reopen the writer and clear
-`writes_paused` while `upgrade_pending` remains true. Writes that reach a closed
-writer receive HTTP 503 with `Retry-After: 5`.
+separately as `writes_paused`. During a scoped startup upgrade, the daemon keeps
+the writer open for live changes. Manual sync and the daily audit can retry once
+the first attempt finishes. Writes that reach a closed writer receive HTTP 503
+with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load. The daemon's first import raises the live writer to the same
@@ -836,6 +851,10 @@ written.
 - Resync copies archived rows with `ATTACH`, which bypasses the write path.
   `ApplyArchiveContentToCopiedSessionsTx` mirrors the Go projection in SQL for
   the orphan and trash copies. Keep the two in step when either changes.
+- Age-based expiry clears tool inputs, result bodies and event content. Only an
+  explicit tool role or tool-result subtype identifies standalone output.
+  Leave conversation text alone. The `tool_calls.payload_stripped` flag lets
+  later syncs distinguish discarded inputs from missing source data.
 - Copied tool renderings use exact reconstructed text where possible. When
   stored inputs cannot reconstruct a recognizable tool rendering, transcript
   projection keeps the preceding prose and tool label but discards the
@@ -859,12 +878,16 @@ written.
 asset store. It writes each decoded payload to
 `{dataDir}/assets/<sha256hex><ext>` before any UPDATE commits in the session
 transaction. If that transaction fails, complete objects remain unreferenced on
-disk and are reused by a matching retry; there is no automatic cleanup of
-unreferenced assets. An existing object is reused only when its byte count and
-SHA-256 digest match. A missing or corrupt object is replaced while the source
-bytes remain available. The inline block is replaced with an `agentsview_image`
-placeholder whose `image_ref` field holds `asset://<sha256hex><ext>` and whose
-`text` field carries a markdown image
+disk and can be reused by a matching retry. After stripping images or
+permanently deleting sessions, remove unused assets only after the transaction
+commits. Rebuilds under `transcripts` or `usage` must defer cleanup until the
+replacement is installed because both archives share the asset directory.
+
+An existing object is reused only when its byte count and SHA-256 digest match.
+A missing or corrupt object is replaced while the source bytes remain available.
+The inline block is replaced with an `agentsview_image` placeholder whose
+`image_ref` field holds `asset://<sha256hex><ext>` and whose `text` field
+carries a markdown image
 `![Image: <type>, <n> bytes](asset://<sha256hex><ext>)`. The discriminator for
 migrated blocks is `image_ref`. A later keep-mode reparse or full resync can
 restore inline bytes from provider source files. Only the four passive media
@@ -1147,7 +1170,18 @@ SQLite and native PostgreSQL aggregate usage APIs read persisted,
 timezone-specific daily rollups. After a restart, Usage reuses priced rows; a
 later push refreshes changed sessions and their snapshot peers on the next read.
 Pricing changes rebuild affected prices during reads. Pushes do no cache work.
-Per-session detail continues to read archive rows.
+Per-session detail continues to read archive rows. On SQLite, combined usage
+for a session and its subagents reads `usage_facts` for sessions whose facts
+are current and archive rows for the rest. It reads all rows from the archive
+if the cache isn't open yet, its manager is busy, the cache fails, or no reader
+connection comes free within about a second. It never fills the cache.
+PostgreSQL and ClickHouse read their own stores.
+
+On SQLite, the conversation header's cost sums saved daily rollups when every
+session's facts are current. A session whose rollups are missing, stale, or
+can't give its exact cost by source is read from its facts instead (see
+`CurrentSessionTotals`). This read never builds rollups. Combined usage with
+token counts doesn't use them.
 
 PostgreSQL stores its disposable cache under the configured data directory,
 partitioned by a credential-free target fingerprint and the change journal's
@@ -1166,17 +1200,20 @@ establish global journal coverage; later covered reads replay changed sessions
 and missing installs. On SQLite, the first build and repricing can take longer
 than warm reads. Native PostgreSQL serves its direct read instead whenever the
 cache lacks current coverage for the timezone, the catalog or account generation
-changed, or more than 64 sessions changed. A background worker then reads all
-history in that timezone to rebuild the cache and claim coverage; see
-[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 24
-converts SQLite caches from cache formats 21 through 23 and keeps their facts.
-Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
-formats and corrupt or incompatible caches rebuild. A copy failure leaves the
-old cache for a retry on the next launch. Both implementations are co-maintained
-under the same behavior contract: daily usage, top sessions, billed session
-counts, relaxed matching counts, and per-session usage must remain observably
-equal. The `pgtest` complete-result parity fixture is the acceptance boundary.
-Track the PostgreSQL-native optimization in
+changed, or the refresh exceeds the limits below. A read normally refreshes up
+to 64 changed or missing sessions. For ranges without a start date or spanning
+at least one year, it can refresh up to 2,048 sessions if they represent at most
+a quarter of live sessions and contain at most 200,000 messages and usage events
+combined. A [background worker](background-work.md#usage-cache-backfill) handles
+larger updates and claims coverage for the timezone. Cache format 24 converts
+SQLite caches from cache formats 21 through 23 and keeps their facts. Formats 21
+and 22 rebuild daily rollups once; format 23 keeps them. Older formats and
+corrupt or incompatible caches rebuild. A copy failure leaves the old cache for
+a retry on the next launch. Both implementations are co-maintained under the
+same behavior contract: daily usage, top sessions, billed session counts,
+relaxed matching counts, and per-session usage must remain observably equal. The
+`pgtest` complete-result parity fixture is the acceptance boundary. Track the
+PostgreSQL-native optimization in
 [issue #1451](https://github.com/kenn-io/agentsview/issues/1451).
 
 The usage cache filename is derived from its format version and the archive
@@ -1611,9 +1648,22 @@ PostgreSQL stores the same counters at push.
 ### Sidebar tree index
 
 The sidebar's recursive child lookup and parent-only lookups share
-`idx_sessions_parent` on `(parent_session_id, is_automated)`, excluding null
-parents. Writable opens widen the parent-only form that `schema.sql` creates,
-after column migrations, and startup `PRAGMA optimize` gathers its statistics.
+`idx_sessions_parent`, which starts with `(parent_session_id, is_automated)`
+and excludes null parents. Add new sidebar row fields to this index so the
+tree walk can return them without fetching each descendant by ID. Keep the
+teammate expression identical in the query and index to avoid reading first
+messages.
+
+Add new root filter fields to `sessionMessageCountIndexColumns`. The project
+and branch, agent, and machine indexes share those fields. Let SQLite choose
+among them without forcing an index. Keep `idx_sessions_project` narrow so
+title search can skip opening messages outside the result page.
+
+Session saves rewrite these wide indexes, which slows sync. Add a field or widen
+an index only when a measured list-read gain justifies the measured sync cost.
+
+Writable opens widen the parent-only form that `schema.sql` creates,
+after column migrations, and startup gathers its statistics.
 Bulk imports retain the index, and widening it needs no parser resync. Read-only
 opens use whichever form the archive has until a writable open widens it.
 
@@ -1670,10 +1720,21 @@ finishes and `idx_sessions_file_activity` exists; project-filtered requests
 narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
-Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-This considers all archive tables and limits the statistics samples. Statistics
-must cover competing indexes too: analyzing only the metadata index can leave
-SQLite choosing an older index that still reads message bodies. After optimize,
+Writable opens and completed bulk index builds ask SQLite which tables need
+statistics with `PRAGMA optimize = 0x10013`. They also check for full indexes
+whose saved counts differ by more than 10× after an interrupted refresh.
+They analyze missing indexes and confirm growth above 10× using the message
+total. For other tables, count rows only if the highest row ID allows that
+much growth or the table has no row IDs. Shrinkage alone waits for a full
+resync.
+
+On growth, refresh partial indexes first, then full indexes more than 10×
+behind. Analyze tables without a rowid or a full index as a unit. Limit
+samples to 500. The daemon checks growth on a reader and releases the writer
+between scans. Discovery, each scan, and the final reload each get ten
+seconds. A timeout retries only that step with 10% more time.
+
+Skip `*_fts_data` tables during analysis. Afterward,
 the writer raises small `*_fts_data` row estimates and reloads statistics so
 FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
 resync defers this index during import and rebuilds it before the replacement
@@ -1792,8 +1853,8 @@ Substring, terms, and regex searches scan until then. Word search uses
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
-finishes. After a worker completes the reparse, the daemon builds the index
-between syncs. Workers leave an incomplete tool index for the daemon to build.
+finishes. The daemon then builds the index between syncs. Workers leave an
+incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes
@@ -2011,10 +2072,10 @@ own metadata, which is why the docs below call the database a mirror.
   `DELETE ... WHERE session_id IN (...) AND push_version < v` limited to keys
   with no row at `v` or later (`vanishedRowsDeleteSQL`), then session rows. Do
   not delete older rows whose key the push rewrote; `final=1` reads already
-  collapse them, and deleting them writes patch rows. A push that appends to a
-  session that only grew keeps the rows of its stored messages, or of all but
-  the last when only the last changed, and limits that delete, in the tables
-  listed in `messageOrdinalColumn`, to ordinals after the last kept one. A
+  collapse them, and deleting them writes patch rows. A push of a changed
+  session keeps the rows of its leading messages that the hashes on its session
+  row show are unchanged, and limits that delete, in the tables listed in
+  `messageOrdinalColumn`, to ordinals after the last kept one. A
   change to how a push renders a row in those tables must change
   `messageRowsFingerprints` with it, or appends will keep stale rows. A push
   also takes a kept message's usage from the mirror's snapshot
@@ -2248,16 +2309,30 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using GLM-OCR. With
-`local = true`, Kennembed runs the model on the same machine; otherwise the
-daemon calls the configured vLLM service. Data version 234 prevents older builds
-from modifying archives whose prompt-image text they cannot maintain. The daemon
+and offloaded tool-result images and prompt screenshots. With `local = true`,
+the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports
+a visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
+until the daemon restarts. Without `local`, the daemon calls the configured
+vLLM service. Tiny skips images with text from another reader. GLM-OCR rereads
+images tiny read.
+
+Data version 234 prevents older builds from modifying archives whose prompt-image
+text they cannot maintain. The daemon
 caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The
-first enabled pass builds occurrences for existing archives. Extraction passes
-start requests for two minutes; each request stops after Docbank's timeout. Each
-image is read from a copy whose bytes match its hash, and its type is detected
-from those bytes.
+first enabled pass scans one session per transaction so sync can write between
+sessions. A restart resumes the scan after the last saved session. A full rebuild
+starts an unfinished scan over. Image reading starts when the scan finishes.
+
+`paused = true` cancels the occurrence scan or current request and survives
+restarts. The interrupted screenshot stays eligible for a later pass.
+Pausing keeps cached text and mirror matches. `PUT /api/v1/image-text` saves
+`paused` and applies it without a restart. Turning on also saves `enabled`
+and, when no endpoint is set, `local`.
+
+Extraction passes start requests for two minutes; each request stops after
+Docbank's timeout. Each image is read from a copy whose bytes match its hash,
+and its type is detected from those bytes.
 
 Failures are handled by cause:
 
@@ -2277,7 +2352,7 @@ text for that image.
 
 A full archive rebuild preserves cache entries for retained images and rebuilds
 their occurrences. Removing the last occurrence removes its cached text during
-the next pass. Disabling image text and restarting removes cached text and
+the next pass. Setting `enabled = false` and restarting removes cached text and
 mirror matches; re-enabling extracts it again. Usage-only archives do not store
 image text.
 

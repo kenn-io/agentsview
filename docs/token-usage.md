@@ -34,12 +34,12 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
     Assistant**, **Pi**, **Prime Agent**, **Gemini**, **Qwen Code**,
     **OpenClaw**, **QClaw**, **Hermes**, **WorkBuddy**, **Forge**, **Piebald**,
     **Antigravity IDE/CLI**, **Zed**, **VS Code Copilot**, **Visual Studio
-    Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**,
+    Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**, **Alma**,
     **StepCode**, and **Direct API** usage files. Coverage also includes
     **Cline CLI**, **Tencent CodeBuddy CN**, **Augure Code**, **Open
-    Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Muse
-    Code**, and **Factory Droid**, and reads **DeepSeek Harness** formats
-    through version 3.
+    Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Pi
+    Roam**, **Muse Code**, and **Factory Droid**, and reads **DeepSeek
+    Harness** formats through version 3.
 
     A reply that a Command Code or Pi fork copied from its original counts
     toward the original session and its project; the fork counts only its own
@@ -792,7 +792,8 @@ analytics summary, that flag adds `model_aliases` for the picker while keeping
 the model list raw. When aliases are configured, grouped usage summaries omit
 `schema_version` and `pricing`, and `unpricedModels` keeps the original model
 names, both for the range and for each day. Without the flag, responses,
-`usage daily`, exports, and MCP keep raw model names and raw `pricing.models` entries.
+`usage daily`, exports, and MCP keep raw model names. Raw `pricing.models` entries
+stay in responses that include `pricing`; MCP `get_usage_summary` does not.
 
 ### Posit Assistant billing
 
@@ -1551,16 +1552,16 @@ take time. `usage statusline` always reads the local archive even when a
 
 ## Source freshness
 
-`usage daily` reads committed archive data. When it starts a daemon, routine
-source ingestion runs after the daemon is ready. If your report must include
-new source changes, run `agentsview source sync` first. Full parser rebuilds
-continue serving the retained archive with a stale warning. Scoped upgrades
-serve saved rows while affected agents reparse. Schema repairs finish before
-the daemon serves requests.
+`usage daily` reads committed archive data, and when it starts a daemon,
+routine source ingestion runs after the daemon is ready. If your report must
+include new source changes, run `agentsview source sync` first. Schema repairs
+finish before the daemon serves requests. During a scoped upgrade, the daemon
+serves saved rows while affected agents reparse; during a full parser rebuild,
+it continues serving the retained archive with a stale warning.
 
 `usage statusline` reads saved archive totals without waiting for startup
-ingestion, both during routine startup and during a full parser rebuild.
-Sessions imported later can appear on a later refresh. During a full parser
+ingestion, both during routine startup and during a full parser rebuild, so
+sessions imported later can appear on a later refresh. During a full parser
 rebuild, statusline reads the retained archive with a stale warning. The
 daemon's file watcher handles later source changes.
 

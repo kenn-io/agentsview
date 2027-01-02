@@ -118,9 +118,9 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 		zone.installRevision == zone.installSeq && zone.pricing == catalog {
 		return verifyUsageResetEpoch(ctx, cache.DB, zone.resetEpoch)
 	}
-	stamps := make([][2]int64, 0, len(installs))
-	for _, install := range installs {
-		stamps = append(stamps, [2]int64{install.ID, install.InstallRevision})
+	stamps := make([][2]any, 0, len(installs))
+	for sessionID, install := range installs {
+		stamps = append(stamps, [2]any{sessionID, install.InstallRevision})
 	}
 	encoded, err := json.Marshal(stamps)
 	if err != nil {
@@ -143,10 +143,13 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 			SELECT 1 FROM usage_rollup_installs WHERE timezone_id = (
 				SELECT id FROM usage_rollup_timezones WHERE timezone_key = ?)
 			AND install_revision >= ? AND source_pricing <> ?)
-		-- Every checked install must survive unchanged, including after rowid reuse.
-		AND (SELECT COUNT(*) FROM json_each(?) expected
-			JOIN usage_rollup_installs i ON i.id = json_extract(expected.value, '$[0]')
-			AND i.install_revision = json_extract(expected.value, '$[1]')) = ?
+		-- A newer install for the same session also counts. Exclude the revision
+		-- from index selection so each lookup seeks by timezone and session.
+		AND (SELECT COUNT(*) FROM json_each(?) expected WHERE EXISTS (
+			SELECT 1 FROM usage_rollup_installs i
+			WHERE i.timezone_id = (SELECT id FROM usage_rollup_timezones WHERE timezone_key = ?)
+			AND i.session_id = json_extract(expected.value, '$[0]')
+			AND +i.install_revision >= json_extract(expected.value, '$[1]'))) = ?
 		-- Advance an existing claim with the captured revision, sequence, and catalog.
 		ON CONFLICT(timezone_key) DO UPDATE SET
 			change_revision = excluded.change_revision,
@@ -156,7 +159,7 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 		WHERE usage_rollup_timezones.change_revision IS ?
 			AND usage_rollup_timezones.change_install_revision = ?`,
 		identity.Key, identity.Name, identity.IntervalFingerprint, revision, identity.Key, zone.installSeq, revision, zone.installSeq, catalog,
-		zone.resetEpoch, identity.Key, zone.installSeq, catalog, string(encoded), len(stamps), zone.revision, zone.installRevision)
+		zone.resetEpoch, identity.Key, zone.installSeq, catalog, string(encoded), identity.Key, len(stamps), zone.revision, zone.installRevision)
 	return err
 }
 
@@ -207,7 +210,11 @@ func (store *Usage) prepareJournaledUsageWindowWithPricing(ctx context.Context, 
 		if err != nil {
 			return UsagePreparedWindow{}, false, err
 		}
-		snapshot, err := store.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+		capture := store.captureUsageSnapshot
+		if kind == UsageQueryKindToken {
+			capture = store.captureBulkUsageSnapshot
+		}
+		snapshot, err := capture(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 			snapshot.Intervals = usageQueryIntervals(filter)
 			if kind == UsageQueryKindToken {
 				if err := loadUsageSnapshotSessions(ctx, tx, window, filter, true, snapshot); err != nil {
@@ -241,14 +248,17 @@ func (store *Usage) prepareJournaledUsageWindowWithPricing(ctx context.Context, 
 			return UsagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 		}
 	}
-	if summarizer, ok := store.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
+	limit := usageDeferredRefreshLimit
+	summarizer, ok := store.usageSource.(UsageChangeSummarizer)
+	if ok && usageWorkDeferred(ctx) {
+		limit = usageJournalRefreshLimit(filter)
 		// Check the batch size before capturing its source metadata. The
 		// capture separately checks the pricing and account revisions.
 		changes, err := summarizer.SummarizeUsageChanges(ctx, zone.revision.Int64)
 		if err != nil {
 			return UsagePreparedWindow{}, false, err
 		}
-		if changes.Sessions+len(lost) > usageDeferredRefreshLimit {
+		if changes.Sessions+len(lost) > limit {
 			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
 		}
 	}
@@ -266,12 +276,27 @@ func (store *Usage) prepareJournaledUsageWindowWithPricing(ctx context.Context, 
 		return UsagePreparedWindow{Snapshot: snapshot, claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
 	if usageWorkDeferred(ctx) {
-		ready, err := cache.usageRefreshReady(ctx, zone.id, refreshIDs, snapshot.CursorHighWater)
+		if len(refreshIDs) > limit {
+			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+		}
+		ready, err := cache.usageAccountRefreshReady(ctx, zone.id, snapshot.CursorHighWater)
 		if err != nil {
 			return UsagePreparedWindow{}, false, err
 		}
 		if !ready {
 			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+		}
+		if len(refreshIDs) > usageDeferredRefreshLimit {
+			// Even a one-row append requires reading the entire session.
+			// Use the captured IDs, including missing installs, not the
+			// earlier journal estimate. Fill still verifies source versions.
+			fits, err := summarizer.UsageRefreshFits(ctx, refreshIDs, 200_000)
+			if err != nil {
+				return UsagePreparedWindow{}, false, err
+			}
+			if !fits {
+				return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+			}
 		}
 	}
 	captureDuration := time.Since(started)
@@ -330,15 +355,31 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 		return store.captureExternalJournaledUsageWindow(ctx, filter, cursor, databaseID, zone, lost, window)
 	}
 	var refresh usageQuerySnapshot
-	refreshIDs := make([]string, 0)
-	trusted := false
-	snapshot, err := store.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+	var refreshIDs []string
+	var trusted bool
+	bulk := !kind.readsJournaledTotals()
+	needsBulk := errors.New("usage window requires a bulk read")
+	read := func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		if snapshot.DatabaseID != databaseID {
 			return errUsageCacheSourceChanged
 		}
 		trusted = usageZoneTrusted(zone, snapshot)
 		if !trusted {
+			if !bulk {
+				return needsBulk
+			}
 			return captureUsageQueryFrom(ctx, tx, filter, kind, snapshot)
+		}
+		if !bulk && zone.revision.Int64 < snapshot.ChangeRevision {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
+				SELECT 1 FROM usage_session_changes WHERE revision > ? AND revision <= ? LIMIT ?
+			)`, zone.revision.Int64, snapshot.ChangeRevision, usageDeferredRefreshLimit+1).Scan(&count); err != nil {
+				return err
+			}
+			if count > usageDeferredRefreshLimit {
+				return needsBulk
+			}
 		}
 		changes, err := db.LoadSessionJournalChanges(ctx, tx, "usage_session_changes", "usage", zone.revision.Int64, snapshot.ChangeRevision)
 		if err != nil {
@@ -348,6 +389,9 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 		refreshIDs = append(refreshIDs, lost...)
 		slices.Sort(refreshIDs)
 		refreshIDs = slices.Compact(refreshIDs)
+		if !bulk && len(refreshIDs) > usageDeferredRefreshLimit {
+			return needsBulk
+		}
 		refresh = *snapshot
 		if err := loadUsageSnapshotSessions(ctx, tx, refreshIDs, filter, false, &refresh); err != nil {
 			return err
@@ -378,7 +422,17 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 			return tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(COALESCE(cache_source_id, id)),0) FROM cursor_usage_events`).Scan(&snapshot.CursorHighWater)
 		}
 		return nil
-	})
+	}
+	if !bulk {
+		snapshot, err := store.captureUsageSnapshot(ctx, filter, read)
+		if !errors.Is(err, needsBulk) {
+			return snapshot, refresh, refreshIDs, trusted, err
+		}
+		// Release the archive reader before waiting, then take a fresh snapshot.
+		bulk = true
+		refresh, refreshIDs, trusted = usageQuerySnapshot{}, nil, false
+	}
+	snapshot, err := store.captureBulkUsageSnapshot(ctx, filter, read)
 	return snapshot, refresh, refreshIDs, trusted, err
 }
 

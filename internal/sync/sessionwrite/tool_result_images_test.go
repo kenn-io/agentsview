@@ -1,7 +1,10 @@
 package sessionwrite
 
 import (
+	"crypto/sha256"
+	"encoding"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +15,139 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+const sharedImage = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+
+func prepareImageReupload(t *testing.T, w *Writer) ([]db.SessionBatchWrite, string) {
+	t.Helper()
+	ctx := t.Context()
+	d := w.DB
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	old := []db.SessionBatchWrite{{
+		Session:         db.Session{ID: "old", Agent: "claude", Machine: "local", Project: "example"},
+		ReplaceMessages: true, Messages: []db.Message{{
+			SessionID: "old", Role: "assistant", Timestamp: "2024-01-01T00:00:00Z",
+			ToolCalls: []db.ToolCall{{ToolUseID: "old-call", ToolName: "Read", ResultContent: sharedImage}},
+		}},
+	}}
+	_, err := d.WriteSessionBatchAtomic(ctx, old)
+	require.NoError(t, err)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	return old, files[0].Name()
+}
+
+func TestStagedImageDuringReupload(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"event", "fork event", "fork summary"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			testStagedImageDuringReupload(t, source)
+		})
+	}
+}
+
+func testStagedImageDuringReupload(t *testing.T, source string) {
+	t.Helper()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	w := newTestWriter(t, d, &Writer{Machine: "local", ToolResultImages: config.ToolResultImagesOffload})
+	old, name := prepareImageReupload(t, w)
+	sink, err := NewCodexStagingSink(ctx, t.TempDir(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sink.Close()) })
+	sink.Database, sink.ToolResultImages = d, w.ToolResultImages
+	sink.AppendMessage(parser.ParsedMessage{
+		Role: parser.RoleAssistant, Timestamp: time.Now(),
+		ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read"}},
+	})
+	sink.AppendToolResultEvent(ctx, "call", nil, parser.ParsedToolResultEvent{
+		ToolUseID: "call", Source: "function_call_output", Content: sharedImage,
+	})
+	require.NoError(t, sink.Err())
+	hash, err := sha256.New().(encoding.BinaryMarshaler).MarshalBinary()
+	require.NoError(t, err)
+	pw := PendingWrite{
+		Sess: parser.ParsedSession{ID: "new", Agent: parser.AgentCodex, MessageCount: 1},
+		Msgs: sink.Messages(), Staged: sink,
+		Checkpoint: []byte("cursor"), CheckpointHashState: hash, CheckpointAnchorDigest: "anchor",
+	}
+	write := db.SessionBatchWrite{
+		Session:  db.Session{ID: "new", Agent: "codex", Machine: "local", Project: "example"},
+		Messages: ToDBMessages(pw, nil), ReplaceMessages: true, ToolResultImages: &w.ToolResultImages,
+	}
+	if source != "event" {
+		call := &write.Messages[0].ToolCalls[0]
+		call.ResultContent = sharedImage
+		if source == "fork event" {
+			call.ResultEvents[0].Content = sharedImage
+		} else {
+			call.ResultEvents = nil
+		}
+		require.NoError(t, sink.stageForkCall(ctx, db.StagedToolCallKey("call", 0), write.Messages[0].Timestamp, call))
+	}
+	// Interleave the re-upload at checkpoint preparation, before the staged write takes the lock.
+	path := filepath.Join(d.AssetsDir(), name)
+	reuploaded := false
+	w.PathRewriter = func(source string) string {
+		_, err := d.WriteSessionBatchAtomic(ctx, old)
+		require.NoError(t, err)
+		require.NoFileExists(t, path)
+		reuploaded = true
+		return source
+	}
+	require.NoError(t, w.writeStagedFullParse(ctx, write.Session, write.Messages, pw, &write))
+	require.True(t, reuploaded)
+	msgs, err := d.GetAllMessages(ctx, "new")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	require.Contains(t, msgs[0].ToolCalls[0].ResultContent, "asset://"+name)
+	require.FileExists(t, path)
+}
+
+func TestIncrementalImageDuringReupload(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	w := newTestWriter(t, d, &Writer{Machine: "local", ToolResultImages: config.ToolResultImagesOffload})
+	old, name := prepareImageReupload(t, w)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "new", Agent: "claude", Machine: "local", Project: "example"}))
+	done := make(chan error, 1)
+	_, err := d.WriteSessionBatchAtomic(ctx, old, func() error {
+		// The NUL lets us observe preparation while the upload still owns the writer lock.
+		go func() {
+			done <- w.WriteIncremental(ctx, &IncrementalUpdate{
+				SessionID: "new", Agent: parser.AgentClaude, Machine: "local", Project: "example", MsgCount: 1,
+				Msgs: []parser.ParsedMessage{{
+					Role: parser.RoleAssistant, Content: "reply\x00", Timestamp: time.Now(),
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolUseID: "new-call", ToolName: "Read", ResultEvents: []parser.ParsedToolResultEvent{{
+							ToolUseID: "new-call", Source: "tool", Status: "completed", Content: sharedImage,
+						}},
+					}},
+				}},
+			})
+		}()
+		assert.Eventually(t, func() bool {
+			var stats AnomalyStats
+			w.Anomalies.MergeInto(&stats)
+			return stats.Sanitize.ControlCharsStripped > 0
+		}, 5*time.Second, time.Millisecond)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	msgs, err := d.GetAllMessages(ctx, "new")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	require.Contains(t, msgs[0].ToolCalls[0].ResultContent, "asset://"+name)
+	require.FileExists(t, filepath.Join(d.AssetsDir(), name))
+}
 
 func TestDropPolicyNoResyncChurn(t *testing.T) {
 	t.Parallel()
@@ -156,7 +292,7 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 	})
 
 	bulkID := "engine-policy-bulk"
-	bulk := writer.WriteBatchBulkWithOutcome([]PendingWrite{{
+	batch := []PendingWrite{{
 		Sess: parser.ParsedSession{
 			ID: bulkID, Project: "project", Machine: "local",
 			Agent: parser.AgentClaude, StartedAt: time.Unix(1, 0),
@@ -171,7 +307,8 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 				}},
 			}},
 		}},
-	}}, true)
+	}}
+	bulk := writer.WriteBatchBulkWithOutcome(batch, true)
 	require.Equal(t, 1, bulk.WrittenSessions)
 	require.Equal(t, 0, bulk.FailedSessions)
 
@@ -182,18 +319,19 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 	assert.Equal(t, want, messages[0].ToolCalls[0].ResultContent)
 	assert.Equal(t, len(want), messages[0].ToolCalls[0].ResultContentLength)
 
-	appendMessages := append([]db.Message(nil), messages...)
-	appendMessages = append(appendMessages, db.Message{
-		SessionID: bulkID, Ordinal: 1, Role: "assistant",
-		ToolCalls: []db.ToolCall{{
-			ToolUseID: "append-call", ResultContent: raw,
-			ResultEvents: []db.ToolResultEvent{{
+	batch[0].Msgs = append(batch[0].Msgs, parser.ParsedMessage{
+		Ordinal: 1, Role: parser.RoleAssistant, Content: "next",
+		ToolCalls: []parser.ParsedToolCall{{
+			ToolUseID: "append-call", ToolName: "Bash", Category: "Bash",
+			ResultEvents: []parser.ParsedToolResultEvent{{
 				ToolUseID: "append-call", Source: "tool", Status: "completed",
 				Content: raw,
 			}},
 		}},
 	})
-	require.NoError(t, writer.writeMessages(t.Context(), bulkID, appendMessages))
+	appended := writer.WriteBatchContext(t.Context(), batch, ModeDefault, false)
+	require.NoError(t, appended.Err)
+	require.Equal(t, 1, appended.WrittenSessions)
 
 	messages, err = database.GetAllMessages(t.Context(), bulkID)
 	require.NoError(t, err)

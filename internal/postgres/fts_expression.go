@@ -26,6 +26,10 @@ func pgFTSExpression(pattern, column string, pb *paramBuilder, op string) (strin
 func pgFTSSQL(expr *db.FTSExpr, column string, pb *paramBuilder, op string) string {
 	if expr.Op == "term" {
 		if op != "" && cjkOperand.MatchString(expr.Term) {
+			// Base64 cannot contain CJK. Keep using the raw PGroonga index.
+			if column == pgDialogueText {
+				column = dialogueColumn
+			}
 			return cjkText(column) + op + pb.add(expr.Term)
 		}
 		return column + " ILIKE '%'||" + pb.add(escapeLike(expr.Term)) + "||'%' ESCAPE E'\\\\'"

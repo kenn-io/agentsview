@@ -60,7 +60,7 @@ it.
 - **Conversation memory.** Claude Code and Codex setup lets agents search past
   decisions and cite source messages; see
   [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route).
-- **Export.** Save sessions as HTML or publish to GitHub Gist.
+- **Export.** Save sessions as standalone HTML or Markdown.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
 The [changelog](https://agentsview.io/docs/changelog/) lists what each release
@@ -106,6 +106,10 @@ Or install the CLI from [PyPI](https://pypi.org/project/agentsview/):
 ```bash
 uv tool install agentsview   # or: pip install agentsview
 ```
+
+AgentsView works on its own, and even better with the Kenn app, which is free
+and adds persistent tasks, background commit review, and PR triage to your
+coding agents. [Join the private beta](https://kenn.io/#waitlist).
 
 ## Quick Start
 
@@ -195,8 +199,9 @@ The image listens on `0.0.0.0` inside the container and requires bearer-token
 authentication. Those defaults come from environment variables, so flags you
 pass, such as `--port 9000`, keep them. On first start the image generates a
 token and stores it in `/data/config.toml`; read it with
-`docker exec <container> grep auth_token /data/config.toml`, or supply your own
-through a mounted secret file named by `AGENTSVIEW_AUTH_TOKEN_FILE`. See the
+`docker cp <container>:/data/config.toml - | tar -xO | grep auth_token`, or
+supply your own through a mounted secret file named by
+`AGENTSVIEW_AUTH_TOKEN_FILE`. See the
 [container deployment guide](https://agentsview.io/docs/configuration/#container-deployment)
 for every variable.
 
@@ -208,9 +213,10 @@ docker compose -f docker-compose.prod.yaml up -d
 
 The included compose file persists the agentsview data directory in a named
 volume and mounts Claude, Codex, Forge, and OpenCode session roots read-only.
-The container runs as root, so prefer a named volume for `/data` over a host
-bind mount; if you do bind-mount, pre-create the directory with the desired
-ownership to avoid root-owned files in your home directory.
+The container runs as UID and GID 1000, which must be able to read your session
+directories and write `/data`. If `id -u` prints another number, or an older
+image created your data volume as root, see
+[Container user](https://agentsview.io/docs/configuration/#container-user).
 
 The examples publish the UI on loopback only (`127.0.0.1`), and every request
 needs the bearer token. Publish the port beyond localhost only intentionally.
@@ -364,6 +370,7 @@ local Amp thread JSON files.
 | Agent                 | Session Directory                                                                                                                                                                                                                                    |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | `<repo>/.aider.chat.history.md` (per repo; opt in with `AIDER_DIR` or `agents.aider.dirs`)                                                                                                                                                           |
+| Alma                  | `~/Library/Application Support/alma/` (macOS), `~/.config/alma/` (Linux), `%APPDATA%\alma\` (Windows), `~/.local/share/alma/` (server)                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/` (historical local thread JSON only)                                                                                                                                                                                    |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                                                                                                                |
 | Augure Desktop        | `~/.augure-desktop/` (macOS/Linux), `%LOCALAPPDATA%\augure-desktop\` (Windows)                                                                                                                                                                       |
@@ -403,6 +410,7 @@ local Amp thread JSON files.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                                                                                                              |
 | Muse Code             | `~/.local/share/muse/sessions/` (`$XDG_DATA_HOME/muse/sessions/` when `XDG_DATA_HOME` is set)                                                                                                                                                        |
 | Muse Personal         | `~/agents/agent-<uuid>/sessions/` on your Muse's hosted machine                                                                                                                                                                                      |
+| Octop                 | `~/.octop/octop.db` (`$OCTOP_HOME/octop.db` when `OCTOP_HOME` is set)                                                                                                                                                                                |
 | OpenClaw              | `~/.openclaw/agents/`                                                                                                                                                                                                                                |
 | OpenCode              | `~/.local/share/opencode/`                                                                                                                                                                                                                           |
 | Open Code Review      | `~/.opencodereview/sessions/`                                                                                                                                                                                                                        |
@@ -412,6 +420,7 @@ local Amp thread JSON files.
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                                                                                                             |
 | Omnigent              | `~/.omnigent/chat.db`                                                                                                                                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                                                                                                              |
+| Pi Roam               | `~/Library/Application Support/Pi/pis/` (macOS), `~/.local/share/pi/pis/` (Linux), `~/AppData/Local/Pi/pis/` (Windows)                                                                                                                               |
 | fx                    | `~/.fx/sessions/`                                                                                                                                                                                                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                                                                                                                   |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                                                                                                           |
@@ -427,6 +436,7 @@ local Amp thread JSON files.
 | QwenPaw               | `~/.copaw/workspaces/`, `~/.qwenpaw/workspaces/`                                                                                                                                                                                                     |
 | Reasonix              | `~/.reasonix/`, `%APPDATA%\\reasonix\\` (Windows)                                                                                                                                                                                                    |
 | RooCode               | `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (macOS), `~/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (Linux), `%APPDATA%\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\` (Windows) |
+| Rovo CLI              | `~/.rovo/sessions/` and `~/.rovodev/sessions/` (Rovo Dev CLI)                                                                                                                                                                                        |
 | VSCode Copilot        | `~/Library/Application Support/Code/User/` (macOS)                                                                                                                                                                                                   |
 | Visual Studio Copilot | `%LOCALAPPDATA%\\Temp\\VSGitHubCopilotLogs\\traces\\` (Windows), `~/Library/Caches/VSGitHubCopilotLogs/traces/` (macOS), `~/.cache/VSGitHubCopilotLogs/traces/` (Linux)                                                                              |
 | Windsurf              | `~/Library/Application Support/Windsurf/User/` (macOS), `~/.config/Windsurf/User/` (Linux), `%APPDATA%\\Windsurf\\User\\` (Windows)                                                                                                                  |
@@ -808,8 +818,8 @@ make e2e            # Playwright E2E tests
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
 testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
-the shared `archivedb.Store` read queries for relative comparison. The default fixture
-is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
+the shared `archivedb.Store` read queries for relative comparison. The default
+fixture is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
 `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
 non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.

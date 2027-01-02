@@ -224,7 +224,7 @@ func (s *stubGetService) Messages(context.Context, string, service.MessageFilter
 	panic("Messages not expected")
 }
 
-func (s *stubGetService) ToolCalls(context.Context, string) (*service.ToolCallList, error) {
+func (s *stubGetService) ToolCalls(context.Context, string, service.ToolCallsFilter) (*service.ToolCallList, error) {
 	panic("ToolCalls not expected")
 }
 

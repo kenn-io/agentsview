@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
         if: github.event_name == 'push' && !github.event.forced
 
       # The last green commit must be an ancestor of this one, so fetch the
@@ -132,14 +132,34 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Check go-sqlite3 fork pin
+        run: |
+          go mod edit -json | jq -e '
+            "github.com/mattn/go-sqlite3" as $driver |
+            [.Require[] | select(.Path == $driver) | .Version] as $required |
+            all(.Replace[]? | select(.Old.Path == $driver); [.Old.Version] == $required)
+              or error("Rebase the fork onto the required go-sqlite3 version and update both sides of the replace directive, or remove it once the required release includes mattn/go-sqlite3#1520")
+          '
+
+      - name: Resolve linter version
+        id: linter
+        run: |
+          version="$(sed -n 's/^FASTGCL_VERSION := //p' Makefile)"
+          echo "version=${version:?Makefile sets no FASTGCL_VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Restore Go caches
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint
+          # Another linter version cannot use the old results or the old binary.
+          group: lint-${{ steps.linter.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
           owner: "true"
-          extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
+          # Every package merged since the last save is linted again.
+          hourly: "true"
+          extra-path: |
+            ${{ env.GOLANGCI_LINT_CACHE }}
+            ${{ github.workspace }}/custom-gcl
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -147,9 +167,13 @@ jobs:
           make sqlite-vec-header
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
+      # The cache key covers what the binary is built from, but the checkout is
+      # newer than a restored binary, and make would build it again.
       - name: Install lint tools
         id: lint_tools
-        run: kit-retry 3 5 make nilaway-golangci-build
+        run: |
+          if [ -x custom-gcl ]; then touch custom-gcl; fi
+          kit-retry 3 5 make nilaway-golangci-build
 
       - name: Fetch Go checkers
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-workflow-retries lint-config-check lint-sql lint-huma
@@ -179,8 +203,15 @@ jobs:
         if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
         run: make lint-huma
 
+      - name: Test the module cache trim
+        if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
+        run: bash scripts/trim-modules_test.sh
+
       - name: Save Go caches
+        continue-on-error: true
         uses: $/.github/actions/go-cache-save
+        with:
+          trim-modules: "true"
 
   frontend:
     env:
@@ -212,7 +243,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -292,7 +323,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -320,7 +351,8 @@ jobs:
         run: |
           # apt has no time limit of its own, so a stalled mirror would use up the
           # whole job. Stop each attempt and try again.
-          kit-retry 3 5 sudo timeout 60 apt-get update
+          # A slow mirror needs over a minute for the package lists.
+          kit-retry 2 5 sudo timeout 180 apt-get update
           kit-retry 3 5 sudo timeout 60 apt-get install -y --no-install-recommends zsh fish
 
       - name: Run shell script tests
@@ -371,7 +403,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ matrix.testSet == 'windows-other' || (runner.os == 'Linux' && matrix.testSet == 'linux') || runner.os == 'macOS' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -774,7 +806,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -865,7 +897,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -910,7 +942,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Configure Docker Hub mirror
         run: *docker-mirror-config
@@ -929,7 +961,7 @@ jobs:
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
           # renovate: datasource=docker
-          image="clickhouse/clickhouse-server:26.8"
+          image="clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
@@ -1145,7 +1177,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'

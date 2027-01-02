@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -12,8 +14,7 @@ import (
 const (
 	ArtifactLocalInstallationStateKeyForTest          = artifactLocalInstallationStateKey
 	AttachToolCallBatchSizeForTest                    = attachToolCallBatchSize
-	AuditAutomatedMatchingHashSQLForTest              = auditAutomatedMatchingHashSQL
-	AutomationAuditPrefixBytesForTest                 = automationAuditPrefixBytes
+	FlaggedAutomationIDsSQLForTest                    = flaggedAutomationIDsSQL
 	BackfillSyncMarkerSQLForTest                      = backfillSyncMarkerSQL
 	ClearAutomationAuditSQLForTest                    = clearAutomationAuditSQL
 	DeferredMaintenanceStatsKeyForTest                = deferredMaintenanceStatsKey
@@ -27,6 +28,7 @@ const (
 	SourceFreshnessSessionsQueryForTest               = sourceFreshnessSessionsQuery
 	SqliteSessionIDTailExprForTest                    = sqliteSessionIDTailExpr
 	StagedAttachNameForTest                           = stagedAttachName
+	MessageFTSBatchSQLForTest                         = messageFTSBatchSQL
 	SubstringBuildCursorKeyForTest                    = substringBuildCursorKey
 	ToolCallFieldBackfillStatsKeyForTest              = toolCallFieldBackfillStatsKey
 	ToolCallFilesSelectForTest                        = toolCallFilesSelect
@@ -41,7 +43,8 @@ const (
 
 var (
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
-	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
+	AuditAutomatedBatchLockedForTest                    = (*DB).auditAutomatedBatchLocked
+	ApplyToolCallResultUpdateTxForTest                  = (*DB).applyToolCallResultUpdateTx
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
 	BackfillToolCallAgentStateTxForTest                 = backfillToolCallAgentStateTx
@@ -70,6 +73,8 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
+	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
@@ -82,6 +87,7 @@ var (
 	UsageCounterFillPendingForTest                      = usageCounterFillPending
 	UsageSessionCoveringIndexColumnsForTest             = usageSessionCoveringIndexColumns
 	ValidateDataVersionScopesForTest                    = validateDataVersionScopes
+	WriterHoldLogAfterForTest                           = &writerHoldLogAfter
 )
 
 // UseSmallLimitsForTest keeps the limits that tests cross with real data small.
@@ -176,6 +182,10 @@ func (db *DB) LoadSessionMirrorSnapshotForTest(ctx context.Context, id string, a
 
 func (db *DB) LogOpenReadsForTest() { db.reads.logOpenReads() }
 
+func SetToolSubstringSmallBatchBytesForTest(n int64) (restore func()) {
+	return swapForTest(&toolSubstringSmallBatchBytes, n)
+}
+
 func SetToolSubstringLargeBatchBytesForTest(n int64) (restore func()) {
 	return swapForTest(&toolSubstringLargeBatchBytes, n)
 }
@@ -204,4 +214,15 @@ type WALStallTrackerForTest struct{ tracker walStallTracker }
 func (t *WALStallTrackerForTest) Observe(p WALProgressForTest) (WALStallForTest, bool) {
 	stall, ok := t.tracker.observe(p.progress)
 	return WALStallForTest{stall.attempts, stall.logPages, stall.unmovedPages}, ok
+}
+
+func (db *DB) StampUnaffectedSessionsForTest(ctx context.Context, ids []string, from int) (bool, error) {
+	return db.stampUnaffectedSessions(ctx, ids, from)
+}
+
+func ShortenBackupDrainForTest(t *testing.T) {
+	t.Helper()
+	drain, retry := backupDrainTimeout, backupDrainRetryDelay
+	backupDrainTimeout, backupDrainRetryDelay = 10*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { backupDrainTimeout, backupDrainRetryDelay = drain, retry })
 }

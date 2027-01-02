@@ -296,7 +296,7 @@ func TestGetChildSessions(t *testing.T) {
 	coretest.InsertSession(t, d.DB, "child-fork", "proj", func(s *db.Session) {
 		s.ParentSessionID = new("parent-1")
 		s.RelationshipType = "fork"
-		s.StartedAt = new("2024-06-01T10:20:00Z")
+		s.StartedAt = new("2024-06-01T10:10:00Z")
 		s.EndedAt = new("2024-06-01T10:30:00Z")
 		s.MessageCount = 2
 	})
@@ -328,7 +328,7 @@ func TestGetChildSessions(t *testing.T) {
 		)
 		coretest.RequireNoError(t, err, "GetChildSessions")
 		require.Len(t, children, 3, "expected 3 visible children")
-		// Ordered by started_at ascending.
+		// Break equal start times by ID, even when inserted in reverse order.
 		wantIDs := []string{"child-sub", "child-cont", "child-fork"}
 		for i, want := range wantIDs {
 			assert.Equal(t, want, children[i].ID,
@@ -969,11 +969,16 @@ func TestMigration_TerminationStatusColumn(t *testing.T) {
 	coretest.RequireNoError(t, err, "raw open")
 
 	// SQLite supports DROP COLUMN as of 3.35; the in-tree driver is
-	// recent enough. Drop the index and the triggers that reference the
+	// recent enough. Drop the indexes and the triggers that reference the
 	// column first since SQLite blocks dropping a column referenced by an
 	// index or a trigger.
-	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_sessions_termination_status`)
-	coretest.RequireNoError(t, err, "drop termination_status index")
+	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_sessions_termination_status;
+		DROP INDEX idx_sessions_message_count;
+		DROP INDEX idx_sessions_parent;
+		DROP INDEX idx_sessions_agent;
+		DROP INDEX idx_sessions_machine;
+		DROP INDEX idx_sessions_project_git_branch`)
+	coretest.RequireNoError(t, err, "drop termination_status indexes")
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS artifact_sessions_update_queue`)
 	coretest.RequireNoError(t, err, "drop artifact_sessions_update_queue trigger")
 	_, err = conn.ExecContext(t.Context(), db.UsageChangeJournalTriggerDropsSQL)

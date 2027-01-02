@@ -118,6 +118,12 @@ var (
 		"find":          "Read",
 	}
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
+	mdLineEndings  = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	// A < that starts HTML, and one that starts a tag this export writes.
+	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
+	mdInlineTagRe  = regexp.MustCompile(`^<(?:[!?]|/?[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=[\s>]*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*/?>)`)
+	mdBlockStartRe = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*$`)
+	mdExportTagRe  = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|tool_body|tool_result|arguments)(?:[\s/>]|$))`)
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 )
 
@@ -217,6 +223,10 @@ func renderMarkdownChildSession(
 	b.WriteString("\n")
 }
 
+func (seg markdownSegment) isProse() bool {
+	return seg.Type == markdownSegmentText || seg.Type == markdownSegmentFold
+}
+
 func renderMarkdownMessage(
 	b *strings.Builder,
 	tree *SessionTree,
@@ -230,9 +240,15 @@ func renderMarkdownMessage(
 	segments := parseMarkdownSegments(*msg, tree.Session.Agent, opts.filtering())
 	visible := segments[:0]
 	for _, seg := range segments {
-		if markdownBlockVisible(*msg, seg, opts.Hide) {
-			visible = append(visible, seg)
+		if !markdownBlockVisible(*msg, seg, opts.Hide) {
+			continue
 		}
+		// A hidden block can turn indented code into a paragraph continuation.
+		if len(visible) > 0 && seg.isProse() && visible[len(visible)-1].isProse() {
+			visible[len(visible)-1].Content += "\n" + seg.Content
+			continue
+		}
+		visible = append(visible, seg)
 	}
 	if len(segments) > 0 && len(visible) == 0 || len(segments) == 0 && !markdownBlockVisible(*msg, markdownSegment{Type: markdownSegmentText}, opts.Hide) {
 		return
@@ -269,8 +285,9 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(escapeXMLText(seg.Content))
-			b.WriteString("\n")
+			b.WriteString("\n") // Markdown next to a tag needs a blank line.
+			b.WriteString(markdownMessageText(seg.Content))
+			b.WriteString("\n\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -1258,6 +1275,44 @@ func sanitizeXMLText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// markdownMessageText keeps text as written but escapes each < that starts HTML
+// outside code or one of the export's own tags anywhere.
+func markdownMessageText(s string) string {
+	s = mdLineEndings.Replace(sanitizeXMLText(s))
+	// Find code as it will be once the HTML around it is escaped.
+	masked := mdHTMLRe.ReplaceAllString(s, "&$1")
+	var b strings.Builder
+	pos := 0
+	for kind, code := range parser.MarkdownCodeRanges([]byte(masked)) {
+		if kind == parser.ChatGPTInlineCode && !strings.HasSuffix(strings.TrimRight(s[:code.Start], " "), "`") {
+			continue // A later line of inline code can still start an HTML block.
+		}
+		writeMarkdownProse(&b, s, pos, code.Start)
+		b.WriteString(mdExportTagRe.ReplaceAllString(s[code.Start:code.Stop], "&lt;$1"))
+		pos = code.Stop
+	}
+	writeMarkdownProse(&b, s, pos, len(s))
+	return b.String()
+}
+
+func writeMarkdownProse(b *strings.Builder, s string, start, end int) {
+	pos := start
+	for _, match := range mdHTMLRe.FindAllStringIndex(s[start:end], -1) {
+		at := start + match[0]
+		// Block tags can be unfinished after indentation, quotes, or list markers.
+		// Inline tags must be complete, even when an attribute contains backticks.
+		lineStart := strings.LastIndexByte(s[:at], '\n') + 1
+		blockStart := mdBlockStartRe.MatchString(s[lineStart:at])
+		if !blockStart && !mdInlineTagRe.MatchString(s[at:]) && !mdExportTagRe.MatchString(s[at:start+match[1]]) {
+			continue
+		}
+		b.WriteString(s[pos:at])
+		b.WriteString("&lt;")
+		pos = at + 1
+	}
+	b.WriteString(s[pos:end])
 }
 
 func escapeXMLText(s string) string {

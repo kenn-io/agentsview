@@ -35,12 +35,46 @@ type FrictionFinding struct {
 	Retry *FrictionRetry
 }
 
+// CanonicalTitle returns the canonical Signal.Title() built from f's current
+// fields without masking.
+func (f FrictionFinding) CanonicalTitle() string {
+	return (friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     f.Label,
+		Text:      f.Text,
+	}).Title()
+}
+
+// MaskedCanonicalTitle builds the canonical Signal.Title() after masking the
+// finding's full text and label, so a secret straddling the 80-rune title cut
+// or a multiline private key is masked before truncation.
+func (f FrictionFinding) MaskedCanonicalTitle() string {
+	sig := friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     secrets.Redact(f.Label),
+		Text:      friction.RedactText(friction.Kind(f.Kind), f.Text),
+	}
+	return friction.RedactTitle(sig.Title())
+}
+
 // Masked returns the finding with detected secrets in its text masked, for
 // display. The stored text stays as it is, because fingerprints come from it.
+// Masking runs before reconstructing a canonical title so a secret cut short
+// at the 80-rune title limit or a multiline private key is masked first.
 func (f FrictionFinding) Masked() FrictionFinding {
-	f.Text = secrets.Redact(f.Text)
-	f.Evidence = secrets.Redact(f.Evidence)
-	f.Title = secrets.Redact(f.Title)
+	canonicalTitle := f.Title == f.CanonicalTitle()
+	f.Text = friction.RedactText(friction.Kind(f.Kind), f.Text)
+	f.Evidence = friction.RedactText(friction.Kind(f.Kind), f.Evidence)
+	f.Label = secrets.Redact(f.Label)
+	if canonicalTitle {
+		f.Title = f.MaskedCanonicalTitle()
+	} else {
+		f.Title = friction.RedactTitle(f.Title)
+	}
 	return f
 }
 
@@ -212,6 +246,28 @@ func SettledFriction() SessionFrictionUpdate {
 		RulesVersion: friction.RulesVersion,
 		Hash:         FrictionHash(nil, friction.RulesVersion),
 	}
+}
+
+// Both retention sweeps and replacement imports can strip a tool result.
+// Remove cached copies of the output. An error with empty text records
+// only the retained failure status and stays valid after stripping.
+func removeStrippedToolErrorsTx(tx transactionQueries, sessionID string) error {
+	res, err := tx.Exec(`DELETE FROM friction_findings AS f
+		WHERE f.session_id = ? AND f.kind = ? AND f.text <> '' AND EXISTS (
+			SELECT 1 FROM messages m JOIN tool_calls tc ON tc.message_id = m.id
+			WHERE m.session_id = f.session_id AND m.ordinal = f.message_ordinal
+			  AND tc.payload_stripped = 1
+		)`, sessionID, friction.KindError)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE sessions SET friction_hash = '',
+		friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = ?1)
+		WHERE id = ?1`, sessionID)
+	return err
 }
 
 // clearSessionFrictionTx drops a session's friction and marks it for

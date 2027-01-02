@@ -11,6 +11,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -21,6 +22,8 @@ import (
 // memory, so neither the event contents nor the summaries ever live as one
 // full in-memory session slice.
 type StagedToolResults interface {
+	// PublishToolResultImages runs under the archive writer lock before ATTACH.
+	PublishToolResultImages(ctx context.Context) error
 	// ResolveSummary returns the stored result summary and its length for
 	// one tool call. A summary identical to its sole event is omitted,
 	// while its length and the content-failure verdict retain the full text.
@@ -109,21 +112,6 @@ func (db *DB) ReplaceSessionContentStaged(
 ) error {
 	return db.replaceSessionContentStaged(
 		ctx, sessionID, msgs, staged, blocked, signalsFn, nil, nil, nil,
-	)
-}
-
-// ReplaceSessionContentStagedWithCheckpoint is the staged publish plus an
-// in-transaction parser checkpoint upsert, so content and resume state
-// commit atomically.
-func (db *DB) ReplaceSessionContentStagedWithCheckpoint(
-	ctx context.Context,
-	sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool,
-	signalsFn StagedSignalsFunc,
-	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-) error {
-	return db.replaceSessionContentStaged(
-		ctx, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, nil,
 	)
 }
 
@@ -421,14 +409,26 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
-	assetsDir := db.AssetsDir()
-	if db.ToolResultImages() == config.ToolResultImagesDrop {
-		assetsDir = ""
-	}
-	msgs = PublishUserImages(msgs, assetsDir)
-
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
+
+	// Cleanup checks committed references under Mu. Keep the inline bytes
+	// until we own that lock, then hold it through the reference commit.
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	if write != nil {
+		*write = db.storageSessionBatchWrite(*write, cutoff)
+		msgs = write.Messages
+	} else {
+		msgs = db.ProjectToolPayloads(msgs, cutoff)
+		assetsDir := db.AssetsDir()
+		if db.ToolResultImages() == config.ToolResultImagesDrop {
+			assetsDir = ""
+		}
+		msgs = PublishUserImages(msgs, assetsDir)
+	}
+	if err := staged.PublishToolResultImages(ctx); err != nil {
+		return err
+	}
 
 	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
@@ -499,6 +499,13 @@ func (db *DB) replaceSessionContentStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {
 		return err
+	}
+	// Staging streams results straight from scratch, bypassing the ordinary
+	// message projection. Apply retention before fingerprinting or publishing.
+	if !cutoff.IsZero() {
+		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
+			return err
+		}
 	}
 	contentUnchanged := false
 	if hadStoredContent {
@@ -685,6 +692,7 @@ func replaceSessionMessagesTxStaged(
 		}
 		for callIdx := range m.ToolCalls {
 			tc := ToolCall{
+				payloadStripped:   m.ToolCalls[callIdx].payloadStripped,
 				MessageID:         ids[i],
 				SessionID:         m.SessionID,
 				ToolName:          m.ToolCalls[callIdx].ToolName,
@@ -788,9 +796,9 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	if err != nil {
 		return err
 	}
-	write = db.storageSessionBatchWrite(sanitized)
-	if err := db.replaceSessionContentStaged(ctx, write.Session.ID, write.Messages, staged, blocked, signals,
-		write.Checkpoint, write.CheckpointBlobs, &write); err != nil {
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	if err := db.replaceSessionContentStaged(ctx, sanitized.Session.ID, sanitized.Messages, staged, blocked, signals,
+		sanitized.Checkpoint, sanitized.CheckpointBlobs, &sanitized); err != nil {
 		return err
 	}
 	db.NotifyUsageSessions([]string{write.Session.ID})

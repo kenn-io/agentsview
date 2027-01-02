@@ -3,6 +3,7 @@ package analyticsdb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -29,6 +30,14 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	t.Helper()
 	database := testDB(t)
 	coretest.SeedUsageCandidates(t, database.DB, database)
+	// Small usage updates bypass the bulk lane.
+	for i := range 65 {
+		id := fmt.Sprintf("bulk-%d", i)
+		coretest.InsertSession(t, database.DB, id, "project")
+		msg := coretest.AsstMsgAt(id, 0, "reply", "2026-08-10T10:01:00Z")
+		msg.TokenUsage = []byte(`{"input_tokens":1}`)
+		coretest.InsertMessages(t, database.DB, msg)
+	}
 	message := coretest.AsstMsgAt("inside-message", 1, "skill call", "2026-08-10T10:01:00Z")
 	message.HasToolUse = true
 	message.ToolCalls = []db.ToolCall{
@@ -48,6 +57,9 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	}, time.Now())
 	require.NoError(t, err)
 	if blocked {
+		short, ok := database.ShortReads.TryAcquire(db.ShortReadSlots)
+		require.True(t, ok)
+		defer short()
 		for range db.BulkReadSlots {
 			release, err := database.AcquireBulkRead(t.Context())
 			require.NoError(t, err)
@@ -279,4 +291,40 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 		require.NoError(t, ctx.Err())
 		assert.Zero(t, database.RawReader().Stats().InUse)
 	})
+}
+
+func TestShortReadsWhileBulkLaneBusy(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const day = "2026-06-14"
+	coretest.KeptActivitySession(t, d.DB, "past", "project", day)
+	message := coretest.AsstMsgAt("past", 2, "edit", day+"T10:02:00Z")
+	message.HasToolUse = true
+	message.ToolCalls = []db.ToolCall{{SessionID: "past", ToolName: "Edit", Category: "Edit", FilePath: "example.go"}}
+	coretest.InsertMessages(t, d.DB, message)
+
+	// Save usage without building a report that would skip the later reads.
+	q := coretest.DayQuery(t, day, "UTC")
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	window, err := d.prepareActivityUsageWindow(t.Context(), lower, upper)
+	require.NoError(t, err)
+	require.Contains(t, window.sessions, "past")
+	for range db.BulkReadSlots {
+		release, ok := d.TryAcquireBulkRead()
+		require.True(t, ok)
+		defer release()
+	}
+
+	filter := db.AnalyticsFilter{Timezone: "UTC"}
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	edits, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, edits.Files, 1)
+	assert.Equal(t, "example.go", edits.Files[0].FilePath)
+	report, err := d.BuildActivityReportArtifacts(ctx, filter, q, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Sessions, 1)
+	assert.Equal(t, "past", report.Sessions[0].SessionID)
 }

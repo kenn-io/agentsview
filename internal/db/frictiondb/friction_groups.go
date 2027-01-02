@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -68,11 +69,20 @@ func ReadFrictionErrorGroups(
 	for rows.Next() {
 		var g FrictionErrorGroup
 		var key sql.NullString
+		var sourceText, sourceLabel string
 		var occurred any
-		if err := rows.Scan(&key, &g.ToolName, &g.Title, &g.SessionID, &g.MessageOrdinal,
+		if err := rows.Scan(&key, &g.ToolName, &g.Title, &sourceText, &sourceLabel, &g.SessionID, &g.MessageOrdinal,
 			&g.CallIndex, &occurred, &g.OccurrenceCount, &g.SessionCount); err != nil {
 			return nil, fmt.Errorf("scanning friction error group: %w", err)
 		}
+		g.Title = db.FrictionFinding{
+			SessionID: g.SessionID,
+			Kind:      string(friction.KindError),
+			ToolName:  g.ToolName,
+			Label:     sourceLabel,
+			Text:      sourceText,
+			Title:     g.Title,
+		}.Masked().Title
 		g.GroupKey = key.String
 		switch ts := occurred.(type) {
 		case time.Time:
@@ -113,7 +123,7 @@ func frictionErrorGroupsSQL(pg, oneSession bool) string {
 WITH settings AS (
 	SELECT CAST($1 AS TEXT) AS current_version, CAST($2 AS TEXT) AS session_filter, CAST($3 AS TEXT) AS key_prefix
 ), calls AS (
-	SELECT ff.session_id, ff.message_ordinal, ff.call_index, ff.tool_name, ff.title, @time@ AS sort_at,
+	SELECT ff.session_id, ff.message_ordinal, ff.call_index, ff.tool_name, ff.title, ff.text, ff.label, @time@ AS sort_at,
 		CASE WHEN substr(ff.error_group_key, 1, length(key_prefix)) = key_prefix THEN ff.error_group_key END AS group_key,
 		row_number() OVER (PARTITION BY ff.session_id COLLATE @collate@, ff.message_ordinal, ff.call_index
 			ORDER BY ff.seq, ff.id) AS coordinate_rank
@@ -132,7 +142,7 @@ WITH settings AS (
 		ORDER BY sort_at DESC NULLS LAST, session_id COLLATE @collate@, message_ordinal DESC, call_index DESC) AS latest_rank
 	FROM bucketed
 )
-SELECT l.group_key, l.tool_name, l.title, l.session_id, l.message_ordinal, l.call_index, l.sort_at,
+SELECT l.group_key, l.tool_name, l.title, l.text, l.label, l.session_id, l.message_ordinal, l.call_index, l.sort_at,
 	c.occurrence_count, c.session_count
 FROM latest l JOIN counts c ON c.bucket = l.bucket
 WHERE l.latest_rank = 1

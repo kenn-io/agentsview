@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -62,6 +63,7 @@ func antigravityIDECompanionPaths(path string) []string {
 		// so including it made every parse schedule the next one.
 		// Committed writes land in the main file or the -wal.
 		path + "-wal",
+		path + "-journal",
 		filepath.Join(root, "annotations", id+".pbtxt"),
 		// The agy-reader trajectory sidecar is a transcript source for
 		// IDE sessions too (see parseSession), so a sidecar write must
@@ -385,6 +387,11 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			`ORDER BY idx`,
 	)
 	if err != nil {
+		if cause, ok := errors.AsType[sqlite3.Error](err); ok && cause.ExtendedCode == sqlite3.ErrReadonlyRollback {
+			// Sync retries a malformed source only once its files change, and
+			// recovery changes or removes the journal.
+			return result, fmt.Errorf("malformed database: an interrupted write needs recovery: %w", err)
+		}
 		return result, fmt.Errorf("query steps: %w", err)
 	}
 	defer rows.Close()

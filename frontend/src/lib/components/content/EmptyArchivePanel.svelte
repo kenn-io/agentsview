@@ -20,12 +20,17 @@
   import InlineCode from "../shared/InlineCode.svelte";
 
   const canImport = $derived(sync.serverVersion !== null && !sync.readOnly && !sync.archiveOnly);
-  const enabledProviders = $derived(settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)));
+  const enabledProviders = $derived(
+    settings.sessionProviders.filter((provider) => !settings.disabledAgents.includes(provider.id)),
+  );
   // Servers older than API version 54 send no found_dirs, or no providers at
   // all, so they cannot say whether a folder exists. With every provider
   // turned off there is nothing to detect.
   const showDetection = $derived(
-    canImport && sync.collectionOff === false && settings.loaded && !settings.error &&
+    canImport &&
+      sync.collectionOff === false &&
+      settings.loaded &&
+      !settings.error &&
       enabledProviders.length > 0 &&
       settings.sessionProviders.every((provider) => Array.isArray(provider.found_dirs)),
   );
@@ -85,10 +90,14 @@
         <section class="empty-archive-sheet" aria-labelledby="empty-archive-detected">
           <div class="empty-archive-sheet-head">
             <h3 id="empty-archive-detected">
-              {isRemoteServer ? m.empty_archive_detected_remote_title() : m.empty_archive_detected_title()}
+              {isRemoteServer
+                ? m.empty_archive_detected_remote_title()
+                : m.empty_archive_detected_title()}
             </h3>
             {#if detected.length === 0}
-              <span class="empty-archive-status"><StatusDot status="stale" label="" />{m.empty_archive_none_found()}</span>
+              <span class="empty-archive-status">
+                <StatusDot status="stale" label="" />{m.empty_archive_none_found()}
+              </span>
             {/if}
           </div>
           <div class="empty-archive-sheet-body">
@@ -113,10 +122,19 @@
                 label={m.empty_archive_choose_folders()}
                 onclick={() => router.navigate("settings", { panel: "agent-directories" })}
               />
-              <Button size="sm" busy={sync.syncing} label={m.empty_archive_sync_now()} onclick={syncNow} />
+              <Button
+                size="sm"
+                busy={sync.syncing}
+                label={m.empty_archive_sync_now()}
+                onclick={syncNow}
+              />
             </div>
             {#if checkedFolders.length > 0}
-              <Disclosure variant="plain" title={m.empty_archive_checked_folders()} class="empty-archive-checked">
+              <Disclosure
+                variant="plain"
+                title={m.empty_archive_checked_folders()}
+                class="empty-archive-checked"
+              >
                 <ul class="empty-archive-folders">
                   {#each checkedFolders as provider (provider.id)}
                     {#each provider.dirs as dir (dir)}
@@ -134,18 +152,48 @@
       <div class="empty-archive-actions">
         <div class="empty-archive-row">
           <ArchiveIcon size="16" aria-hidden="true" />
-          <div class="empty-archive-copy"><div>{m.empty_archive_import_chatgpt()}</div><p>{m.empty_archive_chatgpt_desc()}</p></div>
-          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_import_chatgpt()} onclick={() => ui.openImport("chatgpt")}>{m.empty_archive_choose_file()}</Button>
+          <div class="empty-archive-copy">
+            <div>{m.empty_archive_import_chatgpt()}</div>
+            <p>{m.empty_archive_chatgpt_desc()}</p>
+          </div>
+          <Button
+            size="sm"
+            surface="outline"
+            ariaLabel={m.empty_archive_import_chatgpt()}
+            onclick={() => ui.openImport("chatgpt")}
+          >
+            {m.empty_archive_choose_file()}
+          </Button>
         </div>
         <div class="empty-archive-row">
           <ArchiveIcon size="16" aria-hidden="true" />
-          <div class="empty-archive-copy"><div>{m.empty_archive_import_claude()}</div><p>{m.empty_archive_claude_desc()}</p></div>
-          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_import_claude()} onclick={() => ui.openImport("claude-ai")}>{m.empty_archive_choose_file()}</Button>
+          <div class="empty-archive-copy">
+            <div>{m.empty_archive_import_claude()}</div>
+            <p>{m.empty_archive_claude_desc()}</p>
+          </div>
+          <Button
+            size="sm"
+            surface="outline"
+            ariaLabel={m.empty_archive_import_claude()}
+            onclick={() => ui.openImport("claude-ai")}
+          >
+            {m.empty_archive_choose_file()}
+          </Button>
         </div>
         <div class="empty-archive-row">
           <GlobeIcon size="16" aria-hidden="true" />
-          <div class="empty-archive-copy"><div>{m.empty_archive_sync_browser()}</div><p>{m.empty_archive_browser_desc()}</p></div>
-          <Button size="sm" surface="outline" ariaLabel={m.empty_archive_sync_browser()} onclick={() => ui.openImport()}>{m.empty_archive_set_up()}</Button>
+          <div class="empty-archive-copy">
+            <div>{m.empty_archive_sync_browser()}</div>
+            <p>{m.empty_archive_browser_desc()}</p>
+          </div>
+          <Button
+            size="sm"
+            surface="outline"
+            ariaLabel={m.empty_archive_sync_browser()}
+            onclick={() => ui.openImport()}
+          >
+            {m.empty_archive_set_up()}
+          </Button>
         </div>
       </div>
       {#if isRemoteConnection() && !ui.importOpen}
@@ -153,25 +201,46 @@
       {/if}
 
       {#if showPrompt}
-        <section class="empty-archive-sheet empty-archive-prompt" aria-labelledby="empty-archive-prompt-title">
+        <section
+          class="empty-archive-sheet empty-archive-prompt"
+          aria-labelledby="empty-archive-prompt-title"
+        >
           <div class="empty-archive-sheet-head">
             <h3 id="empty-archive-prompt-title">{m.empty_archive_agent_prompt_title()}</h3>
           </div>
           <div class="empty-archive-sheet-body">
             <p class="empty-archive-muted">{m.empty_archive_agent_prompt_desc()}</p>
             <p class="empty-archive-prompt-text" lang="en">
-              {#each promptSegments as segment, i (i)}{#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}{/each}
+              {#each promptSegments as segment, i (i)}
+                {#if i % 2 === 1}<InlineCode>{segment}</InlineCode>{:else}{segment}{/if}
+              {/each}
             </p>
             <div class="empty-archive-prompt-actions">
               <Button
                 size="sm"
-                label={copyState === "copied" ? m.empty_archive_prompt_copied() : m.empty_archive_copy_prompt()}
+                label={
+                  copyState === "copied"
+                    ? m.empty_archive_prompt_copied()
+                    : m.empty_archive_copy_prompt()
+                }
                 onclick={copyPrompt}
               >
-                {#if copyState === "copied"}<CheckIcon size="14" aria-hidden="true" />{:else}<CopyIcon size="14" aria-hidden="true" />{/if}
+                {#if copyState === "copied"}
+                  <CheckIcon size="14" aria-hidden="true" />
+                {:else}
+                  <CopyIcon size="14" aria-hidden="true" />
+                {/if}
               </Button>
-              <p class="empty-archive-copy-status" class:kit-sr-only={copyState !== "failed"} role="status">
-                {#if copyState === "copied"}{m.empty_archive_prompt_copied_status()}{:else if copyState === "failed"}{m.empty_archive_copy_failed()}{/if}
+              <p
+                class="empty-archive-copy-status"
+                class:kit-sr-only={copyState !== "failed"}
+                role="status"
+              >
+                {#if copyState === "copied"}
+                  {m.empty_archive_prompt_copied_status()}
+                {:else if copyState === "failed"}
+                  {m.empty_archive_copy_failed()}
+                {/if}
               </p>
             </div>
           </div>
@@ -180,9 +249,23 @@
 
       <p class="empty-archive-docs">
         <span>{m.empty_archive_docs()}</span>
-        <a href="https://agentsview.io/docs/quickstart/" target="_blank" rel="noreferrer">{m.empty_archive_docs_quickstart()}</a>
-        <a href="https://agentsview.io/docs/configuration/#session-discovery" target="_blank" rel="noreferrer">{m.empty_archive_docs_discovery()}</a>
-        <a href="https://agentsview.io/docs/mcp/#choose-an-installation-route" target="_blank" rel="noreferrer">{m.empty_archive_docs_agent_setup()}</a>
+        <a href="https://agentsview.io/docs/quickstart/" target="_blank" rel="noreferrer">
+          {m.empty_archive_docs_quickstart()}
+        </a>
+        <a
+          href="https://agentsview.io/docs/configuration/#session-discovery"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {m.empty_archive_docs_discovery()}
+        </a>
+        <a
+          href="https://agentsview.io/docs/mcp/#choose-an-installation-route"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {m.empty_archive_docs_agent_setup()}
+        </a>
       </p>
     </section>
   {:else}
@@ -213,17 +296,33 @@
     container: empty-archive / inline-size;
   }
 
-  h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
-  h3 { margin: 0; font-size: var(--font-size-sm); font-weight: 600; }
-  .empty-archive-lead, .empty-archive-muted {
+  h2 {
+    margin: 0;
+    font-size: var(--font-size-lg);
+    font-weight: 600;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+  }
+  .empty-archive-lead,
+  .empty-archive-muted {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
   }
-  .empty-archive-lead { margin: var(--space-2) 0 var(--space-4); }
-  .empty-archive-muted { margin: 0; }
-  .empty-archive-remote { margin-top: var(--space-2); }
+  .empty-archive-lead {
+    margin: var(--space-2) 0 var(--space-4);
+  }
+  .empty-archive-muted {
+    margin: 0;
+  }
+  .empty-archive-remote {
+    margin-top: var(--space-2);
+  }
 
-  .empty-archive-sheet, .empty-archive-actions {
+  .empty-archive-sheet,
+  .empty-archive-actions {
     border: 1px solid var(--border-muted);
     border-radius: 8px;
     overflow: hidden;
@@ -270,13 +369,20 @@
     align-self: start;
     margin-top: calc((1lh - 6px) / 2);
   }
-  .empty-archive-agent { font-weight: 600; }
-  .empty-archive-detected code, .empty-archive-folders code {
+  .empty-archive-agent {
+    font-weight: 600;
+  }
+  .empty-archive-detected code,
+  .empty-archive-folders code {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
   }
-  .empty-archive-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .empty-archive-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
   .empty-archive-folders {
     display: grid;
     gap: var(--space-1);
@@ -288,17 +394,44 @@
     color: var(--text-muted);
     font-size: var(--font-size-sm);
   }
-  .empty-archive-sheet :global(.empty-archive-checked) { font-size: var(--font-size-sm); }
+  .empty-archive-sheet :global(.empty-archive-checked) {
+    font-size: var(--font-size-sm);
+  }
 
-  .empty-archive-section-title { margin: var(--space-5) 0 var(--space-2); }
-  .empty-archive-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); }
-  .empty-archive-row + .empty-archive-row { border-top: 1px solid var(--border-muted); }
-  .empty-archive-row > :global(svg) { flex: none; color: var(--text-muted); }
-  .empty-archive-copy { flex: 1; min-width: 0; font-size: var(--font-size-sm); font-weight: 600; }
-  .empty-archive-copy p { margin: var(--space-1) 0 0; color: var(--text-muted); font-weight: 400; }
+  .empty-archive-section-title {
+    margin: var(--space-5) 0 var(--space-2);
+  }
+  .empty-archive-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .empty-archive-row + .empty-archive-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  .empty-archive-row > :global(svg) {
+    flex: none;
+    color: var(--text-muted);
+  }
+  .empty-archive-copy {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+  }
+  .empty-archive-copy p {
+    margin: var(--space-1) 0 0;
+    color: var(--text-muted);
+    font-weight: 400;
+  }
 
-  .empty-archive-sheet + .empty-archive-section-title { margin-top: var(--space-5); }
-  .empty-archive-prompt { margin-top: var(--space-5); }
+  .empty-archive-sheet + .empty-archive-section-title {
+    margin-top: var(--space-5);
+  }
+  .empty-archive-prompt {
+    margin-top: var(--space-5);
+  }
   .empty-archive-prompt-text {
     margin: 0;
     font-size: var(--font-size-sm);
@@ -325,12 +458,23 @@
     color: var(--text-muted);
     font-size: var(--font-size-sm);
   }
-  .empty-archive-docs a { color: var(--accent-blue, var(--text-primary)); }
+  .empty-archive-docs a {
+    color: var(--accent-blue, var(--text-primary));
+  }
 
   @container empty-archive (max-width: 560px) {
-    .empty-archive-detected { gap: var(--space-3); }
-    .empty-archive-detected li { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-1); }
-    .empty-archive-detected code { grid-column: 2; }
-    .empty-archive-row { flex-wrap: wrap; }
+    .empty-archive-detected {
+      gap: var(--space-3);
+    }
+    .empty-archive-detected li {
+      grid-template-columns: auto minmax(0, 1fr);
+      row-gap: var(--space-1);
+    }
+    .empty-archive-detected code {
+      grid-column: 2;
+    }
+    .empty-archive-row {
+      flex-wrap: wrap;
+    }
   }
 </style>

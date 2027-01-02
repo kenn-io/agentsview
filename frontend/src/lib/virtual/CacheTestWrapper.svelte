@@ -1,13 +1,13 @@
 <script lang="ts">
-  import VirtualizerTest from './VirtualizerTest.svelte';
+  import VirtualizerTest from "./VirtualizerTest.svelte";
 
   type Options = { measureCacheKey: string; count: number };
 
   interface Props {
-    type: 'element' | 'window';
+    type: "element" | "window";
     controller: {
-        initialOptions: Options;
-        updateOptions: (opts: Options) => void;
+      initialOptions: Options;
+      updateOptions: (opts: Options) => void;
     };
     onInstanceChange: (inst: unknown) => void;
   }

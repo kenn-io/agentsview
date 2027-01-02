@@ -18,11 +18,12 @@ import (
 )
 
 // keepsArchivedUsage reports whether archived usage records survive a parse
-// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
-// short while the archive keeps their replies. Records without a key cannot be
-// matched to the parse, so the parse replaces them.
+// that no longer contains them: Fx logs, Qwen transcripts, which can be cut
+// short while the archive keeps their replies, and Alma threads, whose
+// auxiliary usage rows Alma deletes after 90 days. Records without a key cannot
+// be matched to the parse, so the parse replaces them.
 func keepsArchivedUsage(s parser.ParsedSession) bool {
-	return s.Agent == parser.AgentQwen ||
+	return s.Agent == parser.AgentQwen || s.Agent == parser.AgentAlma ||
 		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 
@@ -70,6 +71,56 @@ func (w *Writer) keepArchivedUsage(ctx context.Context, prepared *ingest.Prepare
 		prepared.UsageEvents = append(prepared.UsageEvents, event)
 		s.TotalOutputTokens += event.OutputTokens
 		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	return nil
+}
+
+// keepGrokDeductions keeps the archived usage of prompts that include a subagent
+// whose log is gone. The archive took the subagent's part out while the log was
+// there, and the subagent's own session still counts it. The parse can do better
+// for a prompt with several subagents, when the log of another one came back. So
+// the smaller usage wins: full usage minus what could be taken out.
+func (w *Writer) keepGrokDeductions(
+	ctx context.Context, prepared *ingest.PreparedSession, prompts []string,
+) error {
+	s := &prepared.Session
+	events, err := w.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	// A migrated session marks its old keys.
+	key := func(event db.UsageEvent) string { return strings.TrimPrefix(event.DedupKey, "legacy:") }
+	tokens := func(events []db.UsageEvent, include func(db.UsageEvent) bool) int {
+		total := 0
+		for _, event := range events {
+			if include(event) {
+				total += event.InputTokens + event.OutputTokens + event.CacheReadInputTokens
+			}
+		}
+		return total
+	}
+	for _, prompt := range slices.Compact(slices.Sorted(slices.Values(prompts))) {
+		ofPrompt := func(event db.UsageEvent) bool { return strings.HasPrefix(key(event), prompt) }
+		archived := slices.DeleteFunc(slices.Clone(events), func(event db.UsageEvent) bool { return !ofPrompt(event) })
+		if len(archived) == 0 || tokens(archived, ofPrompt) >= tokens(prepared.UsageEvents, ofPrompt) {
+			continue
+		}
+		prepared.UsageEvents = slices.DeleteFunc(prepared.UsageEvents, func(parsed db.UsageEvent) bool {
+			if !ofPrompt(parsed) {
+				return false
+			}
+			s.TotalOutputTokens -= parsed.OutputTokens
+			for i := range archived {
+				if key(archived[i]) == key(parsed) {
+					archived[i].DedupKey = parsed.DedupKey
+				}
+			}
+			return true
+		})
+		for _, event := range archived {
+			s.TotalOutputTokens += event.OutputTokens
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, archived...)
 	}
 	return nil
 }

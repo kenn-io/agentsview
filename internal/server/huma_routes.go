@@ -188,6 +188,21 @@ func isLocalhostContext(ctx context.Context) bool {
 	return local
 }
 
+// onlySameComputer also admits a client that reached the server through one of
+// this computer's own addresses, as the CLI does when the server binds one.
+func (s *Server) onlySameComputer(refusal string) func(*huma.Operation) {
+	return func(op *huma.Operation) {
+		op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
+			r, _ := humago.Unwrap(ctx)
+			if !isLocalConnection(r, true) {
+				_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, refusal)
+				return
+			}
+			next(ctx)
+		})
+	}
+}
+
 // schemaPrefixes keeps the published schema names of types that moved out of
 // another package. Clients depend on the names, so they do not follow the Go
 // package.

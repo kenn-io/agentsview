@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"time"
 
 	"go.kenn.io/docbank/document/ocr"
@@ -57,16 +58,53 @@ type ImageTextRow struct {
 	Text           string `json:"text"`
 }
 
-// PendingImageText lists hashes never attempted before due retries, oldest
-// retry first, with the newest occurrence first among equally eligible images.
-func (db *DB) PendingImageText(ctx context.Context, processor string, now time.Time, limit int) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
- WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
- GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
+const pendingImageTextFilter = ` WHERE (c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?))
+ AND NOT (? AND EXISTS (SELECT 1 FROM image_text_cache r WHERE r.image_hash=o.image_hash AND r.succeeded=1 AND r.text<>''))
+`
+
+// CountPendingImageText includes failed reads even while their retry is delayed.
+func (db *DB) CountPendingImageText(ctx context.Context, processor string, skipWithText bool) (left int, scanning bool, err error) {
+	err = db.Reader().QueryRowContext(ctx, `SELECT COUNT(DISTINCT o.image_hash),
+ NOT EXISTS(SELECT 1 FROM stats WHERE key=? AND value=2)
+ FROM image_text_occurrences o
+ LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?`+pendingImageTextFilter,
+		ImageTextBackfillKey, processor, "9999-12-31T23:59:59Z", skipWithText).Scan(&left, &scanning)
+	return
+}
+
+// PendingImageText returns hashes and their newest occurrence times, with
+// images from the last 24 hours first. Within each group, untried images
+// precede due retries, oldest retry first, with the most recent session breaking ties.
+func (db *DB) PendingImageText(ctx context.Context, processor string, cutoff time.Time, limit int, skipWithText bool) (hashes []string, newest []time.Time, err error) {
+	// Read timestamp from idx_messages_velocity. It follows content in the
+	// message row, so reading it by message ID would load every inline image.
+	// Date result events by the calling message for the same reason: the
+	// event timestamp follows its inline image and has no covering index.
+	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash,
+ COALESCE(MAX(unixepoch(COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at),'subsec')),0) AS newest
+ FROM image_text_occurrences o
+ LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
+ JOIN sessions s ON s.id=o.session_id
+ LEFT JOIN tool_result_events e ON e.id=o.event_id
+ LEFT JOIN tool_calls tc ON tc.id=o.call_id
+ LEFT JOIN messages src ON src.id=COALESCE(o.message_id,tc.message_id)
+ LEFT JOIN messages m INDEXED BY idx_messages_velocity ON m.session_id=o.session_id AND m.ordinal=COALESCE(e.tool_call_message_ordinal,src.ordinal)
+ `+pendingImageTextFilter+`
+ GROUP BY o.image_hash ORDER BY (newest >= unixepoch(?,'-1 day','subsec')) DESC, MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, cutoff.UTC().Format(time.RFC3339), skipWithText, cutoff.UTC().Format(time.RFC3339Nano), limit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return ScanStrings(rows)
+	defer rows.Close()
+	for rows.Next() {
+		var hash string
+		var seconds float64
+		if err := rows.Scan(&hash, &seconds); err != nil {
+			return nil, nil, err
+		}
+		hashes = append(hashes, hash)
+		newest = append(newest, time.UnixMilli(int64(math.Round(seconds*1000))).UTC())
+	}
+	return hashes, newest, rows.Err()
 }
 
 // ImageTextSources lists the row of every retained copy of an image in the order to try them.
@@ -201,7 +239,7 @@ func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, e
 	}
 	defer func() { _, _ = ExecWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
 	var enabled bool
-	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND value!=0)`, ImageTextBackfillKey).Scan(&enabled); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND (value>0 OR EXISTS (SELECT 1 FROM old_db.image_text_cache)))`, ImageTextBackfillKey).Scan(&enabled); err != nil {
 		return false, err
 	}
 	if _, err = conn.ExecContext(ctx, `INSERT OR IGNORE INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at) SELECT (SELECT COALESCE(MIN(id),0) FROM main.image_text_cache)-ROW_NUMBER() OVER (),image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at FROM old_db.image_text_cache c`); err != nil {

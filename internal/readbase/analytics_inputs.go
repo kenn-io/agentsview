@@ -132,7 +132,7 @@ func (s *Analytics) filteredToolCounts(ctx context.Context, ids []string, f db.A
 }
 
 func analyticsMessageTimeMatches(timestamp string, filter db.ScopeFilter, loc *time.Location) bool {
-	if filter.DayOfWeek == nil && filter.Hour == nil {
+	if !filter.HasTime() {
 		return true
 	}
 	t, ok := ParseAnalyticsTime(timestamp)

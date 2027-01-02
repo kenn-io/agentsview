@@ -220,7 +220,7 @@ func (fp *Processor) verifiedProviderSourceFreshInDB(ctx context.Context,
 		return false
 	}
 	project, dataVersion, storedSize, storedMtime, ok := fp.Writer.DB.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
-	if !ok || parser.NeedsProjectReparse(project) {
+	if !ok || fp.projectNeedsRepair(ctx, agent, path, project) {
 		return false
 	}
 	return storedSize == wantSize &&

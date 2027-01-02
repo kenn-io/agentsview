@@ -1570,7 +1570,7 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	defer reader.Close()
 	var state string
 	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-	require.NotEqual(t, "1:ready", state)
+	require.NotEqual(t, "2:ready", state)
 	require.True(t, database.SearchRepairPending())
 	batchCommitted := make(chan struct{})
 	hookErr := make(chan error, 1)
@@ -1591,7 +1591,7 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 			}
 			return
 		}
-		if !strings.HasPrefix(progress, "1:0:") || progress == "1:0:0" {
+		if !strings.HasPrefix(progress, "2:0:") || progress == "2:0:0" {
 			return
 		}
 		paused = true

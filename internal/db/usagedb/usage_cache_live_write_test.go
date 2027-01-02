@@ -129,11 +129,11 @@ func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
 func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	for index := range 4 {
-		id := "churn-" + strconv.Itoa(index)
-		seedLiveWriteSession(t, database, id, "project",
-			"2026-08-10T09:00:00Z", 0, 1)
-	}
+	// Only the backfill should trigger the writes below. A notification
+	// can run the same callbacks after WaitUsageCacheBackfill returns.
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
+	seedLiveWriteSession(t, database, "churn-0", "project",
+		"2026-08-10T09:00:00Z", 0, 1)
 	snapshot, err := database.CaptureUsageQuery(
 		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
@@ -155,14 +155,14 @@ func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	written := int(appends.Load())
 	require.Positive(t, written)
-	assert.Equal(t, 4, usageCacheCount(t, cache, "usage_cached_sessions"))
-	assert.Equal(t, 4, usageCacheCount(t, cache, "usage_rollup_installs"))
+	assert.Equal(t, 1, usageCacheCount(t, cache, "usage_cached_sessions"))
+	assert.Equal(t, 1, usageCacheCount(t, cache, "usage_rollup_installs"))
 
 	cache.Fill.observer.afterExtract = nil
 	cache.Rollup.observer.beforeEnsure = nil
 	// Every write the pass raced is still accounted for once the next
 	// request refills the session it touched.
-	assert.Equal(t, 4+written, liveWriteDailyInput(t, database, "project"))
+	assert.Equal(t, 1+written, liveWriteDailyInput(t, database, "project"))
 }
 
 func waitUsageNotification(t *testing.T, batches <-chan struct{}) {
@@ -418,12 +418,14 @@ func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	database.advanceUsageCoverage(t.Context(), cache)
+	_, err = database.advanceUsageCoverage(t.Context(), cache, false)
+	require.NoError(t, err)
 	assert.Zero(t, sessionReads.Load(), "stale pricing should defer session discovery to the backfill")
 	finishActive()
 	var starts atomic.Int32
 	database.SetUsageCacheBackfillStarted(func() { starts.Add(1) })
-	database.advanceUsageCoverage(t.Context(), cache)
+	_, err = database.advanceUsageCoverage(t.Context(), cache, false)
+	require.NoError(t, err)
 	assert.Positive(t, starts.Load(), "stale pricing must start a backfill")
 	database.StopUsageCacheBackfill()
 }

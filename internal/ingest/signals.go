@@ -228,14 +228,13 @@ func computeToolObservations(session db.Session, rows, allRows []signals.ToolCal
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
 	}
-	if len(allRows) != len(rows) {
-		for _, row := range allRows {
-			if row.SourceSubtype == parser.SourceSubtypeWithdrawn {
-				observations = append(observations, db.ToolObservation{
-					MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
-					Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
-				})
-			}
+	// Preserve individual outcomes for calls outside the model's tool sequence.
+	for _, row := range allRows {
+		if row.SourceSubtype == parser.SourceSubtypeWithdrawn || row.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			observations = append(observations, db.ToolObservation{
+				MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+				Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
+			})
 		}
 	}
 	return observations
@@ -299,6 +298,10 @@ func ComputeFinalStreak(rows []signals.ToolCallRow) int {
 }
 
 // ScanSecretsFromMessages detects secrets in normalized retained content.
+// Expanded multi-file patch calls (apply_patch / patch) repeat the full patch
+// payload across one row per touched file within a message; duplicate rows
+// with identical tool_name, tool_use_id, and payload are scanned once so one
+// secret in a multi-file patch is reported and counted once.
 func ScanSecretsFromMessages(
 	_ db.Session, messages []db.Message,
 	scan func(string) []secrets.Match,
@@ -309,20 +312,62 @@ func ScanSecretsFromMessages(
 		callIndex, eventIndex *int
 		content               string
 	}
+	type patchPayloadKey struct {
+		toolName, toolUseID, content string
+	}
+	type patchEventKey struct {
+		toolName, toolUseID string
+		eventIndex          int
+		content             string
+	}
 	var items []scanItem
 	for _, message := range messages {
 		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
+		var seenInput, seenResult map[patchPayloadKey]bool
+		var seenEvent map[patchEventKey]bool
 		for callIndex, call := range message.ToolCalls {
 			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
-			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			isPatch := call.ToolName == "apply_patch" || call.ToolName == "patch"
+			if isPatch && call.InputJSON != "" {
+				if seenInput == nil {
+					seenInput = make(map[patchPayloadKey]bool)
+				}
+				k := patchPayloadKey{call.ToolName, call.ToolUseID, call.InputJSON}
+				if !seenInput[k] {
+					seenInput[k] = true
+					items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+				}
+			} else {
+				items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			}
 			if len(call.ResultEvents) > 0 {
 				for eventIndex, event := range call.ResultEvents {
+					if isPatch && event.Content != "" {
+						if seenEvent == nil {
+							seenEvent = make(map[patchEventKey]bool)
+						}
+						k := patchEventKey{call.ToolName, call.ToolUseID, eventIndex, event.Content}
+						if seenEvent[k] {
+							continue
+						}
+						seenEvent[k] = true
+					}
 					items = append(items, scanItem{
 						message.SessionID, "tool_result_event", message.Ordinal,
 						&resolvedCallIndex, &eventIndex, event.Content,
 					})
 				}
 			} else {
+				if isPatch && call.ResultContent != "" {
+					if seenResult == nil {
+						seenResult = make(map[patchPayloadKey]bool)
+					}
+					k := patchPayloadKey{call.ToolName, call.ToolUseID, call.ResultContent}
+					if seenResult[k] {
+						continue
+					}
+					seenResult[k] = true
+				}
 				items = append(items, scanItem{message.SessionID, "tool_result", message.Ordinal, &resolvedCallIndex, nil, call.ResultContent})
 			}
 		}

@@ -15,6 +15,8 @@ func factoryFor(agent parser.AgentType) func(parser.AgentDef) parser.ProviderFac
 		parser.AgentPi,
 		parser.AgentPrimeAgent:
 		return NewProviderFactory
+	case parser.AgentPiRoam:
+		return NewPiRoamProviderFactory
 	default:
 		return nil
 	}

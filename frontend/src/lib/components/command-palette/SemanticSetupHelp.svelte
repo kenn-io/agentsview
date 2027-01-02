@@ -30,9 +30,7 @@
     "semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on";
 
   const specificSearchDetail = $derived(
-    searchDetail !== null && searchDetail !== GENERIC_SEARCH_UNAVAILABLE
-      ? searchDetail
-      : null,
+    searchDetail !== null && searchDetail !== GENERIC_SEARCH_UNAVAILABLE ? searchDetail : null,
   );
 
   // The daemon returns this exact 501 message when [vector] is disabled in
@@ -48,13 +46,7 @@ enabled = true`;
   const BUILD_COMMAND = "agentsview index embeddings build";
   const BUILD_POLL_MS = 2000;
 
-  type Phase =
-    | "probing"
-    | "unconfigured"
-    | "disabled"
-    | "ready"
-    | "building"
-    | "failed";
+  type Phase = "probing" | "unconfigured" | "disabled" | "ready" | "building" | "failed";
 
   let phase = $state<Phase>("probing");
   // Server-provided reason shown verbatim in the "disabled" and "failed"
@@ -82,7 +74,15 @@ enabled = true`;
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
-      if (!status.running && status.setup && (status.setup.action === "turn-on" || !status.setup.enabled || status.setup.busy || status.setup.installing || status.setup.error)) {
+      if (
+        !status.running &&
+        status.setup &&
+        (status.setup.action === "turn-on" ||
+          !status.setup.enabled ||
+          status.setup.busy ||
+          status.setup.installing ||
+          status.setup.error)
+      ) {
         phase = "unconfigured";
         if (status.setup.busy || status.setup.installing) schedulePoll();
       } else if (status.running) {
@@ -150,7 +150,13 @@ enabled = true`;
   }
 
   async function poll(): Promise<void> {
-    if (setupStatus?.setup && (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)) { await probe(); return; }
+    if (
+      setupStatus?.setup &&
+      (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)
+    ) {
+      await probe();
+      return;
+    }
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
@@ -174,8 +180,6 @@ enabled = true`;
       phase = "failed";
     }
   }
-
-
 </script>
 
 <div class="semantic-setup" role="alert">
@@ -205,7 +209,13 @@ enabled = true`;
     />
     <span class="setup-text">
       {m.command_palette_semantic_setup_local()}
-      <a href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
+      <a
+        href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers"
+        target="_blank"
+        rel="noreferrer"
+      >
+        {m.command_palette_semantic_setup_local_link()}
+      </a>
     </span>
   {:else if phase === "disabled"}
     <strong>{m.command_palette_semantic_disabled_title()}</strong>

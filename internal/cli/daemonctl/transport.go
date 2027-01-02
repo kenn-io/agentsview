@@ -238,6 +238,20 @@ func EnsureTransport(
 		return Transport{}, err
 	}
 	if tr.Mode == TransportHTTP {
+		// When a compatible read-only replica server coexists with an
+		// incompatible writable daemon, FindDaemonRuntime returns the
+		// read-only server. For long-lived archive writers, surface the
+		// incompatible writable daemon error so the watcher stays in its
+		// compatibility retry loop instead of falling through to a direct
+		// write refusal.
+		if !allowReplacement && tr.ReadOnly {
+			if temp, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(ctx, cfg.DataDir); temp != nil && compatErr != nil {
+				return Transport{}, longLivedDaemonCompatibilityError(compatErr, DaemonRuntimeAhead(temp))
+			}
+			if incompat, compatErr := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); incompat != nil && compatErr != nil {
+				return Transport{}, longLivedDaemonCompatibilityError(compatErr, DaemonRuntimeAhead(incompat))
+			}
+		}
 		if allowReplacement && (intent == IntentRead ||
 			intent == IntentArchiveWrite) &&
 			((autostartDisabled && shouldReplaceDaemonRuntime(tr.Runtime, buildinfo.Version)) ||
@@ -265,7 +279,11 @@ func EnsureTransport(
 		return tr, nil
 	}
 	if !allowReplacement && tr.DirectIncompatible {
-		return Transport{}, longLivedDaemonCompatibilityError(errors.New(tr.DirectReason))
+		cause := tr.DirectError
+		if cause == nil {
+			cause = errors.New(tr.DirectReason)
+		}
+		return Transport{}, longLivedDaemonCompatibilityError(cause, tr.DirectDaemonAhead)
 	}
 	if allowReplacement && (intent == IntentRead || intent == IntentArchiveWrite) &&
 		!autostartDisabled {
@@ -423,14 +441,16 @@ func shouldReplaceDaemonRuntime(rt *runtimestate.DaemonRuntime, currentVersion s
 		return false
 	}
 	// Development versions cannot reliably be ordered across branches.
-	if update.IsDevBuildVersion(currentVersion) || update.IsDevBuildVersion(rt.Record.Version) ||
-		strings.HasSuffix(currentVersion, "-dirty") || strings.HasSuffix(rt.Record.Version, "-dirty") {
+	if update.IsDevBuildVersion(currentVersion) || update.IsDevBuildVersion(rt.Record.Version) {
 		return true
 	}
 	return update.IsNewer(currentVersion, rt.Record.Version)
 }
 
-type LongLivedCompatibilityError struct{ Cause error }
+type LongLivedCompatibilityError struct {
+	Cause       error
+	DaemonAhead bool
+}
 
 func (e *LongLivedCompatibilityError) Unwrap() error { return e.Cause }
 
@@ -441,8 +461,13 @@ func (e *LongLivedCompatibilityError) Error() string {
 		"replacement, run `agentsview daemon restart` from that install", e.Cause)
 }
 
-func longLivedDaemonCompatibilityError(err error) error {
-	return &LongLivedCompatibilityError{Cause: err}
+func longLivedDaemonCompatibilityError(err error, daemonAhead bool) error {
+	if !daemonAhead {
+		if compat, ok := errors.AsType[*runtimestate.DaemonCompatibilityError](err); ok {
+			daemonAhead = compat.DaemonIsNewer()
+		}
+	}
+	return &LongLivedCompatibilityError{Cause: err, DaemonAhead: daemonAhead}
 }
 
 func shouldReplaceIncompatibleDaemonRuntime(

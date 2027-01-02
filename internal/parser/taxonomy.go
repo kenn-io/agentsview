@@ -2,6 +2,23 @@ package parser
 
 import "strings"
 
+// rovoToolCategories maps the Rovo CLI tool names NormalizeToolCategory does
+// not already handle; bash, grep, create_file and invoke_subagents resolve
+// through the switch. They live in a map because NilAway skips functions
+// above 500 control-flow blocks, and the switch is at that limit.
+var rovoToolCategories = map[string]string{
+	"open_files":            "Read",
+	"expand_code_chunks":    "Read",
+	"expand_folder":         "Read",
+	"find_and_replace_code": "Edit",
+	"delete_file":           "Edit",
+	"move_file":             "Edit",
+	"update_todo":           "Tool",
+	"get_skill":             "Tool",
+	"ask_user_questions":    "Tool",
+	"exit_plan_mode":        "Tool",
+}
+
 // NormalizeToolCategory maps a raw tool name to a normalized
 // category. Categories: Read, Edit, Write, Bash, Grep, Glob,
 // Task, Tool, Other.
@@ -340,6 +357,9 @@ func NormalizeToolCategory(rawName string) string {
 		return "Tool"
 
 	default:
+		if category, ok := rovoToolCategories[rawName]; ok {
+			return category
+		}
 		// MCP tools may carry a server prefix (e.g.
 		// "Zencoder_subagent__ZencoderSubagent") or use
 		// spawn_subagent naming ("mcp__zen_subagents__spawn_subagent").

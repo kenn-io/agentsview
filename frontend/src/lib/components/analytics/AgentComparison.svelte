@@ -52,28 +52,18 @@
 
     return sorted.map((name): AgentRow => {
       const sa = summaryAgents?.[name];
-      const vb = velocityAgents?.find(
-        (b) => b.label === name,
-      );
-      const ta = toolAgents?.find(
-        (a) => a.agent === name,
-      );
+      const vb = velocityAgents?.find((b) => b.label === name);
+      const ta = toolAgents?.find((a) => a.agent === name);
 
-      const topCats =
-        ta?.categories
-          .slice(0, 3)
-          .map((c) => c.category) ?? [];
+      const topCats = ta?.categories.slice(0, 3).map((c) => c.category) ?? [];
 
       return {
         name,
         sessions: sa?.sessions ?? 0,
         messages: sa?.messages ?? 0,
-        turnCycleP50:
-          vb?.overview.turn_cycle_sec.p50 ?? 0,
-        msgsPerMin:
-          vb?.overview.msgs_per_active_min ?? 0,
-        toolsPerMin:
-          vb?.overview.tool_calls_per_active_min ?? 0,
+        turnCycleP50: vb?.overview.turn_cycle_sec.p50 ?? 0,
+        msgsPerMin: vb?.overview.msgs_per_active_min ?? 0,
+        toolsPerMin: vb?.overview.tool_calls_per_active_min ?? 0,
         totalToolCalls: ta?.total ?? 0,
         topCategories: topCats,
       };
@@ -126,7 +116,9 @@
               type="button"
               class="row-action"
               onclick={() => router.navigateToSessions({ agent: agent.name })}
-            >{agent.name}</button>
+            >
+              {agent.name}
+            </button>
           </span>
           <span class="col-num" role="cell">
             {formatCount(agent.sessions)}

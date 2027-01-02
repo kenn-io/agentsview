@@ -26,7 +26,7 @@ services:
       - /var/lib/postgresql/data:uid=999,gid=999,mode=0700
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8
+    image: clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2
     user: clickhouse
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"

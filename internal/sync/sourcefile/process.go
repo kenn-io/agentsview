@@ -245,6 +245,15 @@ func (fp *Processor) Process(
 	if fp.SourceSyncErr != nil {
 		return Result{Err: fp.SourceSyncErr}
 	}
+	if !fp.ForceParseRequested(file) && fp.Writer.ArchiveStore == nil {
+		changed, err := fp.Writer.DB.SettleUnaffectedSource(ctx, file.Agent, fp.Writer.EffectiveSourcePath(file.Path))
+		if err != nil {
+			log.Printf("checking parser upgrade for %s: %v", file.Path, err)
+		} else if changed {
+			ctx = context.WithValue(ctx, SourceFreshnessSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+			ctx = context.WithValue(ctx, StorageGateSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+		}
+	}
 	if res, ok := fp.ProcessProviderFile(ctx, file); ok {
 		return res
 	}
@@ -352,7 +361,22 @@ func (fp *Processor) pathNeedsProjectReparse(ctx context.Context,
 		lookupPath = fp.Writer.PathRewriter(path)
 	}
 	project, ok := fp.Writer.DB.GetProjectByAgentPath(ctx, lookupPath, string(agent))
-	return ok && parser.NeedsProjectReparse(project)
+	return ok && fp.projectNeedsRepair(ctx, agent, lookupPath, project)
+}
+
+// An encoded-looking name can also be the actual directory name. Codex
+// derives the project from session_meta. If the current resolver returns
+// the same name, rereading that header cannot repair it. An appended
+// session_meta independently forces a full parse.
+func (fp *Processor) projectNeedsRepair(ctx context.Context, agent parser.AgentType, lookupPath, project string) bool {
+	if !parser.NeedsProjectReparse(project) {
+		return false
+	}
+	if agent != parser.AgentCodex {
+		return true
+	}
+	cwd, branch, ok := fp.Writer.DB.ProjectInputsByAgentPath(ctx, lookupPath, string(agent))
+	return !ok || cwd == "" || parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, branch) != project
 }
 
 func (fp *Processor) pathNeedsCachedSkipBypass(ctx context.Context,
@@ -442,7 +466,8 @@ func (fp *Processor) PathInStaleIdentitySet(
 
 // SourceFailureCacheIdentity uses the provider's pre-parse fingerprint. Virtual
 // SQLite sources also include container state: repairing a schema need not
-// change a session's own timestamp.
+// change a session's own timestamp. For Antigravity CLI, only the hash
+// filters unrelated conversations out of the shared history and workspace cache.
 func (fp *Processor) SourceFailureCacheIdentity(
 	file parser.DiscoveredFile, fingerprint parser.SourceFingerprint,
 ) (failurecache.Identity, bool) {
@@ -467,13 +492,13 @@ func (fp *Processor) SourceFailureCacheIdentity(
 	if factory == nil {
 		return id, false
 	}
-	caps := factory.Capabilities()
-	if (caps.Source.CompositeFingerprint == parser.CapabilitySupported ||
-		caps.Source.MultiFileStatHash == parser.CapabilitySupported) && fingerprint.Hash == "" &&
-		!sessionwrite.IsCodexFormatAgent(file.Agent) {
-		return id, false
+	if file.Agent == parser.AgentAntigravityCLI && fingerprint.Hash != "" {
+		return failurecache.Identity{Fingerprint: fingerprint.Hash}, true
 	}
-	return id, true
+	source := factory.Capabilities().Source
+	composite := source.CompositeFingerprint == parser.CapabilitySupported ||
+		source.MultiFileStatHash == parser.CapabilitySupported
+	return id, !composite || fingerprint.Hash != "" || sessionwrite.IsCodexFormatAgent(file.Agent)
 }
 
 func (fp *Processor) SourcePathMissing(file parser.DiscoveredFile) bool {
@@ -554,7 +579,7 @@ func (fp *Processor) CachedSourceFailure(
 	if !fp.Failures.Check(key, id) {
 		return Result{}, false
 	}
-	if fp.ForceParseBypassesCache(file) || fp.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
+	if fp.ForceParseBypassesCache(file) || fp.pathNeedsProjectReparse(ctx, file.Agent, file.Path) {
 		fp.Failures.Clear(key)
 		return Result{}, false
 	}
@@ -940,6 +965,24 @@ func (fp *Processor) ProcessProviderFile(
 			codexHashState = cpResult.hashState
 		}
 	}
+	// A forced, transcript-only mirror append verifies the entire stored
+	// prefix and hashes the added bytes in tryIncrementalJSONL. Defer the
+	// provider's second full read until we actually need a replacement.
+	// Keep any cached failure eligible for normal fingerprint validation.
+	verifyClaudeAppend := false
+	if file.Agent == parser.AgentClaude && file.VerifyAppend && fp.canTryIncremental(file, nil) &&
+		!forceSourceCwdParse && !sourceForceReplace && codexCheckpoint == nil {
+		fp.Writer.SkipMu.RLock()
+		_, cached := fp.Writer.SkipHashKeys[sessionwrite.ProviderAgentSkipCacheKey(file.Path, file.Agent)]
+		fp.Writer.SkipMu.RUnlock()
+		if info, statErr := os.Stat(file.Path); !cached && statErr == nil {
+			fingerprint = parser.SourceFingerprint{
+				Key:  codexCheckpointFingerprintKey(source, file.Path),
+				Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
+			}
+			verifyClaudeAppend = true
+		}
+	}
 	// codexFingerprintFromParse marks a never-synced Codex-format source
 	// whose fingerprint is derived from the parser's single-pass hash
 	// state instead of a separate full-file fingerprint read.
@@ -996,7 +1039,7 @@ func (fp *Processor) ProcessProviderFile(
 				}
 			}
 		}
-		if !codexFingerprintFromParse {
+		if !codexFingerprintFromParse && !verifyClaudeAppend {
 			var meter parser.ContentReadMeter
 			fingerprint, err = fp.ProviderFingerprint(
 				parser.WithContentReadMeter(ctx, &meter), provider, source,
@@ -1030,7 +1073,7 @@ func (fp *Processor) ProcessProviderFile(
 	cacheKey := ProviderProcessCacheKey(
 		file, source, fingerprint, providerSemantics,
 	)
-	cacheSkip := fp.ShouldCacheSkip(file)
+	cacheSkip := !verifyClaudeAppend && fp.ShouldCacheSkip(file)
 	if cacheSkip && !forceSourceCwdParse &&
 		!fp.ForceParseBypassesCache(file) &&
 		!codexForceFullParse && !codexAuditDeepVerify {
@@ -1177,7 +1220,8 @@ func (fp *Processor) ProcessProviderFile(
 	}
 	// A Claude checkpoint proves only the append path. A full parse needs
 	// an authoritative fingerprint, including bytes before the tail anchor.
-	if file.Agent == parser.AgentClaude && codexCheckpoint != nil {
+	if file.Agent == parser.AgentClaude && (codexCheckpoint != nil || verifyClaudeAppend) {
+		cacheSkip = fp.ShouldCacheSkip(file)
 		var meter parser.ContentReadMeter
 		fingerprint, err = fp.ProviderFingerprint(parser.WithContentReadMeter(ctx, &meter), provider, source)
 		if err != nil {
@@ -1400,7 +1444,8 @@ func (fp *Processor) ProcessProviderFile(
 		policy:          providerSemantics.UnchangedResults,
 		codexIdentities: sessionwrite.IsCodexFormatAgent(file.Agent) && stagedSink == nil,
 	}
-	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent)) {
+	conversation := file.Agent == parser.AgentAntigravityCLI || file.Agent == parser.AgentAntigravity
+	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent) || conversation) {
 		reason := incRes.FullParseReason
 		if reason == "" {
 			switch {
@@ -1412,6 +1457,16 @@ func (fp *Processor) ProcessProviderFile(
 				reason = "cwd filter changed"
 			case sourceForceReplace:
 				reason = "subagent title changed"
+			case conversation:
+				stored, found := fp.Writer.DB.GetFileHashByAgentPath(ctx, fp.Writer.EffectiveSourcePath(file.Path), string(file.Agent))
+				switch {
+				case !found:
+					reason = "new conversation"
+				case stored != fingerprint.Hash:
+					reason = "conversation source changed"
+				default:
+					reason = "conversation metadata refresh"
+				}
 			}
 		}
 		if fp.Writer.ArchiveRebuildIndex != nil && reason == "no single stored session for source" {
@@ -1570,6 +1625,7 @@ func (fp *Processor) ProcessProviderFile(
 			sharedTranscript := file.Agent == parser.AgentAider || file.Agent == parser.AgentVSCopilot
 			sharedContainerExists := (sharedTranscript || file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
+				file.Agent == parser.AgentOctop ||
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(ProviderDiscoveredPath(source))
@@ -1642,6 +1698,7 @@ func (fp *Processor) ProcessProviderFile(
 		file.Agent == parser.AgentCline ||
 		(file.Agent == parser.AgentOmnigent && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentCursorIDE && outcome.ForceReplace) ||
+		(file.Agent == parser.AgentOctop && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentTrae && !fp.Writer.ForceParse)) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 		missingMembers, err = fp.providerSourceMissingSessionOwnershipsForCompleteResultWithPreserved(
@@ -1748,7 +1805,8 @@ func (fp *Processor) ProcessProviderFile(
 		UnresolvedForkEpoch:      unresolvedForkEpoch,
 	}
 	if (file.Agent == parser.AgentOmnigent ||
-		file.Agent == parser.AgentCursorIDE) && cacheSkip && cleanCache &&
+		file.Agent == parser.AgentCursorIDE ||
+		file.Agent == parser.AgentOctop) && cacheSkip && cleanCache &&
 		!fp.ForceParseRequested(file) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 &&
 		fingerprint.Hash != "" {
@@ -1807,7 +1865,7 @@ func (fp *Processor) ProcessProviderFile(
 func (fp *Processor) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
 	switch agent {
 	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
-		parser.AgentFreebuffDesktop:
+		parser.AgentFreebuffDesktop, parser.AgentAlma:
 		return fp.ProviderDBBackedSourceFresh(ctx, agent, source, fingerprint)
 	default:
 		return false

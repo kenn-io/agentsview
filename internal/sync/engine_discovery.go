@@ -85,6 +85,11 @@ func preferDiscoveredFile(
 				return preferred
 			}
 		}
+		if candidate.Agent == parser.AgentCodex {
+			if later, compared := codex.LaterRolloutCopy(candidate.Path, current.Path); compared {
+				return later
+			}
+		}
 		// Keep import ranking consistent with parser.preferCodexSource.
 		// Across roots this is a selection policy, not evidence of freshness.
 		candLayout := codexLayoutForPath(candidate.Path)
@@ -176,9 +181,9 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		providerRoots := filteredRoots
-		if agentType == parser.AgentKiro {
-			// Kiro must arbitrate against out-of-scope roots before scoped
-			// admission, otherwise a lower-ranked in-scope copy is imported.
+		if arbitratesAcrossRoots(agentType) {
+			// Arbitrate against out-of-scope roots before scoped admission,
+			// otherwise a lower-ranked in-scope copy is imported.
 			providerRoots = roots
 		}
 		// Shared-database providers are streamed source-by-source by their
@@ -192,7 +197,7 @@ func (e *Engine) discoverProviderSources(
 			SourceMachines: e.writer.Sources().SourceMachines[agentType], PathRewriter: e.writer.PathRewriter,
 		}
 		var plan discoveryPlan
-		if agentType == parser.AgentKiro && scope != nil {
+		if arbitratesAcrossRoots(agentType) && scope != nil {
 			plan.scope = scope.roots
 		}
 		if !e.writer.ForceParse && slices.Contains(sourcefile.OpenCodeFamilySQLiteAgents, agentType) {
@@ -214,7 +219,7 @@ func (e *Engine) discoverProviderSources(
 			ctx, listings := parser.WithS3ListingErrors(ctx)
 			result.sources, result.err = result.provider.Discover(ctx)
 			result.s3ListingErrors = listings()
-			if agentType == parser.AgentKiro && scope != nil {
+			if arbitratesAcrossRoots(agentType) && scope != nil {
 				result.sources = filterProviderSourcesToScope(result.sources, scope)
 			}
 			if agentType == parser.AgentVSCopilot {
@@ -322,6 +327,13 @@ func (e *Engine) discoverProviderSources(
 		}
 	}
 	return files, failures, permDenials, nil
+}
+
+// arbitratesAcrossRoots reports whether an agent can hold copies of one session
+// in several configured roots and its provider picks the copy to import. Such a
+// provider needs every root even when a pass covers only some of them.
+func arbitratesAcrossRoots(agent parser.AgentType) bool {
+	return agent == parser.AgentKiro || agent == parser.AgentRovo
 }
 
 func filterProviderSourcesToScope(

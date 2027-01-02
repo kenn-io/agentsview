@@ -426,7 +426,9 @@ func TestServeLegacyImageTextAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 166;
 		INSERT INTO sessions(id, project) VALUES ('replacement', 'project'), ('retained-image', 'project');
-		INSERT INTO messages(id, session_id, ordinal, role, content) VALUES (1, 'replacement', 0, 'user', 'old transcript'), (2, 'retained-image', 0, 'assistant', 'answer');
+		INSERT INTO messages(id, session_id, ordinal, role, content, timestamp) VALUES
+			(1, 'replacement', 0, 'user', 'old transcript', NULL),
+			(2, 'retained-image', 0, 'assistant', 'answer', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
 		INSERT INTO tool_calls(message_id, session_id, tool_name, category, result_content) VALUES (2, 'retained-image', 'Read', 'file', '[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgppbWFnZQ=="}]');`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
@@ -3853,55 +3855,6 @@ func TestSyncWatchBatch(t *testing.T) {
 		assert.Equal(t, filewatch.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
 		assert.Empty(t, recorder.reconcileCalls)
 	})
-}
-
-type stubRetryRootsError struct {
-	paths    []string
-	roots    []string
-	overflow bool
-}
-
-func (e *stubRetryRootsError) Error() string { return "reconciliation incomplete" }
-
-func (e *stubRetryRootsError) ReconciliationRetryRoots() []string { return e.roots }
-func (e *stubRetryRootsError) ReconciliationRetryPaths() []string { return e.paths }
-func (e *stubRetryRootsError) ReconciliationRetryOverflow() bool  { return e.overflow }
-
-// TestGapReconciliationRetryBatch pins the startup-gap classification: a gap
-// reconciliation error carrying retry roots yields a scoped retry batch, and
-// any other failure escalates to an authoritative full sync.
-func TestGapReconciliationRetryBatch(t *testing.T) {
-	scoped := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{roots: []string{"/b", "/a", "/a"}},
-	))
-	assert.Equal(t, filewatch.WatchBatch{
-		ReconcileRoots: []string{"/b", "/a"},
-	}, scoped)
-
-	typed := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{
-			paths: []string{"/sessions/child.jsonl", "/sessions/child.jsonl"},
-			roots: []string{"/sessions/root"},
-		},
-	))
-	assert.Equal(t, filewatch.WatchBatch{
-		Paths:          []string{"/sessions/child.jsonl"},
-		ReconcileRoots: []string{"/sessions/root"},
-	}, typed)
-
-	overflow := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{paths: []string{"/child"}, overflow: true},
-	))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, overflow)
-
-	full := gapReconciliationRetryBatch(errors.New("plain failure"))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, full)
-
-	empty := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{},
-	))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, empty,
-		"an empty retry scope must escalate to a full sync")
 }
 
 func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {

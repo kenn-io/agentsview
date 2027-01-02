@@ -43,10 +43,7 @@
   }
 
   /** The fixed choices, plus a saved value outside them shown as its raw text. */
-  function withSaved(
-    choices: SegmentedControlOption[],
-    saved: string,
-  ): SegmentedControlOption[] {
+  function withSaved(choices: SegmentedControlOption[], saved: string): SegmentedControlOption[] {
     if (!saved || choices.some((choice) => choice.value === saved)) return choices;
     return [...choices, { value: saved, label: saved }];
   }
@@ -62,11 +59,12 @@
 
   const backgroundOptions = $derived(
     withSaved(
-      BACKGROUND_CHOICES.filter((c) => c.seconds === 0 || idleSeconds <= 0 || c.seconds <= idleSeconds)
-        .map((c) => ({
-          value: c.value,
-          label: c.seconds === 0 ? m.settings_sync_same_as_open() : formatSeconds(c.seconds),
-        })),
+      BACKGROUND_CHOICES.filter(
+        (c) => c.seconds === 0 || idleSeconds <= 0 || c.seconds <= idleSeconds,
+      ).map((c) => ({
+        value: c.value,
+        label: c.seconds === 0 ? m.settings_sync_same_as_open() : formatSeconds(c.seconds),
+      })),
       settings.backgroundSyncInterval,
     ),
   );

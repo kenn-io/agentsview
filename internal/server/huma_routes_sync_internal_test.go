@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -42,6 +43,7 @@ import (
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type syncRouteFixture struct {
@@ -1557,6 +1559,30 @@ func TestSyncEngineForLocalReusesNoSyncEngineConcurrently(t *testing.T) {
 	}
 }
 
+func TestArchiveWriteLockOwner(t *testing.T) {
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	srv := &Server{engine: engine}
+	logs := testutil.CaptureLog(t)
+	for _, run := range []func(context.Context, func() error) error{srv.tryArchiveWrite, srv.SerializeArchiveWrite} {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan error, 1)
+			err := run(t.Context(), func() error {
+				go func() {
+					done <- engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil })
+				}()
+				synctest.Wait()
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				assert.Contains(t, logs.Take(), "active_kind=server.TestArchiveWriteLockOwner.")
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+		})
+	}
+}
+
 func TestArchiveMaintenanceNoSyncSharesBarrier(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2514,70 +2540,31 @@ func TestHumaSyncRemotesFinishesAfterClientDisconnects(t *testing.T) {
 		"no events are written to a client that has gone")
 }
 
-func TestRunRemoteSyncRequestSerializesNoSyncRemoteWrites(t *testing.T) {
-	f := newSyncRouteFixture(t)
-	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+func TestRunRemoteSyncRequestLocksOnlyDuringRemoteWrites(t *testing.T) {
+	for _, includeLocal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include_local=%t", includeLocal), func(t *testing.T) {
+			f := newSyncRouteFixture(t)
+			engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+			calls := 0
+			stubRunRemoteHostSync(t, func(ctx context.Context, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+				calls++
+				localWrite := func() error { return engine.TryRunExclusive(func() error { return nil }) }
+				require.NoError(t, localWrite(), "local work can run during transfer")
+				release, err := syncpkg.HoldWriteTurn(ctx)
+				require.NoError(t, err)
+				require.ErrorIs(t, localWrite(), syncpkg.ErrSyncInProgress)
+				release()
+				assert.NoError(t, localWrite(), "local work can run between batches")
+				return remotesync.SyncStats{}, nil
+			})
 
-	remoteEntered := make(chan struct{})
-	releaseRemote := make(chan struct{})
-	var remoteOnce stdlibsync.Once
-	stubRunRemoteHostSync(t, func(
-		context.Context,
-		config.RemoteHost,
-		bool,
-	) (remotesync.SyncStats, error) {
-		remoteOnce.Do(func() { close(remoteEntered) })
-		<-releaseRemote
-		return remotesync.SyncStats{}, nil
-	})
-
-	responseCh := make(chan remoteSyncResponse, 1)
-	go func() {
-		responseCh <- f.srv.runRemoteSyncRequest(
-			t.Context(),
-			f.db,
-			engine,
-			remoteSyncRequest{
-				Hosts: []config.RemoteHost{{Host: "alpha"}},
-			},
-			nil,
-		)
-	}()
-
-	select {
-	case <-remoteEntered:
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not enter")
-	}
-
-	exclusiveEntered := make(chan struct{})
-	exclusiveErr := make(chan error, 1)
-	go func() {
-		exclusiveErr <- engine.RunExclusive(func() error {
-			close(exclusiveEntered)
-			return nil
+			response := f.srv.runRemoteSyncRequest(t.Context(), f.db, engine, remoteSyncRequest{
+				IncludeLocal: includeLocal, Hosts: []config.RemoteHost{{Host: "alpha"}},
+			}, nil)
+			require.Empty(t, response.Error)
+			assert.Empty(t, response.Failures)
+			assert.Equal(t, 1, calls)
 		})
-	}()
-
-	select {
-	case <-exclusiveEntered:
-		assert.Fail(t, "exclusive operation overlapped remote sync")
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held remote sync keeps the exclusive operation out
-	}
-
-	close(releaseRemote)
-
-	select {
-	case response := <-responseCh:
-		assert.Empty(t, response.Failures)
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not finish")
-	}
-	select {
-	case err := <-exclusiveErr:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "exclusive operation did not finish")
 	}
 }
 
@@ -3013,9 +3000,7 @@ func TestStartupRebuildWriteGate(t *testing.T) {
 		{http.MethodPost, "/api/v1/recall/import?dry_run=true", `{"candidate_id":"dry-run","type":"debugging_method","scope":"repository","title":"Check transcript","body":"Read the retained transcript.","project":"project","agent":"claude","session_id":"retained","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":1}}`, false, false, http.StatusOK, ""},
 		{http.MethodPatch, "/api/v1/sessions/retained/rename", `{"display_name":"renamed"}`, true, false, http.StatusServiceUnavailable, ""},
 		{http.MethodPost, "/api/v1/config/github", `{"token":" "}`, false, false, http.StatusBadRequest, "token required"},
-		{http.MethodPost, "/api/v1/sessions/retained/publish", `{}`, false, false, http.StatusUnauthorized, "GitHub token not configured"},
-		{http.MethodPost, "/api/v1/sessions/retained/resume", `{"command_only":true}`, false, false, http.StatusOK, "command"},
-		{http.MethodPost, "/api/v1/sessions/retained/open", `{}`, false, false, http.StatusBadRequest, "opener"},
+		{http.MethodPost, "/api/v1/sessions/retained/resume", `{}`, false, false, http.StatusOK, "command"},
 		{http.MethodPost, "/api/v1/settings/worktree-mappings/preview", `{"machine":"local","path_prefix":"/work","project":"new-project","enabled":true}`, false, false, http.StatusOK, ""},
 		{http.MethodGet, "/api/v1/sessions", "", false, false, http.StatusOK, ""},
 		{http.MethodPost, "/api/v1/sessions/retained/messages/changes", `{"known":[]}`, false, false, http.StatusOK, `"retained transcript"`},

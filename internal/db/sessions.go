@@ -29,21 +29,51 @@ var ErrSessionExcluded = errors.New("session excluded")
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
 
-// ErrLongerCopyStored reports that the archive holds more messages of the same
-// session from another copy of its file. The caller skips the shorter copy.
+// ErrLongerCopyStored reports that the archive prefers what it has of the same
+// session from another copy of its file. The caller skips this copy.
 var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
 
 // KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
 // archive holds a copy that YieldsTo prefers.
-func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
+func (s *Session) KeepLongerCopy() { s.keepCopy = keepLongerCopy }
 
-// YieldsTo reports whether a write that keeps the longer copy leaves the stored
-// one in place: it has more messages and comes from a file with the same name
-// in another folder. Counts from another parser version are not comparable.
-func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
-	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == DataVersion &&
-		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
-		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
+// KeepLaterCopy is KeepLongerCopy for an agent that can remove messages from a
+// file. There the copy that goes on later is the newer one, whatever its length.
+func (s *Session) KeepLaterCopy() { s.keepCopy = keepLaterCopy }
+
+type copyRule int
+
+const (
+	keepLongerCopy copyRule = iota + 1
+	keepLaterCopy
+)
+
+// YieldsTo reports whether a write that keeps the better copy leaves the stored
+// one in place: it has more messages, or ends later, and comes from a file with
+// the same name in another folder. Rows from another parser version are not
+// comparable.
+func (s Session) YieldsTo(stored Session) bool {
+	if s.FilePath == nil || stored.FilePath == nil || stored.DataVersion != DataVersion ||
+		*stored.FilePath == *s.FilePath || sourceFileName(*stored.FilePath) != sourceFileName(*s.FilePath) {
+		return false
+	}
+	switch s.keepCopy {
+	case keepLongerCopy:
+		return stored.MessageCount > s.MessageCount
+	case keepLaterCopy:
+		return endsLater(stored.EndedAt, s.EndedAt)
+	}
+	return false
+}
+
+// endsLater compares times, because stored ones differ in their precision.
+func endsLater(a, b *string) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	first, errA := ParseTimestamp(*a)
+	second, errB := ParseTimestamp(*b)
+	return errA == nil && errB == nil && first.After(second)
 }
 
 // sourceFileName returns the last element of a path from any operating system.
@@ -500,9 +530,9 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
-	// keepLongerCopy is transient write intent; see KeepLongerCopy. Hosted
+	// keepCopy is transient write intent; see KeepLongerCopy. Hosted
 	// content revisions hash the exported fields of a session.
-	keepLongerCopy bool
+	keepCopy copyRule
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -1410,29 +1440,6 @@ func SessionRelationship(s Session) string {
 // Sessions that were permanently deleted (in excluded_sessions)
 // or currently in the trash are rejected.
 func (db *DB) UpsertSession(ctx context.Context, s Session) error {
-	_, err := db.upsertSession(ctx, s, true)
-	return err
-}
-
-// UpsertSessionPendingContent inserts or updates the session row without
-// clearing source-missing state. Full content writers call
-// ClearSessionSourceMissing only after every required dependent write lands.
-// The returned bool reports whether the row was source-missing before the
-// upsert, so callers can replace rather than append its retained content.
-func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
-	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
-	return result.SourceMissing, err
-}
-
-func (db *DB) upsertSession(ctx context.Context,
-	s Session, reviveSourceMissing bool,
-) (SessionUpsertResult, error) {
-	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
-}
-
-func (db *DB) upsertSessionWithOptions(ctx context.Context,
-	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
-) (SessionUpsertResult, error) {
 	s = db.SessionForStorage(s)
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -1442,47 +1449,41 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	// the policy, so the row is settled in the same transaction.
 	tx, err := writer.Begin(ctx)
 	if err != nil {
-		return SessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
+		return fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
-		if s.GitBranch, err = ResolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
-			return SessionUpsertResult{}, err
-		}
-	}
-	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
-	if err != nil {
-		return result, err
+	if err := db.upsertSessionTx(ctx, tx, s); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return result, fmt.Errorf("committing session upsert: %w", err)
+		return fmt.Errorf("committing session upsert: %w", err)
 	}
-	return result, nil
+	return nil
 }
 
-func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (SessionUpsertResult, error) {
+func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session) error {
 	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
-		return SessionUpsertResult{}, err
+		return err
 	}
 
-	result, err := UpsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	result, err := UpsertSessionExec(ctx, tx, s, true)
 	if err == nil && s.BumpLocalModifiedAt {
 		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
 	}
 	if err != nil {
-		return result, err
+		return err
 	}
 	if result.StructuredPRLinksChanged && !db.UsageOnlyStorage() {
 		if err := RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
-			return result, err
+			return err
 		}
 	}
 	if db.UsageOnlyStorage() {
 		if err := SettleUsageOnlySessionTx(tx, s.ID); err != nil {
-			return result, err
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
 type SessionUpsertResult struct {
@@ -1528,17 +1529,18 @@ func UpsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion, previousMessageCount int
-	var previousFilePath string
+	var previousDataVersion int
+	var previousCopy Session
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, file_path, ended_at "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
-		&previousMessageCount, &previousFilePath,
+		&previousCopy.MessageCount, &previousCopy.FilePath, &previousCopy.EndedAt,
 	)
+	previousCopy.DataVersion = previousDataVersion
 	result := SessionUpsertResult{
 		Inserted:                 errors.Is(err, sql.ErrNoRows),
 		StructuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
@@ -1567,7 +1569,7 @@ func UpsertSessionExec(
 	if deletedAt.Valid {
 		return SessionUpsertResult{}, ErrSessionTrashed
 	}
-	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
+	if s.YieldsTo(previousCopy) {
 		return SessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
@@ -2874,6 +2876,8 @@ type IncrementalSessionUpdate struct {
 	// aggregates are adjusted by the replaced and inserted rows' own
 	// totals, so the count and token fields above are ignored.
 	ReplaceFromOrdinal *int
+	// PRLinks are structured links not yet stored on the session.
+	PRLinks []PRLink
 	// SignalMaintainer, when set, computes the incremental signal/secret
 	// delta inside the write transaction (after messages and result
 	// updates are applied). nil keeps the legacy behavior: signals are
@@ -2904,6 +2908,61 @@ type ToolCallResultUpdate struct {
 	ToolUseID string
 	Position  ToolCallPosition
 	Events    []ToolResultEvent
+}
+
+// A reasoning-only message is eligible only as the newest assistant, never
+// when walking back to fill a second delayed count.
+const pendingUsageFilter = `
+			   AND m.role = 'assistant'
+			   AND m.is_system = 0
+			   AND m.source_subtype <> '` + parser.SourceSubtypeCodexPatchEvent + `'
+			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
+			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)`
+
+// EarlierPendingUsageOrdinal finds the next eligible stored assistant in
+// this turn when another count follows the one assigned at before.
+func (db *DB) EarlierPendingUsageOrdinal(ctx context.Context, id string, before int) (*int, error) {
+	var ordinal *int
+	err := db.Reader().QueryRow(ctx, `
+		SELECT MAX(m.ordinal) FROM messages m
+		WHERE m.session_id = ? AND m.ordinal < ?`+pendingUsageFilter+`
+		AND m.ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
+			WHERE session_id = ? AND role = 'user' AND source_subtype <> 'tool_result'), -1)`,
+		id, before, id).Scan(&ordinal)
+	return ordinal, err
+}
+
+// StoredCommandExit checks only calls matching the provider ID. A completed
+// call has already left the cursor, but may still receive its exit status.
+func (db *DB) StoredCommandExit(ctx context.Context, id, callID string) (*parser.ParsedToolCallPosition, bool, error) {
+	rows, err := db.Reader().Query(ctx, `
+		SELECT m.ordinal,
+		  (SELECT COUNT(*) FROM tool_calls other WHERE other.message_id = t.message_id AND other.id < t.id),
+		  EXISTS (SELECT 1 FROM tool_result_events e
+		    WHERE e.session_id = t.session_id AND e.tool_call_message_ordinal = m.ordinal
+		      AND e.tool_use_id = t.tool_use_id AND e.source = 'item_completed' AND e.status = 'errored')
+		FROM tool_calls t JOIN messages m ON m.id = t.message_id
+		WHERE t.session_id = ? AND t.tool_use_id = ?
+		ORDER BY m.ordinal DESC, t.id DESC`, id, callID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var latest *parser.ParsedToolCallPosition
+	for rows.Next() {
+		var pos parser.ParsedToolCallPosition
+		var failed bool
+		if err := rows.Scan(&pos.MessageOrdinal, &pos.CallIndex, &failed); err != nil {
+			return nil, false, err
+		}
+		if failed {
+			return nil, true, nil
+		}
+		if latest == nil {
+			latest = &pos
+		}
+	}
+	return latest, false, rows.Err()
 }
 
 // GetSessionForIncremental returns session state needed for incremental
@@ -2952,12 +3011,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			has_total_output_tokens, has_peak_context_tokens, s.is_truncated, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
-			 WHERE m.session_id = s.id
-			   AND m.role = 'assistant'
-			   AND m.is_system = 0
-			   AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
-			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
-			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
+			 WHERE m.session_id = s.id`+pendingUsageFilter+`
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC
 			 LIMIT 1),
@@ -3137,14 +3191,11 @@ func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int
 		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
 			SELECT MAX(p.output_tokens) FROM messages p
 			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
-			  AND p.claude_message_id = m.claude_message_id
-			  AND p.claude_request_id = m.claude_request_id
-			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
-		), 0))), 0)
+			  AND p.claude_message_id = m.claude_message_id AND p.claude_request_id = m.claude_request_id
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''), 0))), 0)
 		FROM messages m
 		WHERE m.session_id = ? AND m.ordinal >= ?
-		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
-		id, from).Scan(&repeated)
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`, id, from).Scan(&repeated)
 	return repeated, err
 }
 
@@ -3353,11 +3404,11 @@ func (db *DB) updateSessionCwd(ctx context.Context,
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	staleVersion := max(CurrentDataVersion()-1, 0)
-	args := append([]any{cwd, staleVersion}, identityArgs...)
+	args := append([]any{cwd, staleVersion, staleVersion}, identityArgs...)
 	result, err := db.Writer().Exec(ctx,
 		`UPDATE sessions SET
 			cwd = ?,
-			data_version = MIN(data_version, ?),
+			data_version = `+RetryDataVersionSQL+`,
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		`+identityWhere+` AND cwd IS NOT ?
 		 AND deleted_at IS NULL`,
@@ -3810,10 +3861,27 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := deleteSessionsTx(ctx, tx, "id = ?", id); err != nil {
+	n, err := deleteSessionsTx(ctx, tx, "id = ?", id)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.removeDeletedSessionAssets(ctx, n)
+	return nil
+}
+
+func (db *DB) removeDeletedSessionAssets(ctx context.Context, deleted int64) {
+	if deleted == 0 {
+		return
+	}
+	// A disconnected client cannot undo the committed deletion.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	if err := db.removeUnreferencedAssetsLocked(ctx); err != nil {
+		log.Printf("sessions deleted but removing unused images failed: %v", err)
+	}
 }
 
 // deleteSessionsTx preserves the scope of legacy trash before removing its
@@ -4012,6 +4080,7 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit delete-if-trashed: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, n)
 	return n, nil
 }
 
@@ -4392,14 +4461,15 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	staleVersion := max(CurrentDataVersion()-1, 0)
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = NULL,
-				 data_version = MIN(data_version, ?),
+				 data_version = `+RetryDataVersionSQL+`,
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
-			max(CurrentDataVersion()-1, 0), id,
+			staleVersion, staleVersion, id,
 		); err != nil {
 			return nil, err
 		}
@@ -4513,6 +4583,7 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit empty-trash: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, n)
 	return int(n), nil
 }
 
@@ -4560,6 +4631,7 @@ func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing transaction: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, int64(total))
 	return total, nil
 }
 

@@ -6349,13 +6349,59 @@ components:
       required:
         - type
       type: object
-    GithubConfigResponse:
+    ImageTextInputBody:
+      additionalProperties: false
+      properties:
+        paused:
+          type: boolean
+      required:
+        - paused
+      type: object
+    ImagetextImageTextStatus:
       additionalProperties: false
       properties:
         configured:
           type: boolean
+        download_bytes:
+          format: int64
+          type: integer
+        enabled:
+          type: boolean
+        eta_milliseconds:
+          format: int64
+          type: integer
+        last_failure:
+          $ref: "#/components/schemas/ImagetextReadFailure"
+        left:
+          format: int64
+          type: integer
+        paused:
+          type: boolean
+        scanning:
+          type: boolean
+        tiny:
+          type: boolean
       required:
+        - enabled
+        - paused
         - configured
+        - tiny
+        - download_bytes
+        - scanning
+        - left
+        - eta_milliseconds
+      type: object
+    ImagetextReadFailure:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        message:
+          type: string
+      required:
+        - at
+        - message
       type: object
     ImportPathRequest:
       additionalProperties: false
@@ -6543,55 +6589,6 @@ components:
       required:
         - microdollars
       type: object
-    OpenRequest:
-      additionalProperties: false
-      properties:
-        opener_id:
-          type: string
-      required:
-        - opener_id
-      type: object
-    OpenSessionResponse:
-      additionalProperties: false
-      properties:
-        launched:
-          type: boolean
-        opener:
-          type: string
-        path:
-          type: string
-      required:
-        - launched
-        - opener
-        - path
-      type: object
-    Opener:
-      additionalProperties: false
-      properties:
-        bin:
-          type: string
-        id:
-          type: string
-        kind:
-          type: string
-        name:
-          type: string
-      required:
-        - id
-        - name
-        - kind
-        - bin
-      type: object
-    OpenersResponse:
-      additionalProperties: false
-      properties:
-        openers:
-          items:
-            $ref: "#/components/schemas/Opener"
-          type: array
-      required:
-        - openers
-      type: object
     OrdinalsResponse:
       additionalProperties: false
       properties:
@@ -6740,23 +6737,6 @@ components:
           type: array
       required:
         - projects
-      type: object
-    PublishResponse:
-      additionalProperties: false
-      properties:
-        gist_id:
-          type: string
-        gist_url:
-          type: string
-        raw_url:
-          type: string
-        view_url:
-          type: string
-      required:
-        - gist_id
-        - gist_url
-        - view_url
-        - raw_url
       type: object
     RawSyncManifestResponse:
       additionalProperties: false
@@ -7748,6 +7728,8 @@ components:
         size:
           format: int64
           type: integer
+        snapshot:
+          type: boolean
       required:
         - path
         - size
@@ -7855,15 +7837,11 @@ components:
     ResumeRequest:
       additionalProperties: false
       properties:
-        command_only:
-          type: boolean
         fork_session:
           type: boolean
         from_ordinal:
           format: int64
           type: integer
-        opener_id:
-          type: string
         skip_permissions:
           type: boolean
       type: object
@@ -7874,14 +7852,7 @@ components:
           type: string
         cwd:
           type: string
-        error:
-          type: string
-        launched:
-          type: boolean
-        terminal:
-          type: string
       required:
-        - launched
         - command
       type: object
     ReviewRecallEntryRequest:
@@ -9384,8 +9355,6 @@ components:
           type: array
         sync_interval:
           type: string
-        terminal:
-          $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:
           description: Inline tool-result image retention applied to ingestion after a daemon restart
           enum:
@@ -9415,7 +9384,6 @@ components:
         - agent_dirs
         - session_providers
         - disabled_agents
-        - terminal
         - github_configured
         - host
         - port
@@ -9491,8 +9459,6 @@ components:
           type: array
         sync_interval:
           type: string
-        terminal:
-          $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:
           description: Inline tool-result image retention applied to ingestion after a daemon restart
           enum:
@@ -9815,37 +9781,6 @@ components:
           type: string
       required:
         - path
-      type: object
-    TerminalConfigBody:
-      additionalProperties: false
-      properties:
-        custom_args:
-          description: Argument template containing {cmd} when mode is custom
-          type: string
-        custom_bin:
-          description: Terminal binary path when mode is custom
-          type: string
-        mode:
-          description: Terminal launch mode
-          enum:
-            - auto
-            - custom
-            - clipboard
-          type: string
-      required:
-        - mode
-      type: object
-    TerminalResponse:
-      additionalProperties: false
-      properties:
-        custom_args:
-          type: string
-        custom_bin:
-          type: string
-        mode:
-          type: string
-      required:
-        - mode
       type: object
     TrashResponse:
       additionalProperties: false
@@ -10976,6 +10911,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11202,6 +11144,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11428,6 +11377,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11642,6 +11598,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11856,6 +11819,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12094,6 +12064,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12327,6 +12304,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12541,6 +12525,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12767,6 +12758,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12988,6 +12986,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -13202,6 +13207,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -13428,6 +13440,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -14237,78 +14256,6 @@ paths:
       tags:
         - Commits
   /api/v1/config/github:
-    get:
-      operationId: get-api-v1-config-github
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GithubConfigResponse"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Get GitHub config
-      tags:
-        - Config
     post:
       operationId: post-api-v1-config-github
       requestBody:
@@ -14476,163 +14423,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Test the Recall model server and model
-      tags:
-        - Config
-  /api/v1/config/terminal:
-    get:
-      operationId: get-api-v1-config-terminal
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/TerminalConfigBody"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Get terminal config
-      tags:
-        - Config
-    post:
-      operationId: post-api-v1-config-terminal
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/TerminalConfigBody"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/TerminalConfigBody"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Set terminal config
       tags:
         - Config
   /api/v1/daemon/persist:
@@ -14858,6 +14648,79 @@ paths:
       summary: Restart the daemon with saved settings
       tags:
         - Daemon
+  /api/v1/data/backup-freeze:
+    post:
+      operationId: post-api-v1-data-backup-freeze
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Hold archive writes while a backup starts
+      tags:
+        - Data
   /api/v1/data/compact:
     post:
       operationId: post-api-v1-data-compact
@@ -17621,6 +17484,163 @@ paths:
       summary: Run friction review
       tags:
         - Friction
+  /api/v1/image-text:
+    get:
+      operationId: get-api-v1-image-text
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImagetextImageTextStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Get screenshot search status
+      tags:
+        - Image text
+    put:
+      operationId: put-api-v1-image-text
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageTextInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImagetextImageTextStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Turn on, pause, or resume screenshot search
+      tags:
+        - Image text
   /api/v1/import/chatgpt:
     post:
       operationId: post-api-v1-import-chatgpt
@@ -19161,101 +19181,6 @@ paths:
       summary: Export insight as Markdown
       tags:
         - Insights
-  /api/v1/insights/{id}/publish:
-    post:
-      operationId: post-api-v1-insights-id-publish
-      parameters:
-        - description: Insight ID
-          in: path
-          name: id
-          required: true
-          schema:
-            description: Insight ID
-            format: int64
-            type: integer
-        - description: Create a secret gist instead of a public one
-          explode: false
-          in: query
-          name: secret
-          schema:
-            description: Create a secret gist instead of a public one
-            type: boolean
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublishResponse"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Publish insight
-      tags:
-        - Insights
   /api/v1/kata/status:
     get:
       operationId: get-api-v1-kata-status
@@ -19503,79 +19428,6 @@ paths:
       summary: Get memory readiness
       tags:
         - Metadata
-  /api/v1/openers:
-    get:
-      operationId: get-api-v1-openers
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OpenersResponse"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: List openers
-      tags:
-        - Openers
   /api/v1/pins:
     get:
       operationId: get-api-v1-pins
@@ -22305,12 +22157,12 @@ paths:
               - semantic
               - hybrid
             type: string
-        - description: Return hybrid keyword matches when semantic search is unavailable
+        - description: Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
           explode: false
           in: query
           name: allow_keyword_fallback
           schema:
-            description: Return hybrid keyword matches when semantic search is unavailable
+            description: Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
             type: boolean
         - description: "Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"
           explode: false
@@ -25650,99 +25502,6 @@ paths:
       summary: Pin message
       tags:
         - Pins
-  /api/v1/sessions/{id}/open:
-    post:
-      operationId: post-api-v1-sessions-id-open
-      parameters:
-        - description: Session ID
-          in: path
-          name: id
-          required: true
-          schema:
-            description: Session ID
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/OpenRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OpenSessionResponse"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Open session directory
-      tags:
-        - Sessions
   /api/v1/sessions/{id}/parent:
     put:
       operationId: put-api-v1-sessions-id-parent
@@ -26098,107 +25857,6 @@ paths:
       summary: List session pins
       tags:
         - Pins
-  /api/v1/sessions/{id}/publish:
-    post:
-      operationId: post-api-v1-sessions-id-publish
-      parameters:
-        - description: Session ID
-          in: path
-          name: id
-          required: true
-          schema:
-            description: Session ID
-            type: string
-        - description: Create a secret gist instead of a public one
-          explode: false
-          in: query
-          name: secret
-          schema:
-            description: Create a secret gist instead of a public one
-            type: boolean
-        - description: Publish unredacted secret values; localhost callers only
-          explode: false
-          in: query
-          name: reveal
-          schema:
-            description: Publish unredacted secret values; localhost callers only
-            type: boolean
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublishResponse"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Publish session
-      tags:
-        - Sessions
   /api/v1/sessions/{id}/rename:
     patch:
       operationId: patch-api-v1-sessions-id-rename
@@ -26465,7 +26123,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: Resume session
+      summary: Build session resume command
       tags:
         - Sessions
   /api/v1/sessions/{id}/search:
@@ -26911,6 +26569,13 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Return unredacted tool input JSON for localhost callers
+          explode: false
+          in: query
+          name: reveal
+          schema:
+            description: Return unredacted tool input JSON for localhost callers
+            type: boolean
       responses:
         "200":
           content:
@@ -28954,6 +28619,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+            type: string
         - description: Minimum user message count
           explode: false
           in: query

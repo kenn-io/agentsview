@@ -49,6 +49,8 @@ type CodexStagingSink struct {
 
 	ToolResultImages config.ToolResultImages
 	Database         *archivedb.DB
+	// RetainedCalls excludes replay and expired results from image publication.
+	RetainedCalls map[string]db.StagedToolCallPosition
 
 	// blocked marks categories whose stored content is blanked. Their raw
 	// content never enters scratch storage; only digest, original length,
@@ -650,7 +652,7 @@ func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context) error {
 		return nil
 	}
 	rows, err := s.Scratch.QueryContext(ctx, `
-		SELECT seq
+		SELECT seq, call_key
 		FROM stage_events
 		ORDER BY seq`)
 	if err != nil {
@@ -661,12 +663,15 @@ func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context) error {
 	var seqs []int64
 	for rows.Next() {
 		var seq int64
-		if err := rows.Scan(&seq); err != nil {
+		var key string
+		if err := rows.Scan(&seq, &key); err != nil {
 			_ = rows.Close()
 			s.fail(err)
 			return s.stageErr
 		}
-		seqs = append(seqs, seq)
+		if _, retained := s.RetainedCalls[key]; retained {
+			seqs = append(seqs, seq)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -707,16 +712,8 @@ func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context) error {
 
 	s.singleSummaryLengths = make(map[string]int)
 	s.contentFailures = make(map[string]db.StagedToolVerdict)
-	// Summary-only fork results were already projected when spooled. Keep
-	// their findings while rebuilding findings for the event rows below.
-	findings, positions := s.findings[:0], s.findingPos[:0]
-	for i, finding := range s.findings {
-		if s.findingPos[i].eventIndex < 0 {
-			findings = append(findings, finding)
-			positions = append(positions, s.findingPos[i])
-		}
-	}
-	s.findings, s.findingPos = findings, positions
+	// Summary-only fork results are scanned when ResolveSummary projects them.
+	s.findings, s.findingPos = s.findings[:0], s.findingPos[:0]
 	s.eventByCallKey = make(map[string]int64)
 	type singleSummaryCandidate struct {
 		length  int
@@ -864,7 +861,7 @@ func (s *CodexStagingSink) forkResultEvents(ctx context.Context, key string) ([]
 
 // stageForkCall keeps only event metadata in the reconciled transcript. Payloads
 // remain in scratch, including saved calls that are absent from the source.
-func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *db.ToolCall) error {
+func (s *CodexStagingSink) stageForkCall(ctx context.Context, key, timestamp string, call *db.ToolCall) error {
 	if _, err := s.Scratch.ExecContext(ctx, `DELETE FROM stage_events WHERE call_key=?`, key); err != nil {
 		return err
 	}
@@ -885,17 +882,12 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *
 		}
 	}
 	s.findings, s.findingPos = findings, positions
-	imagePolicy, assetsDir := s.ToolResultImages, ""
-	if s.Database != nil {
-		assetsDir = s.Database.AssetsDir()
-		if imagePolicy == config.ToolResultImagesOffload && s.Database.ArchiveContent().OmitsToolContent() {
-			imagePolicy = config.ToolResultImagesDrop
-		}
-	}
-	// Source results were already dropped when they were staged; what
-	// reconciliation restores from the archive keeps its images.
-	if s.ToolResultImages == config.ToolResultImagesDrop {
-		imagePolicy = config.ToolResultImagesKeep
+	// Keep restored bytes in scratch until publication under the writer lock.
+	// Drop already ran on source results and must not strip archived images.
+	imagePolicy := config.ToolResultImagesKeep
+	if s.ToolResultImages == config.ToolResultImagesOffload && s.Database != nil &&
+		(s.Database.ArchiveContent().OmitsToolContent() || db.ToolPayloadExpired(timestamp, s.Database.ToolPayloadWriteCutoff(ctx))) {
+		imagePolicy = config.ToolResultImagesDrop
 	}
 	for i := range call.ResultEvents {
 		event := &call.ResultEvents[i]
@@ -908,7 +900,7 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *
 		if blanked {
 			content = ""
 		} else {
-			content = db.ProjectToolResultImageContent(content, imagePolicy, assetsDir)
+			content = db.ProjectToolResultImageContent(content, imagePolicy, "")
 			event.ContentLength = db.ResolveResultContentLength(content, event.ContentLength)
 		}
 		s.eventSeq++
@@ -936,7 +928,7 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *
 		if s.blocked[call.Category] {
 			content = ""
 		} else {
-			content = db.ProjectToolResultImageContent(content, imagePolicy, assetsDir)
+			content = db.ProjectToolResultImageContent(content, imagePolicy, "")
 			call.ResultContentLength = db.ResolveResultContentLength(content, call.ResultContentLength)
 		}
 		if _, err := s.Scratch.ExecContext(ctx, `INSERT OR REPLACE INTO stage_fork_summaries VALUES (?,?,?)`, key, content, call.ResultContentLength); err != nil {
@@ -946,16 +938,6 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *
 			s.forkSummaries = make(map[string]bool)
 		}
 		s.forkSummaries[key] = true
-		if !s.DisableSignals {
-			for _, match := range secrets.ScanDefinite(content) {
-				s.findings = append(s.findings, db.SecretFinding{
-					RuleName: match.Rule, Confidence: match.Confidence, LocationKind: "tool_result",
-					MatchStart: match.Start, MatchEnd: match.End, MatchIndex: match.Index,
-					RedactedMatch: match.Redacted, RulesVersion: secrets.DefiniteRulesVersion(),
-				})
-				s.findingPos = append(s.findingPos, stagedFindingPos{stageKey: key, eventIndex: -1})
-			}
-		}
 	}
 	call.ResultContent = ""
 	return nil
@@ -1035,8 +1017,23 @@ func (s *CodexStagingSink) ResolveSummary(
 	}
 	if s.forkSummaries[stageKey] {
 		err := s.Scratch.QueryRowContext(ctx, `SELECT content,length FROM stage_fork_summaries WHERE call_key=?`, stageKey).Scan(&summary, &contentLength)
+		if err != nil {
+			return "", 0, err
+		}
+		if _, retained := s.RetainedCalls[stageKey]; retained && s.ToolResultImages == config.ToolResultImagesOffload && s.Database != nil {
+			summary = db.ProjectToolResultImageContent(summary, s.ToolResultImages, s.Database.AssetsDir())
+			contentLength = db.ResolveResultContentLength(summary, contentLength)
+		}
 		s.recordContentOutcome(stageKey, summary, "", signals.IsUnknownResultContent(summary))
 		if !s.DisableSignals {
+			for _, match := range secrets.ScanDefinite(summary) {
+				s.findings = append(s.findings, db.SecretFinding{
+					RuleName: match.Rule, Confidence: match.Confidence, LocationKind: "tool_result",
+					MatchStart: match.Start, MatchEnd: match.End, MatchIndex: match.Index,
+					RedactedMatch: match.Redacted, RulesVersion: secrets.DefiniteRulesVersion(),
+				})
+				s.findingPos = append(s.findingPos, stagedFindingPos{stageKey: stageKey, eventIndex: -1})
+			}
 			verdict := s.contentFailures[stageKey]
 			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
 				ToolName: s.toolNameByCallKey[stageKey],
@@ -1044,7 +1041,7 @@ func (s *CodexStagingSink) ResolveSummary(
 			})
 			s.contentFailures[stageKey] = verdict
 		}
-		return summary, contentLength, err
+		return summary, contentLength, nil
 	}
 	if length, ok := s.singleSummaryLengths[stageKey]; ok {
 		return "", length, nil

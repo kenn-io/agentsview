@@ -331,6 +331,45 @@ func TestGenerateStreamWithOptions_UsesConfiguredBinary(t *testing.T) {
 	assert.Equal(t, "OK", result.Content)
 }
 
+func TestGenerateClaude_SymlinkParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix path resolution")
+	}
+	configured := fakeClaudeBin(t, `{"type":"result","result":"configured"}`, 0)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	target := filepath.Join(filepath.Dir(configured), "v1")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	require.NoError(t, os.Symlink(target, "current"))
+	t.Setenv("TMPDIR", dir+"/current/..")
+
+	result, err := generateClaude(t.Context(), "current/../claude", "test prompt", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "configured", result.Content)
+}
+
+func TestGenerateClaude_FileMentions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test not supported on windows")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("TMPDIR", dir)
+	require.NoError(t, os.WriteFile("notes.txt", []byte("notes"), 0o600))
+	const script = `#!/bin/sh
+test ! -e notes.txt && test ! -e ../notes.txt || exit 1
+read -r prompt
+test "$prompt" = '\@/report.txt' || exit 2
+printf '{"type":"result","result":"%s"}' "$(pwd -P)"
+`
+	require.NoError(t, os.WriteFile("claude", []byte(script), 0o755))
+
+	result, err := generateClaude(t.Context(), "./claude", "@/report.txt", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.Content)
+	assert.NoDirExists(t, filepath.Dir(result.Content))
+}
+
 func TestGenerateClaude_CLIFlags(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test not supported on windows")

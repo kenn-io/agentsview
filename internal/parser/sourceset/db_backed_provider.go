@@ -43,7 +43,16 @@ func (f DBBackedProviderFactory) Definition() parser.AgentDef {
 }
 
 func (f DBBackedProviderFactory) Capabilities() parser.Capabilities {
-	return WithDBBackedRawCapture(f.Spec(false).Caps)
+	return f.capabilities(f.Spec(false))
+}
+
+// capabilities leaves raw capture out for an agent whose database must not
+// leave the device.
+func (f DBBackedProviderFactory) capabilities(spec DBBackedProviderSpec) parser.Capabilities {
+	if f.Def.RemoteSyncExcluded {
+		return spec.Caps
+	}
+	return WithDBBackedRawCapture(spec.Caps)
 }
 
 func (f DBBackedProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -57,7 +66,7 @@ func (f DBBackedProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.P
 	sources.StableSnapshot = cfg.StableSourceSnapshots
 	return &DBBackedProvider{
 		Def:     parser.CloneAgentDef(f.Def),
-		Caps:    WithDBBackedRawCapture(spec.Caps),
+		Caps:    f.capabilities(spec),
 		Config:  cfg,
 		Spec:    spec,
 		Sources: sources,

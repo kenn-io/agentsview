@@ -27,6 +27,36 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestToolPayloadMigrationPreservesLegacyCalls(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	coretest.InsertSession(t, d, "existing", "project")
+	coretest.InsertMessages(t, d, db.Message{
+		SessionID: "existing", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ echo old",
+		ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"echo old"}`}},
+	})
+	require.NoError(t, d.Close())
+	legacy, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = legacy.ExecContext(ctx, `ALTER TABLE tool_calls DROP COLUMN payload_stripped`)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+
+	migrated, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	messages, err := migrated.GetAllMessages(ctx, "existing")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	call := messages[0].ToolCalls[0]
+	assert.Equal(t, `{"command":"echo old"}`, call.InputJSON)
+	assert.False(t, messages[0].ToolPayloadStripped())
+}
+
 func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1440,6 +1470,32 @@ func TestDeleteSession(t *testing.T) {
 
 	msgs, _ := d.GetAllMessages(t.Context(), "s1")
 	assert.Empty(t, msgs, "expected 0 messages after cascade, got")
+}
+
+func TestDeleteSessionImagesSharedWithTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	d.SetAssetsDir(t.TempDir())
+	name := strings.Repeat("a", 64) + ".png"
+	path := filepath.Join(d.AssetsDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte("image"), 0o600))
+	for _, id := range []string{"active", "trashed"} {
+		coretest.InsertSession(t, d, id, "p")
+		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, "![image](asset://"+name+")"))
+	}
+	unique := strings.Repeat("b", 64) + ".png"
+	uniquePath := filepath.Join(d.AssetsDir(), unique)
+	require.NoError(t, os.WriteFile(uniquePath, []byte("other"), 0o600))
+	coretest.InsertMessages(t, d, coretest.UserMsg("active", 1, "![image](asset://"+unique+")"))
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
+	n, err := d.DeleteSessions(ctx, []string{"active"})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	assert.NoFileExists(t, uniquePath)
+	require.FileExists(t, path)
+	require.NoError(t, d.DeleteSession(ctx, "trashed"))
+	assert.NoFileExists(t, path)
 }
 
 func TestMigrationRace(t *testing.T) {

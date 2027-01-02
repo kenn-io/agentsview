@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // BuildTermsSearchSQLPG walks sessions in page order. Number each eligible
@@ -29,6 +30,7 @@ func BuildTermsSearchSQLPG(f db.ContentSearchFilter, terms []string, dialect db.
 	sub := db.SubordinateSessionSQL("s")
 	member := "(m.role IN ('user','assistant') OR (m.role = 'tool' AND m.source_subtype = 'tool_result')) AND NOT m.is_system AND " +
 		db.DialoguePredicate("m") + " AND " + PostgresSystemPrefixSQL("m.content", "m.role")
+	body := searchtext.PostgresText("COALESCE(m.dialogue_text, m.content)")
 	query := `
 		WITH page AS MATERIALIZED (
 			SELECT s.*, e.*
@@ -48,7 +50,7 @@ func BuildTermsSearchSQLPG(f db.ContentSearchFilter, terms []string, dialect db.
 				SELECT is_sidechain, start_ordinal, MAX(ordinal) AS end_ordinal, MIN(ts) AS ts
 				FROM (
 					SELECT m.is_sidechain, m.ordinal, m.timestamp AS ts,
-						COALESCE(m.dialogue_text, m.content) AS body,
+						` + body + ` AS body,
 						MAX(CASE WHEN m.role = 'user' THEN m.ordinal END) OVER (
 							PARTITION BY m.is_sidechain ORDER BY m.ordinal
 							ROWS UNBOUNDED PRECEDING
@@ -67,7 +69,7 @@ func BuildTermsSearchSQLPG(f db.ContentSearchFilter, terms []string, dialect db.
 		)
 		SELECT p.id, p.project, p.agent, p.transcript_revision, 'message', 'user',
 			p.start_ordinal, p.ts, (
-				SELECT STRING_AGG(COALESCE(m.dialogue_text, m.content), E'\n' ORDER BY m.ordinal)
+				SELECT STRING_AGG(` + body + `, E'\n' ORDER BY m.ordinal)
 				FROM messages m WHERE m.session_id = p.id AND m.is_sidechain = p.is_sidechain
 					AND m.ordinal BETWEEN p.start_ordinal AND p.end_ordinal AND ` + member + `
 			), p.end_ordinal, p.relationship_type, p.parent_session_id, p.is_sidechain,

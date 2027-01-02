@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // A backup or a synced folder can hold an older copy of a session that is
@@ -31,6 +33,13 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 		path, id, header string
 		prompt           func(i int) string
 	}{
+		{
+			parser.AgentCodex, "2026/01/01/rollout-2026-01-01T00-00-00-" + id + ".jsonl", "codex:" + id,
+			testjsonl.CodexSessionMetaJSON(id, "/workspace/app", "user", at),
+			func(i int) string {
+				return testjsonl.CodexMsgJSON("user", fmt.Sprintf("prompt %d", i), fmt.Sprintf("2026-01-01T00:%02d:00Z", i))
+			},
+		},
 		{parser.AgentPi, "encoded-cwd/" + id + ".jsonl", "pi:" + id, piHeader, piPrompt},
 		{
 			parser.AgentQwen, "project/chats/" + id + ".jsonl", "qwen:" + id, "",
@@ -301,6 +310,122 @@ func TestSyncFollowsEditedChatDespiteLongerCopy(t *testing.T) {
 				texts = append(texts, msg.Content)
 			}
 			assert.Equal(t, []string{"one", "edited", "next"}, texts)
+		})
+	}
+}
+
+func writeCodexCopy(t *testing.T, sessions, id string, at time.Time, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(sessions, "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines...)), 0o600))
+	require.NoError(t, os.Chtimes(path, at, at))
+	return path
+}
+
+// Discovery ranks a labeled run home first, so it comes before an ordinary copy
+// that is longer and ends later.
+func TestLabeledCodexCopyReplacesLongerOrdinaryCopy(t *testing.T) {
+	t.Parallel()
+	const id, ts = "0198c0de-0000-7000-8000-000000004718", "2026-01-01T00:00:00Z"
+	ordinary, logs := t.TempDir(), t.TempDir()
+	meta := testjsonl.CodexSessionMetaJSON(id, "/workspace/app", "codex_exec", ts)
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {ordinary, logs}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	at := time.Now().Add(-time.Hour)
+	writeCodexCopy(t, ordinary, id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts), testjsonl.CodexMsgJSON("user", "two", "2026-01-01T00:01:00Z"))
+	engine.SyncAll(t.Context(), nil)
+	writeCodexCopy(t, filepath.Join(logs, "label", ".codex-run-v1-abc", "sessions"), id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts))
+	for _, run := range []func(){
+		func() { engine.SyncAll(t.Context(), nil) },
+		func() { engine.ResyncAll(t.Context(), nil) },
+	} {
+		run()
+		assert.Equal(t, []string{"one"}, syncfixture.MessageContents(t, database, "codex:"+id))
+	}
+}
+
+// A fork loses the messages it copied once its parent's file turns up, so the
+// same file then has fewer messages than the archive.
+func TestCodexForkCopyDropsInheritedMessages(t *testing.T) {
+	t.Parallel()
+	const parent, child = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const page, ts = "33333333-3333-4333-8333-333333333333", "2026-09-01T10:00:00Z"
+	first, second := t.TempDir(), t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {first, second}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	turn := func(id, answer string) []string {
+		return []string{testjsonl.CodexTurnContextWithIDJSON("gpt-5", id, ts), testjsonl.CodexMsgJSON("assistant", answer, ts)}
+	}
+	head, inherited := turn("head-turn", "head answer"), turn("page-turn", "page answer")
+	at := time.Now().Add(-time.Hour)
+	fork := slices.Concat([]string{testjsonl.CodexForkedSessionMetaJSON(child, parent, "/workspace/app", "user", ts)},
+		head, inherited, turn("child-turn", "child answer"))
+	writeCodexCopy(t, first, parent, at, slices.Concat([]string{testjsonl.CodexSessionMetaJSON(parent, "/workspace/app", "user", ts)}, head)...)
+	path := writeCodexCopy(t, first, child, at, fork...)
+	engine.SyncAll(t.Context(), nil)
+	require.Equal(t, []string{"page answer", "child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
+
+	pageMeta := testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/workspace/app", "user", ts, map[string]any{
+		"history_mode": "paginated", "history_base": map[string]any{"thread_id": parent, "end_ordinal_exclusive": 3},
+	})
+	writeCodexCopy(t, first, parent+"_"+page, at, slices.Concat([]string{pageMeta}, inherited)...)
+	require.NoError(t, os.Remove(path))
+	engine.SyncPaths([]string{writeCodexCopy(t, second, child, at, fork...)})
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
+}
+
+// Codex can shorten a rollout when it migrates it. A backup from before then has
+// more messages and is still the older copy.
+func TestShorterCodexCopyThatEndsLaterWins(t *testing.T) {
+	t.Parallel()
+	const id = "0198c0de-0000-7000-8000-000000004719"
+	prompt := func(minute int) string {
+		return testjsonl.CodexMsgJSON("user", fmt.Sprintf("prompt %d", minute), fmt.Sprintf("2026-01-01T00:%02d:00Z", minute))
+	}
+	meta := testjsonl.CodexSessionMetaJSON(id, "/workspace/app", "user", "2026-01-01T00:00:00Z")
+	for _, backupFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("backup first %t", backupFirst), func(t *testing.T) {
+			t.Parallel()
+			live, backup := t.TempDir(), t.TempDir()
+			roots := []string{live, backup}
+			if backupFirst {
+				roots = []string{backup, live}
+			}
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots}, Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			now := time.Now()
+			old := []string{meta, prompt(1), prompt(2), prompt(3), prompt(4)}
+			writeCodexCopy(t, backup, id, now.Add(-3*time.Hour), old...)
+			engine.SyncAll(t.Context(), nil)
+			require.Len(t, syncfixture.MessageContents(t, database, "codex:"+id), 4)
+
+			migrated := []string{"prompt 4", "prompt 5"}
+			writeCodexCopy(t, live, id, now.Add(-2*time.Hour), meta, prompt(4), prompt(5))
+			engine.SyncAll(t.Context(), nil)
+			assert.Equal(t, migrated, syncfixture.MessageContents(t, database, "codex:"+id), "full sync")
+
+			// The backup is touched after the live copy.
+			engine.SyncPaths([]string{writeCodexCopy(t, backup, id, now.Add(-time.Hour), old...)})
+			assert.Equal(t, migrated, syncfixture.MessageContents(t, database, "codex:"+id), "watched backup")
+
+			writeCodexCopy(t, live, id, now.Add(-50*time.Minute), meta, prompt(4), prompt(5), prompt(6))
+			writeCodexCopy(t, backup, id, now.Add(-40*time.Minute), old...)
+			engine.SyncAllSince(t.Context(), now.Add(-55*time.Minute), nil)
+			grown := []string{"prompt 4", "prompt 5", "prompt 6"}
+			assert.Equal(t, grown, syncfixture.MessageContents(t, database, "codex:"+id), "quick sync")
+
+			engine.ResyncAll(t.Context(), nil)
+			assert.Equal(t, grown, syncfixture.MessageContents(t, database, "codex:"+id), "rebuild")
 		})
 	}
 }

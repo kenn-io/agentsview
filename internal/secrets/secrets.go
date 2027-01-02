@@ -48,11 +48,12 @@ func Scan(text string) []Match {
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
 		if m.Confidence == ConfidenceCandidate {
-			if definite.overlaps(m) || candidates.containsLonger(m) {
+			if definite.overlaps(m) || candidates.containsLonger(m) ||
+				(m.Rule == "high-entropy-assignment" && candidates.hasSpecificSameSpan(m)) {
 				continue
 			}
 		}
-		if denyFixtures && isAgentsviewTestFixture(text[m.Start:m.End]) {
+		if denyFixtures && isAgentsviewTestFixture(stripANSIText(text[m.Start:m.End])) {
 			continue
 		}
 		kept = append(kept, m)
@@ -75,7 +76,7 @@ func ScanDefinite(text string) []Match {
 	kept := raw[:0]
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
-		if denyFixtures && isAgentsviewTestFixture(text[m.Start:m.End]) {
+		if denyFixtures && isAgentsviewTestFixture(stripANSIText(text[m.Start:m.End])) {
 			continue
 		}
 		kept = append(kept, m)
@@ -96,6 +97,19 @@ func scanRaw(text string) []Match {
 // scanRulesRaw is scanRaw restricted to the rules in rs, so callers can scan a
 // subset (e.g. definite-only) through the identical match/sort logic.
 func scanRulesRaw(text string, rs []rule) []Match {
+	if firstANSIOffset(text) < 0 {
+		return scanRulesPlain(text, rs)
+	}
+	blanked := blankANSI(text)
+	out := scanRulesPlain(blanked, rs)
+	stripped, origPos := stripANSI(text)
+	if len(stripped) < len(text) {
+		out = appendMappedMatches(out, scanRulesPlain(stripped, rs), origPos)
+	}
+	return out
+}
+
+func scanRulesPlain(text string, rs []rule) []Match {
 	var out []Match
 	if len(text) < parallelRuleBytes {
 		for i := range rs {
@@ -123,6 +137,242 @@ func scanRulesRaw(text string, rs []rule) []Match {
 	return out
 }
 
+// appendMappedMatches maps matches found in an ANSI-stripped string back to
+// original byte offsets via origPos and merges them into base. When a mapped
+// match covers a shorter same-rule match clipped by an interior ANSI escape
+// (e.g. a mid-token color change), the full span replaces the clipped one in
+// O((N+M) log(N+M)) time via a per-rule sorted sweep, while preserving the
+// original rule-definition precedence for distinct rules sharing a span.
+func appendMappedMatches(base, strippedMatches []Match, origPos []int) []Match {
+	if len(strippedMatches) == 0 {
+		return base
+	}
+	type orderedMatch struct {
+		m     Match
+		order int
+	}
+	merged := make([]orderedMatch, 0, len(base)+len(strippedMatches))
+	for i, m := range base {
+		merged = append(merged, orderedMatch{m: m, order: i})
+	}
+	mappedAny := false
+	for i, m := range strippedMatches {
+		if m.Start >= m.End || m.End > len(origPos) {
+			continue
+		}
+		m.Start = origPos[m.Start]
+		m.End = origPos[m.End-1] + 1
+		merged = append(merged, orderedMatch{m: m, order: len(base) + i})
+		mappedAny = true
+	}
+	if !mappedAny {
+		return base
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		a, b := merged[i], merged[j]
+		if a.m.Rule != b.m.Rule {
+			return a.m.Rule < b.m.Rule
+		}
+		if a.m.Start != b.m.Start {
+			return a.m.Start < b.m.Start
+		}
+		if a.m.End != b.m.End {
+			return a.m.End > b.m.End
+		}
+		return a.order < b.order
+	})
+	kept := merged[:0]
+	var curRule string
+	maxEnd := -1
+	for _, om := range merged {
+		if om.m.Rule != curRule {
+			curRule = om.m.Rule
+			maxEnd = om.m.End
+			kept = append(kept, om)
+			continue
+		}
+		if om.m.End <= maxEnd {
+			continue
+		}
+		maxEnd = om.m.End
+		kept = append(kept, om)
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		a, b := kept[i], kept[j]
+		if a.m.Start != b.m.Start {
+			return a.m.Start < b.m.Start
+		}
+		if a.m.End != b.m.End {
+			return a.m.End > b.m.End
+		}
+		return a.order < b.order
+	})
+	out := make([]Match, len(kept))
+	for i, om := range kept {
+		out[i] = om.m
+	}
+	return out
+}
+
+// firstANSIOffset returns the first byte offset of a raw ("\x1b[…"),
+// JSON-escaped ("\u001b[…" / "\u001B[…"), or ESC-stripped SGR ("[31m") escape
+// sequence, or -1 if none.
+func firstANSIOffset(text string) int {
+	for pos := 0; pos < len(text); {
+		rel := strings.IndexByte(text[pos:], '[')
+		if rel < 0 {
+			return -1
+		}
+		at := pos + rel
+		if at > 0 && text[at-1] == '\x1b' && csiEscapeEnd(text, at-1) > 0 {
+			return at - 1
+		}
+		if at >= 6 && text[at-6] == '\\' && text[at-5] == 'u' &&
+			text[at-4] == '0' && text[at-3] == '0' && text[at-2] == '1' &&
+			(text[at-1] == 'b' || text[at-1] == 'B') && csiEscapeEnd(text, at-6) > 0 {
+			return at - 6
+		}
+		if orphanedSGREnd(text, at) > 0 {
+			return at
+		}
+		pos = at + 1
+	}
+	return -1
+}
+
+// orphanedSGREnd returns the end offset of an ECMA-48 SGR sequence whose
+// leading ESC byte was removed by storage sanitization (e.g. "[31m", "[0m",
+// "[1;32m", "[38;5;196m", "[m"), or -1 if text[i:] does not start one.
+func orphanedSGREnd(text string, i int) int {
+	if i+1 >= len(text) || text[i] != '[' {
+		return -1
+	}
+	j := i + 1
+	if text[j] == 'm' {
+		// Avoid matching regex character classes or index expressions like "[m]".
+		if j+1 < len(text) && text[j+1] == ']' {
+			return -1
+		}
+		return j + 1
+	}
+	hasDigit := false
+	limit := min(len(text), j+32)
+	for j < limit {
+		c := text[j]
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+			j++
+			continue
+		}
+		if c == ';' || c == ':' {
+			j++
+			continue
+		}
+		if c == 'm' && hasDigit {
+			return j + 1
+		}
+		return -1
+	}
+	return -1
+}
+
+// csiEscapeEnd returns the end offset of a raw ("\x1b[…"), JSON-escaped
+// ("\u001b[…" / "\u001B[…"), or ESC-stripped SGR ("[31m") escape sequence
+// starting at text[i], or -1 if text[i:] does not start one.
+func csiEscapeEnd(text string, i int) int {
+	var j int
+	switch {
+	case i+1 < len(text) && text[i] == '\x1b' && text[i+1] == '[':
+		j = i + 2
+	case i+6 < len(text) && text[i] == '\\' && text[i+1] == 'u' &&
+		text[i+2] == '0' && text[i+3] == '0' && text[i+4] == '1' &&
+		(text[i+5] == 'b' || text[i+5] == 'B') && text[i+6] == '[':
+		j = i + 7
+	case i < len(text) && text[i] == '[':
+		return orphanedSGREnd(text, i)
+	default:
+		return -1
+	}
+	for j < len(text) && text[j] >= 0x30 && text[j] <= 0x3f {
+		j++
+	}
+	for j < len(text) && text[j] >= 0x20 && text[j] <= 0x2f {
+		j++
+	}
+	if j < len(text) && text[j] >= 0x40 && text[j] <= 0x7e {
+		return j + 1
+	}
+	return -1
+}
+
+// blankANSI replaces raw, JSON-escaped, and ESC-stripped SGR escape sequences
+// (such as "\x1b[31m", "\u001b[31m", or "[31m") with equal-length ASCII
+// spaces, keeping byte offsets identical to text. A color code ends in a letter
+// ('m'), which otherwise breaks leading \b word boundaries and assignment
+// separators. Returns text unchanged with no allocation when none is present.
+func blankANSI(text string) string {
+	first := firstANSIOffset(text)
+	if first < 0 {
+		return text
+	}
+	var b []byte
+	for i := first; i < len(text); {
+		if text[i] == '\x1b' || text[i] == '\\' || text[i] == '[' {
+			if end := csiEscapeEnd(text, i); end > 0 {
+				if b == nil {
+					b = []byte(text)
+				}
+				for k := i; k < end; k++ {
+					b[k] = ' '
+				}
+				i = end
+				continue
+			}
+		}
+		i++
+	}
+	if b == nil {
+		return text
+	}
+	return string(b)
+}
+
+// stripANSI removes raw, JSON-escaped, and ESC-stripped SGR escape sequences
+// from text and returns the stripped string together with origPos[k] = byte
+// offset in text of stripped[k]. This detects secrets split internally by color
+// changes (e.g. "\x1b[31mghp_\x1b[0m<body...>", JSON "\u001b[31m…\u001b[0m",
+// or sanitized "[31mghp_[0m<body...>").
+func stripANSI(text string) (string, []int) {
+	if firstANSIOffset(text) < 0 {
+		return text, nil
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	origPos := make([]int, 0, len(text))
+	for i := 0; i < len(text); {
+		if text[i] == '\x1b' || text[i] == '\\' || text[i] == '[' {
+			if end := csiEscapeEnd(text, i); end > 0 {
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		origPos = append(origPos, i)
+		i++
+	}
+	return b.String(), origPos
+}
+
+// stripANSIText returns text with raw and JSON-escaped ECMA-48 CSI escape
+// sequences removed, without allocating when no CSI prefix is present.
+func stripANSIText(text string) string {
+	if firstANSIOffset(text) < 0 {
+		return text
+	}
+	stripped, _ := stripANSI(text)
+	return stripped
+}
+
 // parallelRuleBytes is the text size from which scanRulesRaw runs its rules
 // concurrently. Below it, goroutine startup costs more than the scan.
 const parallelRuleBytes = 1 << 20
@@ -131,26 +381,35 @@ func appendRuleMatches(out []Match, text string, r *rule) []Match {
 	if !hasPrefilter(text, r.prefilters) {
 		return out
 	}
-	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
-		s, e := loc[0], loc[1]
-		if r.group > 0 {
-			gs, ge := loc[2*r.group], loc[2*r.group+1]
-			if gs < 0 {
-				continue
-			}
-			s, e = gs, ge
-		}
-		span := text[s:e]
-		if r.validate != nil && !r.validate(span) {
-			continue
-		}
+	find := r.find
+	if find == nil {
+		find = r.findAll
+	}
+	for _, sp := range find(text) {
 		out = append(out, Match{
 			Rule:       r.name,
 			Confidence: r.confidence,
-			Start:      s,
-			End:        e,
-			Redacted:   r.mask(span),
+			Start:      sp.start,
+			End:        sp.end,
+			Redacted:   r.mask(text[sp.start:sp.end]),
 		})
+	}
+	return out
+}
+
+// span is a byte range within a scanned text.
+type span struct{ start, end int }
+
+// findAll returns the spans of the non-overlapping matches of r.re in text
+// that pass r.validate.
+func (r *rule) findAll(text string) []span {
+	var out []span
+	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
+		s, e := loc[2*r.group], loc[2*r.group+1]
+		if s < 0 || (r.validate != nil && !r.validate(text[s:e])) {
+			continue
+		}
+		out = append(out, span{s, e})
 	}
 	return out
 }
@@ -211,6 +470,19 @@ func (x spanIndex) containsLonger(m Match) bool {
 	return n < len(x.matches) && x.matches[n].Start == m.Start && x.matches[n].End > m.End
 }
 
+// hasSpecificSameSpan reports whether another candidate rule covers the exact
+// same span as m (e.g. "jwt" matching the same token as
+// "high-entropy-assignment"), so the generic assignment rule is suppressed.
+func (x spanIndex) hasSpecificSameSpan(m Match) bool {
+	n := x.startingBefore(m.Start)
+	for i := n; i < len(x.matches) && x.matches[i].Start == m.Start; i++ {
+		if x.matches[i].End == m.End && x.matches[i].Rule != m.Rule {
+			return true
+		}
+	}
+	return false
+}
+
 // Redact returns text with every secret-shaped span replaced by a masked
 // form. Overlapping spans (e.g. a high-entropy candidate covering a vendor
 // token) are merged so no full secret survives; a merged interval is
@@ -241,33 +513,56 @@ func redactWithContext(text string, secretKey bool) string {
 // report, and a candidate the context shows to be a public reference is dropped
 // (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string, secretKey bool) []Match {
+	hasANSI := firstANSIOffset(text) >= 0
+	var stripped string
+	var origPos []int
+	if hasANSI {
+		stripped, origPos = stripANSI(text)
+	}
 	raw := scanMaskable(text)
 	shadow, escaped := unescapeWhitespace(text)
 	var shadowMatches []Match
+	var shadowStripped string
+	var shadowOrigPos []int
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
+		if hasANSI {
+			shadowStripped, shadowOrigPos = stripANSI(shadow)
+		}
 	}
-	type span struct{ start, end int }
+	isBenign := func(src, alt string, pos []int, m Match) bool {
+		if hasANSI && len(pos) > 0 {
+			sm := m
+			sm.Start = sort.SearchInts(pos, m.Start)
+			sm.End = sort.SearchInts(pos, m.End)
+			if sm.Start < sm.End && sm.End <= len(alt) {
+				return benignReference(alt, sm, secretKey)
+			}
+			return false
+		}
+		return benignReference(src, m, secretKey)
+	}
 	rawSpans := make(map[span]bool, len(raw))
 	for _, m := range raw {
 		rawSpans[span{m.Start, m.End}] = true
 	}
+	shadowSpans := make(map[span]Match, len(shadowMatches))
+	for _, sm := range slices.Backward(shadowMatches) {
+		shadowSpans[span{sm.Start, sm.End}] = sm // the first match of a span wins
+	}
 	kept := raw[:0]
 	for _, m := range raw {
-		benign := benignReference(text, m, secretKey)
-		for _, sm := range shadowMatches {
-			if m.Start == sm.Start && m.End == sm.End {
-				benign = benign && benignReference(shadow, sm, secretKey)
-				break
-			}
+		benign := isBenign(text, stripped, origPos, m)
+		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
+			benign = benign && isBenign(shadow, shadowStripped, shadowOrigPos, sm)
 		}
 		if !benign {
 			kept = append(kept, m)
 		}
 	}
 	for _, m := range shadowMatches {
-		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
-			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
+		if !rawSpans[span{m.Start, m.End}] && !isBenign(shadow, shadowStripped, shadowOrigPos, m) {
+			m.Redacted = ruleMask(m.Rule, stripANSIText(text[m.Start:m.End]))
 			kept = append(kept, m)
 		}
 	}
@@ -398,23 +693,23 @@ func redactSpans(text string, raw []Match) string {
 	if len(raw) == 0 {
 		return text
 	}
-	type span struct {
+	type masked struct {
 		start, end int
 		rep        string
 	}
-	spans := make([]span, 0, len(raw))
+	spans := make([]masked, 0, len(raw))
 	for _, m := range raw {
 		n := len(spans)
 		if n > 0 && m.Start < spans[n-1].end {
 			if m.End > spans[n-1].end {
 				// Span grew: use a generic mask covering the merged region.
 				spans[n-1].end = m.End
-				spans[n-1].rep = maskKeepEnds(text[spans[n-1].start:spans[n-1].end], 0, 4)
+				spans[n-1].rep = maskKeepEnds(stripANSIText(text[spans[n-1].start:spans[n-1].end]), 0, 4)
 			}
 			// Span contained within existing: keep existing rep intact.
 			continue
 		}
-		spans = append(spans, span{m.Start, m.End, m.Redacted})
+		spans = append(spans, masked{m.Start, m.End, m.Redacted})
 	}
 	var b strings.Builder
 	prev := 0

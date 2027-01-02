@@ -330,3 +330,37 @@ func TestHTTPMirrorCodexIndexChangeKeepsPendingFullReparse(t *testing.T) {
 		})
 	}
 }
+
+// Codex moves a transcript when it archives the session, which can happen after
+// the remote listed the file and before it sends it.
+func TestHTTPMirrorTranscriptThatMovedMeanwhileRereadsNoOthers(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	root := filepath.Join(t.TempDir(), "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	write := func(n int) string {
+		t.Helper()
+		id := fmt.Sprintf("019f0000-0000-7000-8000-00000000000%d", n)
+		path := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+id+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/work", "", "2026-09-03T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "Prompt", "2026-09-03T10:00:01Z"))), 0o600))
+		return path
+	}
+	for n := range 3 {
+		write(n)
+	}
+	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 3, stats.SessionsSynced)
+
+	moved := write(3)
+	write(4)
+	remote.onArchive = func(ArchiveRequest) { _ = os.Remove(moved) }
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced, "only the transcript that arrived is new")
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Zero(t, stats.FallbackSources)
+}

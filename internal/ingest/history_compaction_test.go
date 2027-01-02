@@ -115,6 +115,48 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 	}
 }
 
+// A summary adds up many requests and has no model. Its usage counts once, as a
+// session total, and only for what the archive has not counted.
+func TestForgeSummaryUsageIsSessionTotal(t *testing.T) {
+	t.Parallel()
+	reply := func(text, model string, output int) db.Message {
+		m := compactionRow("assistant", text, output)
+		m.Model = model
+		return m
+	}
+	archive := []db.Message{reply("one", "m1", 10), compactionSummary("first", 5), reply("two", "m2", 20)}
+	source := []db.Message{
+		compactionSummary("first", 15), compactionSummary("second", 300_020), reply("three", "m3", 30),
+	}
+	candidate := ingest.Candidate{
+		Session:  db.Session{ID: "one", Agent: string(parser.AgentForge)},
+		Messages: source,
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+	}
+	options := ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Messages: archive}, options)
+	require.NoError(t, err)
+	prepared, err := ingest.FinalizeRows(t.Context(), result.Candidate, options)
+	require.NoError(t, err)
+
+	type usage struct {
+		model         string
+		input, output int
+	}
+	var got []usage
+	for _, event := range prepared.UsageEvents {
+		require.Equal(t, "session", event.Source)
+		require.Nil(t, event.MessageOrdinal, "the price for one long prompt must not apply")
+		got = append(got, usage{event.Model, event.InputTokens, event.OutputTokens})
+	}
+	// The input of a test row is ten times its output. Over two million tokens
+	// are too many for one request, but not for a total.
+	require.Equal(t, []usage{{"m2", 50, 5}, {"m3", 3_000_000, 300_000}}, got)
+	for _, m := range prepared.Messages {
+		require.False(t, m.IsCompactBoundary && m.Model != "", "a summary row must not count as well")
+	}
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {

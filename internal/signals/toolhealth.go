@@ -62,10 +62,23 @@ func ComputeToolHealth(calls []ToolCallRow) ToolHealthSignals {
 	var s ToolHealthSignals
 
 	s.FailureSignalCount, s.ConsecutiveFailureMax = countFailures(ProviderCalls(calls))
+	s.FailureSignalCount += nestedCommandFailures(calls)
 	s.RetryCount = countRetries(calls)
 	s.EditChurnCount = countEditChurn(calls)
 
 	return s
+}
+
+func nestedCommandFailures(calls []ToolCallRow) int {
+	// Codex reports nested failures separately. Successful commands are
+	// absent from this stream, so it cannot establish a streak or retry.
+	count := 0
+	for _, call := range calls {
+		if call.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			count++
+		}
+	}
+	return count
 }
 
 // IsFailure returns true when a tool call represents a failure,
@@ -226,7 +239,7 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// ProviderCalls drops Codex patch presentation rows, which sit between calls
+// ProviderCalls drops Codex patch rows and nested command failures, which sit between calls
 // without being model tool calls and must not break failure streaks, retry
 // runs, or tool sequences. Edit churn still reads every row.
 // Full and incremental parses attach results to the first and last paths,
@@ -235,7 +248,7 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	provider := make([]ToolCallRow, 0, len(calls))
 	var previousPatch string
 	for _, call := range calls {
-		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+		if parser.IsCodexDerivedToolEvent(call.SourceSubtype) {
 			continue
 		}
 		id := PatchID(call.ToolName, call.ToolUseID)

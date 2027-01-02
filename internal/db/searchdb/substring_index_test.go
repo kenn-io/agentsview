@@ -2,6 +2,7 @@ package searchdb
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -316,6 +317,8 @@ func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
 		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
+	_, err = d.Writer().Exec(ctx, "CREATE TABLE message_trigram_fts_retired_data(id INTEGER PRIMARY KEY)")
+	require.NoError(t, err)
 	coretest.SeedSearchSession(t, d, "s1", "proj", [][2]string{
 		{"user", "written before the upgrade"},
 		{"assistant", "kept answer"},
@@ -326,6 +329,7 @@ func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Close()
 	require.True(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.Empty(t, coretest.ArchiveSchema(t, d)["table message_trigram_fts_retired_data"])
 	countMessagesForSubstringIndex(t, New(d), "s1")
 	requireSubstringIndexIntact(t, New(d))
 	assert.Equal(t, []substringHit{{"message", 0}},
@@ -1196,7 +1200,7 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 	coretest.SeedSearchSession(t, d.DB, "s", "project", [][2]string{{"assistant", "running"}})
 	_, err := d.Writer().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4)) INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json) SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'futureword' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
 	require.NoError(t, err)
-	for _, state := range []string{"1", "2:ready", "2:0:7"} {
+	for _, state := range []string{"1", "3:ready", "3:0:7"} {
 		t.Run(state, func(t *testing.T) {
 			_, err := d.Writer().ExecContext(ctx, "INSERT OR REPLACE INTO stats(key,value) VALUES(?,?)", db.ToolSubstringStateKey, state)
 			require.NoError(t, err)
@@ -1480,17 +1484,17 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 	assert.Greater(t, len(page.Matches), len(got))
 }
 
-func seedToolCandidateFixture(t *testing.T, d *Searcher, rows, count int) {
+func seedToolCandidateFixture(t *testing.T, d *Searcher, id, project, text string, rows, count int) {
 	t.Helper()
 	ctx := t.Context()
-	coretest.SeedSearchSession(t, d.DB, "tools", "proj", [][2]string{{"assistant", "running"}})
+	coretest.SeedSearchSession(t, d.DB, id, project, [][2]string{{"assistant", "running"}})
 	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
-SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, rows, count, count)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN ? ELSE 'other' END,CASE WHEN i<=? THEN ? ELSE 'other' END FROM messages m,n WHERE m.session_id=?`, rows, count, text, count, text, id)
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,12,i FROM n`, rows, count)
+SELECT ?,0,'','stdout','success',CASE WHEN i<=? THEN ? ELSE 'other' END,?,i FROM n`, rows, id, count, text, len(text))
 	require.NoError(t, err)
 }
 
@@ -1502,7 +1506,7 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			seedToolCandidateFixture(t, d, 40, count)
+			seedToolCandidateFixture(t, d, "tools", "proj", "review agent", 40, count)
 			for _, id := range []string{"a", "b", "c"} {
 				coretest.SeedSearchSession(t, d.DB, id, "proj", [][2]string{{"user", "other"}})
 			}
@@ -1657,4 +1661,217 @@ func TestLiteralPrefilterCandidateRows(t *testing.T) {
 	err = snapshot.Tx.QueryRowContext(ctx, `SELECT count(*) FROM tool_input_trigram_fts WHERE tool_input_trigram_fts MATCH ?`, "("+query+") OR ("+escapeQuery+") OR ("+codeQuery+")").Scan(&indexed)
 	require.NoError(t, err)
 	assert.Equal(t, 3, indexed)
+}
+
+func TestSubstringInlineImages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := New(coretest.OpenUnmanaged(t, path, "source"))
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 2048)
+	body := "before (" + image + ") after"
+	coretest.SeedSearchSession(t, d.DB, "tools", "proj", [][2]string{{"assistant", body}})
+	countMessagesForSubstringIndex(t, d, "tools")
+	_, err := d.Writer().ExecContext(ctx, "UPDATE messages SET thinking_text=? WHERE session_id='tools'", body)
+	require.NoError(t, err)
+	coretest.SeedToolSubstringRows(t, d.DB, body, body, body)
+	_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET display_name=?,first_message=? WHERE id='tools'", body, body)
+	require.NoError(t, err)
+	check := func() {
+		t.Helper()
+		for _, table := range []string{db.SessionNameIndexTable, "message_trigram_fts", "thinking_trigram_fts", "tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts"} {
+			for trigram, want := range map[string]int{"pay": 0, "aft": 1} {
+				n, err := db.SubstringIndexHits(ctx, d.Reader(), table, trigram, 10)
+				require.NoError(t, err)
+				assert.Equal(t, want, n, table)
+			}
+		}
+	}
+	check()
+	for _, mode := range []string{"substring", "regex", "literal"} {
+		for _, session := range []string{"", "tools"} {
+			filter := db.ContentSearchFilter{Mode: mode, SessionID: session, Pattern: "payloadA"}
+			page, err := d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			assert.Empty(t, page.Matches, mode)
+			filter.Pattern = "after"
+			page, err = d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Matches, mode)
+			for _, hit := range page.Matches {
+				assert.NotContains(t, hit.Snippet, "payloadA")
+			}
+		}
+	}
+	// Start the daemon with the previous raw message view and version markers.
+	_, err = d.Writer().ExecContext(ctx, `
+		DROP VIEW message_trigram_source;
+		CREATE VIEW message_trigram_source AS SELECT id, session_id,
+			COALESCE(dialogue_text, content) AS content, thinking_text AS thinking FROM messages;
+		INSERT INTO message_trigram_fts(message_trigram_fts) VALUES('rebuild');
+		DROP VIEW message_search_content;
+		CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered,
+			COALESCE(dialogue_text, content) AS content FROM messages;
+		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+		UPDATE stats SET value='3' WHERE key='message_search_corpus_version';
+		UPDATE stats SET value='1:ready' WHERE key='tool_substring_index_ready';
+		UPDATE stats SET value='2:ready' WHERE key='session_name_index_ready';`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	reopened, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	d = New(reopened)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.False(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.False(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+	require.False(t, db.HasSessionNameIndex(ctx, d.Reader()))
+	schema := coretest.ArchiveSchema(t, d.DB)
+	for _, index := range []string{"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts", db.SessionNameIndexTable} {
+		require.NotEmpty(t, schema["table "+index+"_retired_data"], index)
+	}
+	// Restart after each committed batch, including the gap between retiring
+	// an index and deleting the first page of its data.
+	saved, sawMessages := false, false
+	for batch := 0; d.SearchRepairPending(); batch++ {
+		require.Less(t, batch, 50)
+		run, cancel := context.WithCancel(ctx)
+		d.SetRepairBatchHookForTest(func() {
+			cancel()
+			schema := coretest.ArchiveSchema(t, d.DB)
+			if !saved && schema["table tool_event_trigram_fts_retired_data"] != "" {
+				coretest.SeedSearchSession(t, d.DB, "new", "proj", [][2]string{{"user", "new conversation"}})
+				saved = true
+			}
+			if schema["table message_trigram_fts_retired_data"] != "" {
+				require.NotEmpty(t, schema["table thinking_trigram_fts_retired_data"])
+				sawMessages = true
+			}
+		})
+		err := d.RepairMessageFTS(run)
+		cancel()
+		if err == nil {
+			break
+		}
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, d.Close())
+		d = New(coretest.OpenDaemonArchive(t, path))
+		var check string
+		require.NoError(t, d.Reader().QueryRow(ctx, "PRAGMA quick_check").Scan(&check))
+		require.Equal(t, "ok", check)
+	}
+	require.True(t, saved)
+	require.True(t, sawMessages)
+	for name := range coretest.ArchiveSchema(t, d.DB) {
+		require.NotContains(t, name, "_retired_data")
+	}
+	require.True(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.True(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+	require.True(t, db.HasSessionNameIndex(ctx, d.Reader()))
+	check()
+	requireSubstringIndexIntact(t, d)
+	page, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: "image png"})
+	require.NoError(t, err)
+	assert.Empty(t, wordHits(page))
+	var rendered int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_fts WHERE rendered MATCH 'png'").Scan(&rendered))
+	assert.Equal(t, 1, rendered)
+	var stored string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT content FROM messages WHERE session_id='tools'").Scan(&stored))
+	require.Equal(t, body, stored)
+}
+
+func TestToolSubstringScopedCandidates(t *testing.T) {
+	oldBatch := substringWalkFirstBatch
+	substringWalkFirstBatch = 1
+	t.Cleanup(func() { substringWalkFirstBatch = oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		seedToolCandidateFixture(t, d, id, "proj", "review agent", 20, 1)
+	}
+	seedToolCandidateFixture(t, d, "outside", "other", "review agent other", 300, 300)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET started_at = '2026-05-20T12:00:00Z', ended_at = '2026-05-20T12:00:00Z' WHERE project = 'proj';
+UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T12:00:00Z' WHERE id = 'outside'`)
+	require.NoError(t, err)
+	project := db.ContentSearchFilter{Pattern: "review", Project: "proj", Sources: []string{"tool_input", "tool_result"}, Limit: 4}
+	_, err = d.Writer().ExecContext(ctx, "UPDATE tool_result_events SET status='errored' WHERE session_id!='outside'")
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	tx := snapshot.Tx
+	t.Run("failed results read only events", func(t *testing.T) {
+		f := db.ContentSearchFilter{Pattern: project.Pattern, Project: project.Project, Limit: project.Limit, FailedOnly: true}
+		require.NoError(t, ApplyToolFilters(&f))
+		c, err := d.SubstringCandidates(ctx, tx, f, [][]string{{f.Pattern}}, db.SubstringMaterializeLimit, db.ToolSubstringCandidateLimit, db.ToolSubstringInitialLimit)
+		require.NoError(t, err)
+		rows, _, err := exactContentRows(ctx, tx, f, c, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		var legacy int
+		require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_temp_master WHERE name='content_sub_cands_tr'").Scan(&legacy))
+		assert.Zero(t, legacy)
+	})
+	got, err := d.SubstringCandidates(ctx, tx, project, [][]string{{project.Pattern}}, db.SubstringMaterializeLimit, db.ToolSubstringCandidateLimit, db.ToolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NoError(t, walkContentSessions(ctx, tx, &got, func(string, []any) (bool, error) { return false, nil }))
+	for _, field := range []struct {
+		filter       db.SubstringFilter
+		table, alias string
+	}{
+		{got.ToolInput, "tool_calls", "tc"},
+		{got.ToolResult, "tool_calls", "tc"},
+		{got.ToolEvent, "tool_result_events", "tre"},
+	} {
+		require.NotEmpty(t, field.filter.SQL)
+		var total, local int
+		require.NoError(t, snapshot.Tx.QueryRowContext(ctx, "SELECT count(*), sum(session_id!='outside') FROM "+field.table+" "+field.alias+" WHERE 1"+field.filter.SQL).Scan(&total, &local))
+		assert.Equal(t, 3, total)
+		assert.Equal(t, total, local)
+	}
+
+	changes := func() int {
+		var n int
+		require.NoError(t, tx.QueryRowContext(ctx, "SELECT total_changes()").Scan(&n))
+		return n
+	}
+	full := project
+	full.Limit = 2
+	dates := project
+	dates.Project, dates.DateFrom, dates.DateTo = "", "2026-05-15", "2026-05-25"
+	for _, tc := range []struct {
+		name    string
+		f       db.ContentSearchFilter
+		initial int64
+		retry   bool
+	}{
+		{"full first batch", full, 8, false},
+		{"project without count", project, 8, true},
+		{"date range with partial count", dates, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Growing the fill to eight stops the count at 36 of 60 rows.
+			c, err := d.SubstringCandidates(ctx, tx, tc.f, [][]string{{tc.f.Pattern}}, 2, 8, tc.initial)
+			require.NoError(t, err)
+			before := changes()
+			indexed, total, err := exactContentRows(ctx, tx, tc.f, c, 1)
+			require.NoError(t, err)
+			assert.Equal(t, tc.retry, changes() > before)
+			scanned, scanTotal, err := exactContentRows(ctx, tx, tc.f, db.SubstringCandidateFilters{Sessions: c.Sessions}, 1)
+			require.NoError(t, err)
+			require.NotEmpty(t, scanned)
+			assert.Equal(t, scanned, indexed)
+			assert.Equal(t, scanTotal, total)
+		})
+	}
+	dense := project
+	dense.Pattern, dense.Sources = "other", []string{"tool_input"}
+	common, err := d.SubstringCandidates(ctx, tx, dense, [][]string{{dense.Pattern}}, 2, 100, 100)
+	require.NoError(t, err)
+	require.NoError(t, walkContentSessions(ctx, tx, &common, func(string, []any) (bool, error) { return false, nil }))
+	assert.Empty(t, common.ToolInput.SQL)
+	assert.False(t, common.ToolInput.Empty)
+	var staged int
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&staged))
+	assert.Equal(t, 16, staged)
 }

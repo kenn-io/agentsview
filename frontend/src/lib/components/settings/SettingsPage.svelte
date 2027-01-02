@@ -21,9 +21,9 @@
   import AgentDirSettings from "./AgentDirSettings.svelte";
   import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
-  import TerminalSettings from "./TerminalSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
   import RecallSettings from "./RecallSettings.svelte";
+  import ScreenshotSearchSettings from "./ScreenshotSearchSettings.svelte";
   import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
   import GithubSettings from "./GithubSettings.svelte";
   import LanguageSettings from "./LanguageSettings.svelte";
@@ -32,8 +32,9 @@
   import LoadingState from "../shared/LoadingState.svelte";
   import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
-  let terminal: TerminalSettings | undefined = $state();
-  let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
+  let active = $derived(
+    movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance",
+  );
   let searchQuery = $state("");
   let pageElement: HTMLElement;
   const panels = $derived(settingsPanels());
@@ -58,46 +59,36 @@
     if (categories.length > 0) return categories;
     const activePanel = panels.find((panel) => panel.id === active);
     return activePanel
-      ? [{
-          id: activePanel.id,
-          label: activePanel.label,
-          group: activePanel.group,
-        }]
+      ? [
+          {
+            id: activePanel.id,
+            label: activePanel.label,
+            group: activePanel.group,
+          },
+        ]
       : [];
   });
   const displayedActive = $derived(
-    categories.some((category) => category.id === active)
-      ? active
-      : (categories[0]?.id ?? active),
+    categories.some((category) => category.id === active) ? active : (categories[0]?.id ?? active),
   );
-  const noSearchResults = $derived(
-    searchQuery.trim() !== "" && categories.length === 0,
-  );
+  const noSearchResults = $derived(searchQuery.trim() !== "" && categories.length === 0);
   const searchStatus = $derived.by(() => {
     if (searchQuery.trim() === "") return "";
     if (noSearchResults) return m.settings_search_empty();
     const activePanel = panels.find((panel) => panel.id === displayedActive);
-    return activePanel
-      ? m.settings_search_result({ category: activePanel.label })
-      : "";
+    return activePanel ? m.settings_search_result({ category: activePanel.label }) : "";
   });
 
   $effect(() => {
     void displayedActive;
-    const scroller = pageElement?.querySelector<HTMLElement>(
-      ".kit-settings__scroll",
-    );
+    const scroller = pageElement?.querySelector<HTMLElement>(".kit-settings__scroll");
     if (scroller) scroller.scrollTop = 0;
   });
 
   onMount(() => void settings.load());
 </script>
 
-<div
-  class="settings-page"
-  class:settings-no-results={noSearchResults}
-  bind:this={pageElement}
->
+<div class="settings-page" class:settings-no-results={noSearchResults} bind:this={pageElement}>
   {#if settings.loading || !settings.loaded || settings.needsAuth || settings.error}
     <div class="settings-standalone" {@attach overlayScrollbars({ axis: "y" })}>
       <div class="settings-header">
@@ -125,7 +116,13 @@
       {/if}
     </div>
   {:else}
-    <SettingsLayout categories={layoutCategories} bind:active={() => active, (value) => router.replaceParams({ ...router.params, panel: value })} title={m.settings_title()}>
+    <SettingsLayout
+      categories={layoutCategories}
+      bind:active={
+        () => active, (value) => router.replaceParams({ ...router.params, panel: value })
+      }
+      title={m.settings_title()}
+    >
       {#snippet sidebarHeader()}
         <SearchInput
           bind:value={searchQuery}
@@ -153,9 +150,8 @@
                 <AppearanceSettings />
               {:else if meta.id === "general"}
                 <div class="panel-stack">
-                  <LanguageSettings beforeChange={() => terminal?.handOffDraft()} />
+                  <LanguageSettings />
                   <DateRangeSettings />
-                  <TerminalSettings bind:this={terminal} />
                 </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />
@@ -165,6 +161,8 @@
                 <PrivacyStorageSettings />
               {:else if meta.id === "embeddings"}
                 <EmbeddingsSettings />
+              {:else if meta.id === "screenshot-search"}
+                <ScreenshotSearchSettings />
               {:else if meta.id === "recall"}
                 <RecallSettings />
               {:else if meta.id === "github"}
@@ -178,22 +176,18 @@
       {/snippet}
       {#snippet footer()}
         {#if !sync.archiveOnly}
-        <Button
-          onclick={() => {
-            if (!sync.readOnly) ui.activeModal = "resync";
-          }}
-          disabled={sync.readOnly}
-          title={sync.readOnly
-            ? m.settings_resync_title_unavailable()
-            : m.resync_title()}
-        >
-          {m.resync_title()}
-        </Button>
-        <span class="settings-actions-hint">
-          {sync.readOnly
-            ? m.settings_resync_unavailable_hint()
-            : m.settings_resync_hint()}
-        </span>
+          <Button
+            onclick={() => {
+              if (!sync.readOnly) ui.activeModal = "resync";
+            }}
+            disabled={sync.readOnly}
+            title={sync.readOnly ? m.settings_resync_title_unavailable() : m.resync_title()}
+          >
+            {m.resync_title()}
+          </Button>
+          <span class="settings-actions-hint">
+            {sync.readOnly ? m.settings_resync_unavailable_hint() : m.settings_resync_hint()}
+          </span>
         {/if}
       {/snippet}
     </SettingsLayout>
@@ -348,14 +342,19 @@
 
   /* Segments sit inside the track's 2px padding, so the track itself
      lands on the shared control height. */
-  .settings-page :global(.kit-settings__panel .kit-segmented:not(.kit-segmented--borderless) .kit-segmented__btn) {
+  .settings-page
+    :global(
+      .kit-settings__panel .kit-segmented:not(.kit-segmented--borderless) .kit-segmented__btn
+    ) {
     min-height: calc(var(--kit-control-height) - 4px);
   }
 
   /* Disabled and read-only controls share app.css's disabled ink: clearly
      fainter than enabled controls, without the uneven look of opacity. */
-  .settings-page :global(.kit-settings__panel button:disabled:not(.kit-button--solid.kit-button--info)),
-  .settings-page :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__panel button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
   .settings-page :global(.kit-settings__panel .kit-segmented__btn:disabled),
   .settings-page :global(.kit-settings__panel .kit-toggle--disabled),
   .settings-page :global(.kit-settings__panel .kit-text-input--disabled) {
@@ -379,8 +378,10 @@
 
   /* Every other disabled button, destructive and footer included, matches
      the disabled primary in app.css: faint edge, no fill, disabled ink. */
-  .settings-page :global(.kit-settings__panel .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
-  .settings-page :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)) {
+  .settings-page
+    :global(.kit-settings__panel .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)) {
     background: transparent;
     border-color: var(--disabled-edge);
     box-shadow: none;
@@ -391,7 +392,9 @@
      secondary ink of other enabled controls), so the shared disabled ink
      sat too close to them. Disabled segments take one more step down, the
      same muted share light's disabled ink uses. */
-  :global(:root.dark) .settings-page :global(.kit-settings__panel .kit-segmented__btn:disabled:not(.active)) {
+  :global(:root.dark)
+    .settings-page
+    :global(.kit-settings__panel .kit-segmented__btn:disabled:not(.active)) {
     color: color-mix(in srgb, var(--text-muted) 58%, var(--bg-surface));
   }
 
@@ -410,7 +413,10 @@
      the accent into the surface color in both themes (mixing into the
      border kept dark tracks bright enough to look live), and the knob
      steps down from white. */
-  .settings-page :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__input:checked + .kit-toggle__track) {
+  .settings-page
+    :global(
+      .kit-settings__panel .kit-toggle--disabled .kit-toggle__input:checked + .kit-toggle__track
+    ) {
     background: color-mix(in srgb, var(--accent-blue) 30%, var(--bg-surface));
   }
 
@@ -418,7 +424,9 @@
     background: color-mix(in srgb, var(--text-muted) 35%, var(--bg-surface));
   }
 
-  :global(:root.dark) .settings-page :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__knob) {
+  :global(:root.dark)
+    .settings-page
+    :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__knob) {
     background: color-mix(in srgb, var(--text-muted) 70%, var(--bg-surface));
   }
 

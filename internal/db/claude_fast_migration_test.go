@@ -3,9 +3,11 @@
 package db_test
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -14,6 +16,12 @@ import (
 )
 
 func TestOpenRestoresClaudeFastPricing(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkClaudeFastPricing(t, false) })
+	t.Run("resume", func(t *testing.T) { checkClaudeFastPricing(t, true) })
+}
+
+func checkClaudeFastPricing(t *testing.T, resume bool) {
+	t.Helper()
 	ctx := t.Context()
 	d := coretest.Open(t)
 	path := d.Path()
@@ -30,9 +38,14 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		if agent == "claude" {
 			speeds = append(speeds, "standard", "fast")
 		}
+		if agent == "qoder" && resume {
+			for range 498 {
+				speeds = append(speeds, "fast")
+			}
+		}
 		for i, speed := range speeds {
 			msg := db.Message{SessionID: agent, Ordinal: i, Role: "assistant", Content: "reply", Model: "claude-opus-5-5", TokenUsage: []byte(`{"speed":"` + speed + `","input_tokens":100,"output_tokens":50}`)}
-			if i == 2 {
+			if agent == "claude" && i == 2 {
 				msg.ProviderID = "existing"
 			}
 			msgs = append(msgs, msg)
@@ -41,11 +54,62 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		before[agent] = revision(agent)
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 273) }))
-	require.NoError(t, d.Close())
-	next, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, next.Close()) })
-	d = next
+	open := func() {
+		t.Helper()
+		require.NoError(t, d.Close())
+		var next *db.DB
+		var err error
+		if !resume {
+			next, err = db.Open(ctx, path)
+		} else {
+			next, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, next.Close()) })
+		d = next
+	}
+	if resume {
+		open()
+		_, err := d.Writer().Exec(ctx, `CREATE TRIGGER interrupt_pricing BEFORE UPDATE OF provider_id ON messages
+        WHEN NEW.session_id = 'cowork' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+		require.NoError(t, err)
+		require.ErrorContains(t, d.RunDeferredMaintenance(ctx), "interrupted")
+		assert.NotEqual(t, before["claude"], revision("claude"))
+		assert.Equal(t, before["cowork"], revision("cowork"))
+		_, err = d.Writer().Exec(ctx, "DROP TRIGGER interrupt_pricing")
+		require.NoError(t, err)
+	}
+	committed := revision("claude")
+	open()
+	if resume {
+		rows, err := d.GetAllMessages(ctx, "cowork")
+		require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		require.Empty(t, rows[0].ProviderID)
+		require.True(t, d.DeferredMaintenancePending())
+		conn, err := d.Writer().Conn(ctx)
+		require.NoError(t, err)
+		require.NoError(t, conn.Raw(func(raw any) error {
+			raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, db.MaxSQLVars)
+			return nil
+		}))
+		require.NoError(t, conn.Close())
+		var notified bool
+		d.Follow(db.Follower{
+			Stop:       func(context.Context) error { return nil },
+			SwapReader: func(swap func()) { swap() },
+			SessionsChanged: func(ids []string) {
+				notified = true
+				assert.Empty(t, d.BulkReads.Slots, "pricing held a bulk read slot while writing %v", ids)
+			},
+		})
+		require.NoError(t, d.RunDeferredMaintenance(ctx))
+		assert.True(t, notified)
+		assert.Equal(t, committed, revision("claude"))
+	}
+	var done bool
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", db.ClaudeFastStatsKey).Scan(&done))
+	assert.True(t, done)
 	for agent, rev := range before {
 		rows, err := d.GetAllMessages(ctx, agent)
 		require.NoError(t, err)
@@ -54,6 +118,12 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 			assert.Empty(t, rows[0].ProviderID)
 			assert.Equal(t, rev, revision(agent))
 			continue
+		}
+		if agent == "qoder" && resume {
+			require.Len(t, rows, 499)
+			for _, row := range rows {
+				require.Equal(t, "anthropic-fast", row.ProviderID)
+			}
 		}
 		assert.Equal(t, "anthropic-fast", rows[0].ProviderID, agent)
 		assert.NotEqual(t, rev, revision(agent))

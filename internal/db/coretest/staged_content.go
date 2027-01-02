@@ -60,6 +60,8 @@ func (s *ScratchStagedResults) AddEvent(
 	require.NoError(t, err)
 }
 
+func (s *ScratchStagedResults) PublishToolResultImages(context.Context) error { return nil }
+
 func (s *ScratchStagedResults) Close() error {
 	s.Closed = true
 	return nil

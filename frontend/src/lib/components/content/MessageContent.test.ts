@@ -9,6 +9,7 @@ import { domText } from "../../search/dom-text.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
+import { imageOccurrence, trackDocbank } from "./docbankTestHelpers.js";
 
 const copyMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const mermaidMock = vi.hoisted(() => vi.fn(() => ({ renderNow: vi.fn(), disconnect: vi.fn() })));
@@ -607,13 +608,12 @@ describe("MessageContent", () => {
       state.readOnly = readOnly;
       state.sessions = [session()];
       const command = "claude < '/tmp/session-1-ordinal-1.txt'";
-      forkMock.mockResolvedValueOnce({ launched: false, command, cwd: "/tmp/project" });
+      forkMock.mockResolvedValueOnce({ command, cwd: "/tmp/project" });
       await render(message({ ordinal: 1 }));
       await click(".fork-btn");
       expect(forkMock).toHaveBeenCalledWith(
         { id: "session-1" },
         {
-          ...(readOnly ? { command_only: true } : {}),
           from_ordinal: 1,
           fork_session: true,
         },
@@ -1113,14 +1113,12 @@ vi.mock("../../api/generated/sessions/sessions.js", () => ({
 }));
 
 it("shows tracked Docbank evidence under the matching message", async () => {
-  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
   await trackDocbank({ integration: "enabled", occurrences: [imageOccurrence] });
   await render(message({ content: "What does this image show?" }), { session: session() });
   expect(document.querySelectorAll(".docbank-matches")).toHaveLength(1);
 });
 
 it("passes session, ordinal, and archive call index through parallel tools", async () => {
-  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
   await trackDocbank({
     integration: "enabled",
     occurrences: [

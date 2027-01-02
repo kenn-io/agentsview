@@ -30,10 +30,7 @@
     return m > 0 ? `${h}h ${m}m` : `${h}h`;
   }
 
-  function formatDurationWithTotal(
-    activeMin: number,
-    totalMin: number,
-  ): string {
+  function formatDurationWithTotal(activeMin: number, totalMin: number): string {
     return `${formatDuration(activeMin)} (${m.analytics_top_sessions_total_duration({
       duration: formatDuration(totalMin),
     })})`;
@@ -48,10 +45,7 @@
       clearParams.push("include_one_shot");
       needInvalidate = true;
     }
-    if (
-      analytics.automatedScope !== "human" &&
-      !sessions.filters.includeAutomated
-    ) {
+    if (analytics.automatedScope !== "human" && !sessions.filters.includeAutomated) {
       sessions.filters.includeAutomated = true;
       params.include_automated = "true";
       clearParams.push("include_automated");
@@ -72,9 +66,7 @@
   }
 
   const uncleanCount = $derived(
-    (analytics.topSessions?.sessions ?? []).filter(
-      (s) => getSessionStatus(s) === "unclean",
-    ).length,
+    (analytics.topSessions?.sessions ?? []).filter((s) => getSessionStatus(s) === "unclean").length,
   );
 </script>
 
@@ -90,11 +82,7 @@
         >
           <!-- The same dot the unclean rows carry, so the pill is
                also their legend. -->
-          <StatusDot
-            status="unclean"
-            label={sessionStatusLabel("unclean")}
-            size={7}
-          />
+          <StatusDot status="unclean" label={sessionStatusLabel("unclean")} size={7} />
           {m.analytics_top_sessions_unclean_count({
             countLabel: formatCount(uncleanCount),
           })}
@@ -131,17 +119,14 @@
     pending={analytics.querying.topSessions}
     error={analytics.errors.topSessions}
     onRetry={() => analytics.fetchTopSessions()}
+    height={404}
   />
   {#if analytics.topSessions && analytics.topSessions.sessions.length > 0}
     <div class="session-list" {@attach overlayScrollbars({ axis: "y" })}>
       {#each analytics.topSessions.sessions as session, i}
         {@const label = sessionLabel(session)}
         {@const status = getSessionStatus(session)}
-        <button
-          type="button"
-          class="session-row"
-          onclick={() => handleSessionClick(session.id)}
-        >
+        <button type="button" class="session-row" onclick={() => handleSessionClick(session.id)}>
           <span class="rank">{i + 1}</span>
           <span class="session-status">
             <StatusDot {status} label={sessionStatusLabel(status)} size={7} />
@@ -158,10 +143,7 @@
                 class="session-metric-primary"
                 title={m.analytics_top_sessions_active_duration()}
               >
-                {formatDurationWithTotal(
-                  session.active_duration_min,
-                  session.duration_min,
-                )}
+                {formatDurationWithTotal(session.active_duration_min, session.duration_min)}
               </span>
             {:else if analytics.topMetric === "output_tokens"}
               {formatCount(session.output_tokens)}
@@ -179,6 +161,7 @@
 
 <style>
   .top-sessions-container {
+    container-type: inline-size;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -197,7 +180,20 @@
     color: var(--text-primary);
   }
 
+  /* The badge does not fit beside the title and all three choices here. Keep
+     two lines with or without it. */
+  @container (max-width: 500px) {
+    .top-header {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+  }
+
   .header-controls {
+    /* Room for the status badge, which only some selections show. */
+    min-height: 28px;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -242,13 +238,16 @@
   }
 
   .toggle-btn {
+    white-space: nowrap;
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 500;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   /* Shared selected-segment idiom (app.css): raised pill, medium weight. */

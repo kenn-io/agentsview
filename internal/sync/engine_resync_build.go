@@ -224,6 +224,7 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 	newDB.SetToolResultImages(e.writer.ToolResultImages)
+	newDB.ToolPayloadRetentionDays = origDB.ToolPayloadRetentionDays
 	newDB.SetAssetsDir(e.writer.DB.AssetsDir())
 	newDB.UseConfiguredWorktreeMappingsFrom(origDB.DB)
 	if err := newDB.CopyArchiveIdentityFrom(ctx, origPath); err != nil {
@@ -499,6 +500,10 @@ func (e *Engine) resyncBuildLocked(
 		e.files.Failures.Merge(&contributorEngine.files.Failures)
 		contributorEngine.writer.PhaseStats.Log("resync contributor " + contributor.Name)
 		phase := phaseSnapshot(contributor.Name, &contributorEngine.writer.PhaseStats)
+		if contributor.MayBeEmpty && contributorErr == nil && contributorStats.nonContainerDiscovered == 0 {
+			rebuildOldFileSessions -= contributorOldFileSessions[contributorIndex]
+			contributorOldFileSessions[contributorIndex] = 0
+		}
 		contributorSafetyReason := resyncSwapAbortReason(
 			contributorStats,
 			contributorOldFileSessions[contributorIndex],
@@ -1072,6 +1077,15 @@ func (e *Engine) resyncBuildLocked(
 		log.Printf("resync: reclassify is_automated: %v", err)
 	}
 
+	// Orphans and trash are copied with ATTACH, bypassing the write projection.
+	if len(copiedSessionIDs) > 0 && newDB.ToolPayloadRetentionDays > 0 {
+		if _, err := newDB.ExpireToolPayloadRows(ctx, time.Now()); err != nil {
+			newDB.Close()
+			removeTempDB(tempPath)
+			restoreSkipCache()
+			return SyncStats{Aborted: true}, fmt.Errorf("expiring copied tool payloads: %w", err)
+		}
+	}
 	if newDB.ToolResultImages() != config.ToolResultImagesKeep {
 		if err := newDB.ProjectToolImagesForSessions(ctx, copiedSessionIDs); err != nil {
 			log.Printf("resync: project copied tool-result images: %v", err)

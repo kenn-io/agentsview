@@ -80,6 +80,8 @@ func TestCoreActionAllowlist(t *testing.T) {
 		kept              bool
 	}{
 		{EventSearchEmpty, "query", "secret", false},
+		{EventBetaNoticeShown, "url", "secret", false},
+		{EventBetaNoticeClicked, "url", "secret", false},
 		{EventErrorShown, "kind", "search", true},
 		{EventSyncFailed, "reason", "request", true},
 		{EventSearchRun, "query_type", "semantic", true},

@@ -72,13 +72,17 @@
   const size = $derived(
     resultBytes === null || resultBytes === undefined
       ? null
-      : m.tool_sequences_byte_count({ count: resultBytes, countLabel: resultBytes.toLocaleString(getLocale()) }),
+      : m.tool_sequences_byte_count({
+          count: resultBytes,
+          countLabel: resultBytes.toLocaleString(getLocale()),
+        }),
   );
 
   const linkParams = $derived({ msg: String(ordinal), ...(call ? scrollCallParams(call) : {}) });
 
   function jump(event: MouseEvent) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
     event.preventDefault();
     ui.scrollToOrdinal(ordinal, sessionId, call);
     // Same-session jumps leave ?msg alone like the app's other in-session jumps, since replaceParams reloads the sidebar.
@@ -93,16 +97,24 @@
     {:else if outcome}
       <ToolOutcomeDot {outcome} />
     {/if}
-    <span class="name" title={tool}>{tool}</span>{#if !message}<span class="kit-sr-only">, {where}</span>{/if}
+    <span class="name" title={tool}>{tool}</span>{#if !message}
+      <span class="kit-sr-only">, {where}</span>
+    {/if}
   </span>
   <span class="input" title={inputTitle}>
     {input}
     {#if tag}<span class="tag" title={tag.title}>{tag.label}</span>{/if}
   </span>
-  <span class="res">{#if outcome}<b>{outcomeLabel(outcome)}</b>{#if size}{` · ${size}`}{/if}{/if}{#if cut}{outcome ? " · " : ""}<span class="cut">{cut}</span>{/if}</span>
+  <span class="res">
+    {#if outcome}<b>{outcomeLabel(outcome)}</b>{#if size}{` · ${size}`}{/if}{/if}{#if cut}
+      {outcome ? " · " : ""}<span class="cut">{cut}</span>
+    {/if}
+  </span>
   {#if durationMs === null}
     <span class="dur" title={m.tool_sequences_not_measured()}>
-      <span aria-hidden="true">—</span><span class="kit-sr-only">{m.tool_sequences_not_measured()}</span>
+      <span aria-hidden="true">—</span><span class="kit-sr-only">
+        {m.tool_sequences_not_measured()}
+      </span>
     </span>
   {:else}
     <span class="dur">{durationMs === undefined ? "" : formatDuration(durationMs)}</span>
@@ -136,7 +148,9 @@
       href={router.buildSessionHref(sessionId, linkParams)}
       aria-label={message || !tool ? undefined : jumpLabel}
       onclick={jump}
-    >{where}<span aria-hidden="true">{" ↗"}</span></a>
+    >
+      {where}<span aria-hidden="true">{" ↗"}</span>
+    </a>
   </div>
   {#if expanded && children}
     {#if durationMs !== undefined}
@@ -157,7 +171,9 @@
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-sm);
     background: var(--bg-primary);
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color 0.15s,
+      background 0.15s;
   }
 
   .call:has(> .call-line > button):hover {

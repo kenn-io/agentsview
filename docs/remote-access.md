@@ -1,7 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-12-29
+last_edited: 2026-12-30
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -91,9 +91,9 @@ When `require_auth` is disabled, normal local loopback use remains ungated.
 
 ## Configure a remote client
 
-On the machine running the CLI or MCP, put the server's bearer token in a
-private file named `hub-token` beside `~/.agentsview/config.toml`. Save the
-server and check the result with these commands.
+To point the CLI or MCP at a remote server by default, put the server's bearer
+token in a private file named `hub-token` beside `~/.agentsview/config.toml` on
+the client machine, then save the server and check the result:
 
 ```sh
 printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_file":"hub-token"}' |
@@ -101,7 +101,7 @@ printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_file"
 agentsview remote show
 ```
 
-This writes the following table. You can also add it by hand.
+That writes the `[remote]` table below, which you can also add by hand:
 
 ```toml
 [remote]
@@ -109,53 +109,56 @@ url = "https://hub.example.com/archive"
 token_file = "hub-token"
 ```
 
-Run `agentsview session list --json` to check access. An MCP client can now
-start `agentsview mcp` with no server flags. Both use the saved URL for
-[supported reads](/docs/configuration/#default-remote-reads). Pass `--local`
-to read the workstation archive. The client reports connection or credential
-failures without switching archives. This setting does not change `serve`,
-raw sync, or the collector's `[[remote_hosts]]`.
+To verify access, run `agentsview session list --json`. An MCP client can now
+start `agentsview mcp` with no server flags, and both use the saved URL for
+[supported reads](/docs/configuration/#default-remote-reads). To read the
+workstation archive instead, pass `--local`. If a connection or credential
+error occurs, the client reports it without switching archives. Saving a remote
+does not change `serve`, raw sync, or the collector's `[[remote_hosts]]`.
 
-`agentsview remote configure` reads one JSON object from stdin, up to
-16 KiB including whitespace. The required fields are `version` (the number
-`1`) and `url` (a string). You can also supply one [credential source](#choose-credentials),
-a `certificate` string with PEM newlines escaped as `\n`, and a boolean
-`allow_insecure`. Omit unused fields. Unknown or duplicate fields, nulls,
-blank values and invalid settings exit with code 2 without changing the
-file. A successful write atomically replaces all of `[remote]`, so changing
-servers clears any credentials and certificates you leave out.
+`agentsview remote configure` reads one JSON object from stdin, up to 16 KiB
+including whitespace. Include the required `version` (the number `1`) and `url`
+(a string) fields. You can also supply one
+[credential source](#choose-credentials), a `certificate` string with PEM
+newlines escaped as `\n`, and a boolean `allow_insecure`; omit unused fields.
+If the input has unknown or duplicate fields, nulls, blank values, or invalid
+settings, the command exits with code 2 without changing the file. A successful
+write atomically replaces the entire `[remote]` table, so changing servers
+clears any credentials and certificates you leave out.
 
-`agentsview remote configure --json` and `agentsview remote show --json`
-print the same status. It reports the saved URL, `allow_insecure`, and
-any token file path, variable name or provider command and arguments.
-Keep secrets out of provider arguments. The `token_set` and `certificate_set`
-flags indicate whether an inline token and a certificate are present.
-Neither command looks up credentials, runs a helper or applies environment
-overrides.
+Both `agentsview remote configure --json` and `agentsview remote show --json`
+print the same status. The output reports the saved URL, `allow_insecure`, and
+any token file path, variable name, or provider command and arguments. Keep
+secrets out of provider arguments, because `remote show` prints them. The
+`token_set` and `certificate_set` flags indicate whether an inline token and a
+certificate are present. Neither command looks up credentials, runs a helper,
+or applies environment overrides.
 
-Run `agentsview remote remove` to delete just this table. It also succeeds
-when there is no saved server. In that case `remote show --json` reports
-`"configured":false`. Unset `AGENTSVIEW_REMOTE_URL` as well if it selects
-a server in your environment.
+To delete only the `[remote]` table, run `agentsview remote remove`. It also
+succeeds when no server is saved, in which case `remote show --json` reports
+`"configured":false`. If `AGENTSVIEW_REMOTE_URL` selects a server in your
+environment, unset it as well.
 
 ### Server URL and trust
 
-Use an HTTP or HTTPS base URL with an optional mount path. Omit user
-information, query strings and fragments. Use HTTPS outside loopback
-(`localhost`, `127.0.0.1` or `[::1]`). Setting `allow_insecure = true`
-allows plaintext HTTP elsewhere and exposes the bearer token to anyone who
-can read that traffic. The default is `false`. The existing spelling
-`allow_insecure_http` also works. Saved remotes never follow redirects.
+Provide an HTTP or HTTPS base URL with an optional mount path, leaving out user
+information, query strings, and fragments. Outside loopback (`localhost`,
+`127.0.0.1`, or `[::1]`), use HTTPS. By default `allow_insecure` is `false`;
+setting `allow_insecure = true` (or the existing spelling
+`allow_insecure_http`) allows plaintext HTTP elsewhere and exposes the bearer
+token to anyone who can read that traffic. Saved remotes never follow
+redirects.
 
-For a self-signed server or private certificate authority, set `certificate`
-to a TOML multiline string containing one or more complete PEM
-`CERTIFICATE` blocks. AgentsView uses only those roots for that HTTPS target,
-still checks the hostname and validity dates, and leaves system trust
-unchanged. Private keys, other block types and extra text are invalid.
+If your server uses a self-signed certificate or a private certificate
+authority, set `certificate` to a TOML multiline string containing one or more
+complete PEM `CERTIFICATE` blocks. AgentsView uses only those roots for that
+HTTPS target while still checking the hostname and validity dates, and leaves
+system trust unchanged. Private keys, other block types, and extra text are
+invalid.
 
 ### Choose credentials
 
-Set at most one credential source in `[remote]`.
+Configure at most one credential source in `[remote]`:
 
 | Setting | Source |
 | --- | --- |
@@ -164,12 +167,14 @@ Set at most one credential source in `[remote]`.
 | `token` | A literal bearer token. Protect `config.toml` as a secret. Saving an inline token with `remote configure` makes the file private to your user (mode `0600` on Unix). |
 | `credential_provider` | A trusted local program and its arguments, as described below. |
 
-`AGENTSVIEW_REMOTE_URL` replaces the saved URL **and keeps the saved
-credential and certificate settings**. Set it only to a trusted endpoint.
-An empty value disables the saved target for this process. A value consisting
-only of spaces leaves the saved URL in effect.
+When you set `AGENTSVIEW_REMOTE_URL`, it replaces the saved URL **and keeps the
+saved credential and certificate settings**, so the saved token goes to
+whatever URL the variable names. Set this variable only to a trusted endpoint.
+An empty value disables the saved target for this process, while a value
+consisting only of spaces leaves the saved URL in effect.
 
-For a saved target, the first supplied source wins in this order.
+For a saved target, AgentsView uses the first credential source you supply in
+this order:
 
 1. `--server-token-file PATH`
 1. `AGENTSVIEW_SERVER_TOKEN`
@@ -177,13 +182,14 @@ For a saved target, the first supplied source wins in this order.
    working directory
 1. The credential source in `[remote]`
 
-For a different server, use `--server URL`. It takes only
+To use a different server, pass `--server URL`. It takes only
 `--server-token-file` or `AGENTSVIEW_SERVER_TOKEN` and ignores the saved
 certificate and credentials. The local daemon's `auth_token` is separate.
 
 ### Credential provider protocol
 
-To use short-lived credentials, replace the static source with a helper.
+To use short-lived credentials instead of a static source, point
+`credential_provider` at a local helper:
 
 ```toml
 [remote]
@@ -191,17 +197,18 @@ url = "https://hub.example.com/archive"
 credential_provider = ["/usr/local/bin/example-helper", "--profile", "reader"]
 ```
 
-Only configure programs you trust. AgentsView starts the executable directly
-with the remaining arguments, without a shell. It runs as your user and
+Configure only programs you trust. AgentsView starts the executable directly
+with the remaining arguments, without a shell; the helper runs as your user and
 inherits the process environment. No remote response selects the executable.
 
-The helper reads one JSON document from stdin and writes one to stdout.
-Each document is limited to 16 KiB including whitespace. The exchange has a
-60-second deadline or the caller's shorter deadline. AgentsView discards
-stderr. Exit with `0` for a decision, including a refusal, `2` for invalid
-input or `1` for another failure. On a nonzero exit the client ignores stdout.
+The helper reads one JSON document from stdin and writes one to stdout, with a
+16 KiB limit including whitespace in each direction. AgentsView enforces a
+60-second deadline (or the caller's shorter deadline) and discards stderr. Exit
+with `0` for any decision, including a refusal, `2` for invalid input, or `1`
+for another failure. On a nonzero exit, the client ignores stdout.
 
-An initial request names the exact base URL including its mount path.
+An initial `authorize` request names the exact base URL, including its mount
+path:
 
 ```json
 {
@@ -212,8 +219,8 @@ An initial request names the exact base URL including its mount path.
 }
 ```
 
-A successful response echoes all four fields and supplies a nonzero
-credential UUID, positive generation, RFC 3339 times and a bearer token.
+For a successful response, echo all four fields and supply a nonzero credential
+UUID, a positive generation, RFC 3339 times, and a bearer token:
 
 ```json
 {
@@ -230,15 +237,15 @@ credential UUID, positive generation, RFC 3339 times and a bearer token.
 }
 ```
 
-AgentsView keeps the credential in memory. Before each request it checks
-the lifetime (`expires_at` minus `issued_at`) against elapsed time since
-the helper started. It counts the greater of monotonic and wall-clock time
-so a suspended machine can renew on waking. Renewal starts 30 seconds
-before expiry or halfway through a lifetime shorter than a minute. An HTTP
-401 also causes renewal on the next call. The client never replays the
-failed HTTP request.
+AgentsView keeps the credential in memory and checks its lifetime (`expires_at`
+minus `issued_at`) before each request against the elapsed time since the
+helper started. It counts the greater of monotonic and wall-clock time so a
+suspended machine can renew on waking. Renewal starts 30 seconds before expiry,
+or halfway through a lifetime shorter than a minute. An HTTP 401 also triggers
+renewal on the next call, and the client never replays the failed HTTP request.
 
-A renewal uses a new request UUID and identifies the previous success.
+When renewing, AgentsView sends a new request UUID alongside the fields that
+identify the previous success:
 
 ```json
 {
@@ -252,13 +259,13 @@ A renewal uses a new request UUID and identifies the previous success.
 }
 ```
 
-Reply in the same `ready` format, echoing the new operation, request ID and
+Reply in the same `ready` format, echoing the new operation, request ID, and
 endpoint, with a different credential ID and a higher generation. Omit the
-predecessor fields. If the usable lifetime ends during the exchange, the
-call fails and the next call renews.
+predecessor fields. If the usable lifetime ends during the exchange, the call
+fails and the next call renews.
 
-For a refusal, return only `version`, `operation`, `request_id` and one of
-these `status` and `reason` pairs.
+To refuse a request, return only `version`, `operation`, `request_id`, and one
+of these `status` and `reason` pairs:
 
 | Status | Reason |
 | --- | --- |
@@ -268,15 +275,16 @@ these `status` and `reason` pairs.
 | `conflict` | `generation_changed` |
 | `unavailable` | `authority_unavailable` |
 
-Unknown or duplicate fields, extra documents and mismatched replies fail
-the call. After a refusal, failed exchange or restart, the next call starts
-with `authorize`. The client never falls back to another credential.
+Unknown or duplicate fields, extra documents, and mismatched replies fail the
+call. After a refusal, failed exchange, or restart, the next call starts with
+`authorize`. The client never falls back to another credential.
 
 ## Push one archived session
 
-An explicit push can copy one normalized session to another instance. The
-receiver must run normal writable SQLite `serve`. PostgreSQL,
-DuckDB and ClickHouse read servers cannot accept these pushes.
+You can copy one normalized session from your local archive to another
+AgentsView instance with an explicit push. The receiver must run normal
+writable SQLite `serve`; PostgreSQL and ClickHouse read servers cannot accept
+these pushes.
 
 On the receiver, set both operator settings and restart the daemon:
 
@@ -295,82 +303,101 @@ agentsview push example --agent claude \
   --to https://agents.example.com --token-file /path/to/token --json
 ```
 
-The default token variable is `AGENTSVIEW_PUSH_TOKEN`. Tokens cannot be passed
-as literal command arguments. The destination must use HTTPS, except for
-loopback development receivers, and redirects are rejected. A URL mount prefix
-is supported, for example `https://agents.example.com/view`.
+How the sender resolves the target, token, and session:
 
-Use the canonical stored ID: `codex:<ID>` for Codex, `pi:<ID>` for Pi, and the
-unprefixed ID for Claude. `--agent` verifies the selected row; it does not
-resolve a native ID or search for another session. Missing sessions fail
-without syncing or reading provider files. The sender reads only its local
-SQLite archive, selected by `AGENTSVIEW_DATA_DIR` or the usual home directory.
+- **Token and destination.** The default token variable is
+  `AGENTSVIEW_PUSH_TOKEN`, and tokens cannot be passed as literal command
+  arguments. The destination must use HTTPS except for loopback development
+  receivers, redirects are rejected, and a URL mount prefix such as
+  `https://agents.example.com/view` is supported.
+- **Session lookup.** Use the canonical stored ID: `codex:<ID>` for Codex,
+  `pi:<ID>` for Pi, and the unprefixed ID for Claude. `--agent` verifies the
+  selected row and does not resolve a native ID or search for another session.
+  The sender reads its local SQLite archive and its `assets` folder (selected
+  by `AGENTSVIEW_DATA_DIR` or the usual home directory) and never reads
+  provider files. If the session is missing, the command fails without syncing
+  or reading provider files.
+- **Output.** Successful JSON output contains `session_id`, `agent`, and
+  `status` (`created` or `unchanged`). Failures return nonzero and leave stdout
+  empty.
 
-The selected session's metadata, normalized messages, tool calls and results,
-and usage data leave the archive. Metadata includes its project, working
-directory, branch, timestamps, and derived signals. Parent and child references remain references;
-their sessions are never loaded. Images retained in the selected transcript are
-included, including images read from the source asset directory. Missing, corrupt,
-or oversized image assets stop the push. Raw files, checkpoints, archive-wide
-metadata, and embeddings aren't transferred. Receiver content and image policies
-still apply. Usage-only archives cannot send or receive transcript pushes.
+What leaves the archive and how the receiver handles it:
 
-The receiver scans the content it keeps for definite secrets as each session
-arrives, so `agentsview secrets list` there shows any findings at once. Sessions
-received before this scan was added stay unscanned, and pushing them again
-changes nothing. Run `agentsview secrets scan --backfill` once on the receiver
-to scan them.
+- **Included.** A push sends the selected session's metadata (project, working
+  directory, branch, timestamps, and derived signals), normalized messages,
+  tool calls and results, usage data, and images retained in the selected
+  transcript, including images read from the source asset directory. Parent and
+  child references remain references; their sessions are never loaded.
+- **Missing, corrupt, or oversized images.** An image deleted by
+  `assets_max_mb` does not stop the push. Every other missing image asset, and
+  any corrupt or oversized image asset, stops it.
+- **Excluded and restricted.** Raw files, checkpoints, archive-wide metadata,
+  and embeddings are not transferred. Receiver content and image policies still
+  apply, and usage-only archives cannot send or receive transcript pushes.
+- **Secret scanning.** As each session arrives, the receiver scans the content
+  it keeps for definite secrets, so `agentsview secrets list` there shows any
+  findings at once. Sessions received before this scan was added stay
+  unscanned, and pushing them again changes nothing. Run
+  `agentsview secrets scan --backfill` once on the receiver to scan them.
 
-The first accepted transcript is immutable in this version. Retrying it returns
-`"status":"unchanged"` without rewriting the receiver's session or curation,
-even if the sender's metadata, usage, or parent link changes. Retries don't
-update the receiver's parent link.
-A sender archive with a new identity cannot retry a previously accepted ID;
-the receiver reports a conflict even when the transcript is unchanged.
-A changed transcript or an existing session with the same ID returns a conflict;
-there is no force replacement. Finish recording a session before pushing it.
-A retry while the session is in Trash returns a conflict; restore it before retrying.
-If `assets_max_mb` has since deleted an image from a pushed session, pushing it again reports a conflict; the receiver keeps its first copy, images included.
-Permanently deleting a pushed session keeps its receipt, so that ID cannot be
-accepted again, even if the transcript is unchanged.
-There is no command or API to release that receipt.
-Ordinary source ingestion cannot replace a pushed snapshot. Rebuilds reserve
-its ID before parsing and preserve the archived transcript with its receipt.
-Received pushes are not published by the receiver's artifact exchange.
-References in a pushed transcript do not grant writes to other sessions.
-They also never mark the sessions they name as launched by the pushed
-transcript, on the receiver or on its PostgreSQL replicas.
-Successful JSON output contains `session_id`, `agent`, and `status` (`created`
-or `unchanged`). Failures return nonzero and leave stdout empty.
+The first accepted transcript is immutable in this version. Finish recording a
+session before pushing it.
 
-A push to an archive awaiting a required rebuild returns 503 until the rebuild
-finishes.
-The receiver accepts one push at a time, including while reading its upload;
-other pushes receive 503 and can retry after it finishes.
+- **Matching retries.** Retrying an accepted push returns
+  `"status":"unchanged"` without rewriting the receiver's session or curation.
+  Because only the transcript is compared, a retry still returns
+  `"status":"unchanged"` even if the sender's metadata, usage, or parent link
+  changes, and retries do not update the receiver's parent link.
+- **Conflicts.** There is no force replacement. The receiver reports a conflict
+  if the transcript changed, if an existing session already uses that ID, or if
+  a sender archive with a new identity retries a previously accepted ID (even
+  when the transcript is unchanged). Retrying while the session is in Trash
+  also returns a conflict; restore it before retrying. If `assets_max_mb` has
+  since deleted an image from a pushed session, pushing it again reports a
+  conflict and the receiver keeps its first copy, images included.
+- **Receipts and deletion.** Permanently deleting a pushed session keeps its
+  receipt, so that ID cannot be accepted again, even if the transcript is
+  unchanged. There is no command or API to release that receipt.
+- **Protection and isolation on the receiver.** Ordinary source ingestion
+  cannot replace a pushed snapshot, and rebuilds reserve its ID before parsing
+  and preserve the archived transcript with its receipt. Received pushes are
+  not published by the receiver's artifact exchange. References in a pushed
+  transcript do not grant writes to other sessions, and they never mark the
+  sessions they name as launched by the pushed transcript, on the receiver or
+  on its PostgreSQL replicas.
 
-The authenticated endpoint is `POST /api/v1/sessions/ingest`. It accepts only
-versioned, uncompressed JSON up to 64 MiB, including escaping overhead, with
-the artifact format's additional collection limits. Oversize or malformed
-input fails before insertion; sessions are never truncated to fit.
-Use the normal bearer-authenticated listener. The optional restricted signed
-listener does not permit session ingest; configuring a request-signing key
-does not grant that permission or widen its 4 MiB request limit.
+Endpoint and capacity limits:
+
+- **Availability and concurrency.** A push to an archive awaiting a required
+  rebuild returns 503 until the rebuild finishes. The receiver accepts one push
+  at a time, including while reading its upload; other pushes receive 503 and
+  can retry after it finishes.
+- **Payload and listener.** The authenticated endpoint is
+  `POST /api/v1/sessions/ingest`, which accepts only versioned, uncompressed
+  JSON up to 64 MiB (including escaping overhead) along with the artifact
+  format's additional collection limits. Oversize or malformed input fails
+  before insertion; sessions are never truncated to fit. Use the normal
+  bearer-authenticated listener. The optional restricted signed listener does
+  not permit session ingest, and configuring a request-signing key does not
+  grant that permission or widen its 4 MiB request limit.
 
 ## Reports from a hub
 
-Health, projects, usage daily, activity report, and stats use the saved remote.
-Pass `--server` to choose a different server, or
-`--local` to read the workstation archive. An unreachable hub is an error;
-reports do not fall back to local data. For usage daily and activity,
-`--offline` selects the local archive when a remote is saved and prints a note
-to stderr; an explicit `--server` takes precedence. `--no-sync` has no effect
-on remote reads. `usage statusline` always reads the local archive.
+When you configure a saved remote, the health, projects, usage daily, activity
+report, and stats commands use it by default. To choose a different server,
+pass `--server`; to read the workstation archive instead, pass `--local`. If
+the hub is unreachable, the command returns an error and does not fall back to
+local data. For usage daily and activity, `--offline` selects the local archive
+when a remote is saved and prints a note to stderr, while an explicit
+`--server` takes precedence. `--no-sync` has no effect on remote reads, and
+`usage statusline` always reads the local archive.
 
-Remote stats require a server that advertises session stats. Remote stats use
-the workstation timezone for reporting buckets when `--timezone` is omitted. On
-both the hub and the local archive, a `YYYY-MM-DD` `--since` or `--until` names
-a UTC day. GitHub outcome enrichment uses the hub's credentials. Export and
-token-use remain local and print a notice to stderr when a remote is configured.
+Remote stats require a server that advertises session stats. When you omit
+`--timezone`, remote stats use your workstation timezone for reporting buckets,
+while a `YYYY-MM-DD` `--since` or `--until` value names a UTC day on both the
+hub and the local archive. GitHub outcome enrichment uses the hub's
+credentials. Export and token-use stay local and print a notice to stderr when
+a remote is configured.
 
 ## HTTP remote sync
 
@@ -448,7 +475,8 @@ specific fix:
 - A missing endpoint means the remote host needs a newer AgentsView.
 - Connection refusal usually means the daemon is not running, is still bound to
   loopback, or uses a different port than the URL.
-- DNS and timeout messages point back to the configured `url`.
+- DNS and connection timeout messages point back to the configured `url`.
+- A sync that ran out of time reached the one-hour limit on scheduled syncs.
 
 An HTTP remote that sends nothing for three minutes times out; transfers that
 keep making progress can take longer.
@@ -621,15 +649,17 @@ for 15 minutes.
   fails with an error that names this cause.
 - The first sync to a remote, and the first after each upgrade, uploads about 50
   MB. A development build uploads itself again after each rebuild.
-- AgentsView removes each snapshot after adding it to the archive. A `serve`
-  process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
-  directories on the remote. Later syncs do not clean them; delete them when no
-  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
-  (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override is
-  set; then they use the temp directory first. They try the other location if
-  the first fails. The temp directory follows `TMPDIR` on Unix, `TMP` or `TEMP`
-  on Windows, and `SystemTemp` for Windows SYSTEM processes, or the platform
-  default.
+- AgentsView removes each snapshot after adding it to the archive, but a
+  `serve` process killed with `SIGKILL` can leave
+  `agentsview-sqlite-snapshot-*` directories on the remote because cleanup
+  never gets to run. Those directories can contain a private backup of the
+  source database, including login data, and later syncs leave them in place;
+  delete them when no sync is active. Snapshots use
+  `<user cache>/agentsview/tmp` first (`~/.cache/agentsview/tmp` on Linux),
+  unless a temporary directory override is set, in which case they use the temp
+  directory first. If the first location fails, AgentsView tries the other. The
+  temp directory follows `TMPDIR` on Unix, `TMP` or `TEMP` on Windows, and
+  `SystemTemp` for Windows SYSTEM processes, or the platform default.
 - Offline detection depends on OpenSSH's English error text. With another ssh
   client or new OpenSSH wording, AgentsView reports an unreachable host as a
   failure instead of skipping it.
@@ -637,8 +667,8 @@ for 15 minutes.
 ## Unsupported agents
 
 Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
-Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, and Cursor IDE.
-Their sessions and costs don't reach the collector.
+Devin, ZCode, Freebuff Desktop, Octop, Omnigent, Trae, Augure Desktop, Cursor
+IDE, Pi Roam, and Alma. Their sessions and costs don't reach the collector.
 
 When the remote has folders for any of these agents, the sync names them:
 
@@ -676,7 +706,9 @@ syncable source corpus for it.
    controls this allowlist, and the collector cannot name arbitrary roots.
 1. The collector locks the host mirror and requests a gzip-compressed manifest
    of regular, non-symlink files. Each entry carries its absolute remote path,
-   size, and modification time.
+   size, and modification time. For filtered SQLite snapshots, the collector
+   compares the source size recorded in the snapshot header because filtering
+   can change the file size.
 1. The remote sends manifest entries sorted by mirror path. As each entry
    arrives, the collector walks the mirror in the same order and compares file
    size and modification time at microsecond precision, so it holds neither the
@@ -727,7 +759,10 @@ across collectors to avoid deadlocks. The collector then ingests local sources
 and every prepared remote mirror through the same batched temporary-database
 path, suspending FTS maintenance during ingest and rebuilding it once before an
 atomic swap. A preparation, parser, batch-write, or FTS failure leaves the
-active archive unchanged.
+active archive unchanged. A host that answers without any session files, for
+example because its agent deleted old transcripts, does not stop the rebuild,
+and its archived sessions stay. Without session files in the collector's own
+folders the rebuild still stops, because a drive may not be mounted.
 
 Remote-only syncs, including
 `agentsview source sync --host <configured-http-host> --full`, continue to
@@ -760,10 +795,24 @@ of the remote state database.
 
 ### Curated provider exports
 
-Most providers export their configured directories as-is. Providers whose
-configured root is a broad application-data directory export a curated file list
-instead, so caches, extension state, and credential files stored near the
-sessions never enter the manifest, the archive, or the mirror:
+Over both SSH and HTTP, the source selects each provider's transcripts and the
+companion files needed to read them, applying the same rules to manifests, full
+archives, and requests for individual files. A configured directory does not
+grant access to every file in it; login files, OAuth caches, and unrelated
+settings stay on the source.
+
+Remote sync requires protocol version 3 on both ends. Upgrade the collector and
+any HTTP source daemons together; for SSH hosts, AgentsView checks the remote
+binary and can provision a matching one automatically. On the next successful
+sync, AgentsView removes previously copied login files from the active mirror
+and replaces unfiltered databases. Check any older copies or backups
+separately, and if a collector had access to credentials it should not have
+had, revoke those credentials.
+
+Transcripts and tool results can themselves contain sensitive text, and
+AgentsView copies that text unchanged. Sync only to a collector you trust.
+
+Some examples of what the source selects follow.
 
 - **Cursor** exports only the transcript files its parser discovers under each
   project's `agent-transcripts/` directory.
@@ -774,28 +823,36 @@ sessions never enter the manifest, the archive, or the mirror:
 - **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
   `projects.json` and `trustedFolders.json` for project attribution.
 - **OpenCode**, **Kilo**, **MiMoCode**, and **IcodeMate** export only their
-  session databases and the `storage/` directory. From a folder of the IcodeMate
-  terminal client, only transcripts and saved tool results are exported.
-- **Copilot** exports only `session-state/` and `session-store.db`.
+  session databases and project, session, message, and part records under
+  `storage/`. The IcodeMate terminal client exports project transcripts and
+  saved tool results.
+- **Copilot** exports transcripts and workspace metadata under `session-state/`
+  and usage data from `session-store.db`.
+- **Kiro** exports CLI transcripts, their session metadata, and conversations
+  from `data.sqlite3`.
 - **OpenClaw** and **QClaw** export only the transcripts in each agent's
   `sessions/` folder. OpenClaw adds `agent/openclaw-agent.sqlite`.
-- **Reasonix** exports only `sessions/`, `archive/`, and `projects/`, and
-  **Shelley** only `shelley.db`.
+- **Reasonix** exports transcripts and metadata under `sessions/`, `archive/`,
+  and `projects/`. **Shelley** exports conversations and messages from
+  `shelley.db`.
 - **Positron Assistant** exports only `workspaceStorage/<hash>/chatSessions/` and
   the `workspace.json` of each workspace.
-- **Antigravity** and **Antigravity CLI** export only `annotations/`,
-  `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
-  adds `implicit/`, `cache/`, and `history.jsonl`.
-- **Zed** exports `threads/threads.db` as a consistent SQLite snapshot taken
-  with the online backup API, so committed write-ahead-log data arrives as one
-  standalone database without `-wal` or `-shm` sidecars. Hermes state databases
-  use the same snapshot mechanism.
-- **RooCode** and **Kilo Legacy** export only their discovered per-task session
-  files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
+- **Antigravity** and **Antigravity CLI** export conversation records,
+  summaries, annotations, and session artifacts. The CLI also includes
+  implicit conversations, recent conversation metadata, and history.
+- **Zed** exports threads from `threads/threads.db`. **Hermes** exports
+  session files, messages, and usage from its profiles.
+- **RooCode**, **Kilo Legacy**, and **Cline** export their discovered task
+  or session files. **Poolside** exports trajectory files. **Windsurf**
   exports the sanitized copy described above.
 
-The databases of OpenCode, Kilo, MiMoCode, IcodeMate, Copilot, OpenClaw, and
-Shelley include their write-ahead log and rollback journal.
+For SQLite stores, the source builds a separate database with only the tables,
+columns, and key-value entries needed for sessions. For example, OpenCode
+account and credential tables and Kiro's `auth_kv` stay on the source.
+Antigravity exports also carry a fingerprint of the original schema so the
+collector can recognize the source format. Each export includes committed
+changes in the write-ahead log, and the source sends no raw database pages,
+write-ahead log, shared memory file, or rollback journal.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last
@@ -806,8 +863,8 @@ instead of failing.
 AgentsView treats an unreadable snapshot database as missing: the sync
 continues, the mirror drops its cached copy, and the file transfers again once
 the remote application repairs it. Sessions already imported into the AgentsView
-database remain available throughout. Any other read failure during target
-resolution fails that host's sync without touching the mirror.
+database remain available throughout. Some other read failures during target
+resolution fail that host's sync without touching the mirror.
 
 ### When AgentsView downloads a full archive
 

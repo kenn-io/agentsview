@@ -2,10 +2,7 @@
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { Button, Card } from "@kenn-io/kit-ui";
   import { RecallService } from "../../api/generated/index.js";
-  import type {
-    RecallEntry,
-    RecallEvidence,
-  } from "../../api/types/recall.js";
+  import type { RecallEntry, RecallEvidence } from "../../api/types/recall.js";
   import { ApiError, isAbortError } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
   import { InfoIcon, TriangleAlertIcon } from "../../icons.js";
@@ -30,7 +27,10 @@
     failed = false;
     unavailable = false;
     try {
-      const next = await RecallService.getApiV1RecallEntries({ source_session_id: id, limit: 500 }, { signal });
+      const next = await RecallService.getApiV1RecallEntries(
+        { source_session_id: id, limit: 500 },
+        { signal },
+      );
       if (!read.isCurrent(signal)) return;
       entries = next.entries;
     } catch (error) {
@@ -51,10 +51,7 @@
   }
 
   function jumpToEvidence(evidence: RecallEvidence) {
-    ui.scrollToOrdinal(
-      evidence.message_start_ordinal,
-      evidence.session_id || sessionId,
-    );
+    ui.scrollToOrdinal(evidence.message_start_ordinal, evidence.session_id || sessionId);
   }
 
   $effect(() => {
@@ -77,7 +74,12 @@
   {:else if failed}
     <!-- Both failures stay in the panel's muted notice style; a real load
          failure gets a warning glyph, an unavailable backend an info glyph. -->
-    <p class="recall-state recall-notice" class:recall-error={!unavailable} class:recall-unavailable={unavailable} {@attach errorTelemetry("session")}>
+    <p
+      class="recall-state recall-notice"
+      class:recall-error={!unavailable}
+      class:recall-unavailable={unavailable}
+      {@attach errorTelemetry("session")}
+    >
       {#if unavailable}
         <InfoIcon size="12" strokeWidth="2" aria-hidden="true" />
       {:else}

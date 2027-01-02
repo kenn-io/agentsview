@@ -21,6 +21,12 @@ func TestCodexPatchCompactionWindows(t *testing.T) {
 		}
 		return m
 	}
+	failure := func(ordinal int) db.Message {
+		return db.Message{
+			Ordinal: ordinal, Role: "system", IsSystem: true, SourceSubtype: parser.SourceSubtypeCodexCommandFailure,
+			ToolCalls: []db.ToolCall{{ToolName: "exec_command", Category: "Bash"}},
+		}
+	}
 	boundary := db.Message{Ordinal: 3, IsCompactBoundary: true, IsSystem: true}
 	for _, tt := range []struct {
 		name     string
@@ -29,6 +35,8 @@ func TestCodexPatchCompactionWindows(t *testing.T) {
 	}{
 		{"single file false positive", []db.Message{call(1, "exec"), call(2, "apply_patch"), boundary, call(4, "exec"), patch(5, 1)}, 0},
 		{"patch rows displace provider calls", []db.Message{call(1, "exec"), call(2, "read"), boundary, call(4, "exec"), patch(5, 5), call(6, "read")}, 1},
+		{"nested failure creates false overlap", []db.Message{call(1, "exec"), failure(2), boundary, call(4, "exec"), call(5, "exec_command")}, 0},
+		{"nested failures displace provider calls", []db.Message{call(1, "exec"), call(2, "read"), boundary, call(4, "exec"), failure(5), failure(6), failure(7), failure(8), call(9, "read")}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			full := ComputeSignalsFromMessages(db.Session{Agent: "codex"}, tt.messages)

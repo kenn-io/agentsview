@@ -1,6 +1,7 @@
 package searchdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -148,7 +149,16 @@ func (store *Searcher) SearchContent(
 	case "semantic":
 		return store.searchContentSemantic(ctx, f)
 	case "hybrid":
-		return store.searchContentHybrid(ctx, f)
+		page, err := store.searchContentHybrid(ctx, f)
+		if ctx.Err() != nil {
+			return db.ContentSearchPage{}, ctx.Err()
+		}
+		if err == nil {
+			// Start the follow-up budget when the page is ready.
+			_, cancel := WithContentScanDeadline(ctx)
+			cancel()
+		}
+		return page, err
 	case "terms":
 		return store.searchContentTerms(ctx, f)
 	}
@@ -241,6 +251,42 @@ func ApplyToolFilters(f *db.ContentSearchFilter) error {
 	}
 	return nil
 }
+
+// sqlitePatchInputDedupSQL skips duplicate expanded multi-file patch rows
+// within the same message when searching tool inputs without a file-operation
+// filter. File-operation searches narrow each row to its own patch section via
+// search_operation.go, so they keep all rows.
+const sqlitePatchInputDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.message_id = tc.message_id
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.input_json, '') = COALESCE(tc.input_json, '')
+	  AND prev.id < tc.id
+))`
+
+const sqlitePatchResultDedupSQL = ` AND NOT (tc.tool_name IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_calls prev
+	WHERE prev.message_id = tc.message_id
+	  AND prev.tool_name = tc.tool_name
+	  AND COALESCE(prev.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND COALESCE(prev.result_content, '') = COALESCE(tc.result_content, '')
+	  AND prev.id < tc.id
+))`
+
+const sqlitePatchEventDedupSQL = ` AND NOT (COALESCE(tc.tool_name, '') IN ('apply_patch', 'patch') AND EXISTS (
+	SELECT 1 FROM tool_result_events prev
+	JOIN tool_calls ptc ON ptc.message_id = m.id
+	  AND ptc.session_id = prev.session_id
+	  AND COALESCE(ptc.call_index, 0) = prev.call_index
+	WHERE prev.session_id = tre.session_id
+	  AND prev.tool_call_message_ordinal = tre.tool_call_message_ordinal
+	  AND prev.event_index = tre.event_index
+	  AND ptc.tool_name = tc.tool_name
+	  AND COALESCE(ptc.tool_use_id, '') = COALESCE(tc.tool_use_id, '')
+	  AND prev.content = tre.content
+	  AND prev.id < tre.id
+))`
 
 // toolCallFilterSQL narrows tool_calls rows aliased tc.
 func toolCallFilterSQL(f db.ContentSearchFilter) (string, []any) {
@@ -377,7 +423,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()),
-			contains("COALESCE(m.dialogue_text, m.content)"), candidates.Message.SQL, rows+" AND "+sysPred))
+			contains("agentsview_search_text(COALESCE(m.dialogue_text, m.content))"), candidates.Message.SQL, rows+" AND "+sysPred))
 		b.AddArgs(candidates.Message.Args...)
 	}
 	if db.HasSource(f, "thinking") && !candidates.Thinking.Empty {
@@ -393,12 +439,16 @@ func substringUnion(
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR NOT (%s)) AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()),
-			!db.HasSource(f, "messages"), contains("m.content"), contains("m.thinking_text"), candidates.Thinking.SQL, sysPred))
+			!db.HasSource(f, "messages"), contains("agentsview_search_text(m.content)"), contains("agentsview_search_text(m.thinking_text)"), candidates.Thinking.SQL, sysPred))
 		b.AddArgs(candidates.Thinking.Args...)
 	}
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
 		b.AddArgs(scopeArgs...)
 		b.AddArgs(candidates.ToolInput.Args...)
+		patchDedup := ""
+		if f.Operation == "" {
+			patchDedup = sqlitePatchInputDedupSQL
+		}
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -410,8 +460,8 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND %s%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("tc.input_json"), callSQL))
+			WHERE tc.%s%s AND %s%s%s`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("agentsview_search_text(tc.input_json)"), callSQL, patchDedup))
 		b.AddArgs(callArgs...)
 	}
 	if db.HasSource(f, "tool_result") {
@@ -430,8 +480,8 @@ func substringUnion(
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s
-			  AND `+db.NoToolResultEventsSQL+`%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolResult.SQL, contains("tc.result_content"), callSQL))
+			  AND `+db.NoToolResultEventsSQL+`%s`+sqlitePatchResultDedupSQL,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolResult.SQL, contains("agentsview_search_text(tc.result_content)"), callSQL))
 			b.AddArgs(callArgs...)
 		}
 		if !candidates.ToolEvent.Empty {
@@ -449,8 +499,8 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.%s%s AND %s%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), candidates.ToolEvent.SQL, contains("tre.content"), eventSQL))
+			WHERE tre.%s%s AND %s%s`+sqlitePatchEventDedupSQL,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), candidates.ToolEvent.SQL, contains("agentsview_search_text(tre.content)"), eventSQL))
 			b.AddArgs(eventArgs...)
 		}
 	}
@@ -902,7 +952,7 @@ func (store *Searcher) searchContentMatched(ctx context.Context, f db.ContentSea
 				return nil, false, err
 			}
 			page := regexPage{f: f, match: matcher}
-			err = walkContentSessions(ctx, tx, db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, args []any) (bool, error) {
+			err = walkContentSessions(ctx, tx, &db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, args []any) (bool, error) {
 				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, db.SubstringCandidateFilters{})
 				if err != nil {
 					return true, err
@@ -958,7 +1008,7 @@ func (store *Searcher) matchSearchRows(
 	candidates db.SubstringCandidateFilters,
 ) ([]db.ContentMatch, error) {
 	page := regexPage{f: f, match: match, out: make([]db.ContentMatch, 0)}
-	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, &candidates, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
@@ -1049,9 +1099,9 @@ func regexCandidateRows(
 ) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin
 	callSQL, callArgs := toolCallFilterSQL(f)
-	body := "tc.input_json"
+	body := "agentsview_search_text(tc.input_json)"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
+		body = "json_object('input', agentsview_search_text(tc.input_json), 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
@@ -1110,7 +1160,7 @@ func regexCandidateRows(
 	}
 	if rows := f.MessageRowPredicate(); rows != "" && !candidates.Message.Empty {
 		args = append(args, scopeArgs...)
-		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.Message.SQL
+		w := prefilterClause("agentsview_search_text(COALESCE(m.dialogue_text, m.content))") + candidates.Message.SQL
 		args = append(args, candidates.Message.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1125,11 +1175,11 @@ func regexCandidateRows(
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND %s`,
-			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, rows+" AND "+sysPred))
+			"agentsview_search_text(COALESCE(m.dialogue_text, m.content))", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, rows+" AND "+sysPred))
 	}
 	if db.HasSource(f, "thinking") && !candidates.Thinking.Empty {
 		args = append(args, scopeArgs...)
-		w := prefilterClause("m.thinking_text") + candidates.Thinking.SQL
+		w := prefilterClause("agentsview_search_text(m.thinking_text)") + candidates.Thinking.SQL
 		args = append(args, candidates.Thinking.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1138,15 +1188,19 @@ func regexCandidateRows(
 				'thinking' AS location,
 				m.role AS role, '' AS tool_name,
 				m.ordinal AS ordinal, COALESCE(m.timestamp,'') AS ts,
-				m.thinking_text AS body,
+				agentsview_search_text(m.thinking_text) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id, m.dialogue_text IS NULL AS legacy_thinking
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, sysPred))
 	}
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
-		w := prefilterClause("tc.input_json") + candidates.ToolInput.SQL
+		w := prefilterClause("agentsview_search_text(tc.input_json)") + candidates.ToolInput.SQL
 		args = append(args, candidates.ToolInput.Args...)
+		patchDedup := ""
+		if f.Operation == "" {
+			patchDedup = sqlitePatchInputDedupSQL
+		}
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
@@ -1159,12 +1213,12 @@ func regexCandidateRows(
 				1 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND tc.%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
+			WHERE %s AND tc.%s%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL, patchDedup))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
 	if db.HasSource(f, "tool_result") && !candidates.ToolResult.Empty && f.ToolResultLegacyBranches() {
-		w := prefilterClause("tc.result_content") + candidates.ToolResult.SQL
+		w := prefilterClause("agentsview_search_text(tc.result_content)") + candidates.ToolResult.SQL
 		args = append(args, candidates.ToolResult.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1173,17 +1227,17 @@ func regexCandidateRows(
 				'tool_result' AS location,
 				'assistant' AS role, tc.tool_name AS tool_name,
 				mm.ordinal AS ordinal, COALESCE(mm.timestamp,'') AS ts,
-				tc.result_content AS body,
+				agentsview_search_text(tc.result_content) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				2 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND `+db.NoToolResultEventsSQL+` AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
+			WHERE %s AND `+db.NoToolResultEventsSQL+` AND tc.%s%s`+sqlitePatchResultDedupSQL, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
 	if db.HasSource(f, "tool_result") && !candidates.ToolEvent.Empty {
-		wEv := prefilterClause("tre.content") + candidates.ToolEvent.SQL
+		wEv := prefilterClause("agentsview_search_text(tre.content)") + candidates.ToolEvent.SQL
 		args = append(args, candidates.ToolEvent.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
@@ -1193,12 +1247,12 @@ func regexCandidateRows(
 				'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts,
-				tre.content AS body,
+				agentsview_search_text(tre.content) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				3 AS src, tre.id AS row_id, 0 AS legacy_thinking
 			FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE %s AND tre.%s%s`, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), eventSQL))
+			WHERE %s AND tre.%s%s`+sqlitePatchEventDedupSQL, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), eventSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, eventArgs...)
 	}
@@ -1471,7 +1525,7 @@ func (store *Searcher) FTSUnavailableError(fallback error) error {
 func (q messageFTSQuery) contentSQL(ctx context.Context, store *Searcher) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
 		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
-		predicate, args = q.where("COALESCE(m.dialogue_text, m.content)", "m.id", words)
+		predicate, args = q.where("agentsview_search_text(COALESCE(m.dialogue_text, m.content))", "m.id", words)
 		if match := q.trigramQuery(); match != "" && store.HasSubstringIndex(ctx, store.Reader()) {
 			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ? UNION ALL " + words + ")"
 			args = append(args, match, q.match)
@@ -1534,7 +1588,7 @@ func (store *Searcher) searchContentFTS(
 	query := fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision, 'message', m.role, '',
-			m.ordinal, COALESCE(m.timestamp,'') AS ts, COALESCE(m.dialogue_text, m.content) AS snippet,
+			m.ordinal, COALESCE(m.timestamp,'') AS ts, agentsview_search_text(COALESCE(m.dialogue_text, m.content)) AS snippet,
 			%s AS term_hits, 0
 		FROM %s JOIN sessions s ON s.id = m.session_id
 		WHERE %s AND %s AND m.%s
@@ -1990,6 +2044,33 @@ type hybridLeg struct {
 	display map[string]hybridDisplay
 }
 
+// Check explicit syntax before a queued word lookup can lose to a meaning
+// match. Constrain MATCH to one row so SQLite parses it without a full search.
+func (store *Searcher) validateHybridExpression(ctx context.Context, pattern string) error {
+	if !explicitFTSExpression(pattern) {
+		return nil
+	}
+	// The archive's word indexes may be rebuilding.
+	checker := db.FTSSyntaxDB()
+	if checker == nil {
+		return nil
+	}
+	typed := db.PrepareFTSQuery(db.StraightSearchQuotes(strings.TrimSpace(pattern)))
+	match := messageFTSFold(ctx, store.Reader().QueryRowContext)(typed)
+	var count int
+	err := checker.QueryRowContext(ctx, "SELECT count(*) FROM f WHERE rowid = 0 AND content MATCH ?", match).Scan(&count)
+	return classifyFTSError(err)
+}
+
+type hybridFallbackKey struct{}
+
+// HybridKeywordFallback closes when a hybrid search stops waiting for meaning
+// because it has usable word matches. Other searches return a nil channel.
+func HybridKeywordFallback(ctx context.Context) <-chan struct{} {
+	fallback, _ := ctx.Value(hybridFallbackKey{}).(chan struct{})
+	return fallback
+}
+
 // searchContentHybrid runs mode "hybrid": lexical (FTS) and semantic (vector)
 // rankings are each over-fetched to k, the vector leg is filtered down to
 // sessions passing the filter's metadata scope (the FTS leg filters in SQL),
@@ -2004,46 +2085,118 @@ func (store *Searcher) searchContentHybrid(
 	if err := ValidateSemanticFilter(f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
-	var searcher db.VectorSearcher
-	if !f.KeywordOnly {
-		if searcher = store.GetVectorSearcher(); searcher == nil {
-			if err := store.VectorUnavailableError(); err != nil {
-				return db.ContentSearchPage{}, err
-			}
-			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
-		}
-	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
-	var vecLeg hybridLeg
-	var err error
-	if searcher != nil {
-		vecLeg, err = store.hybridVectorLeg(ctx, f, searcher, k)
+	if f.KeywordOnly {
+		words, err := store.hybridKeywords(ctx, f, nil, k)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
+		return store.mergeHybrid(ctx, f, hybridLeg{}, words)
 	}
-	if searcher != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = WithContentScanDeadline(ctx)
-		defer cancel()
+
+	searcher := store.GetVectorSearcher()
+	if searcher == nil {
+		return db.ContentSearchPage{}, cmp.Or(store.VectorUnavailableError(), db.ErrSemanticUnavailable)
 	}
-	if !store.HasFTS(ctx) {
-		if err := ctx.Err(); err != nil {
+	var timeout <-chan time.Time
+	if f.AllowPartial {
+		if err := store.validateHybridExpression(ctx, f.Pattern); err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
+		timeout = time.After(10 * time.Second)
+	}
+
+	type result struct {
+		hybridLeg
+		err error
+	}
+	lookups, cancel := context.WithCancel(ctx)
+	var fallback chan struct{}
+	if f.AllowPartial {
+		fallback = make(chan struct{})
+		lookups = context.WithValue(lookups, hybridFallbackKey{}, fallback)
+	}
+	semantic, keyword := make(chan result, 1), make(chan result, 1)
+	go func(out chan<- result) {
+		leg, err := store.hybridVectorLeg(lookups, f, searcher, k)
+		out <- result{leg, err}
+	}(semantic)
+	go func(out chan<- result) {
+		leg, err := store.hybridKeywords(lookups, f, searcher, k)
+		out <- result{leg, err}
+	}(keyword)
+	defer func() {
+		cancel()
+		if semantic != nil {
+			<-semantic
+		}
+		if keyword != nil {
+			<-keyword
+		}
+	}()
+
+	var vectors, words result
+	late := false
+	for {
+		select {
+		case <-timeout:
+			late = true
+		case vectors = <-semantic:
+			semantic = nil
+			if err := vectors.err; err != nil && (!f.AllowPartial || !errors.Is(err, db.ErrSemanticUnavailable) && !errors.Is(err, db.ErrSemanticTransient)) {
+				return db.ContentSearchPage{}, err
+			}
+		case words = <-keyword:
+			keyword = nil
+			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrSearchRebuilding)) {
+				return db.ContentSearchPage{}, err
+			}
+		}
+		complete := semantic == nil && keyword == nil
+		if !complete && !late {
+			continue
+		}
+		page, err := store.mergeHybrid(ctx, f, vectors.hybridLeg, words.hybridLeg)
+		if err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		if !complete && len(page.Matches) == 0 {
+			// The archive may have lost every hit since ranking.
+			continue
+		}
+		if words.err != nil && len(page.Matches) == 0 {
+			return db.ContentSearchPage{}, words.err
+		}
+		page.KeywordLate = keyword != nil || words.err != nil
+		page.SemanticErr = vectors.err
+		if semantic != nil && ctx.Err() == nil {
+			close(fallback)
+			page.SemanticErr = db.NewSemanticUnavailableError("it took longer than 10 seconds")
+		}
+		return page, nil
+	}
+}
+
+func (store *Searcher) hybridKeywords(ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int) (hybridLeg, error) {
+	ctx, cancel := context.WithTimeout(ctx, contentScanTimeout)
+	defer cancel()
+	if !store.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return hybridLeg{}, err
+		}
+		return hybridLeg{}, store.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := store.AcquireFTSLane(ctx)
 		if err != nil {
-			return db.ContentSearchPage{}, err
+			return hybridLeg{}, err
 		}
 		defer release()
 	}
-	ftsLeg, err := store.hybridFTSLeg(ctx, f, searcher, k)
-	if err != nil {
-		return db.ContentSearchPage{}, err
-	}
+	return store.hybridFTSLeg(ctx, f, searcher, k)
+}
+
+func (store *Searcher) mergeHybrid(ctx context.Context, f db.ContentSearchFilter, vecLeg, ftsLeg hybridLeg) (db.ContentSearchPage, error) {
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
@@ -2069,7 +2222,7 @@ func (store *Searcher) hybridVectorLeg(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay)}
-	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, store.hybridAllowedSessionIDs)
+	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, store.semanticAllowedSessionIDs)
 	if err != nil {
 		return hybridLeg{}, err
 	}
@@ -2086,17 +2239,6 @@ func (store *Searcher) hybridVectorLeg(
 		}
 	}
 	return leg, nil
-}
-
-func (store *Searcher) hybridAllowedSessionIDs(ctx context.Context, f db.ContentSearchFilter, ids []string) (map[string]bool, error) {
-	if f.SessionID == "" && len(ids) > 0 {
-		release, err := store.AcquireFTSLane(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
-	}
-	return store.semanticAllowedSessionIDs(ctx, f, ids)
 }
 
 // maxHybridFTSBatches caps how many k-row FTS batches hybridFTSLeg fetches.
@@ -2127,8 +2269,8 @@ const maxHybridFTSBatches = 4
 // fetching until it holds k entries, the stream is exhausted, or
 // maxHybridFTSBatches is hit. The display seen-check dedups across batches;
 // earlier batches rank better, so the best-ranked hit per unit always wins.
-// Word searches try one batch first and, when it under-fills, restart from
-// one snapshot of all batches.
+// Rank all batches once when grouping can collapse many messages into one
+// unit. Without an index, try one batch first to avoid ranking partial hits.
 func (store *Searcher) hybridFTSLeg(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) (hybridLeg, error) {
@@ -2136,7 +2278,7 @@ func (store *Searcher) hybridFTSLeg(
 	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, store.Reader().QueryRowContext))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
-	if words {
+	if words && searcher == nil {
 		hits, err := store.hybridWordHits(ctx, f, q, k)
 		if err != nil {
 			return hybridLeg{}, err
@@ -2148,6 +2290,9 @@ func (store *Searcher) hybridFTSLeg(
 			return leg, nil
 		}
 		leg = hybridLeg{display: make(map[string]hybridDisplay, k)}
+	}
+	if words {
+		var err error
 		if ranked, err = store.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
 			return hybridLeg{}, err
 		}
@@ -2246,13 +2391,16 @@ func (store *Searcher) fetchHybridFTSBatch(
 	return hits, nil
 }
 
-// ResolveHybridMessageUnits returns empty unit refs without a searcher so
-// keyword-only callers derive ranges from the archive.
+// ResolveHybridMessageUnits returns empty unit refs without a usable index so
+// keyword matches derive ranges from the archive.
 func ResolveHybridMessageUnits(ctx context.Context, searcher db.VectorSearcher, refs []db.MessageRef) ([]db.UnitRef, error) {
-	if searcher == nil {
-		return make([]db.UnitRef, len(refs)), nil
+	if searcher != nil {
+		units, err := searcher.ResolveMessageUnits(ctx, refs)
+		if !errors.Is(err, db.ErrSemanticUnavailable) {
+			return units, err
+		}
 	}
-	return searcher.ResolveMessageUnits(ctx, refs)
+	return make([]db.UnitRef, len(refs)), nil
 }
 
 // appendHybridFTSHits resolves one batch of FTS message hits to their
@@ -2355,7 +2503,7 @@ func (store *Searcher) enrichHybridMatches(
 		}
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
-			content = info.dialogueContent
+			content = searchtext.WithoutInlineImages(info.dialogueContent)
 			stemQuery := d.stemQuery
 			if d.matchedWords > 0 {
 				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {

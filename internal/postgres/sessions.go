@@ -73,6 +73,8 @@ type storeRuntime struct {
 	frictionIssueLinksWritable atomic.Bool
 	// frictionFilingStatePresent is the same for friction_filing_state.
 	frictionFilingStatePresent atomic.Bool
+	// frictionFindingsPresent is the same for friction_findings.
+	frictionFindingsPresent atomic.Bool
 
 	pricingMu           sync.Mutex
 	pricingLoadMu       sync.Mutex
@@ -979,7 +981,7 @@ func (s *Store) GetChildSessions(
 		" FROM sessions" +
 		" WHERE parent_session_id = $1" +
 		" AND deleted_at IS NULL" +
-		" ORDER BY COALESCE(started_at, created_at) ASC"
+		" ORDER BY COALESCE(started_at, created_at) ASC, id"
 	rows, err := s.pg.QueryContext(ctx, query, parentID)
 	if err != nil {
 		return nil, fmt.Errorf(

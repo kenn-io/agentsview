@@ -17,113 +17,32 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-// TestDeferredSignalRecomputeSerializesWithSync verifies the engine
-// wires deferred recomputes through syncMu: a flush racing an
-// in-flight sync must wait for it, so a delayed recompute can never
-// read an older message snapshot and then overwrite signals written
-// by that sync.
-func TestDeferredSignalRecomputeSerializesWithSync(t *testing.T) {
+// Running the timer synchronously while syncMu is held also exercises the
+// lock order used by pre-push flushes. A timer must never need that lock.
+func TestDeferredSignalRecomputeRunsDuringSync(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
 	e := fx.engine
-
-	// First mark runs inline; the second defers so the flush below
-	// has pending work.
-	e.writer.SignalSched.MarkDirty(t.Context(), "sess-lock")
-	e.writer.SignalSched.MarkDirty(t.Context(), "sess-lock")
-
-	e.syncMu.Lock()
-	done := make(chan struct{})
-	go func() {
-		e.writer.SignalSched.FlushAll()
-		close(done)
-	}()
-	flushed := func() bool {
-		select {
-		case <-done:
-			return true
-		default:
-			return false
-		}
-	}
-	assert.Never(t, flushed, 100*time.Millisecond, 10*time.Millisecond,
-		"deferred recompute must wait for the in-flight sync operation")
-	e.syncMu.Unlock()
-	require.Eventually(t, flushed, 2*time.Second, 5*time.Millisecond,
-		"deferred recompute must run once the sync lock is released")
-}
-
-// TestLockedFlushSeesSessionClaimedByBlockedTimer reproduces the
-// claim-then-block race: the flush timer fires while a sync holds
-// syncMu. The timer must not claim sessions out of the dirty map
-// before it can recompute under the lock — otherwise the sync's own
-// pre-push flush (FlushAllInline in SyncThenRun) sees no pending
-// work and pushes stale signal fields.
-func TestLockedFlushSeesSessionClaimedByBlockedTimer(t *testing.T) {
-	t.Parallel()
-	fx := newEngineFixture(t)
-	e := fx.engine
-
-	// Capture the flush timer instead of arming a real one.
-	var timerCB func()
+	t.Cleanup(e.Close)
+	var fire func()
 	e.writer.SignalSched.AfterFunc = func(_ time.Duration, f func()) func() bool {
-		timerCB = f
-		return func() bool { return false }
+		fire = f
+		return func() bool { return true }
 	}
-
-	path := fx.writeClaudeSession(t, "proj", "sig-race.jsonl", "hello")
+	path := fx.writeClaudeSession(t, "proj", "background.jsonl", "hello")
 	e.SyncAll(t.Context(), nil)
-	sid := fx.sessionIDFor(t, path)
-
+	id := fx.sessionIDFor(t, path)
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	e.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid))
-	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
-	e.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
-		"second write within interval should defer the recompute")
-	require.NotNil(t, timerCB, "deferral should arm the flush timer")
-
-	// The interval has elapsed by the time the timer fires, so its
-	// takeDue pass considers the session due.
+	require.NotNil(t, fire)
+	require.Zero(t, secretLeakCount(t, fx, id))
 	e.writer.SignalSched.Now = func() time.Time {
 		return time.Now().Add(sessionwrite.SignalRecomputeInterval)
 	}
-
-	// Observe the timer requesting the existing exclusive section.
-	exclusiveEntered := make(chan struct{}, 1)
-	exclusive := e.writer.SignalSched.Exclusive
-	e.writer.SignalSched.Exclusive = func(flush func()) {
-		select {
-		case exclusiveEntered <- struct{}{}:
-		default:
-		}
-		exclusive(flush)
-	}
-	// A sync is in progress when the timer fires.
 	e.syncMu.Lock()
-	timerDone := make(chan struct{})
-	go func() {
-		timerCB()
-		close(timerDone)
-	}()
-	<-exclusiveEntered
-
-	// The sync now flushes before its push work, as SyncThenRun does.
-	e.writer.SignalSched.FlushAllInline(t.Context())
-	seen := secretLeakCount(t, fx, sid)
-	e.syncMu.Unlock()
-
-	assert.Equal(t, 2, seen,
-		"locked flush must recompute sessions the blocked timer would handle")
-	require.Eventually(t, func() bool {
-		select {
-		case <-timerDone:
-			return true
-		default:
-			return false
-		}
-	}, 2*time.Second, 5*time.Millisecond, "timer callback must finish")
+	defer e.syncMu.Unlock()
+	fire()
+	require.Equal(t, 1, secretLeakCount(t, fx, id))
 }
 
 // secretLeakCount reads the session's persisted secret_leak_count
@@ -144,22 +63,17 @@ func TestWriteIncrementalDebouncesSignalRecompute(t *testing.T) {
 	sid := fx.sessionIDFor(t, path)
 	require.Zero(t, secretLeakCount(t, fx, sid))
 
-	// First incremental append is the session's first mark, so the
-	// leading edge recomputes inline and the new secret is counted
-	// immediately.
+	// Prompt comparisons need history. Coalesce even the first request.
+	loads := fx.db.MessagesLoads.Load()
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
-		"first incremental write should recompute signals inline")
+	require.Zero(t, secretLeakCount(t, fx, sid))
 
-	// A second append inside the debounce interval must defer the
-	// recompute: the stored signal stays stale until a flush.
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	assert.Equal(t, 1, secretLeakCount(t, fx, sid),
-		"second write within interval should defer the recompute")
-
+	assert.Equal(t, loads, fx.db.MessagesLoads.Load())
 	fx.engine.FlushSignals()
+	assert.Equal(t, loads+1, fx.db.MessagesLoads.Load())
 	assert.Equal(t, 2, secretLeakCount(t, fx, sid),
 		"flush should persist the deferred recompute")
 
@@ -195,21 +109,19 @@ func TestWriteIncrementalRecomputesSignalsWhenCanceledAfterCommit(t *testing.T) 
 	_ = fx.engine.SyncPathsContext(ctx, []string{path})
 	require.Equal(t, 1, committed, "the append must reach the incremental write")
 
+	fx.engine.FlushSignals()
 	assert.Equal(t, 1, secretLeakCount(t, fx, sid),
 		"a committed append must still recompute signals")
 }
 
-func TestClaudeAssistantAppendDebouncesSignalRecompute(t *testing.T) {
+func TestClaudeAssistantAppendMaintainsSignals(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "assistant-debounce.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
 	sid := fx.sessionIDFor(t, path)
 
-	// Open the debounce window with a user append, then stream an assistant
-	// reply. Its findings must be included when the deferred work is flushed.
-	fx.appendClaudeMessage(t, path, "continue")
-	fx.engine.SyncPaths([]string{path})
+	loads := fx.db.MessagesLoads.Load()
 	line := testjsonl.NewSessionBuilder().AddClaudeAssistant(
 		"2026-06-20T11:00:00Z", "key AKIA7QHWN2DKR4FYPLJM leaked",
 	).String()
@@ -219,9 +131,9 @@ func TestClaudeAssistantAppendDebouncesSignalRecompute(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 	fx.engine.SyncPaths([]string{path})
-	assert.Zero(t, secretLeakCount(t, fx, sid), "assistant appends must debounce")
-	fx.engine.FlushSignals()
 	assert.Equal(t, 1, secretLeakCount(t, fx, sid))
+	fx.engine.FlushSignals()
+	assert.Equal(t, loads, fx.db.MessagesLoads.Load())
 }
 
 // TestSyncThenRunFlushesSignalsBeforeWork mirrors the replica push
@@ -237,10 +149,10 @@ func TestSyncThenRunFlushesSignalsBeforeWork(t *testing.T) {
 
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid))
+	require.Zero(t, secretLeakCount(t, fx, sid))
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
+	require.Zero(t, secretLeakCount(t, fx, sid),
 		"second write within interval should defer the recompute")
 
 	var seen int
@@ -280,11 +192,11 @@ func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
 
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	apply(nil)
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
-		"the first write recomputes inline")
+	require.Zero(t, secretLeakCount(t, fx, sid),
+		"the first prompt is deferred")
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	apply(nil)
-	assert.Equal(t, 1, secretLeakCount(t, fx, sid),
+	assert.Zero(t, secretLeakCount(t, fx, sid),
 		"a batch without work must leave the recompute deferred")
 
 	require.NotNil(t, timerCB, "the deferral should arm the flush timer")
@@ -323,14 +235,14 @@ func TestRunExclusiveFlushedFlushesSignalsBeforeWork(t *testing.T) {
 
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid))
+	require.Zero(t, secretLeakCount(t, fx, sid))
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
+	require.Zero(t, secretLeakCount(t, fx, sid),
 		"second write within interval should defer the recompute")
 
 	var seen int
-	err := fx.engine.RunExclusiveFlushed(t.Context(), func() error {
+	err := fx.engine.RunExclusiveFlushed(t.Context(), "artifact_folder_sync", func() error {
 		seen = secretLeakCount(t, fx, sid)
 		return nil
 	})
@@ -358,11 +270,11 @@ func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 	fx.engine.SyncPaths([]string{path})
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid))
+	require.Zero(t, secretLeakCount(t, fx, sid))
 	<-timers // the deferral's timer, which the flush replaces
 
 	reported := len(em.Scopes())
-	require.NoError(t, fx.engine.RunExclusiveFlushed(t.Context(), func() error { return nil }))
+	require.NoError(t, fx.engine.RunExclusiveFlushed(t.Context(), "artifact_folder_sync", func() error { return nil }))
 	require.Equal(t, 2, secretLeakCount(t, fx, sid))
 	assert.Len(t, em.Scopes(), reported, "nothing reports while the push holds the lock")
 
@@ -387,7 +299,7 @@ func TestSettleForPushFlushesSignals(t *testing.T) {
 	fx.engine.SyncPaths([]string{path})
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
+	require.Zero(t, secretLeakCount(t, fx, sid),
 		"second write within interval should defer the recompute")
 
 	require.NoError(t, fx.engine.SettleForPush(t.Context()))
@@ -453,7 +365,7 @@ func TestRunExclusiveCtxStopsWaitingWhenContextEnds(t *testing.T) {
 	var ran atomic.Bool
 	waited := make(chan error, 1)
 	go func() {
-		waited <- fx.engine.RunExclusiveCtx(ctx, func() error {
+		waited <- fx.engine.RunExclusiveCtx(ctx, "artifact_folder_sync", func() error {
 			ran.Store(true)
 			return nil
 		})
@@ -471,7 +383,7 @@ func TestRunExclusiveCtxStopsWaitingWhenContextEnds(t *testing.T) {
 
 	releaseLock()
 	require.NoError(t, <-exclusive)
-	require.NoError(t, fx.engine.RunExclusiveCtx(t.Context(), func() error { return nil }),
+	require.NoError(t, fx.engine.RunExclusiveCtx(t.Context(), "artifact_folder_sync", func() error { return nil }),
 		"the abandoned wait must release the lock")
 	assert.False(t, ran.Load(), "the canceled work ran")
 }

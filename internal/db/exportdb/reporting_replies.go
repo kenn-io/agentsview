@@ -2,7 +2,6 @@ package exportdb
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
@@ -37,11 +36,11 @@ type reportingReplies map[string][]reportingReply
 
 // reportingReplyCandidates keeps whole sessions when any touch or fallback
 // project may match the requested keys, preserving last-touch attribution.
-func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string, usage []analyticsdb.ActivityReportUsageCandidate) ([]activity.SessionMeta, error) {
+func reportingReplyCandidates(replies reportingReplies, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string, usage []analyticsdb.ActivityReportUsageCandidate) []activity.SessionMeta {
 	if len(selected) == 0 {
-		return sessions, nil
+		return sessions
 	}
-	identities := make([]string, 0, len(selected))
+	identities := make(map[string]bool, len(selected))
 	selectedSet := make(map[string]bool, len(selected))
 	for _, key := range selected {
 		selectedSet[key] = true
@@ -50,9 +49,9 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 			_, identity, ok = strings.Cut(key, "/ambiguous/")
 		}
 		if !ok || !strings.HasPrefix(identity, "p1:sha256:") {
-			return sessions, nil
+			return sessions
 		}
-		identities = append(identities, identity)
+		identities[identity] = true
 	}
 	byID := make(map[string]activity.SessionMeta, len(sessions))
 	for _, session := range sessions {
@@ -61,41 +60,21 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 	projects := export.BuildProjectsMapWithScope(activity.ProjectLabels(sessions), observations, scope)
 	partitionTouchReportingProjects(byID, projects, references, nil, scope, localKeys)
 	include := make(map[string]bool)
-	ids := make([]string, 0, len(sessions))
-	for _, session := range sessions {
-		ids = append(ids, session.SessionID)
-		if selectedSet[byID[session.SessionID].Project] {
-			include[session.SessionID] = true
-		}
-	}
-	wanted, err := json.Marshal(identities)
-	if err != nil {
-		return nil, err
-	}
-	err = db.QueryChunked(ids, func(chunk []string) error {
-		encoded, err := json.Marshal(chunk)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.shell') IS NOT 1 AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?))`, string(encoded), string(wanted))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
+	for id, session := range byID {
+		if selectedSet[session.Project] {
 			include[id] = true
+			continue
 		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
+		for _, reply := range replies[id] {
+			for _, touch := range reply.touches {
+				if identity := touch.reference.Identity; identity != nil && identities[identity.Key] {
+					include[id] = true
+				}
+			}
+		}
 	}
 	includeReportingUsagePeers(include, usage)
-	return slices.DeleteFunc(slices.Clone(sessions), func(session activity.SessionMeta) bool { return !include[session.SessionID] }), nil
+	return slices.DeleteFunc(slices.Clone(sessions), func(session activity.SessionMeta) bool { return !include[session.SessionID] })
 }
 
 func includeReportingUsagePeers(include map[string]bool, usage []analyticsdb.ActivityReportUsageCandidate) {
@@ -117,7 +96,7 @@ func includeReportingUsagePeers(include map[string]bool, usage []analyticsdb.Act
 
 // loadReportingReplies reads complete sessions so a reply spanning the report
 // boundary keeps all of its touches.
-func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (reportingReplies, error) {
+func loadReportingReplies(ctx context.Context, tx db.SessionExportQuerier, sessions []activity.SessionMeta) (reportingReplies, error) {
 	result := make(reportingReplies, len(sessions))
 	ids := make([]string, 0, len(sessions))
 	for _, session := range sessions {

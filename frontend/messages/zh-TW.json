@@ -8,7 +8,9 @@
         "local savedNumber = saved: number",
         "local countNumber = count: number"
       ],
-      "match": { "*": "正在儲存：{savedNumber}/{countNumber}…" }
+      "match": {
+        "*": "正在儲存：{savedNumber}/{countNumber}…"
+      }
     }
   ],
   "data_candidate_worktree_prefix": "工作樹前綴",
@@ -90,8 +92,6 @@
   "header_actions_copy_markdown_link_visible": "複製套用區塊篩選的 Markdown 連結",
   "header_actions_copy_as_markdown": "複製為 Markdown",
   "header_actions_copy_source_path": "複製來源檔案路徑",
-  "header_actions_publish_public": "發布公開 Gist",
-  "header_actions_publish_secret": "發布私密 Gist",
   "header_actions_more_actions": "更多操作",
   "header_actions_more_actions_status": "更多操作：{status}",
   "header_actions_refresh_data": "重整資料",
@@ -201,15 +201,12 @@
   "command_palette_recent_sessions": "最近對話",
   "session_breadcrumb_back_to_sessions": "返回對話列表",
   "session_breadcrumb_sessions": "對話",
-  "session_breadcrumb_resume_session_in_terminal": "在終端繼續對話",
   "session_breadcrumb_session_actions": "對話操作",
   "session_breadcrumb_resume_session": "繼續對話",
   "session_breadcrumb_resume": "繼續",
   "session_breadcrumb_open": "開啟",
-  "session_breadcrumb_default_terminal": "預設終端",
   "session_breadcrumb_copy_command": "複製命令",
   "session_breadcrumb_copy_directory_path": "複製目錄路徑",
-  "session_breadcrumb_open_in": "開啟方式",
   "session_breadcrumb_copy_session_id_value": "複製對話 ID：{id}",
   "session_breadcrumb_copied": "已複製！",
   "session_breadcrumb_estimated_session_cost": "預估對話成本",
@@ -242,15 +239,12 @@
   "session_breadcrumb_find_in_session_shortcut": "在對話中尋找 (/)",
   "session_breadcrumb_rename": "重新命名",
   "session_breadcrumb_delete": "刪除",
-  "session_breadcrumb_resumed_in": "已在 {target} 中繼續",
   "session_breadcrumb_command_copied": "命令已複製！",
   "session_breadcrumb_failed": "失敗",
   "session_breadcrumb_not_supported": "不支援",
   "session_resume_transcript_gone": "無法繼續：原始 transcript 已不存在",
   "session_breadcrumb_no_path_available": "無可用路徑",
   "session_breadcrumb_path_copied": "路徑已複製！",
-  "session_breadcrumb_opened_in": "已在 {target} 中開啟",
-  "session_breadcrumb_failed_to_open": "開啟失敗",
   "session_breadcrumb_open_in_codex_desktop": "在 Codex Desktop 中開啟",
   "session_breadcrumb_open_in_claude_code": "在 Claude Code 中開啟",
   "session_breadcrumb_summary_mode": "摘要模式",
@@ -527,7 +521,9 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countLabel} 則使用者訊息" }
+      "match": {
+        "countPlural=other": "{countLabel} 則使用者訊息"
+      }
     }
   ],
   "sidebar_row_automated": "自動化執行",
@@ -753,12 +749,6 @@
   "analytics_activity_empty": "無活動資料",
   "analytics_activity_title": "活動",
   "analytics_heatmap_showing_recent_year": "顯示最近一年",
-  "analytics_hour_of_week_day_label": "星期",
-  "analytics_hour_of_week_all_days": "所有星期",
-  "analytics_hour_of_week_hour_label": "小時",
-  "analytics_hour_of_week_all_hours": "所有小時",
-  "analytics_hour_of_week_no_matching_days": "無符合的星期",
-  "analytics_hour_of_week_no_matching_hours": "無符合的小時",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [
@@ -960,10 +950,9 @@
   "settings_search_keywords_appearance": "主題 對比度 版面配置 文字 字體 區塊 theme contrast layout text font blocks 縮放 zoom 顏色 色盲 color 寬度 width",
   "settings_search_keywords_language": "語言 地區設定 翻譯 language locale translation",
   "settings_search_keywords_date_ranges": "日期 範圍 關聯 頁面 date range linked pages",
-  "settings_search_keywords_terminal": "終端機 繼續 啟動 執行檔 參數 剪貼簿 terminal resume launch binary arguments clipboard",
   "settings_search_keywords_agent_directories": "代理 目錄 路徑 掃描 對話 agent directories paths scan sessions",
   "settings_search_keywords_embeddings": "嵌入 語意 搜尋 向量 索引 世代 embeddings semantic search vectors index generations",
-  "settings_search_keywords_github": "GitHub Gist 權杖 發佈 整合 token publish integration",
+  "settings_search_keywords_github": "GitHub 權杖 拉取請求 整合 token integration",
   "settings_search_keywords_remote_access": "遠端 伺服器 連線 驗證 權杖 網路 remote server connection auth token network",
   "settings_loading": "正在載入設定...",
   "settings_save_error_label": "錯誤",
@@ -1005,7 +994,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個專案" }
+      "match": {
+        "countPlural=other": "{countNumber} 個專案"
+      }
     }
   ],
   "data_summary_sessions": [
@@ -1016,7 +1007,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個會話" }
+      "match": {
+        "countPlural=other": "{countNumber} 個會話"
+      }
     }
   ],
   "data_summary_machines": [
@@ -1027,7 +1020,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 台機器" }
+      "match": {
+        "countPlural=other": "{countNumber} 台機器"
+      }
     }
   ],
   "data_summary_folder_suggestions": [
@@ -1038,7 +1033,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個資料夾建議" }
+      "match": {
+        "countPlural=other": "{countNumber} 個資料夾建議"
+      }
     }
   ],
   "data_summary_governed": [
@@ -1049,7 +1046,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個會話受規則管理" }
+      "match": {
+        "countPlural=other": "{countNumber} 個會話受規則管理"
+      }
     }
   ],
   "data_selection_hint": "點選一個專案，然後按住 Shift 點選以選取一個範圍。",
@@ -1061,7 +1060,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已選取 {countNumber} 個專案" }
+      "match": {
+        "countPlural=other": "已選取 {countNumber} 個專案"
+      }
     }
   ],
   "data_selection_clear": "清除",
@@ -1074,7 +1075,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已選取 {countNumber} 個專案" }
+      "match": {
+        "countPlural=other": "已選取 {countNumber} 個專案"
+      }
     }
   ],
   "data_batch_label": "批次",
@@ -1092,7 +1095,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個資料夾" }
+      "match": {
+        "countPlural=other": "{countNumber} 個資料夾"
+      }
     }
   ],
   "data_batch_target_project": "將所選資料夾對應到",
@@ -1105,7 +1110,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "儲存 {countNumber} 項更正" }
+      "match": {
+        "countPlural=other": "儲存 {countNumber} 項更正"
+      }
     }
   ],
   "data_batch_partial_save": "已儲存 {saved}/{count} 項。",
@@ -1127,7 +1134,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 條已啟用的規則以此專案為目標" }
+      "match": {
+        "countPlural=other": "{countNumber} 條已啟用的規則以此專案為目標"
+      }
     }
   ],
   "data_recorded_original": "已記錄為規則的原始標籤",
@@ -1158,7 +1167,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個工作階段" }
+      "match": {
+        "countPlural=other": "{countNumber} 個工作階段"
+      }
     }
   ],
   "data_reclassify_cwd_unavailable": "此資料夾無法安全對應，因為它無法使用或代表檔案系統根目錄。",
@@ -1177,7 +1188,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "符合 {countNumber} 個工作階段" }
+      "match": {
+        "countPlural=other": "符合 {countNumber} 個工作階段"
+      }
     }
   ],
   "data_reclassify_sessions_changing": [
@@ -1188,7 +1201,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "將變更 {countNumber} 個工作階段" }
+      "match": {
+        "countPlural=other": "將變更 {countNumber} 個工作階段"
+      }
     }
   ],
   "data_reclassify_projects_affected": [
@@ -1199,7 +1214,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個項目" }
+      "match": {
+        "countPlural=other": "{countNumber} 個項目"
+      }
     }
   ],
   "data_reclassify_normalized_target": "將儲存為 {project}",
@@ -1212,7 +1229,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個工作階段" }
+      "match": {
+        "countPlural=other": "{countNumber} 個工作階段"
+      }
     }
   ],
   "data_reclassify_session_preview_count": [
@@ -1580,8 +1599,6 @@
   "recall_generated_select_session_agent": "依代理篩選報告對話",
   "recall_generated_archive_label": "已儲存的生成洞察",
   "recall_generated_export": "匯出",
-  "recall_generated_publish": "發布",
-  "recall_generated_publish_secret": "私密",
   "recall_generated_single_turn_human_hidden": "已隱藏單輪人工工作階段",
   "recall_generated_group_sessions": "工作階段",
   "recall_generated_group_report": "報告",
@@ -1605,7 +1622,6 @@
   "recall_page_review_archive_title": "封存 Recall 項目",
   "recall_page_review_archive_message": "要將「{title}」封存為已拒絕嗎？它仍會排除在提供服務的 Recall 語料庫之外。",
   "recall_page_review_cancel": "取消",
-  "recall_page_review_close": "關閉封存確認",
   "recall_page_review_error": "無法審核此 Recall 項目：{error}",
   "recall_page_table_label": "召回項目",
   "recall_page_fact_column": "事實",
@@ -1652,7 +1668,6 @@
   "recall_page_generation_activate_title": "啟用代次",
   "recall_page_generation_retire_title": "停用代次",
   "recall_page_generation_cancel": "取消",
-  "recall_page_generation_close": "關閉代次確認",
   "recall_page_generation_activate_message": "要啟用 {model}（{fingerprint}）嗎？其自動項目將取代目前提供的機器提煉語料庫。",
   "recall_page_generation_retire_message": "要停用 {model}（{fingerprint}）嗎？其自動項目將維持封存狀態。",
   "recall_page_generation_action_error": "無法更新擷取代次：{error}",
@@ -2043,26 +2058,6 @@
   "confirm_delete_cancel": "取消",
   "confirm_delete_deleting": "正在刪除...",
   "confirm_delete_move_to_trash": "移至垃圾桶",
-  "publish_title_secret": "發布到私密 GitHub Gist",
-  "publish_title_public": "發布到公開 GitHub Gist",
-  "publish_close": "關閉發布對話框",
-  "publish_setup_text": "請輸入具有 {scope} 權限的 GitHub 個人存取 token。",
-  "publish_create_token": "在 GitHub 上建立 token",
-  "publish_save_and_publish": "儲存並發布",
-  "publish_confirm_content": "此 Gist 將包含每個指令的輸出與寫入檔案的內容。僅偵測到的密鑰會被遮罩。",
-  "publish_confirm_btn": "發佈",
-  "publish_cancel_btn": "取消",
-  "publish_creating_secret": "正在建立私密 GitHub Gist...",
-  "publish_creating_public": "正在建立公開 GitHub Gist...",
-  "publish_view_url": "查看連結",
-  "publish_copy_url": "複製{label}: {url}",
-  "publish_gist_url": "Gist 連結",
-  "publish_open_in_browser": "在瀏覽器中開啟",
-  "publish_close_btn": "關閉",
-  "publish_retry": "重試",
-  "publish_save_token_failed": "儲存 token 失敗",
-  "publish_no_session_selected": "未選擇對話",
-  "publish_failed": "發布失敗",
   "resync_title": "完整重新同步",
   "resync_close": "關閉重新同步對話框",
   "resync_confirm_text": "從頭重新解析所有對話檔案。現有對話將就地更新。在升級後或對話顯示異常時使用。",
@@ -2094,7 +2089,6 @@
   "shortcuts_trigger_sync": "觸發同步",
   "shortcuts_star_session": "收藏 / 取消收藏對話",
   "shortcuts_export_session": "匯出對話",
-  "shortcuts_publish_gist": "發布到 Gist",
   "shortcuts_copy_resume": "複製繼續命令",
   "shortcuts_delete_session": "刪除對話",
   "shortcuts_show_modal": "顯示此視窗",
@@ -2188,7 +2182,7 @@
   "settings_github_token_saved": "GitHub token 已儲存。",
   "settings_github_save_failed": "儲存 token 失敗",
   "settings_github_title": "GitHub 整合",
-  "settings_github_description": "用於發布 Gist 及載入拉取請求總數的 token。",
+  "settings_github_description": "用於載入拉取請求總數的 token。",
   "settings_github_status": "狀態",
   "settings_github_configured": "已設定",
   "settings_github_not_configured": "未設定",
@@ -2266,17 +2260,6 @@
   "settings_restart_status_missing": "設定已儲存，但伺服器未回報是否需要重新啟動。請更新並重新啟動 AgentsView 以套用此設定。",
   "settings_restart_refused": "無法從此頁面重啟 AgentsView。",
   "settings_restart_reason": "原因：{error}。",
-  "settings_terminal_mode_auto": "自動偵測",
-  "settings_terminal_mode_custom": "自定義",
-  "settings_terminal_mode_clipboard": "僅剪貼簿",
-  "settings_terminal_title": "終端",
-  "settings_terminal_description": "設定對話在終端中的繼續方式。",
-  "settings_terminal_launch_mode": "啟動模式",
-  "settings_terminal_terminal_binary": "終端可執行檔",
-  "settings_terminal_arguments": "參數",
-  "settings_terminal_args_hint": "（使用 \\{cmd\\} 作為佔位符）",
-  "settings_terminal_saving": "正在儲存...",
-  "settings_terminal_save": "儲存",
   "worktree_failed_load": "載入映射失敗",
   "worktree_failed_save": "儲存映射失敗",
   "worktree_failed_delete": "刪除映射失敗",
@@ -2320,7 +2303,6 @@
   "worktree_disable_confirm_title": "停用映射？",
   "worktree_delete_confirm_action": "刪除映射",
   "worktree_disable_confirm_action": "停用映射",
-  "worktree_confirmation_close": "關閉映射確認",
   "worktree_change_warning": "對話暫時保留目前的專案。之後重新解析或完整同步時，可以從來源檔案恢復專案名稱。來源檔案缺失時，完整同步可以使用封存中的專案識別資訊或儲存庫紀錄；沒有可用的恢復依據時，對話會保留目前的專案。",
   "system_boundary_continuation": "對話繼續",
   "system_boundary_resume": "對話繼續",
@@ -2493,7 +2475,6 @@
   "settings_image_cleanup_apply_failed": "圖像清理未完成。某些工作階段可能已變更。重試前請再次預覽。",
   "settings_image_cleanup_busy": "另一個封存維護作業已在執行中。完成後請重試。",
   "settings_image_cleanup_confirm_title": "刪除儲存的圖像有效載荷？",
-  "settings_image_cleanup_confirm_close": "關閉",
   "settings_image_cleanup_confirm_scope": "清理在開始時涵蓋符合這些篩選條件的所有工作階段，因此在此預覽後可能會有新的符合內容加入。",
   "settings_image_cleanup_confirm_body": "這會改寫選取的工具結果和提示圖像，且無法復原。原始紀錄不變。未使用的圖像檔案會被刪除。",
   "settings_image_cleanup_confirm_action": "刪除",
@@ -2665,7 +2646,10 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "+{countLabel} 次", "countPlural=other": "+{countLabel} 次" }
+      "match": {
+        "countPlural=one": "+{countLabel} 次",
+        "countPlural=other": "+{countLabel} 次"
+      }
     }
   ],
   "tool_sequences_calls_hidden_between": [
@@ -3121,7 +3105,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已產生 {countNumber} 份摘要" }
+      "match": {
+        "countPlural=other": "已產生 {countNumber} 份摘要"
+      }
     }
   ],
   "friction_build_nothing": "每個完整日期都已有摘要。",
@@ -3192,7 +3178,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已掃描 {countNumber} 個對話" }
+      "match": {
+        "countPlural=other": "已掃描 {countNumber} 個對話"
+      }
     }
   ],
   "friction_headline_title": "需要關注",
@@ -3207,7 +3195,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "出現 {countNumber} 次" }
+      "match": {
+        "countPlural=other": "出現 {countNumber} 次"
+      }
     }
   ],
   "friction_pattern_sessions": [
@@ -3218,7 +3208,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個對話" }
+      "match": {
+        "countPlural=other": "{countNumber} 個對話"
+      }
     }
   ],
   "friction_pattern_first_seen": "首次出現於 {date}",
@@ -3239,7 +3231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "中斷 {countNumber} 次" }
+      "match": {
+        "countPlural=other": "中斷 {countNumber} 次"
+      }
     }
   ],
   "friction_kind_correction": "糾正",
@@ -3309,7 +3303,10 @@
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "文字片段", "countPlural=other": "文字片段" }
+      "match": {
+        "countPlural=one": "文字片段",
+        "countPlural=other": "文字片段"
+      }
     }
   ],
   "import_sync_remote_unavailable": "瀏覽器同步僅在本機執行個體上可用。",
@@ -3444,5 +3441,26 @@
   "settings_recall_test_needed": "按一下「測試」檢查此模型。",
   "settings_recall_save_failed": "無法儲存召回設定。",
   "settings_recall_restart_notice": "變更召回設定會重新啟動 AgentsView 並重新載入此頁面。請先儲存其他設定。",
-  "recall_page_set_up": "設定召回"
+  "recall_page_set_up": "設定召回",
+  "settings_screenshots_title": "螢幕截圖搜尋",
+  "settings_screenshots_description": "依螢幕截圖中的文字尋找工作階段。",
+  "settings_screenshots_paused": "已暫停",
+  "settings_screenshots_resume": "繼續",
+  "settings_screenshots_pause": "暫停",
+  "settings_screenshots_download": "最多下載 {size}",
+  "settings_screenshots_download_tiny": "最多下載 {size}。沒有 NVIDIA 顯示卡或 Apple 晶片時，會使用更快的讀取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloaded_tiny": "已在此電腦上。沒有 NVIDIA 顯示卡或 Apple 晶片時，會使用更快的讀取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloading": "正在下載，約 {size}",
+  "settings_screenshots_scanning": "正在尋找螢幕截圖",
+  "settings_screenshots_failed": "上次嘗試失敗（{time}）：{error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "剩餘 {countLabel} 張螢幕截圖"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "螢幕截圖 圖片 文字 OCR"
 }

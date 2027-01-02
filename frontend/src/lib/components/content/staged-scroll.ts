@@ -53,3 +53,23 @@ export async function settleVirtualScroll(options: StagedScrollOptions): Promise
     retries++;
   }
 }
+
+export interface HeldScrollOptions {
+  getTarget(): number | undefined;
+  getOffset(): number;
+  scrollTo(offset: number): void;
+  isCurrent(): boolean;
+  nextFrame(): Promise<void>;
+}
+
+/** Scroll again while rows around the target are measured and move it. */
+export async function holdScrollTarget(options: HeldScrollOptions): Promise<void> {
+  let still = 0;
+  for (let frame = 0; frame < 30 && still < 3 && options.isCurrent(); frame++) {
+    const target = options.getTarget();
+    if (target === undefined) return;
+    still = Math.abs(target - options.getOffset()) <= 1 ? still + 1 : 0;
+    if (frame === 0 || still === 0) options.scrollTo(target);
+    await options.nextFrame();
+  }
+}

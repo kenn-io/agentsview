@@ -20,8 +20,7 @@
     {
       label: () => m.analytics_summary_sessions(),
       tier: "lead",
-      value: () =>
-        formatCount(analytics.summary?.total_sessions ?? 0),
+      value: () => formatCount(analytics.summary?.total_sessions ?? 0),
       sub: () => {
         const params = analytics.summaryFilterParams;
         if (!analytics.summary || !params?.from || !params.to) return "";
@@ -33,20 +32,17 @@
     {
       label: () => m.analytics_summary_messages(),
       tier: "lead",
-      value: () =>
-        formatCount(analytics.summary?.total_messages ?? 0),
+      value: () => formatCount(analytics.summary?.total_messages ?? 0),
     },
     {
       label: () => m.analytics_summary_projects(),
       tier: "context",
-      value: () =>
-        formatCount(analytics.summary?.active_projects ?? 0),
+      value: () => formatCount(analytics.summary?.active_projects ?? 0),
     },
     {
       label: () => m.analytics_summary_active_days(),
       tier: "context",
-      value: () =>
-        formatCount(analytics.summary?.active_days ?? 0),
+      value: () => formatCount(analytics.summary?.active_days ?? 0),
     },
     {
       label: () => m.analytics_summary_messages_per_session(),
@@ -86,6 +82,7 @@
 
 <!-- The placeholder cards stand in for the loading message. -->
 <PanelStatus
+  skeleton={null}
   hasData
   pending={analytics.querying.summary}
   error={analytics.errors.summary}

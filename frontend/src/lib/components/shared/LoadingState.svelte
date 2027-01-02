@@ -17,6 +17,6 @@
      when the read lands. Pages with a layout-shaped skeleton keep it. -->
 <EmptyState {align} role="status" title={label} class="loading-state {className}">
   {#snippet icon()}
-    <Spinner size={20} label={label} />
+    <Spinner size={20} {label} />
   {/snippet}
 </EmptyState>

@@ -165,11 +165,11 @@ exists:
   succeeds without touching any table, but every subsequent `Search`,
   `StaleActive`, `Generations`, or `ResolveMessageUnits` call fails closed
   with the typed sentinel `vector.ErrMirrorVersionMismatch` ("vector index was
-  built by an incompatible version: run `agentsview embeddings build`") rather
-  than risk misreading rows shaped by a different scheme. The search wiring
-  maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces exactly like
-  the stale-fingerprint gate — semantic search stays wired and returns
-  rebuild-required (HTTP 501) instead of silently unwiring.
+  built by an incompatible version: run `agentsview index embeddings build`")
+  rather than risk misreading rows shaped by a different scheme. The search
+  wiring maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces
+  exactly like the stale-fingerprint gate — semantic search stays wired and
+  returns rebuild-required (HTTP 501) instead of silently unwiring.
 
 The mirror version and the generation fingerprint (next section) are two
 independent gates, and both are required: the version resets incompatible mirror
@@ -706,11 +706,14 @@ covers the invariants.
 
 ## Error taxonomy
 
-Hybrid requests from the palette, CLI, and MCP opt into one keyword-only retry
-after `ErrSemanticUnavailable` or `ErrSemanticTransient`. A successful retry
-returns `effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only
-requests and HTTP callers that leave `allow_keyword_fallback` off still receive
-the errors below.
+SQLite runs both hybrid lookups concurrently.
+
+After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
+the palette, CLI, and MCP let the keyword lookup finish or run it once if it
+never started. The response reports `effective_mode: hybrid_keyword` and a
+reason in `note`. Semantic-only requests, HTTP callers that leave
+`allow_keyword_fallback` off, and searches with CLI `--require-both` or MCP
+`require_both: true` still receive the errors below.
 
 Two sentinel errors classify semantic/hybrid failures:
 

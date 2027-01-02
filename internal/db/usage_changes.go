@@ -6,6 +6,8 @@ import (
 )
 
 const (
+	ReportingTouchesTrigger                   = "trg_tool_calls_reporting_touches"
+	ReportingSourceTrigger                    = "trg_messages_reporting_source"
 	ArchiveMetadataUsageChangeRevisionKey     = "usage_change_revision"
 	ArchiveMetadataUsagePricingRevisionKey    = "usage_pricing_revision"
 	ArchiveMetadataAnalyticsChangeRevisionKey = "analytics_change_revision"
@@ -93,6 +95,9 @@ func usageChangeJournalSQL() (string, string) {
 			fmt.Fprintf(&creates, "CREATE TRIGGER %s AFTER %s ON %s\n%s\nBEGIN%s\nEND;\n", tokenTrigger, event, table, condition, searchTokenSQL)
 		}
 	}
+	// Keep separate names so older writers leave these triggers installed.
+	add(ReportingTouchesTrigger, "UPDATE OF repository_touches", "tool_calls", "OLD.repository_touches IS NOT NEW.repository_touches", "NEW.session_id", false)
+	add(ReportingSourceTrigger, "UPDATE OF source_type, source_subtype", "messages", "OLD.source_type IS NOT NEW.source_type OR OLD.source_subtype IS NOT NEW.source_subtype", "NEW.session_id", false)
 	add("trg_sessions_usage_change_insert", "INSERT", "sessions", "", "NEW.id", false)
 	columns := []string{"transcript_revision", "started_at", "deleted_at", "project", "agent", "machine", "git_branch", "group_key", "is_automated", "user_message_count", "ended_at", "termination_status", "display_name", "session_name", "relationship_type", "parent_session_id", "parser_parent_session_id", "message_count", "created_at"}
 	changes := make([]string, len(columns))

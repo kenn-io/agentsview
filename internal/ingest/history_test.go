@@ -911,6 +911,10 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	)
 	require.NotEqual(t, a1Tool.Content, priorTranscriptsMsgs[1].Content)
 
+	output := msg(1, "tool", "stdout", "u1", "", a1.Timestamp, "shell output", 0)
+	strippedOutput := projectFor(config.ArchiveContentTranscripts, []db.Message{u1, output, u2, a2})
+	require.Empty(t, strippedOutput[1].Content)
+
 	priorUsageFourMsgs := projectFor(
 		config.ArchiveContentUsage, []db.Message{u1, a1, u2, a2},
 	)
@@ -1079,6 +1083,12 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			truncated:  false,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
+		},
+		{
+			name:      "preserves the tail after cleared standalone shell output",
+			prior:     &ingest.PriorSession{Session: priorFour.Session, Messages: strippedOutput},
+			candidate: []db.Message{u1, output, u2}, fileSize: 420, truncated: true,
+			wantAction: ingest.HistoryPreserve, wantPrior: true,
 		},
 		{
 			name: "preserves truncated prefix in transcripts archive with redacted tool args",
@@ -1278,11 +1288,14 @@ func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	t.Parallel()
 	prior := &ingest.PriorSession{Messages: []db.Message{{
 		SourceUUID: "reply", Role: "assistant", Content: "start\nmiddle", ThinkingText: "plan\ncheck", HasThinking: true,
-		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}},
+		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}, {ToolUseID: "expired", ResultContentLength: 30}},
 	}}}
 	candidate := ingest.Candidate{
-		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
-		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend")}},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Messages: []db.Message{{
+			SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend"),
+			ToolCalls: []db.ToolCall{{ToolUseID: "expired", ResultContent: "fresh", ResultContentLength: 5}},
+		}},
 	}
 	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
@@ -1292,8 +1305,9 @@ func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	assert.Equal(t, len("start\nmiddle\nend"), msg.ContentLength)
 	assert.Equal(t, "plan\ncheck", msg.ThinkingText)
 	assert.True(t, msg.HasThinking)
-	require.Len(t, msg.ToolCalls, 1)
+	require.Len(t, msg.ToolCalls, 2)
 	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
+	assert.Equal(t, "fresh", msg.ToolCalls[1].ResultContent)
 }
 
 func TestQwenPawReplacesGrownMessageText(t *testing.T) {
@@ -1423,6 +1437,45 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 			if tc.want == ingest.HistoryPreserve {
 				assert.True(t, result.PriorContributed)
 			}
+		})
+	}
+}
+
+func TestHistoryAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	prompt := db.Message{Role: "user", Content: "inspect"}
+	const rendering = "[Bash: run checks]\n$ make check"
+	turn := db.Message{
+		Role: "assistant", HasToolUse: true, Timestamp: "2024-01-01T00:00:00Z", Content: rendering,
+		ToolCalls: []db.ToolCall{{
+			ToolName: "Bash", Category: "Bash", ToolUseID: "run", Rendering: rendering,
+			InputJSON: `{"command":"make check","description":"run checks"}`,
+		}},
+	}
+	archive := &db.DB{ToolPayloadRetentionDays: 30}
+	stored := archive.ProjectToolPayloads([]db.Message{prompt, turn}, time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC))
+	require.Equal(t, rendering, stored[1].Content)
+	require.Empty(t, stored[1].ToolCalls[0].InputJSON)
+	next := db.Message{Role: "user", Content: "next"}
+	summary := db.Message{Role: "assistant", Content: "summary", IsSystem: true, IsCompactBoundary: true, SourceUUID: "summary"}
+	for _, agent := range []parser.AgentType{parser.AgentGrok, parser.AgentDeepSeekTUI, parser.AgentOpenClaw} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			fresh := []db.Message{prompt, turn, summary, next}
+			c := ingest.Candidate{Messages: fresh, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: agent}}}
+			if agent == parser.AgentGrok {
+				c.Parsed.Session.File.Path = "/example/meta.json"
+				fresh[0].SourceUUID, fresh[1].SourceUUID = "prompt", "tool"
+			}
+			if agent == parser.AgentOpenClaw {
+				c = openClawSQLiteCandidate([]db.Message{prompt, turn, next}, true)
+			}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), c, &ingest.PriorSession{Messages: stored}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, got.Candidate.Messages, len(c.Messages))
+			assert.Equal(t, "next", got.Candidate.Messages[len(c.Messages)-1].Content)
+			require.Equal(t, turn.ToolCalls, got.Candidate.Messages[1].ToolCalls)
+			assert.NotEmpty(t, c.Messages[1].ToolCalls[0].InputJSON)
 		})
 	}
 }

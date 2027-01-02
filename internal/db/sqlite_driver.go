@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	corerecall "go.kenn.io/agentsview/internal/recall"
+	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/textmatch"
 )
@@ -127,6 +128,15 @@ func (db *DB) OpenReaderDSN(dsn string) *sql.DB {
 }
 
 func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
+	// Tool inputs and call summaries can be NULL. Preserve NULL for scans.
+	if err := conn.RegisterFunc("agentsview_search_text", func(value any) any {
+		if text, ok := value.(string); ok {
+			return searchtext.WithoutInlineImages(text)
+		}
+		return value
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_prompt_pin_text", promptPinText, true); err != nil {
 		return err
 	}
@@ -146,6 +156,12 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}
 	if err := conn.RegisterFunc("agentsview_text_contains", func(text, folded string) bool {
 		return strings.Contains(textmatch.Fold(text), folded)
+	}, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_virtual_member", func(agent, path string) bool {
+		base := path[strings.LastIndexAny(path, `/\`)+1:]
+		return strings.Contains(base, "#") && !isPlainTranscript(parser.AgentType(agent), path)
 	}, true); err != nil {
 		return err
 	}
@@ -169,6 +185,14 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		sqliteTimestampUnixMicro,
 		true,
 	); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_aligned_checkpoint", blockAlignedSHA256State, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_tool_payload_expired", func(timestamp string, cutoff int64) bool {
+		return ToolPayloadExpired(timestamp, time.UnixMicro(cutoff))
+	}, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {

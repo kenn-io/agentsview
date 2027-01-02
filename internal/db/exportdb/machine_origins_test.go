@@ -356,12 +356,28 @@ func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
 			OccurredAt: "2026-07-28T05:01:00Z", DedupKey: tc.id,
 		}}))
 	}
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+	opts := ReportingExportOptions{
 		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
 		Now:           time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC),
 		SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true,
-	})
+	}
+	day, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
+	opts.groups.size = 1
+	opts.groups.afterGroup = func(ids []string) {
+		if ids[0] != local {
+			return
+		}
+		_, err := d.Writer().Exec(ctx, "UPDATE usage_events SET input_tokens=300 WHERE session_id=?", local)
+		assert.NoError(t, err)
+	}
+	during, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	opts.groups.afterGroup = nil
+	after, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, after.Digest, during.Digest)
+	assert.Equal(t, int64(300), after.Hours[5].Machines[account].Usage.Totals.InputTokens)
 	hour := day.Hours[5]
 	type totals struct {
 		minutes float64

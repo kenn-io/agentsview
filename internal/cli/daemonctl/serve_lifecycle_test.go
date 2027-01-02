@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -228,6 +231,59 @@ func TestRunServeStatus_StartupStateFallbackStaleStateDoesNotClaimRunning(t *tes
 	assert.NotContains(t, out, "agentsview running at")
 	assert.Contains(t, out, "agentsview is starting up.")
 	assert.Contains(t, out, "stale fallback")
+}
+
+func TestRunServeStopWaitsOnlyForWriter(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("AGENTSVIEW_TEST_SERVE_STOP_TARGET") == "1" {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
+	if dir := os.Getenv("AGENTSVIEW_TEST_SERVE_STOP_DIR"); dir != "" {
+		cli.NewRoot = cli.NewRootCommand
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		t.Cleanup(cancel)
+		RunServeStop(ctx, config.Config{DataDir: dir})
+		return
+	}
+	for _, readOnly := range []bool{false, true} {
+		t.Run("readOnly="+strconv.FormatBool(readOnly), func(t *testing.T) {
+			t.Parallel()
+			dir := runtimetest.RuntimeTestDir(t)
+			target := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRunServeStopWaitsOnlyForWriter$")
+			target.Env = append(os.Environ(), "AGENTSVIEW_TEST_SERVE_STOP_TARGET=1")
+			stdin, err := target.StdinPipe()
+			require.NoError(t, err)
+			require.NoError(t, target.Start())
+			reaped := make(chan struct{})
+			go func() {
+				_ = target.Wait()
+				close(reaped)
+			}()
+			t.Cleanup(func() {
+				_ = stdin.Close()
+				<-reaped
+			})
+			pid := target.Process.Pid
+			identity, ok := daemon.ReadProcessIdentity(pid)
+			require.True(t, ok)
+			rec := runtimetest.DaemonRuntimeRecord("127.0.0.1", 1, runtimetest.WithRuntimeReadOnly(readOnly))
+			rec.PID, rec.ProcessIdentityV2 = pid, identity
+			runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+			clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
+
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRunServeStopWaitsOnlyForWriter$")
+			cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_SERVE_STOP_DIR="+dir)
+			out, err := cmd.CombinedOutput()
+			require.Contains(t, string(out), fmt.Sprintf("Stopped agentsview (pid %d)", pid))
+			if readOnly {
+				require.NoError(t, err, "%s", out)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, string(out), "daemon owner lock")
+			}
+		})
+	}
 }
 
 func TestRunServeStop_StartupStateFallbackWithoutRuntimeRecord(t *testing.T) {

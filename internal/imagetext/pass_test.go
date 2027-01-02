@@ -13,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/searchdb"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -109,7 +111,7 @@ func TestImageTextPassDeadline(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 140*time.Second, time.Since(start))
-		pending, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 30)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 30, false)
 		require.NoError(t, err)
 		require.Len(t, pending, 20)
 		var failures int
@@ -152,6 +154,10 @@ func TestImageTextTimeout(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT failures FROM image_text_cache WHERE image_hash=?`, hash).Scan(&failures))
 		require.Equal(t, 1, failures)
 		require.NoError(t, manager.Run(ctx))
+		status, err := manager.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, status.Left)
+		require.Nil(t, status.LastFailure)
 		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "invoice"})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
@@ -185,7 +191,7 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		}))
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 1, requests)
-		pending, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20, false)
 		require.NoError(t, err)
 		require.Equal(t, []string{hashes[0]}, pending)
 	})
@@ -474,4 +480,133 @@ func TestPromptImageTextSearch(t *testing.T) {
 	rows, err := d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
+}
+
+func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d := imageTextTestDB(t)
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
+		require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+		add := func(i int, at time.Time) string {
+			t.Helper()
+			data := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+				SessionID: "one", Ordinal: i, Role: "user", Timestamp: at.Format(time.RFC3339),
+				Content: "![image](data:image/png;base64," + data + ")",
+			}}))
+			return data
+		}
+		now := time.Now()
+		old := now.AddDate(0, -1, 0)
+		today := add(0, now)
+		last := add(1, old)
+		firstOld := add(2, old)
+
+		battery := false
+		var requests []string
+		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			requests = append(requests, string(body))
+			if battery {
+				time.Sleep(2 * time.Second)
+			}
+			if strings.Contains(string(body), firstOld) {
+				battery = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		})
+		manager := Manager{DB: d, Client: client, OnBattery: func() bool { return battery }}
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 2)
+		require.Contains(t, requests[0], today)
+		require.Contains(t, requests[1], firstOld)
+		// The next read takes the preceding screenshot past the 24-hour mark.
+		aging := add(3, now.Add(-24*time.Hour+time.Second))
+		next := add(4, now)
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 3)
+		require.Contains(t, requests[2], next)
+
+		battery = false
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 5)
+		require.Contains(t, requests[3], aging)
+		require.Contains(t, requests[4], last)
+	})
+}
+
+func TestImageTextProgress(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		images := make([]string, 10)
+		for i := range images {
+			images[i] = fmt.Sprintf("%s%d", pngHeader, i)
+		}
+		m := Manager{DB: localArchive(t, images...), Client: localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(30 * time.Second)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"known"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		})}
+		require.NoError(t, m.Run(ctx))
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 6, status.Left)
+		require.Zero(t, status.ETAMilliseconds)
+		time.Sleep(time.Minute)
+		require.NoError(t, m.Run(ctx))
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 2, status.Left)
+		require.EqualValues(t, 270_000*2/7, status.ETAMilliseconds)
+
+		m.OnBattery = func() bool { return true }
+		require.NoError(t, m.Run(ctx))
+
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 2, status.Left)
+		require.Zero(t, status.ETAMilliseconds)
+	})
+}
+
+func TestImageTextServerUnreachable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
+		require.NoError(t, err)
+		transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, syscall.ECONNREFUSED
+		})
+		client, err := glmocr.NewClient(policy, glmocr.ClientConfig{HTTPClient: &http.Client{Transport: transport}})
+		require.NoError(t, err)
+		m := Manager{DB: localArchive(t, pngHeader+"one"), Client: client}
+		readErr := m.Run(ctx)
+		require.ErrorIs(t, readErr, syscall.ECONNREFUSED)
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, status.LastFailure)
+		require.Equal(t, readErr.Error(), status.LastFailure.Message)
+		require.Equal(t, time.Now(), status.LastFailure.At)
+		failure := status.LastFailure
+		time.Sleep(time.Second)
+
+		require.NoError(t, m.Run(ctx)) // The retry isn't due yet.
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, failure, status.LastFailure)
+
+		require.NoError(t, m.DB.DeleteSession(ctx, "session0"))
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Zero(t, status.Left)
+		require.Nil(t, status.LastFailure)
+	})
 }

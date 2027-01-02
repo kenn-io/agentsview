@@ -1,18 +1,19 @@
 package exportdb
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"go.kenn.io/agentsview/internal/db/usagedb"
-
-	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // A usage row belongs to the window by its own timestamp, or by its session's
@@ -83,12 +84,12 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 		`UPDATE sessions SET deleted_at = ? WHERE id = 'msg-deleted'`, inRange)
 	require.NoError(t, err)
 
-	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	metas, ids, err := d.reportingUsageSessionsFrom(
-		t.Context(), tx, "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z")
-	require.NoError(t, err)
+	// Timestamp scans defer deletion checks to the group read. An empty
+	// event timestamp, unlike NULL, does not fall back to session start.
+	candidates := map[string]bool{}
+	require.NoError(t, d.addReportingUsageSessions(t.Context(), d.Reader(), candidates, "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z"))
+	assert.Equal(t, []string{"event-in", "event-null", "msg-deleted", "msg-empty", "msg-in", "msg-null"}, db.SortedKeys(candidates))
+	metas, ids := reportingUsageFixture(t, d)
 	assert.Equal(t, []string{"event-in", "event-null", "msg-empty", "msg-in", "msg-null"}, ids)
 	require.Len(t, metas, len(ids))
 	assert.Equal(t, "msg-in", metas[3].SessionID)
@@ -111,16 +112,37 @@ func TestFreshArchiveSupportsBoundedUsageReads(t *testing.T) {
 		OccurredAt: "2026-06-10T12:00:00Z",
 	}}))
 
-	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	_, ids, err := d.reportingUsageSessionsFrom(
-		t.Context(), tx, "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z")
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, err)
+	_, ids := reportingUsageFixture(t, d)
 	assert.Equal(t, []string{"event-in"}, ids)
 	require.NoError(t, d.Close())
 
 	readOnly, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, readOnly.Close())
+}
+
+func reportingUsageFixture(t *testing.T, d *Export) ([]activity.SessionMeta, []string) {
+	t.Helper()
+	const lower, upper = "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z"
+	candidates := map[string]bool{}
+	require.NoError(t, d.addReportingUsageSessions(t.Context(), d.Reader(), candidates, lower, upper))
+	start := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	tx, err := d.BeginReadTx(t.Context())
+	require.NoError(t, err)
+	defer tx.Rollback()
+	source, err := d.loadReportingSessionGroup(t.Context(), tx, db.SortedKeys(candidates), reportingWindow{start: start, end: start.Add(24 * time.Hour), rangeStartUTC: lower, rangeEndUTC: upper, lowerBound: lower, upperBound: upper, schemaVersion: 3}, export.IdentityScope{})
+	require.NoError(t, err)
+	var ids []string
+	for _, session := range source.usageSessions {
+		ids = append(ids, session.SessionID)
+	}
+	return source.usageSessions, ids
+}
+
+func TestReportingMessageTimeIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	query, args := usagedb.ReportingUsageCandidateSQL("2026-06-10T00:00:00Z", "2026-06-11T00:00:00Z")
+	plan := coretest.QueryPlanOf(t, d.DB, query, args...)
+	assert.Contains(t, plan, "COVERING INDEX idx_messages_usage_timestamp")
 }

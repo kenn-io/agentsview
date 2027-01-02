@@ -398,3 +398,26 @@ func TestQoderFlatProjectHint(t *testing.T) {
 		assert.Equal(t, "SharedClientCache", qoderFlatProjectHint("projects"))
 	})
 }
+
+func TestQoderCountsCachedTokensOnce(t *testing.T) {
+	t.Parallel()
+	const id = "11111111-1111-4111-8111-111111111111"
+	path := filepath.Join(t.TempDir(), id+".jsonl")
+	// The second reply was imported from Claude Code, where input_tokens leaves
+	// out the cached part.
+	content := `{"type":"user","uuid":"u1","timestamp":"2026-06-04T09:47:27.966Z","message":{"role":"user","content":"help me"},"sessionId":"` + id + `"}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-06-04T09:47:32.116Z","message":{"id":"msg_1","role":"assistant","model":"qmodel","usage":{"input_tokens":100000,"cache_read_input_tokens":97500,"cache_creation_input_tokens":0,"output_tokens":30,"context_usage_ratio":0.5},"content":[{"type":"text","text":"one"}]},"sessionId":"` + id + `"}
+{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-06-04T09:47:33.116Z","message":{"id":"msg_2","role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":100,"cache_read_input_tokens":500,"output_tokens":3},"content":[{"type":"text","text":"two"}]},"sessionId":"` + id + `"}
+`
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+
+	results, err := ParseQoderSession(path, "p", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	native, imported := results[0].Messages[1], results[0].Messages[2]
+	assert.JSONEq(t, `{"input_tokens":2500,"cache_read_input_tokens":97500,"cache_creation_input_tokens":0,"output_tokens":30,"context_usage_ratio":0.5}`, string(native.TokenUsage))
+	assert.Equal(t, 100000, native.ContextTokens)
+	assert.Equal(t, 100000, results[0].Session.PeakContextTokens)
+	assert.JSONEq(t, `{"input_tokens":100,"cache_read_input_tokens":500,"output_tokens":3}`, string(imported.TokenUsage))
+	assert.Equal(t, 600, imported.ContextTokens)
+}

@@ -3,6 +3,7 @@ package db_test
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -14,21 +15,26 @@ import (
 )
 
 func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it shrinks the package batch size.
+	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
 	ctx := t.Context()
 	d := coretest.Open(t)
 	path := d.Path()
 	coretest.InsertSession(t, d, "archive", "proj")
 	coretest.InsertMessages(t, d, coretest.UserMsg("archive", 0, "hello"))
 	w := d.Writer()
-	_, err := w.Exec(ctx, `INSERT INTO tool_calls
-		(message_id, session_id, tool_name, category, input_json, call_index)
-		SELECT id, session_id, 'list_directory', 'Read', '{"dir_path":"src"}', 0 FROM messages`)
+	_, err := w.Exec(ctx, `WITH ids(id) AS (VALUES (1), (7), (20))
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, input_json, call_index)
+		SELECT ids.id, m.id, m.session_id, 'list_directory', 'Read', '{"dir_path":"src"}', ids.id FROM messages m, ids`)
 	require.NoError(t, err)
 	needed, err := db.DeferredMaintenanceNeededLockedForTest(d, ctx, w)
 	require.NoError(t, err)
 	require.False(t, needed)
 	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, db.ToolCallReadFilePathBackfillStatsKeyForTest)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `CREATE TRIGGER stop_read_paths BEFORE INSERT ON stats
+		WHEN NEW.key = '`+db.ToolCallReadFilePathBackfillStatsKeyForTest+`'
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -42,13 +48,24 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 		db.DeferredMaintenanceStatsKeyForTest, db.ToolCallFieldBackfillStatsKeyForTest).Scan(&oldMarkers))
 	require.Equal(t, 2, oldMarkers)
 	const state = `SELECT t.file_path, s.sync_marker, (SELECT value FROM stats WHERE key = ?)
-		FROM tool_calls t JOIN sessions s ON s.id = t.session_id`
+		FROM tool_calls t JOIN sessions s ON s.id = t.session_id WHERE t.id = 20`
 	var file sql.NullString
 	var marker, after string
 	var done sql.NullInt64
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &marker, &done))
 	assert.False(t, file.Valid)
 	assert.False(t, done.Valid)
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	var repaired int
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, "SELECT count(*) FROM tool_calls WHERE file_path = 'src'").Scan(&repaired))
+	assert.Equal(t, 2, repaired, "only the last batch rolls back with the marker")
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &after, &done))
+	assert.False(t, file.Valid)
+	assert.False(t, done.Valid)
+	assert.Greater(t, after, marker)
+	marker = after
+	_, err = daemon.Writer().Exec(ctx, "DROP TRIGGER stop_read_paths")
+	require.NoError(t, err)
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &after, &done))
 	assert.Equal(t, "src", file.String)
@@ -67,11 +84,14 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		db.ConversationVisibleBackfillPendingKey,
 		db.ConversationUsageKeyBackfillPendingKey,
 		db.SessionGitBranchBackfillStatsKeyForTest,
+		db.ClaudeFastStatsKey,
 		"missing cursor index",
 		"missing cursor cache index",
 		"missing session activity index",
 		"missing pending signals index",
 		"narrow message count index",
+		"narrow recent activity index",
+		"narrow project branch index",
 		"narrow tool category index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
@@ -88,6 +108,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case db.ConversationVisibleBackfillPendingKey, db.ConversationUsageKeyBackfillPendingKey:
 				_, err = d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+			case db.ClaudeFastStatsKey:
+				_, err = d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO stats(key, value) VALUES (?, 0)`, signal)
 			case db.SessionGitBranchBackfillStatsKeyForTest:
 				_, err = d.Writer().ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, signal)
 			case "missing message reporting hour index":
@@ -110,6 +132,12 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.Writer().ExecContext(ctx, narrowToolCategoryIndexSQL)
 			case "missing pending signals index":
 				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_signals_pending`)
+			case "narrow recent activity index":
+				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_recent_utc;
+					CREATE INDEX idx_sessions_recent_utc ON sessions(`+db.SQLiteInstant(db.ActivityCoalesceSQLite)+` DESC, id DESC)`)
+			case "narrow project branch index":
+				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_project_git_branch;
+					CREATE INDEX idx_sessions_project_git_branch ON sessions(project, git_branch) WHERE git_branch != ''`)
 			case "narrow message count index":
 				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_message_count; CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 			}
@@ -117,17 +145,25 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			require.NoError(t, d.Close())
 			daemon, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 			assert.True(t, daemon.DeferredMaintenancePending())
 			if signal == "narrow tool category index" {
 				coretest.RequireIndexColumns(t, daemon, "idx_tool_calls_session_category", []string{"session_id", "category"})
 			}
-			if signal == "narrow message count index" || signal == "narrow tool category index" {
+			if strings.HasPrefix(signal, "narrow ") {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := db.DeferredMaintenanceNeededLockedForTest(daemon, ctx, daemon.Writer())
 				require.NoError(t, err)
 				assert.False(t, needed)
 			}
-			require.NoError(t, daemon.Close())
+			switch signal {
+			case "narrow recent activity index":
+				coretest.RequireIndexColumns(t, daemon, "idx_sessions_recent_utc", []string{coretest.IndexExpression, "id", "deleted_at", "message_count"})
+			case "narrow project branch index":
+				var columns string
+				require.NoError(t, daemon.Reader().QueryRow(ctx, "SELECT group_concat(name) FROM pragma_index_info('idx_sessions_project_git_branch')").Scan(&columns))
+				assert.ElementsMatch(t, db.SessionMessageCountIndexColumnsForTest, strings.Split(columns, ","))
+			}
 		})
 	}
 }
@@ -239,6 +275,43 @@ func TestClearImageTextWaitsAcrossWriterHandoff(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, has)
 	})
+}
+
+func TestDeferredToolCallFieldsRetryAcrossBatches(t *testing.T) {
+	// Not parallel: it shrinks the package batch size.
+	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
+	ctx := t.Context()
+	d := coretest.Open(t)
+	seedSessionWithMessage(t, d, "archive")
+	clearToolCallFieldBackfillSentinel(t, d)
+	_, err := d.Writer().Exec(ctx, `DELETE FROM stats WHERE key = 'deferred_maintenance_v1';
+		WITH ids(id) AS (VALUES (1), (7), (20), (33))
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, input_json)
+		SELECT ids.id, m.id, m.session_id, 'Edit', 'Edit', '{"path":"a.go"}' FROM ids, messages m;
+		CREATE TRIGGER stop_fields BEFORE UPDATE OF file_path ON tool_calls WHEN NEW.id = 20
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	require.NoError(t, err)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	daemon, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	check := func(want int, pending bool) {
+		t.Helper()
+		var repaired int
+		require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT count(*) FROM tool_calls
+			WHERE file_path = 'a.go' AND call_index = CASE id WHEN 1 THEN 0 WHEN 7 THEN 1 WHEN 20 THEN 2 WHEN 33 THEN 3 END`).Scan(&repaired))
+		assert.Equal(t, want, repaired)
+		needed, err := db.ShouldRunToolCallFieldBackfillLockedForTest(daemon, ctx, daemon.Writer())
+		require.NoError(t, err)
+		assert.Equal(t, pending, needed)
+	}
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	check(2, true)
+	_, err = daemon.Writer().Exec(ctx, "DROP TRIGGER stop_fields")
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	check(4, false)
 }
 
 func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
