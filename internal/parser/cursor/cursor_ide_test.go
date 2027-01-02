@@ -1414,7 +1414,7 @@ func TestCursorIDEContainerParseSkipsDamagedComposerWithoutBlockingSiblings(t *t
 	assert.True(t, outcome.ForceReplace)
 	require.Len(t, outcome.SourceErrors, 1)
 	assert.Equal(t, "cursor-ide:22222222-2222-4222-8222-222222222222", outcome.SourceErrors[0].SessionID)
-	assert.ErrorIs(t, outcome.SourceErrors[0].Err, jsonutil.ErrInvalidStrictString)
+	require.ErrorIs(t, outcome.SourceErrors[0].Err, jsonutil.ErrInvalidStrictString)
 	assert.Equal(t, []string{
 		"cursor-ide:11111111-1111-4111-8111-111111111111",
 		"cursor-ide:33333333-3333-4333-8333-333333333333",

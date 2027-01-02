@@ -165,7 +165,7 @@ func TestVisualStudioCopilotContainerParseIsolatesDamagedSpanIDToAffectedConvers
 	assert.False(t, outcome.ResultSetComplete)
 	require.Len(t, outcome.SourceErrors, 1)
 	assert.Equal(t, "visualstudio-copilot:conv-bad", outcome.SourceErrors[0].SessionID)
-	assert.ErrorIs(t, outcome.SourceErrors[0].Err, errVSCopilotDamagedID)
+	require.ErrorIs(t, outcome.SourceErrors[0].Err, errVSCopilotDamagedID)
 	require.Len(t, outcome.Results, 1)
 	assert.Equal(t, "visualstudio-copilot:conv-good", outcome.Results[0].Result.Session.ID)
 	require.Len(t, outcome.Results[0].Result.Messages, 2)

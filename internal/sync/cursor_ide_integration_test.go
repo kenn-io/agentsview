@@ -1518,7 +1518,7 @@ func TestCursorIDEDamagedToolCallIDPreservesArchiveAndReportsFailure(t *testing.
 	// Full sync must report incomplete recovery / failure and preserve all four
 	// archived messages of the damaged composer without marking it missing.
 	fullStats := engine.SyncAll(t.Context(), nil)
-	assert.Greater(t, fullStats.Failed, 0)
+	assert.Positive(t, fullStats.Failed)
 	assert.False(t, fullStats.ProcessingComplete())
 
 	checkPreserved := func() {
