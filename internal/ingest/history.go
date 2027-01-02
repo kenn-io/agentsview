@@ -1079,7 +1079,7 @@ func reconcilePrimeMissingParent(
 	candidate Candidate,
 	prior *PriorSession,
 ) (HistoryResult, error) {
-	ordinals, usage, allMessages, ok := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
+	ordinals, _, allMessages, ok := parser.ParsePrimeChildAttributionSourceVersion(prior.Session.SourceVersion)
 	if !ok {
 		candidate.Session.SourceVersion = ""
 		candidate.Parsed.Session.SourceVersion = ""
@@ -1118,8 +1118,6 @@ func reconcilePrimeMissingParent(
 	}
 	if len(suppressedOrds) > 0 {
 		candidate.Session.SourceVersion = parser.FormatPrimeChildAttributionSourceVersion(suppressedOrds, suppressedUsage)
-	} else if !allMessages && usage.NonZero() {
-		candidate.Session.SourceVersion = prior.Session.SourceVersion
 	} else {
 		candidate.Session.SourceVersion = prior.Session.SourceVersion
 	}

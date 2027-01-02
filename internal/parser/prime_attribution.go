@@ -239,15 +239,6 @@ func (c PrimeChildUsageSummary) earliestTimestamp() time.Time {
 	return earliest
 }
 
-func (c PrimeChildUsageSummary) hasNonZeroUsage() bool {
-	for _, m := range c.Messages {
-		if m.Usage.NonZero() {
-			return true
-		}
-	}
-	return false
-}
-
 func primeTimeAtOrBefore(msgTS, attrTS time.Time) bool {
 	if msgTS.IsZero() || attrTS.IsZero() {
 		return true
