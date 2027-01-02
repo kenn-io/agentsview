@@ -570,6 +570,10 @@ func (s *Store) SoftDeleteSessions(ctx context.Context, ids []string) (int, erro
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	return retryPGCuration(ctx, func() (int, error) { return s.softDeleteSessions(ctx, ids) })
+}
+
+func (s *Store) softDeleteSessions(ctx context.Context, ids []string) (int, error) {
 	tx, err := s.beginTx(ctx, nil)
 	if err != nil {
 		return 0, mapPGWriteError("begin soft-delete tx", err)

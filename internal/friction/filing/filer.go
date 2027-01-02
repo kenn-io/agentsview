@@ -212,6 +212,11 @@ func (f *Filer) loadLivePatternSignal(
 				if cerr := checkPattern(current); cerr != nil {
 					return frictiondb.FrictionPattern{}, friction.Signal{}, "", cerr
 				}
+				if current.SessionCount != p.SessionCount ||
+					current.LastSeenDate != p.LastSeenDate ||
+					current.LastSubjectID != p.LastSubjectID {
+					return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternChanged
+				}
 			}
 			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
 		}

@@ -3,6 +3,7 @@ package frictiondb
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 	"time"
 
@@ -1266,9 +1267,14 @@ func TestReconcileFormerlySkippedSessionNowReviewableOnLaterDate(t *testing.T) {
 	assert.NotContains(t, string(d1.SnapshotJSON), "s-evolved")
 	assert.NotContains(t, string(d1.Markdown), "s-evolved")
 
-	// Also verify startup scrub for pre-upgrade state where s-evolved was
+	// Also verify startup upgrade backfill + scrub for pre-upgrade state where
+	// friction_digest_skipped_sessions did not yet exist and s-evolved was
 	// trashed directly without running reconcile.
 	_, err = fdb.Writer().Exec(ctx, `UPDATE friction_digests SET snapshot_json = ? WHERE date = '2026-09-10'`, string(snap1JSON))
+	require.NoError(t, err)
+	_, err = fdb.Writer().Exec(ctx, `DROP TABLE friction_digest_skipped_sessions`)
+	require.NoError(t, err)
+	_, err = fdb.Writer().Exec(ctx, `DELETE FROM stats WHERE key = 'friction_digest_skipped_backfill_v1'`)
 	require.NoError(t, err)
 	require.NoError(t, fdb.Close())
 
@@ -1278,7 +1284,69 @@ func TestReconcileFormerlySkippedSessionNowReviewableOnLaterDate(t *testing.T) {
 	rfdb := New(reopened)
 	d1After, err := rfdb.GetFrictionDigest(ctx, "2026-09-10")
 	require.NoError(t, err)
-	assert.NotContains(t, string(d1After.SnapshotJSON), "s-evolved", "startup must scrub formerly skipped session from original digest")
+	assert.NotContains(t, string(d1After.SnapshotJSON), "s-evolved", "startup must backfill skipped index and scrub formerly skipped session from original digest")
+}
+
+func TestSkippedSessionLookupAvoidsDigestScanWithStaleStats(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	// Seed clean digests plus 1 digest with a skipped session.
+	seedFrictionFindingSession(t, fdb.DB, "s-skip-target", "2026-09-10T10:00:00Z", "2026-09-10T11:00:00Z", nil)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-skip-target", nil, friction.SkippedRulesVersion, "h-skip"))
+
+	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		date := base.AddDate(0, 0, i).Format("2006-01-02")
+		snap := friction.StoredSnapshot{
+			Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: date,
+			SessionsScanned: 0,
+		}
+		if i == 0 {
+			snap.SessionsSkipped = []string{"s-skip-target"}
+		}
+		snapJSON, err := friction.EncodeStoredSnapshot(snap)
+		require.NoError(t, err)
+		require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: base.AddDate(0, 0, i+1), Revision: 1, SessionsScanned: 0,
+			SnapshotJSON: snapJSON, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+			MarkdownSHA256: "sha", RunID: "run-" + date,
+		}, nil, nil))
+	}
+
+	// Simulate stale sqlite_stat1 (e.g. from an earlier empty/small table).
+	_, err := fdb.Writer().Exec(ctx, `ANALYZE`)
+	require.NoError(t, err)
+	_, err = fdb.Writer().Exec(ctx, `DELETE FROM sqlite_stat1 WHERE tbl = 'friction_digest_skipped_sessions'`)
+	require.NoError(t, err)
+
+	var details []string
+	rows, err := fdb.Reader().QueryContext(ctx, `
+		EXPLAIN QUERY PLAN
+		SELECT DISTINCT date
+		FROM friction_digest_skipped_sessions
+		WHERE subject_id IN ('s-skip-target')`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id, parent, notused int
+			detail              string
+		)
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		details = append(details, detail)
+	}
+	require.NoError(t, rows.Err())
+	plan := strings.Join(details, "\n")
+	assert.Contains(t, plan, "SEARCH friction_digest_skipped_sessions USING COVERING INDEX")
+	assert.NotContains(t, plan, "SCAN friction_digests")
+
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-skip-target"})
+	require.NoError(t, err)
+	d0, err := fdb.GetFrictionDigest(ctx, base.Format("2006-01-02"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(d0.SnapshotJSON), "s-skip-target")
 }
 
 func TestStartupPurgesStaleRevisionInsightAfterSkippedSessionRemoved(t *testing.T) {

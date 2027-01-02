@@ -652,8 +652,8 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				return &staticDriverRows{cols: []string{"sid", "date"}}, nil
 			case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 				return &staticDriverRows{cols: []string{"id", "ts"}}, nil
-			case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
-				return &staticDriverRows{cols: []string{"d", "s"}}, nil
+			case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+				return &staticDriverRows{cols: []string{"date"}}, nil
 			case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 				return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 			case strings.Contains(query, "has_table_privilege(to_regclass('friction_digests'), 'UPDATE')"):
@@ -682,8 +682,8 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"sess-1", "2026-09-15"}}}, nil
 			case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 				return &staticDriverRows{cols: []string{"id", "ts"}}, nil
-			case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
-				return &staticDriverRows{cols: []string{"d", "s"}}, nil
+			case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+				return &staticDriverRows{cols: []string{"date"}}, nil
 			case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 				return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 			case strings.Contains(query, "has_table_privilege(to_regclass('friction_digests'), 'UPDATE')"):
@@ -725,8 +725,8 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 					return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"sess-1", "2026-09-15"}}}, nil
 				case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 					return &staticDriverRows{cols: []string{"id", "ts"}}, nil
-				case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
-					return &staticDriverRows{cols: []string{"d", "s"}}, nil
+				case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+					return &staticDriverRows{cols: []string{"date"}}, nil
 				case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 					return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 				case strings.Contains(query, "has_table_privilege(to_regclass('friction_digests'), 'UPDATE')"):
@@ -742,7 +742,9 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 					return &staticDriverRows{cols: []string{"id", "ts"}}, nil
 				case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL"):
 					return &staticDriverRows{cols: []string{"id"}}, nil
-				case strings.Contains(query, "UPDATE friction_digests"):
+				case strings.Contains(query, "UPDATE friction_digests") ||
+					strings.Contains(query, "DELETE FROM friction_digest_skipped_sessions") ||
+					strings.Contains(query, "INSERT INTO friction_digest_skipped_sessions"):
 					return &staticDriverRows{}, nil
 				case strings.Contains(query, "to_regclass('insights') IS NOT NULL"):
 					return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, false}}}, nil
@@ -856,6 +858,9 @@ func TestSaveFrictionDigest_AcquiresFrictionWriteLockBeforeWrites(t *testing.T) 
 					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
 				case strings.Contains(query, "INSERT INTO friction_digests"):
 					order = append(order, "write:digest")
+					return &staticDriverRows{}, nil
+				case strings.Contains(query, "DELETE FROM friction_digest_skipped_sessions") ||
+					strings.Contains(query, "INSERT INTO friction_digest_skipped_sessions"):
 					return &staticDriverRows{}, nil
 				case strings.Contains(query, "INSERT INTO friction_patterns"):
 					order = append(order, "write:pattern")
@@ -1011,6 +1016,7 @@ func TestCheckHostedRuntimeWritable_ChecksFrictionAndInsightsPrivileges(t *testi
 	}{
 		{"friction_digests", "SELECT,UPDATE"},
 		{"friction_digest_sessions", "SELECT,DELETE"},
+		{"friction_digest_skipped_sessions", "SELECT,INSERT,DELETE"},
 		{"friction_patterns", "SELECT,INSERT,UPDATE,DELETE"},
 		{"friction_filing_state", "SELECT,DELETE"},
 		{"insights", "SELECT,DELETE"},
@@ -1283,7 +1289,9 @@ func TestPGSaveFrictionDigest_SkipsAdvisoryLockOnCockroachWithoutEngineProbe(t *
 			return &staticDriverRows{cols: []string{"rev"}}, nil
 		case strings.Contains(query, "INSERT INTO friction_digests") ||
 			strings.Contains(query, "DELETE FROM friction_digest_sessions") ||
-			strings.Contains(query, "INSERT INTO friction_digest_sessions"):
+			strings.Contains(query, "INSERT INTO friction_digest_sessions") ||
+			strings.Contains(query, "DELETE FROM friction_digest_skipped_sessions") ||
+			strings.Contains(query, "INSERT INTO friction_digest_skipped_sessions"):
 			return &staticDriverRows{cols: []string{"ok"}}, nil
 		default:
 			return nil, errors.New("unexpected query: " + query)
@@ -1377,8 +1385,8 @@ func TestPrepareServeStore_DowngradesOnIncompleteCleanupPrivilegeCheck(t *testin
 			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{int64(1)}}}, nil
 		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "GROUP BY subject_id"):
 			return &staticDriverRows{cols: []string{"id", "is_orphan"}, rows: [][]driver.Value{{"orphan-1", true}}}, nil
-		case strings.Contains(query, "sessions_skipped"):
-			return &staticDriverRows{cols: []string{"snap"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
 		case strings.Contains(query, "FROM insights i"):
 			return &staticDriverRows{cols: []string{"id", "prov", "rev"}}, nil
 		case strings.Contains(query, "version() LIKE 'CockroachDB%'"):
@@ -1437,8 +1445,8 @@ func TestPrepareServeStore_DowngradesOnMissingFilingStatePrivilegeWithNoPendingC
 		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "GROUP BY subject_id"):
 			// Zero pending orphans or trashed sessions at startup.
 			return &staticDriverRows{cols: []string{"id", "is_orphan"}}, nil
-		case strings.Contains(query, "sessions_skipped"):
-			return &staticDriverRows{cols: []string{"snap"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
 		case strings.Contains(query, "FROM insights i"):
 			return &staticDriverRows{cols: []string{"id", "prov", "rev"}}, nil
 		case strings.Contains(query, "has_table_privilege(to_regclass('friction_filing_state')"):
@@ -1486,4 +1494,30 @@ func TestReadOnlyPG_GetFrictionDigestPreservesCleanStoredCountAndMarkdown(t *tes
 	assert.Equal(t, 2, got.SessionsScanned)
 	assert.Equal(t, []byte("md\n"), got.Markdown)
 	assert.Equal(t, "abc", got.MarkdownSHA256)
+}
+
+func TestStoreSoftDeleteSessions_RetriesSerializationFailure(t *testing.T) {
+	attempts := 0
+	pg := openScriptedPGDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "UPDATE sessions s SET deleted_at"):
+			attempts++
+			if attempts == 1 {
+				return nil, &pgconn.PgError{
+					Code:    "40001",
+					Message: "restart transaction: TransactionRetryWithProtoRefreshError",
+				}
+			}
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"sess-1"}}}, nil
+		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
+			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{false, false, true}}}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	store := &Store{pg: pg}
+	n, err := store.SoftDeleteSessions(t.Context(), []string{"sess-1"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, 2, attempts, "SoftDeleteSessions must retry SQLSTATE 40001 serialization failures")
 }

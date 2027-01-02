@@ -339,6 +339,18 @@ func (store *Friction) SaveFrictionDigest(
 	} else if n == 0 {
 		return ErrFrictionDigestConflict
 	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM friction_digest_skipped_sessions WHERE date = ?`, d.Date,
+	); err != nil {
+		return fmt.Errorf("clearing skipped friction sessions for %s: %w", d.Date, err)
+	}
+	for _, sid := range skippedIDs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO friction_digest_skipped_sessions (subject_id, date)
+			VALUES (?, ?)`, sid, d.Date); err != nil {
+			return fmt.Errorf("recording skipped friction session %s: %w", sid, err)
+		}
+	}
 	for _, s := range subjects {
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_digest_sessions (subject_id, date, subject_kind)
@@ -641,10 +653,13 @@ func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath str
 		{"diagnostic_events", "id, source, message, occurred_at, accepted_at"},
 		{"friction_digests", "date, timezone, rules_version, built_at, revision, sessions_scanned, snapshot_json, summary_json, markdown, markdown_sha256, run_id"},
 		{"friction_digest_sessions", "subject_id, date, subject_kind"},
+		{"friction_digest_skipped_sessions", "subject_id, date"},
 		{"friction_patterns", "fingerprint, kind, title, first_seen_date, last_seen_date, occurrence_count, session_count, last_subject_id, last_ordinal"},
 		{"friction_issue_links", "fingerprint, kata_instance_uid, kata_project_uid, issue_uid, qualified_id, web_url, source, linked_at"},
 		{"friction_filing_state", "fingerprint, state, attempts, first_failed_at, next_attempt_at, last_error, updated_at"},
 	}
+	copiedDigests := false
+	copiedSkipped := false
 	for _, c := range copies {
 		var present int
 		if err := conn.QueryRowContext(ctx,
@@ -659,6 +674,17 @@ func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath str
 			"INSERT OR IGNORE INTO "+c.table+" ("+c.columns+") SELECT "+c.columns+" FROM old_db."+c.table,
 		); err != nil {
 			return fmt.Errorf("copying %s: %w", c.table, err)
+		}
+		switch c.table {
+		case "friction_digests":
+			copiedDigests = true
+		case "friction_digest_skipped_sessions":
+			copiedSkipped = true
+		}
+	}
+	if copiedDigests && !copiedSkipped {
+		if err := db.BackfillFrictionDigestSkippedOnConn(ctx, conn); err != nil {
+			return err
 		}
 	}
 	return nil

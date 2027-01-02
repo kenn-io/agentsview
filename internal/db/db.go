@@ -1960,6 +1960,7 @@ var readOnlyRequiredTables = []string{
 	"secret_findings",
 	"friction_digests",
 	"friction_digest_sessions",
+	"friction_digest_skipped_sessions",
 	"friction_patterns",
 	"friction_issue_links",
 	"friction_filing_state",
@@ -3623,6 +3624,10 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("backfill_friction_digest_skipped")
+	if err := backfillFrictionDigestSkippedLocked(ctx, w); err != nil {
+		return err
+	}
 	if deferWork {
 		// Required by INDEXED BY and OpenReadOnly; secondary indexes and
 		// widenings run in RunDeferredMaintenance after HTTP readiness.
@@ -3889,6 +3894,10 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db.Mu.setStep("backfill_friction_digest_skipped")
+	if err := backfillFrictionDigestSkippedLocked(ctx, w); err != nil {
 		return err
 	}
 	if deferWork {

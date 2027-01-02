@@ -97,7 +97,7 @@ func seedFrictionPG(t *testing.T, store *Store) {
 	t.Helper()
 	pg := store.DB()
 	ctx := t.Context()
-	for _, table := range []string{"friction_findings", "friction_digest_sessions", "friction_patterns", "friction_digests", "friction_issue_links", "friction_filing_state"} {
+	for _, table := range []string{"friction_findings", "friction_digest_sessions", "friction_digest_skipped_sessions", "friction_patterns", "friction_digests", "friction_issue_links", "friction_filing_state"} {
 		_, err := pg.ExecContext(ctx, "DELETE FROM "+table)
 		require.NoError(t, err, table)
 	}

@@ -258,18 +258,101 @@ func FrictionDayBounds(date string, loc *time.Location) (time.Time, time.Time, e
 	return start, end, nil
 }
 
+const frictionDigestSkippedBackfillStatsKey = "friction_digest_skipped_backfill_v1"
+
+// backfillFrictionDigestSkippedLocked populates friction_digest_skipped_sessions
+// once from pre-upgrade friction_digests rows so Trash, Delete, and startup
+// reconciliation never scan friction_digests.snapshot_json.
+func backfillFrictionDigestSkippedLocked(ctx context.Context, w *WriteHandle) error {
+	var done bool
+	if err := w.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
+		frictionDigestSkippedBackfillStatsKey,
+	).Scan(&done); err != nil {
+		return fmt.Errorf("checking friction skipped backfill state: %w", err)
+	}
+	if done {
+		return nil
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning friction skipped backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := backfillFrictionDigestSkippedTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		frictionDigestSkippedBackfillStatsKey,
+	); err != nil {
+		return fmt.Errorf("marking friction skipped backfill done: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing friction skipped backfill: %w", err)
+	}
+	return nil
+}
+
+// BackfillFrictionDigestSkippedOnConn backfills friction_digest_skipped_sessions
+// from friction_digests on an already-locked SQLite connection (used when
+// copying pre-upgrade friction review state).
+func BackfillFrictionDigestSkippedOnConn(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning copied friction skipped backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := backfillFrictionDigestSkippedTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func backfillFrictionDigestSkippedTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT date, snapshot_json
+		FROM friction_digests
+		WHERE instr(snapshot_json, '"sessions_skipped"') > 0`)
+	if err != nil {
+		return fmt.Errorf("scanning friction digests for skipped sessions: %w", err)
+	}
+	defer rows.Close()
+	type pair struct{ subjectID, date string }
+	var pairs []pair
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return fmt.Errorf("scanning friction digest skipped row: %w", err)
+		}
+		skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
+		if err != nil {
+			continue
+		}
+		for _, sid := range skippedIDs {
+			pairs = append(pairs, pair{subjectID: sid, date: date})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating friction digests for skipped sessions: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing friction digests skipped cursor: %w", err)
+	}
+	for _, p := range pairs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO friction_digest_skipped_sessions (subject_id, date)
+			VALUES (?, ?)`, p.subjectID, p.date,
+		); err != nil {
+			return fmt.Errorf("backfilling skipped friction session %s on %s: %w", p.subjectID, p.date, err)
+		}
+	}
+	return nil
+}
+
 func (db *DB) orphanAndTrashedFrictionSessionIDs(ctx context.Context) (orphans, trashed []string, err error) {
 	rows, err := db.Reader().QueryContext(ctx, `
-		WITH valid_skipped AS MATERIALIZED (
-			SELECT snapshot_json
-			FROM friction_digests
-			WHERE instr(snapshot_json, '"sessions_skipped"') > 0
-			  AND CASE
-			      WHEN json_valid(snapshot_json)
-			      THEN json_type(snapshot_json, '$.sessions_skipped') = 'array'
-			      ELSE 0
-			  END
-		)
 		SELECT subject_id, MAX(is_orphan) AS is_orphan FROM (
 			SELECT ds.subject_id AS subject_id,
 			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
@@ -289,11 +372,10 @@ func (db *DB) orphanAndTrashedFrictionSessionIDs(ctx context.Context) (orphans, 
 				  AND ds.subject_kind = 'diagnostic'
 			  )
 			UNION ALL
-			SELECT j.value AS subject_id,
+			SELECT sk.subject_id AS subject_id,
 			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
-			FROM valid_skipped d
-			JOIN json_each(d.snapshot_json, '$.sessions_skipped') j
-			LEFT JOIN sessions s ON s.id = j.value
+			FROM friction_digest_skipped_sessions sk
+			LEFT JOIN sessions s ON s.id = sk.subject_id
 			WHERE s.id IS NULL OR s.deleted_at IS NOT NULL
 		)
 		GROUP BY subject_id
@@ -475,45 +557,28 @@ func (s *sqliteFrictionReconcileStore) DigestDatesForSessions(ctx context.Contex
 		return nil, err
 	}
 
-	wantID := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		wantID[id] = true
-	}
-
-	// Scan only digests carrying sessions_skipped via idx_friction_digests_skipped
-	// so formerly skipped sessions that later became reviewable on another date
-	// are still scrubbed from their original digest without scanning all digests.
-	skipRows, err := s.tx.QueryContext(ctx, `
-		SELECT date, snapshot_json
-		FROM friction_digests
-		WHERE instr(snapshot_json, '"sessions_skipped"') > 0`)
-	if err != nil {
-		return nil, fmt.Errorf("finding skipped friction digest dates for sessions: %w", err)
-	}
-	defer skipRows.Close()
-	for skipRows.Next() {
-		var date, raw string
-		if err := skipRows.Scan(&date, &raw); err != nil {
-			return nil, err
-		}
-		if dateSet[date] {
-			continue
-		}
-		skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
+	// Look up digests where any of ids was recorded in sessions_skipped by
+	// primary key so formerly skipped sessions that later became reviewable on
+	// another date are scrubbed without scanning friction_digests.
+	if err := QueryChunked(ids, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		rows, err := s.tx.QueryContext(ctx, `
+			SELECT DISTINCT date
+			FROM friction_digest_skipped_sessions
+			WHERE subject_id IN `+ph, args...)
 		if err != nil {
-			continue
+			return fmt.Errorf("finding skipped friction digest dates for sessions: %w", err)
 		}
-		for _, sid := range skippedIDs {
-			if wantID[sid] {
-				dateSet[date] = true
-				break
+		defer rows.Close()
+		for rows.Next() {
+			var date string
+			if err := rows.Scan(&date); err != nil {
+				return err
 			}
+			dateSet[date] = true
 		}
-	}
-	if err := skipRows.Err(); err != nil {
-		return nil, err
-	}
-	if err := skipRows.Close(); err != nil {
+		return rows.Err()
+	}); err != nil {
 		return nil, err
 	}
 
@@ -846,6 +911,23 @@ func (s *sqliteFrictionReconcileStore) SaveReconciledDigest(
 		string(markdown), markdownSHA256, nextRevision, date,
 	); err != nil {
 		return fmt.Errorf("updating reconciled friction digest %s: %w", date, err)
+	}
+	skippedIDs, err := friction.SkippedSessionIDs(snapJSON)
+	if err != nil {
+		return fmt.Errorf("decoding reconciled skipped sessions for %s: %w", date, err)
+	}
+	if _, err := s.tx.ExecContext(ctx,
+		`DELETE FROM friction_digest_skipped_sessions WHERE date = ?`, date,
+	); err != nil {
+		return fmt.Errorf("clearing reconciled skipped sessions for %s: %w", date, err)
+	}
+	for _, sid := range skippedIDs {
+		if _, err := s.tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO friction_digest_skipped_sessions (subject_id, date)
+			VALUES (?, ?)`, sid, date,
+		); err != nil {
+			return fmt.Errorf("recording reconciled skipped session %s for %s: %w", sid, date, err)
+		}
 	}
 	return nil
 }

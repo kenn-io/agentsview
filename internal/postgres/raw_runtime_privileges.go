@@ -26,6 +26,7 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"friction_findings", "SELECT,INSERT,DELETE"},
 	{"friction_digests", "SELECT,UPDATE"},
 	{"friction_digest_sessions", "SELECT,DELETE"},
+	{"friction_digest_skipped_sessions", "SELECT,INSERT,DELETE"},
 	{"friction_patterns", "SELECT,INSERT,UPDATE,DELETE"},
 	{"friction_filing_state", "SELECT,DELETE"},
 	{"insights", "SELECT,DELETE"},

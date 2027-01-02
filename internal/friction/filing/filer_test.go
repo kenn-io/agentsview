@@ -1174,12 +1174,114 @@ func TestReconcileDefersWhenPatternChangesAcrossAllReloadAttempts(t *testing.T) 
 	assert.Nil(t, row.Filing, "deferring on concurrent churn must not mark needs_person")
 }
 
+func TestReconcileDefersWithoutConsumingMaxNewWhenTrashesPrecedeDigestReads(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+
+	// Pattern A spans 5 dates (09-11..09-15); 3 Trashes right before each
+	// digest read move last_seen_date backward on every retry attempt.
+	dates := []string{"2026-09-11", "2026-09-12", "2026-09-13", "2026-09-14", "2026-09-15"}
+	var fpA string
+	for i, date := range dates {
+		sid := fmt.Sprintf("claude:a%d", i+1)
+		dbtest.SeedSession(t, d, sid, "proj")
+		sig := friction.Signal{
+			Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+			Detector: "error", ToolName: "Bash", Text: "multi-day churn failure",
+			Ordinal: new(1), Evidence: fmt.Sprintf("EVIDENCE-A-%d", i+1),
+			OccurredAt: time.Date(2026, 9, 11+i, 10, 0, 0, 0, time.UTC),
+		}
+		fpA = sig.Fingerprint()
+		sigs := []friction.Signal{sig}
+		subjects := []frictiondb.FrictionDigestSubject{
+			{SubjectID: sid, Date: date, SubjectKind: friction.SubjectSession},
+		}
+		updates := []frictiondb.FrictionPatternUpdate{{
+			Fingerprint: fpA, Kind: "error", Title: sig.Title(),
+			Date: date, SubjectID: sid, Ordinal: sig.Ordinal, Occurrences: 1,
+		}}
+
+		// Pattern B is a second eligible pattern on the latest date with fewer
+		// sessions (2 < 5), so Reconcile attempts Pattern A first.
+		if date == "2026-09-15" {
+			for j := 1; j <= 2; j++ {
+				bsid := fmt.Sprintf("claude:b%d", j)
+				dbtest.SeedSession(t, d, bsid, "proj")
+				bsig := friction.Signal{
+					Kind: friction.KindError, SubjectID: bsid, SubjectKind: friction.SubjectSession,
+					Detector: "error", ToolName: "Read", Text: "stable eligible failure",
+					Ordinal: new(j), Evidence: fmt.Sprintf("EVIDENCE-B-%d", j),
+					OccurredAt: time.Date(2026, 9, 15, 11, j, 0, 0, time.UTC),
+				}
+				sigs = append(sigs, bsig)
+				subjects = append(subjects, frictiondb.FrictionDigestSubject{
+					SubjectID: bsid, Date: date, SubjectKind: friction.SubjectSession,
+				})
+				updates = append(updates, frictiondb.FrictionPatternUpdate{
+					Fingerprint: bsig.Fingerprint(), Kind: "error", Title: bsig.Title(),
+					Date: date, SubjectID: bsid, Ordinal: bsig.Ordinal, Occurrences: 1,
+				})
+			}
+		}
+		snap, err := review.EncodeSnapshot(review.Snapshot{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			Signals: sigs, SessionsScanned: len(subjects),
+		})
+		require.NoError(t, err)
+		require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 16, i, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: len(subjects),
+			SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+			MarkdownSHA256: "sha", RunID: "run-" + date,
+		}, subjects, updates))
+	}
+	fpB := (friction.Signal{
+		Kind: friction.KindError, Detector: "error", ToolName: "Read", Text: "stable eligible failure",
+	}).Fingerprint()
+
+	// Trash Pattern A's newest session immediately BEFORE each digest read so
+	// lastSignal returns ErrPatternNotFound on all 3 attempts while Pattern A's
+	// last_seen_date and last_subject_id move backward.
+	trashByDate := map[string]string{
+		"2026-09-15": "claude:a5",
+		"2026-09-14": "claude:a4",
+		"2026-09-13": "claude:a3",
+	}
+	hookStore := &hookDigestStore{
+		Store: d,
+		beforeGetDigest: func(date string) {
+			if id, ok := trashByDate[date]; ok {
+				delete(trashByDate, date)
+				_, err := d.SoftDeleteSessions(t.Context(), []string{id})
+				require.NoError(t, err)
+			}
+		},
+	}
+
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{Kata: conn, Store: hookStore}
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-11",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep, "deferring Pattern A must not consume MaxNew or block Pattern B")
+	rowA := patternRow(t, d, fpA)
+	assert.Nil(t, rowA.Issue, "Pattern A must not be filed during concurrent churn")
+	assert.Nil(t, rowA.Filing, "Pattern A must defer without marking needs_person")
+	rowB := patternRow(t, d, fpB)
+	require.NotNil(t, rowB.Issue, "Pattern B must be filed within MaxNew=1")
+}
+
 type hookDigestStore struct {
 	filing.Store
-	afterGetDigest func()
+	beforeGetDigest func(date string)
+	afterGetDigest  func()
 }
 
 func (h *hookDigestStore) GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
+	if h.beforeGetDigest != nil {
+		h.beforeGetDigest(date)
+	}
 	got, err := h.Store.GetFrictionDigest(ctx, date)
 	if err == nil && h.afterGetDigest != nil {
 		h.afterGetDigest()

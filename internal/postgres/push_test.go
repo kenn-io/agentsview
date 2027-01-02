@@ -745,8 +745,8 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 			return &staticDriverRows{cols: []string{"sid", "date"}}, nil
 		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
-		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
-			return &staticDriverRows{cols: []string{"d", "s"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
 		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 		default:
@@ -794,8 +794,8 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"s-seat", "2026-09-15"}}}, nil
 		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
-		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
-			return &staticDriverRows{cols: []string{"d", "s"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
 		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 		case strings.Contains(query, "FROM friction_digests") && strings.Contains(query, "FOR UPDATE"):
@@ -836,6 +836,8 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 		case strings.Contains(query, "DELETE FROM friction_patterns") ||
 			strings.Contains(query, "INSERT INTO friction_patterns") ||
 			strings.Contains(query, "DELETE FROM friction_filing_state") ||
+			strings.Contains(query, "DELETE FROM friction_digest_skipped_sessions") ||
+			strings.Contains(query, "INSERT INTO friction_digest_skipped_sessions") ||
 			strings.Contains(query, "DELETE FROM insights"):
 			return &staticDriverRows{cols: []string{"ok"}}, nil
 		default:
