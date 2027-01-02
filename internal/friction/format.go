@@ -45,13 +45,23 @@ func RedactText(kind Kind, text string) string {
 	return redacted
 }
 
+// TextTruncated reports whether text carries TruncatedMarker or reaches kind's
+// detector truncation limit (500 runes for errors, 200 for workarounds and
+// frustration).
+func TextTruncated(kind Kind, text string) bool {
+	if strings.HasSuffix(text, TruncatedMarker) {
+		return true
+	}
+	return (kind == KindError && utf8.RuneCountInString(text) >= MaxErrorMessageLength) ||
+		(kind == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes) ||
+		(kind == KindFrustration && utf8.RuneCountInString(text) >= frustrationTextRunes)
+}
+
 func redactTextWithTruncated(kind Kind, text string) (string, bool) {
 	if head, ok := strings.CutSuffix(text, TruncatedMarker); ok {
 		return secrets.RedactTruncated(head) + TruncatedMarker, true
 	}
-	if (kind == KindError && utf8.RuneCountInString(text) >= MaxErrorMessageLength) ||
-		(kind == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes) ||
-		(kind == KindFrustration && utf8.RuneCountInString(text) >= frustrationTextRunes) {
+	if TextTruncated(kind, text) {
 		return secrets.RedactTruncated(text), true
 	}
 	return secrets.Redact(text), false
@@ -64,9 +74,13 @@ func redactTruncatedText(s string) string {
 	return secrets.RedactTruncated(s)
 }
 
-func maskDisplayText(kind Kind, raw string) (rawSanitized, maskedInner, redactedSanitized string, truncated bool) {
+func maskDisplayText(kind Kind, raw string, truncatedHint bool) (rawSanitized, maskedInner, redactedSanitized string, truncated bool) {
 	rawSanitized = SanitizeDisplay(raw)
 	redactedRaw, truncated := redactTextWithTruncated(kind, raw)
+	if truncatedHint && !truncated {
+		redactedRaw = redactTruncatedText(redactedRaw)
+		truncated = true
+	}
 	maskedInner = SanitizeDisplay(redactedRaw)
 	if maskedInner != redactedRaw {
 		if truncated {
@@ -208,8 +222,9 @@ func redactParsedMarkdownBullet(
 }
 
 type markdownTextKey struct {
-	kind Kind
-	raw  string
+	kind      Kind
+	raw       string
+	truncated bool
 }
 
 type markdownRedactedText struct {
@@ -305,10 +320,10 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 		if subjInfo.maskedSpan == "" {
 			continue
 		}
-		tk := markdownTextKey{kind: kind, raw: raw}
+		tk := markdownTextKey{kind: kind, raw: raw, truncated: sig.Truncated}
 		info, cached := textCache[tk]
 		if !cached {
-			rawSanitized, maskedInner, redactedSanitized, truncated := maskDisplayText(kind, raw)
+			rawSanitized, maskedInner, redactedSanitized, truncated := maskDisplayText(kind, raw, sig.Truncated)
 			info = markdownRedactedText{
 				rawSanitized:      rawSanitized,
 				maskedInner:       maskedInner,
@@ -482,7 +497,7 @@ func legacyPartialMask(rawSanitized, redactedSanitized string) string {
 		if m.Start < prevEnd || m.End > len(rawSanitized) {
 			continue
 		}
-		if !precededByAssignmentSep(rawSanitized, m.Start) {
+		if !precededByLegacyAssignment(rawSanitized, m.Start) {
 			continue
 		}
 		val := rawSanitized[m.Start:m.End]
@@ -514,21 +529,56 @@ func legacyPartialMask(rawSanitized, redactedSanitized string) string {
 	return partial
 }
 
-// precededByAssignmentSep reports whether raw[pos:] starts an '=' or ':'
-// assignment value (which v11's assignment rule matched up to '.' or ':'),
-// as opposed to a v12-only CLI flag value ("--token <val>").
-func precededByAssignmentSep(s string, pos int) bool {
+// precededByLegacyAssignment reports whether s[pos:] starts a value matched by
+// v11's assignmentRe: either an unquoted identifier starting with an ASCII
+// letter ([A-Za-z][A-Za-z0-9_]{2,}) before '=' or ':', or a quoted JSON member
+// before ':'. This excludes v12-only forms such as CLI flags ("--token ...")
+// and underscore-prefixed keys ("_authToken=...").
+func precededByLegacyAssignment(s string, pos int) bool {
 	i := pos
+	hasOpenQuote := false
+	escapedOpenQuote := false
 	if i > 0 && (s[i-1] == '"' || s[i-1] == '\'') {
+		hasOpenQuote = true
 		i--
 		for i > 0 && s[i-1] == '\\' {
+			escapedOpenQuote = true
 			i--
 		}
 	}
 	for i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
 		i--
 	}
-	return i > 0 && (s[i-1] == '=' || s[i-1] == ':')
+	if i == 0 || (s[i-1] != '=' && s[i-1] != ':') {
+		return false
+	}
+	sep := s[i-1]
+	i--
+	for i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+		i--
+	}
+	if i == 0 {
+		return false
+	}
+	if sep == ':' && hasOpenQuote && (s[i-1] == '"' || s[i-1] == '\'') {
+		return true
+	}
+	if escapedOpenQuote {
+		return false
+	}
+	end := i
+	for i > 0 && isASCIIWordByte(s[i-1]) {
+		i--
+	}
+	if end-i < 3 {
+		return false
+	}
+	c := s[i]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isASCIIWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 // lookupMarkdownSignalEntry returns the first entry for key whose masked output

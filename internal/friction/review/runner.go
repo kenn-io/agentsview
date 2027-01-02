@@ -120,11 +120,15 @@ func sortSubjects(subjects []frictiondb.FrictionSubject) {
 
 func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) friction.Signal {
 	dims := friction.Dims{Agent: s.Agent, Machine: s.Machine}
+	kind := friction.Kind(f.Kind)
 	mf := f.Masked()
 	sig := friction.Signal{
-		Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
+		Kind: kind, SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
 		Detector: f.Detector, Text: mf.Text, ToolName: f.ToolName, Label: mf.Label,
-		Evidence: mf.Evidence, Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
+		Evidence: mf.Evidence,
+		Truncated: (friction.TextTruncated(kind, f.Text) && !friction.TextTruncated(kind, mf.Text)) ||
+			(friction.TextTruncated(kind, f.Evidence) && !friction.TextTruncated(kind, mf.Evidence)),
+		Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
 	}
 	fp := f.Fingerprint
 	if fp == "" {

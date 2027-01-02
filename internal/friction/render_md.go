@@ -68,28 +68,28 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 
 	section(&b, "Corrections", "_No corrections detected._", corrections, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s — %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), codeText(sig.Kind, sig.Text))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), codeText(sig.Kind, sig.Text, sig.Truncated))
 	})
 	section(&b, "Errors", "_No errors detected._", errs, func(sig Signal) string {
 		return strings.TrimRight(fmt.Sprintf("- %s%s / %s: %s",
 			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.ToolName),
-			codeText(sig.Kind, sig.Text)), " ") + "\n"
+			codeText(sig.Kind, sig.Text, sig.Truncated)), " ") + "\n"
 	})
 	section(&b, "Workarounds", "_No workarounds detected._", workarounds, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s: %s\n",
 			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label),
-			codeText(sig.Kind, cmp.Or(sig.Evidence, sig.Text)))
+			codeText(sig.Kind, cmp.Or(sig.Evidence, sig.Text), sig.Truncated))
 	})
 	section(&b, "Deferrals", "_No deferrals detected._", deferrals, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s\n", dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label))
 	})
 	section(&b, "Patterns", "_No patterns detected._", patterns, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s kind=%s: %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), codeText(sig.Kind, sig.Evidence))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), codeText(sig.Kind, sig.Evidence, sig.Truncated))
 	})
 	section(&b, "Frustration", "_No frustration detected._", frustrations, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s — %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), codeText(sig.Kind, sig.Text))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), codeText(sig.Kind, sig.Text, sig.Truncated))
 	})
 	b.WriteString("## Interruptions\n\n")
 	if groups := groupInterruptions(interruptions); len(groups) == 0 {
@@ -103,7 +103,7 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	if diagnostics := GroupDiagnostics(groups[KindDiagnostic]); len(diagnostics) > 0 {
 		b.WriteString("\n## Diagnostics\n\n")
 		for _, group := range diagnostics {
-			fmt.Fprintf(&b, "- %s: %s x%d\n", code(group.Source), codeText(KindDiagnostic, group.Message), group.Count)
+			fmt.Fprintf(&b, "- %s: %s x%d\n", code(group.Source), codeText(KindDiagnostic, group.Message, false), group.Count)
 		}
 	}
 	if len(s.SessionsSkipped) > 0 {
@@ -207,11 +207,11 @@ func code(s string) string {
 	return wrapCodeSpan(sanitized)
 }
 
-func codeText(kind Kind, s string) string {
+func codeText(kind Kind, s string, truncated bool) string {
 	if s == "" {
 		return ""
 	}
-	_, maskedInner, _, _ := maskDisplayText(kind, s)
+	_, maskedInner, _, _ := maskDisplayText(kind, s, truncated)
 	return wrapCodeSpan(maskedInner)
 }
 

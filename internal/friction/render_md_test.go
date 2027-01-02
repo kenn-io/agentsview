@@ -254,24 +254,34 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	assert.Contains(t, dottedGot, "- `worker`: `token=…formatter` x1\n")
 	assert.Contains(t, dottedGot, "- `token=…formatter`: `plain message` x1\n")
 
-	// Regression 7b: mixed v11 assignment dotted token and v12-only CLI flag
-	// dotted token (in either order) — v11 only partially masked the '='
-	// assignment and left "--token ..." raw, so read-time masking must mask both.
+	// Regression 7b: mixed v11 assignment dotted token with v12-only CLI flag
+	// ("--token ...") or underscore-prefixed key ("_authToken=...") in either
+	// order — v11 only partially masked the letter-started '=' assignment and
+	// left the v12-only forms raw, so read-time masking must mask both.
 	const synthPass2 = "berry-kiwi-peach-plum"
 	cliDotted := "--token M2pxQ9nW4kvy7BcdK51wTNrs." + synthPass2
+	underDotted := "_authToken=M2pxQ9nW4kvy7BcdK51wTNrs." + synthPass2
 	mixedRaw1 := dottedRaw + " " + cliDotted
 	mixedRaw2 := cliDotted + " " + dottedRaw
+	mixedRaw3 := dottedRaw + " " + underDotted
+	mixedRaw4 := underDotted + " " + dottedRaw
 	mixedMD := "## Diagnostics\n\n" +
 		"- `worker`: `token=…ZLwt." + synthPass + " " + cliDotted + "` x1\n" +
-		"- `worker`: `" + cliDotted + " token=…ZLwt." + synthPass + "` x1\n"
+		"- `worker`: `" + cliDotted + " token=…ZLwt." + synthPass + "` x1\n" +
+		"- `worker`: `token=…ZLwt." + synthPass + " " + underDotted + "` x1\n" +
+		"- `worker`: `" + underDotted + " token=…ZLwt." + synthPass + "` x1\n"
 	mixedGot := RedactMarkdownWithSignals(mixedMD, []Signal{
 		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw1},
 		{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw2},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:3", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw3},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:4", SubjectKind: SubjectDiagnostic, Label: "worker", Text: mixedRaw4},
 	})
 	assert.NotContains(t, mixedGot, synthPass)
 	assert.NotContains(t, mixedGot, synthPass2)
 	assert.Contains(t, mixedGot, "- `worker`: `token=…tter --token …plum` x1\n")
 	assert.Contains(t, mixedGot, "- `worker`: `--token …plum token=…tter` x1\n")
+	assert.Contains(t, mixedGot, "- `worker`: `token=…tter _authToken=…plum` x1\n")
+	assert.Contains(t, mixedGot, "- `worker`: `_authToken=…plum token=…tter` x1\n")
 
 	// Regression 8: backtick-bounded flag secret is masked even with an empty
 	// snapshot or an unrelated snapshot signal.

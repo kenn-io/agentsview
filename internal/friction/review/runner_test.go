@@ -573,13 +573,20 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 	v11WorkJSON.Evidence = `temporary fix ` + strings.Repeat("v", 160) + ` \u001b[31m` + workCutJSON[:9] + friction.TruncatedMarker
 	v11WorkJSON.RulesVersion = "friction-v11"
 
+	// Legacy v11 200-rune frustration finding whose earlier AWS key shortens
+	// the masked text to 189 runes while a newline-split "--password\nshortval"
+	// sits at the truncation boundary.
+	v11FrustText := "wtf " + fullKey + " " + strings.Repeat("q", 155) + " --password\nshortval"
+	v11Frust := finding("s-v11", friction.KindFrustration, "frustration", v11FrustText, "", "", 3, 3)
+	v11Frust.RulesVersion = "friction-v11"
+
 	// Late v12 session with already-masked text and preserved v11 fingerprint.
 	v12Finding := finding("s-v12", friction.KindError, "error", "auth failed with AKIA…3R2Q", "", "Bash", 0, 0)
 	v12Finding.RulesVersion = friction.RulesVersion
 	v12Finding.Fingerprint = v11Finding.Fingerprint
 
 	seed(t, d,
-		subject{id: "s-v11", ended: day + "T08:00:00Z", rules: "friction-v11", findings: []db.FrictionFinding{v11Finding, v11WorkRaw, v11WorkJSON}},
+		subject{id: "s-v11", ended: day + "T08:00:00Z", rules: "friction-v11", findings: []db.FrictionFinding{v11Finding, v11WorkRaw, v11WorkJSON, v11Frust}},
 		subject{id: "s-v12", ended: day + "T18:00:00Z", rules: friction.RulesVersion, findings: []db.FrictionFinding{v12Finding}},
 	)
 
@@ -596,6 +603,13 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 		assert.NotContains(t, string(got.SnapshotJSON), secretBody)
 		assert.NotContains(t, string(got.Markdown), secretBody)
 	}
+	assert.NotContains(t, string(got.Markdown), "shortval")
+	assert.NotContains(t, string(review.RedactDigestMarkdown(got.SnapshotJSON, got.Markdown)), "shortval")
+	assert.Contains(t, string(got.Markdown), "--password …`\n")
+	require.NoError(t, r.Rerender(ctx, day))
+	rebuilt := stored(t, d, day)
+	require.NotNil(t, rebuilt)
+	assert.NotContains(t, string(rebuilt.Markdown), "shortval")
 	assert.Contains(t, string(got.SnapshotJSON), "AKIA…3R2Q")
 	assert.Contains(t, string(got.SnapshotJSON), "AKIA…"+friction.TruncatedMarker)
 

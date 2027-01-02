@@ -49,6 +49,7 @@ type signalWire struct {
 	Label       string `json:"label"`
 	Evidence    string `json:"evidence"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
 	Ordinal     *int   `json:"ordinal"`
 	CallIndex   *int   `json:"call_index"`
 	OccurredAt  string `json:"occurred_at"`
@@ -69,6 +70,7 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 			Channel: sig.Dims.Channel, Detector: sig.Detector, Text: sig.Text,
 			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
 			Fingerprint: sig.StoredFingerprint,
+			Truncated:   sig.Truncated,
 			Ordinal:     sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
 		}
 		if !sig.OccurredAt.IsZero() {
@@ -96,7 +98,7 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 			Kind: friction.Kind(sw.Kind), SubjectID: sw.SubjectID, SubjectKind: sw.SubjectKind,
 			Dims:     friction.Dims{Seat: sw.Seat, Agent: sw.Agent, Machine: sw.Machine, Persona: sw.Persona, Channel: sw.Channel},
 			Detector: sw.Detector, Text: sw.Text, ToolName: sw.ToolName, Label: sw.Label,
-			Evidence: sw.Evidence, StoredFingerprint: sw.Fingerprint,
+			Evidence: sw.Evidence, StoredFingerprint: sw.Fingerprint, Truncated: sw.Truncated,
 			Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
 		}
 		if sw.OccurredAt != "" {

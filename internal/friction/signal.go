@@ -117,10 +117,15 @@ type Signal struct {
 	// been masked for storage or display, so Fingerprint() continues to return
 	// the SHA-256 hash of the original unmasked title. Empty means hash Title().
 	StoredFingerprint string
-	Ordinal           *int
-	CallIndex         *int
-	OccurredAt        time.Time
-	Seq               int
+	// Truncated records that Text or Evidence was originally cut at its
+	// detector truncation limit and shortened below that limit when masking an
+	// earlier secret, so Markdown rendering still masks a truncated tail after
+	// display sanitization.
+	Truncated  bool
+	Ordinal    *int
+	CallIndex  *int
+	OccurredAt time.Time
+	Seq        int
 }
 
 // Message is one entry of the detector stream with content flattened to text.
