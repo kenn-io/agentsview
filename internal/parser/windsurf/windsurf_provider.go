@@ -720,9 +720,6 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 			windsurfFallbackSessionID(dbPath),
 		)
 		if err != nil {
-			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
-				continue
-			}
 			return nil, err
 		}
 		for _, record := range next {
@@ -800,9 +797,6 @@ func forEachWindsurfSessionRecord(
 		if err := forEachWindsurfRecordFromReader(
 			ctx, reader, windsurfFallbackSessionID(dbPath), yield,
 		); err != nil {
-			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
-				continue
-			}
 			return err
 		}
 	}
@@ -933,6 +927,7 @@ func decodeWindsurfTabs(
 		return errors.New("expected array")
 	}
 	var decoderRetained int64
+	var firstStrictErr error
 	defer func() { parser.ObserveStreamingRetainedBytes(ctx, -decoderRetained) }()
 	for dec.PeekKind() != jsontext.KindEndArray {
 		if err := ctx.Err(); err != nil {
@@ -951,6 +946,9 @@ func decodeWindsurfTabs(
 		var tab windsurfChatTab
 		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
 			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chat tab: %w", err)
+				}
 				continue
 			}
 			return fmt.Errorf("parse windsurf chat tab: %w", err)
@@ -977,8 +975,10 @@ func decodeWindsurfTabs(
 		parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
 		parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 	}
-	_, err = dec.ReadToken()
-	return err
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	return firstStrictErr
 }
 
 func windsurfDBHasSession(ctx context.Context, dbPath, sessionID string) (bool, error) {
@@ -1121,9 +1121,6 @@ func windsurfRecordsFromValue(
 	for _, rawTab := range rawChatData.Tabs {
 		var tab windsurfChatTab
 		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
-			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
-				continue
-			}
 			return nil, fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		session, ok := tab.toVSCodeSession()
@@ -1211,7 +1208,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		if bubble.isAssistant() {
 			if current == nil {
 				current = &vscode.VSCodeCopilotRequest{
-					RequestID: jsonutil.StrictString(fmt.Sprintf("%s-%d", id, i)),
+					RequestID: vscode.VSCodeRequestID{Value: fmt.Sprintf("%s-%d", id, i)},
 				}
 			}
 			current.Response = append(current.Response, windsurfResponseItem(content))
@@ -1219,7 +1216,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		}
 		flush()
 		current = &vscode.VSCodeCopilotRequest{
-			RequestID: jsonutil.StrictString(fmt.Sprintf("%s-%d", id, i)),
+			RequestID: vscode.VSCodeRequestID{Value: fmt.Sprintf("%s-%d", id, i)},
 			Message: vscode.VSCodeCopilotMessage{
 				Text: content,
 			},

@@ -123,6 +123,9 @@ func vsCopilotDiscoverEach(
 			return err
 		}
 		err = forEachVisualStudioCopilotTraceSpan(ctx, path, func(span vsCopilotSpan) error {
+			if err := span.conversationIDError(); err != nil {
+				return err
+			}
 			id := parser.CanonicalVisualStudioCopilotConversationID(
 				vsCopilotTraceAttrs(span.Attributes)["gen_ai.conversation.id"],
 			)

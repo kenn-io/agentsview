@@ -1554,3 +1554,113 @@ func TestSyncAllVisualStudioCopilotSkipCacheUsesCompositeFingerprint(t *testing.
 	engine.SyncAll(t.Context(), nil)
 	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 }
+
+func TestReconcileWatchRootsVisualStudioCopilotDamagedConversationIDPreservesPresence(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	conversationID := "7a7b7c7d-1234-4567-89ab-cdef01234567"
+	sessionID := "visualstudio-copilot:" + conversationID
+	tracePath := filepath.Join(
+		root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl",
+	)
+	initial := vsCopilotTraceLine(
+		conversationID, "span-1", "chat gpt-5.5",
+		"1781293600000000000", "1781293610000000000",
+		map[string]string{
+			"gen_ai.operation.name":  "chat",
+			"gen_ai.input.messages":  `[{"role":"user","parts":[{"type":"text","content":"Original prompt"}]}]`,
+			"gen_ai.output.messages": `[{"role":"assistant","parts":[{"type":"text","content":"Original reply"}]}]`,
+		},
+	) + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(initial), 0o600))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Synced)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+
+	// Damage gen_ai.conversation.id with a lone surrogate; watch reconciliation
+	// must report incomplete discovery and preserve the archived session's
+	// presence instead of tombstoning it.
+	damaged := strings.Replace(initial, conversationID, conversationID+`\ud83d`, 1)
+	require.NoError(t, os.WriteFile(tracePath, []byte(damaged), 0o600))
+	newer := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(tracePath, newer, newer))
+
+	_, tombstoned, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	require.Error(t, err)
+	assert.Zero(t, tombstoned, "damaged conversation ID must not tombstone archived session")
+	result := engine.LastReconciliationResult()
+	assert.False(t, result.Complete)
+
+	stored, getErr := database.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, getErr)
+	require.NotNil(t, stored)
+	assert.Nil(t, stored.SourceMissingAt, "archived session must remain present on incomplete discovery")
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+}
+
+func TestSyncVisualStudioCopilotDamagedEmbeddedToolCallIDReportsFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	conversationID := "8a8b8c8d-1234-4567-89ab-cdef01234567"
+	sessionID := "visualstudio-copilot:" + conversationID
+	tracePath := filepath.Join(
+		root, "20260714T120000_00000001_VSGitHubCopilot_traces.jsonl",
+	)
+	turn1 := vsCopilotTraceLine(
+		conversationID, "span-1", "chat gpt-5.5",
+		"1781293600000000000", "1781293610000000000",
+		map[string]string{
+			"gen_ai.operation.name":  "chat",
+			"gen_ai.input.messages":  `[{"role":"user","parts":[{"type":"text","content":"Turn 1 prompt"}]}]`,
+			"gen_ai.output.messages": `[{"role":"assistant","parts":[{"type":"text","content":"Turn 1 reply"}]}]`,
+		},
+	) + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(turn1), 0o600))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+
+	// Append a second turn whose assistant message carries valid text AND a
+	// damaged embedded tool-call ID. Sync must fail instead of storing only the
+	// prompt, dropping the reply, and caching the trace as clean.
+	turn2 := `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"trace","spanId":"span-2","name":"chat gpt-5.5","startTimeUnixNano":"1781293620000000000","endTimeUnixNano":"1781293630000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"` + conversationID + `"}},` +
+		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Turn 2 prompt\"}]}]"}},` +
+		`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Turn 2 reply\"},{\"type\":\"tool_call\",\"id\":\"tc-\\ud83d\",\"name\":\"read\",\"arguments\":{}}]}]"}}` +
+		`]}]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(turn1+turn2), 0o600))
+	newer := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(tracePath, newer, newer))
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.NotZero(t, stats.Failed, "damaged embedded tool-call ID must fail sync")
+	assert.Zero(t, stats.Synced, "damaged turn must not overwrite the archived session")
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+
+	// A follow-up watch reconciliation must also surface the failure rather than
+	// skipping the trace or tombstoning the archived session.
+	recStats, tombstoned, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	assert.True(t, err != nil || recStats.Failed > 0, "follow-up reconciliation must still report the failure")
+	assert.Zero(t, tombstoned)
+	stored, getErr := database.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, getErr)
+	require.NotNil(t, stored)
+	assert.Nil(t, stored.SourceMissingAt)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+}

@@ -26,7 +26,7 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
-	t.Run("tab_id_stream_skips_damaged_and_keeps_clean_sibling", func(t *testing.T) {
+	t.Run("tab_id_stream_reports_damaged_tab_and_yields_clean_sibling", func(t *testing.T) {
 		t.Parallel()
 		raw := `{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Hi"},{"type":"assistant","text":"Hello"}]}]}`
 		var ids []string
@@ -34,7 +34,7 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 			ids = append(ids, rec.SessionID)
 			return nil
 		})
-		require.NoError(t, err)
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 		assert.Equal(t, []string{"tab-clean"}, ids)
 	})
 
@@ -45,13 +45,11 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
-	t.Run("tab_id_value_skips_damaged_and_keeps_clean_sibling", func(t *testing.T) {
+	t.Run("tab_id_value_rejects_damaged_tab", func(t *testing.T) {
 		t.Parallel()
 		raw := []byte(`{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Hi"},{"type":"assistant","text":"Hello"}]}]}`)
-		recs, err := windsurfRecordsFromValue(raw, "fallback")
-		require.NoError(t, err)
-		require.Len(t, recs, 1)
-		assert.Equal(t, "tab-clean", recs[0].SessionID)
+		_, err := windsurfRecordsFromValue(raw, "fallback")
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
 	t.Run("tool_call_id_stream", func(t *testing.T) {
@@ -74,7 +72,7 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
 
-	t.Run("db_discover_and_export_clean_tab_beside_damaged_tab", func(t *testing.T) {
+	t.Run("db_discover_reports_damaged_tab_and_still_exports_clean_tab", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		wsDir := filepath.Join(root, "workspaceStorage", "ws1")
@@ -91,14 +89,43 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.NoError(t, db.Close())
 
 		ss := newWindsurfSourceSet([]string{root})
-		discovered, err := ss.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, discovered, 1)
-		assert.Contains(t, discovered[0].Key, "#tab-clean")
+		_, err = ss.Discover(t.Context())
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 
 		var exported bytes.Buffer
 		require.NoError(t, WriteWindsurfSessionJSON(t.Context(), &exported, dbPath, "tab-clean"))
 		assert.Contains(t, exported.String(), "Clean reply")
+	})
+
+	t.Run("damaged_request_id_with_valid_session_id_still_parses_and_updates", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		wsDir := filepath.Join(root, "workspaceStorage", "ws1")
+		require.NoError(t, os.MkdirAll(wsDir, 0o755))
+		dbPath := filepath.Join(wsDir, WindsurfStateDBName)
+		db, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		_, err = db.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+		require.NoError(t, err)
+		chatVal := `{"version":3,"sessionId":"ses-windsurf","requests":[{"requestId":"req-\ud83d","message":{"text":"Ask"},"response":[{"value":"Updated reply"}]}]}`
+		_, err = db.ExecContext(t.Context(), `INSERT INTO ItemTable (key, value) VALUES (?, ?)`, windsurfChatDataKeys[0], chatVal)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+
+		ss := newWindsurfSourceSet([]string{root})
+		discovered, err := ss.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, discovered, 1)
+		assert.Contains(t, discovered[0].Key, "#ses-windsurf")
+
+		sess, msgs, err := parseWindsurfSessionContext(
+			t.Context(), dbPath, "ses-windsurf", "proj", "local", discovered[0].Key,
+		)
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "Updated reply", msgs[1].Content)
 	})
 
 	t.Run("duplicate_tab_id_rejected_before_legitimate_tab", func(t *testing.T) {

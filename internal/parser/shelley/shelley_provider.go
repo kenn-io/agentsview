@@ -31,7 +31,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithChangedPathClassifier(shelleyClassifyPath),
 				sourceset.WithMemberLookup(shelleyFindMember),
 				sourceset.WithContextFingerprint(shelleyFingerprintSource),
-				sourceset.WithContextContainerParse(shelleyParseContainer),
+				sourceset.WithContextContainerParseEachOutcome(shelleyParseContainerEach),
 				sourceset.WithContextMemberParse(shelleyParseMember),
 				// Special case: confirm a stored conversation still exists for
 				// RequireFreshSource lookups.
@@ -189,42 +189,65 @@ func shelleyParseMember(ctx context.Context,
 	)
 }
 
-func shelleyParseContainer(ctx context.Context,
-	src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, error) {
+func shelleyParseContainerEach(
+	ctx context.Context,
+	src sourceset.MultiSessionSource,
+	req parser.ParseRequest,
+	yield func(parser.ParseResult) error,
+) (parser.ParseOutcome, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return parser.ParseOutcome{}, nil
 		}
-		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
+		return parser.ParseOutcome{}, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
 	conn, err := OpenShelleyDB(src.Container)
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
 	defer conn.Close()
 	metas, err := ListShelleyConversationMetas(ctx, conn, src.Container)
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
-	results := make([]parser.ParseResult, 0, len(metas))
+	var sourceErrors []parser.SourceError
+	yielded := 0
 	for _, meta := range metas {
+		if err := ctx.Err(); err != nil {
+			return parser.ParseOutcome{}, err
+		}
 		result, err := parseShelleyConversationFromDB(ctx,
 			conn, src.Container, meta.RawID, req.Machine, dbInfo,
 		)
 		if err != nil {
 			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   meta.VirtualPath,
+					DisplayPath: meta.VirtualPath,
+					SessionID:   "shelley:" + meta.RawID,
+					Err:         err,
+				})
 				continue
 			}
-			return nil, err
+			return parser.ParseOutcome{}, err
 		}
 		if result == nil {
 			continue
 		}
-		results = append(results, *result)
+		if err := yield(*result); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		yielded++
 	}
-	return results, nil
+	if yielded == 0 && len(sourceErrors) == 0 {
+		return parser.ParseOutcome{}, nil
+	}
+	return parser.ParseOutcome{
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
+		ForceReplace:      true,
+	}, nil
 }
 
 // shelleyDBPath resolves the shared shelley.db under root, returning "" when

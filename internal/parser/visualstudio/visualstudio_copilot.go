@@ -101,6 +101,15 @@ func (s *vsCopilotSpan) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 var errVSCopilotDamagedID = errors.New("damaged visual studio copilot identifier")
 
+func (s *vsCopilotSpan) conversationIDError() error {
+	for _, attr := range s.Attributes {
+		if attr.Key == "gen_ai.conversation.id" && attr.strictIDErr != nil {
+			return fmt.Errorf("%w: %w", errVSCopilotDamagedID, attr.strictIDErr)
+		}
+	}
+	return nil
+}
+
 func (s *vsCopilotSpan) strictError() error {
 	if s.strictIDErr != nil {
 		return fmt.Errorf("%w: %w", errVSCopilotDamagedID, s.strictIDErr)
@@ -108,6 +117,13 @@ func (s *vsCopilotSpan) strictError() error {
 	for _, attr := range s.Attributes {
 		if attr.strictIDErr != nil {
 			return fmt.Errorf("%w: %w", errVSCopilotDamagedID, attr.strictIDErr)
+		}
+		if (attr.Key == "gen_ai.input.messages" || attr.Key == "gen_ai.output.messages") &&
+			attr.Value.StringValue != "" {
+			var messages []vsCopilotChatMessage
+			if err := jsonutil.Unmarshal([]byte(attr.Value.StringValue), &messages); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return fmt.Errorf("%w: %w", errVSCopilotDamagedID, err)
+			}
 		}
 	}
 	return nil
@@ -208,6 +224,11 @@ func buildVisualStudioCopilotConversationFromSpans(
 	if len(spans) == 0 {
 		return nil, nil, nil
 	}
+	for i := range spans {
+		if err := spans[i].strictError(); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Fingerprint every sibling before using the discovery cache. If any file
 	// changed, the next reconciliation invalidates the persisted fingerprint.
 	compositeSize, compositeMtime := VisualStudioCopilotTraceFingerprint(tracePath)
@@ -301,6 +322,9 @@ func ForEachVisualStudioCopilotFileConversationID(
 	ctx context.Context, path string, yield func(string) error,
 ) error {
 	return forEachVisualStudioCopilotTraceSpan(ctx, path, func(span vsCopilotSpan) error {
+		if err := span.conversationIDError(); err != nil {
+			return err
+		}
 		id := parser.CanonicalVisualStudioCopilotConversationID(
 			vsCopilotTraceAttrs(span.Attributes)["gen_ai.conversation.id"],
 		)

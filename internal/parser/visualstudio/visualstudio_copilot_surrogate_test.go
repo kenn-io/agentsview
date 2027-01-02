@@ -13,20 +13,23 @@ import (
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
-func TestVisualStudioCopilotSkipsDamagedConversationIDWithoutBlockingCleanConversations(t *testing.T) {
+func TestVisualStudioCopilotRejectsDamagedConversationIDDuringDiscovery(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	tracePath := filepath.Join(dir, "copilot.jsonl")
+	tracePath := filepath.Join(dir, "20260612T194439_11111111_VSGitHubCopilot_traces.jsonl")
 	raw := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
 		`{"traceId":"t1","spanId":"s1","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83d"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"First\"}]}]"}}]},` +
-		`{"traceId":"t2","spanId":"s2","name":"chat gpt-4","startTimeUnixNano":"1700000002000000000","endTimeUnixNano":"1700000003000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83e"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Second\"}]}]"}}]},` +
-		`{"traceId":"t3","spanId":"s3","name":"chat gpt-4","startTimeUnixNano":"1700000004000000000","endTimeUnixNano":"1700000005000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-clean"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Clean\"}]}]"}}]}` +
+		`{"traceId":"t2","spanId":"s2","name":"chat gpt-4","startTimeUnixNano":"1700000002000000000","endTimeUnixNano":"1700000003000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-clean"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Clean\"}]}]"}}]}` +
 		`]}]}]}` + "\n"
 	require.NoError(t, os.WriteFile(tracePath, []byte(raw), 0o644))
 
-	ids, err := VisualStudioCopilotFileConversationIDs(tracePath)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"conv-clean"}, ids)
+	_, err := VisualStudioCopilotFileConversationIDs(tracePath)
+	require.ErrorIs(t, err, errVSCopilotDamagedID)
+
+	err = vsCopilotDiscoverEach(t.Context(), dir, func(sourceset.MultiSessionMatch) error {
+		return nil
+	})
+	require.ErrorIs(t, err, errVSCopilotDamagedID)
 }
 
 func TestVisualStudioCopilotIsolatesDamagedOutputMessageToolCallID(t *testing.T) {
@@ -76,13 +79,9 @@ func TestVisualStudioCopilotIsolatesDamagedOutputMessageToolCallID(t *testing.T)
 			require.Len(t, otherMsgs, 2)
 			assert.Equal(t, "Other reply", otherMsgs[1].Content)
 
-			// Damaged conversation keeps its clean user prompt without collapsing tool IDs.
-			sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), trace1, "conv-1", "proj", "local")
-			require.NoError(t, err)
-			require.NotNil(t, sess)
-			for _, m := range msgs {
-				assert.Empty(t, m.ToolCalls, "damaged tool call IDs must not collapse onto U+FFFD")
-			}
+			// Damaged conversation must fail rather than silently dropping the reply.
+			_, _, err = parseVisualStudioCopilotConversation(t.Context(), trace1, "conv-1", "proj", "local")
+			require.ErrorIs(t, err, errVSCopilotDamagedID)
 		})
 	}
 
@@ -129,16 +128,12 @@ func TestVisualStudioCopilotCachedSyncDoesNotCollapseDamagedEmbeddedToolIDs(t *t
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 
-	res, err := vsCopilotParseMemberContext(ctx, sourceset.MultiSessionSource{
+	_, err = vsCopilotParseMemberContext(ctx, sourceset.MultiSessionSource{
 		Root:      dir,
 		Container: matches[0].Container,
 		MemberID:  matches[0].MemberID,
 	}, parser.ParseRequest{Machine: "local"})
-	require.NoError(t, err)
-	require.NotNil(t, res)
-	for _, m := range res.Messages {
-		assert.Empty(t, m.ToolCalls, "cached sync must not normalize raw 0xff/0xfe tool IDs to U+FFFD")
-	}
+	require.ErrorIs(t, err, errVSCopilotDamagedID)
 }
 
 func TestVisualStudioCopilotContainerParseIsolatesDamagedSpanIDToAffectedConversation(t *testing.T) {
@@ -189,26 +184,21 @@ func TestVisualStudioCopilotMixedSurrogateEscapesDoNotSynthesizeValidIDs(t *test
 		`]}]}]}` + "\n"
 	require.NoError(t, os.WriteFile(tracePath, []byte(line), 0o644))
 
-	// Direct conversation parse must keep the clean user prompt and reject both
-	// damaged embedded tool-call payloads rather than synthesizing emoji IDs.
-	sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), tracePath, convID, "proj", "local")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	require.Len(t, msgs, 1)
-	assert.Equal(t, parser.RoleUser, msgs[0].Role)
-	assert.Empty(t, msgs[0].ToolCalls)
+	// Direct conversation parse must reject both damaged embedded tool-call
+	// payloads rather than synthesizing emoji IDs or silently dropping replies.
+	_, _, err := parseVisualStudioCopilotConversation(t.Context(), tracePath, convID, "proj", "local")
+	require.ErrorIs(t, err, errVSCopilotDamagedID)
 
-	// Container parse must produce the same result.
+	// Container parse must isolate the failure as a per-session SourceError.
 	outcome, err := vsCopilotParseContainerOutcome(t.Context(), sourceset.MultiSessionSource{
 		Root:      dir,
 		Container: tracePath,
 	}, parser.ParseRequest{Machine: "local"})
 	require.NoError(t, err)
-	assert.True(t, outcome.ResultSetComplete)
-	assert.Empty(t, outcome.SourceErrors)
-	require.Len(t, outcome.Results, 1)
-	require.Len(t, outcome.Results[0].Result.Messages, 1)
-	assert.Empty(t, outcome.Results[0].Result.Messages[0].ToolCalls)
+	assert.False(t, outcome.ResultSetComplete)
+	require.Len(t, outcome.SourceErrors, 1)
+	require.ErrorIs(t, outcome.SourceErrors[0].Err, errVSCopilotDamagedID)
+	assert.Empty(t, outcome.Results)
 }
 
 func TestWriteVisualStudioCopilotConversationJSONLPreservesRawInvalidUTF8IDs(t *testing.T) {
@@ -233,15 +223,12 @@ func TestWriteVisualStudioCopilotConversationJSONLPreservesRawInvalidUTF8IDs(t *
 	assert.True(t, bytes.Contains(exported, []byte("c-\xfe")))
 	assert.NotContains(t, string(exported), convB)
 
-	// Parsing the filtered export must keep the clean user prompt and still
-	// reject the damaged tool calls rather than collapsing them to c-\ufffd.
+	// Parsing the filtered export must reject the damaged tool calls rather
+	// than collapsing them to c-\ufffd or silently dropping the reply.
 	exportedPath := filepath.Join(t.TempDir(), "filtered_VSGitHubCopilot_traces.jsonl")
 	require.NoError(t, os.WriteFile(exportedPath, exported, 0o644))
-	sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), exportedPath, convA, "proj", "local")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	require.Len(t, msgs, 1)
-	assert.Empty(t, msgs[0].ToolCalls)
+	_, _, err := parseVisualStudioCopilotConversation(t.Context(), exportedPath, convA, "proj", "local")
+	require.ErrorIs(t, err, errVSCopilotDamagedID)
 }
 
 func TestWriteVisualStudioCopilotConversationJSONLRejectsDuplicateContainerMembers(t *testing.T) {

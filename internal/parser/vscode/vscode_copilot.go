@@ -47,17 +47,56 @@ func (m jsonMillis) Time() time.Time {
 	return time.UnixMilli(int64(m))
 }
 
+// VSCodeRequestID decodes a requestId field while deferring strict UTF-8 /
+// surrogate validation until ParseVSCodeCopilotData checks whether the target
+// agent persists RequestID into message SourceUUIDs (VS Code Copilot and
+// Positron do; Windsurf ignores RequestID).
+type VSCodeRequestID struct {
+	Value string
+	err   error
+}
+
+// UnmarshalJSONFrom decodes a JSON string into Value and records any strict
+// UTF-8 or lone-surrogate error for agents that persist RequestID.
+func (id *VSCodeRequestID) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	var strict jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &strict); err != nil {
+		if !errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return err
+		}
+		id.err = err
+		return jsonutil.Unmarshal(raw, &id.Value)
+	}
+	id.Value = string(strict)
+	id.err = nil
+	return nil
+}
+
+// MarshalJSONTo writes Value as a JSON string.
+func (id VSCodeRequestID) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteToken(jsontext.String(id.Value))
+}
+
+// Validate returns any strict identifier error recorded during unmarshaling.
+func (id VSCodeRequestID) Validate() error {
+	return id.err
+}
+
 // VSCodeCopilotRequest is one turn (user prompt + response).
 type VSCodeCopilotRequest struct {
-	IsSystemInitiated bool                  `json:"isSystemInitiated"`
-	RequestID         jsonutil.StrictString `json:"requestId"`
-	Message           VSCodeCopilotMessage  `json:"message"`
-	Response          []jsontext.Value      `json:"response"`
-	Agent             *vscodeCopilotAgent   `json:"agent,omitempty"`
-	ModelID           string                `json:"modelId"`
-	Timestamp         jsonMillis            `json:"timestamp"`
-	Result            *vscodeCopilotResult  `json:"result,omitempty"`
-	FollowUps         []jsontext.Value      `json:"followups,omitempty"`
+	IsSystemInitiated bool                 `json:"isSystemInitiated"`
+	RequestID         VSCodeRequestID      `json:"requestId"`
+	Message           VSCodeCopilotMessage `json:"message"`
+	Response          []jsontext.Value     `json:"response"`
+	Agent             *vscodeCopilotAgent  `json:"agent,omitempty"`
+	ModelID           string               `json:"modelId"`
+	Timestamp         jsonMillis           `json:"timestamp"`
+	Result            *vscodeCopilotResult `json:"result,omitempty"`
+	FollowUps         []jsontext.Value     `json:"followups,omitempty"`
 }
 
 // VSCodeCopilotMessage is the user prompt.
@@ -229,9 +268,14 @@ func ParseVSCodeCopilotData(
 
 	for _, req := range session.Requests {
 		userUUID, assistantUUID := "", ""
-		if req.RequestID != "" && (agent == parser.AgentVSCodeCopilot || agent == parser.AgentPositron) {
-			userUUID = string(agent) + ":user:" + string(req.RequestID)
-			assistantUUID = string(agent) + ":assistant:" + string(req.RequestID)
+		if agent == parser.AgentVSCodeCopilot || agent == parser.AgentPositron {
+			if err := req.RequestID.Validate(); err != nil {
+				return nil, nil, fmt.Errorf("unmarshal %s: %w", path, err)
+			}
+			if req.RequestID.Value != "" {
+				userUUID = string(agent) + ":user:" + req.RequestID.Value
+				assistantUUID = string(agent) + ":assistant:" + req.RequestID.Value
+			}
 		}
 		// User message
 		text := strings.TrimSpace(req.Message.Text)
