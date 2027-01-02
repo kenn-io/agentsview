@@ -1226,14 +1226,14 @@ func omnigentUsageEvents(
 		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 			return nil, fmt.Errorf("decoding omnigent session_usage: %w", err)
 		}
-		return nil, nil //nolint:nilerr // Syntactically invalid usage blobs fail soft.
+		return nil, nil
 	}
 	var usage struct {
 		omnigentTokenUsage
 		ByModel map[string]omnigentTokenUsage `json:"by_model"`
 	}
 	if jsonutil.Unmarshal([]byte(text), &usage) != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // Malformed usage payloads fail soft so catalog pricing applies.
 	}
 	if usage.omnigentTokenUsage == (omnigentTokenUsage{}) && len(usage.ByModel) == 0 {
 		return nil, nil
