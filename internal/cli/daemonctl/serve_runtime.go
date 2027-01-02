@@ -80,7 +80,12 @@ func (rt *ServeRuntime) beginDrain(ctx context.Context) (context.Context, func()
 		select {
 		case <-rt.syncDone:
 		case <-drain.Done():
-			log.Printf("scheduled remote sync shutdown: %v", drain.Err())
+			// HTTP shutdown may have exhausted the deadline after the pulls finished.
+			select {
+			case <-rt.syncDone:
+			default:
+				log.Printf("scheduled remote sync shutdown: %v", drain.Err())
+			}
 		}
 	}
 }

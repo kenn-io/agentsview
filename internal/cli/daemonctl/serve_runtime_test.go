@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func testBackendReadyConfig(ts *httptest.Server, token string) config.Config {
@@ -392,4 +393,42 @@ func TestServerShutdownDrainsScheduledSync(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestServerFailureCancelsScheduledSync(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := make(chan error, 1)
+		rt := &ServeRuntime{ServeErrCh: served}
+		saved := make(chan struct{})
+		rt.StartScheduledSync(t.Context(), []config.RemoteHost{{Interval: time.Minute}}, func(ctx context.Context, _ config.RemoteHost) {
+			<-ctx.Done()
+			time.Sleep(time.Second)
+			close(saved)
+		})
+		synctest.Wait()
+		served <- net.ErrClosed
+		err := WaitForServerRuntime(t.Context(), &server.Server{}, rt)
+		require.ErrorIs(t, err, net.ErrClosed)
+		select {
+		case <-saved:
+		default:
+			t.Fatal("server returned before the scheduled pull saved progress")
+		}
+	})
+}
+
+func TestHTTPDrainTimeoutDoesNotBlameFinishedSync(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	synctest.Test(t, func(t *testing.T) {
+		rt := &ServeRuntime{}
+		rt.StartScheduledSync(t.Context(), []config.RemoteHost{{Interval: time.Minute}}, func(ctx context.Context, _ config.RemoteHost) {
+			<-ctx.Done()
+		})
+		drain, finish := rt.beginDrain(t.Context())
+		<-rt.syncDone
+		<-drain.Done()
+		finish()
+		assert.NotContains(t, logs.String(), "scheduled remote sync shutdown")
+	})
 }
