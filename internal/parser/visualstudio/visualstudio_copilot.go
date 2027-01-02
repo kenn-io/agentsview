@@ -144,9 +144,9 @@ func (a *vsCopilotTraceAttr) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			var strict jsonutil.StrictString
 			if err := jsonutil.Unmarshal(raw.Value.StringValue, &strict); err != nil {
 				a.strictIDErr = err
-				return nil
+			} else {
+				a.Value.StringValue = string(strict)
 			}
-			a.Value.StringValue = string(strict)
 		case "gen_ai.input.messages", "gen_ai.output.messages":
 			if raw.Value.StringValue.IsValid() {
 				if err := jsonutil.Unmarshal(raw.Value.StringValue, &a.Value.StringValue); err != nil {
@@ -1028,7 +1028,7 @@ func visualStudioCopilotAppendChatOutput(
 // entry, keeping genuinely distinct turns separate.
 func visualStudioCopilotChatOutputIdentity(span vsCopilotSpan, content string) string {
 	if span.TraceID != "" || span.SpanID != "" {
-		return "id:" + string(span.TraceID) + ":" + string(span.SpanID)
+		return "id:" + span.TraceID + ":" + span.SpanID
 	}
 	return "content:" + content
 }
@@ -1272,7 +1272,7 @@ func visualStudioCopilotToolEmission(
 ) (vsCopilotSpan, string) {
 	if span.attrMap["gen_ai.tool.name"] == "" ||
 		span.attrMap["gen_ai.tool.call.id"] == "" {
-		return span, "span:" + string(span.TraceID) + ":" + string(span.SpanID)
+		return span, "span:" + span.TraceID + ":" + span.SpanID
 	}
 	id := span.attrMap["gen_ai.tool.call.id"]
 	if best, ok := preferred[id]; ok {

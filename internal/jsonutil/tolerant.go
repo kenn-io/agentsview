@@ -101,7 +101,7 @@ func copySanitizedJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error 
 			key string
 			val jsontext.Value
 		}
-		var members []member
+		members := make([]member, 0)
 		index := make(map[string]int)
 		for dec.PeekKind() != '}' {
 			keyTok, err := dec.ReadToken()
