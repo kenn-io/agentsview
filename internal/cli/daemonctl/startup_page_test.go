@@ -53,7 +53,7 @@ func TestServeStartupPageNamesTheStepThenHandsOverThePort(t *testing.T) {
 
 	status, body = startupGet(t, url+"/sessions/abc", "text/html,application/xhtml+xml")
 	assert.Equal(t, http.StatusServiceUnavailable, status)
-	assert.Contains(t, body, "Updating database indexes")
+	assert.Contains(t, body, `<span id="step" role="status">Updating database indexes</span>`)
 
 	stop()
 	app := &http.Server{
