@@ -1,8 +1,10 @@
 package zed
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -296,6 +298,10 @@ func buildZedParseResult(
 		return parser.ParseResult{}, false
 	}
 
+	if err := validateZedToolIDs(payload); err != nil {
+		return parser.ParseResult{}, false
+	}
+
 	var doc map[string]any
 	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
 		return parser.ParseResult{}, false
@@ -468,4 +474,79 @@ func zedMessageContent(v any) any {
 		return content
 	}
 	return v
+}
+
+type zedIDWalkMode uint8
+
+const (
+	zedIDWalkNormal zedIDWalkMode = iota
+	zedIDWalkToolUse
+	zedIDWalkToolResults
+)
+
+// validateZedToolIDs rejects raw invalid UTF-8 bytes or lone UTF-16 surrogates
+// in ToolUse.id values and tool_results map keys before tolerant decoding maps
+// distinct damaged identifiers to U+FFFD and misattributes tool results.
+func validateZedToolIDs(payload []byte) error {
+	dec := jsonutil.NewDecoder(bytes.NewReader(payload))
+	return walkZedToolIDs(dec, zedIDWalkNormal)
+}
+
+func walkZedToolIDs(dec *jsontext.Decoder, mode zedIDWalkMode) error {
+	switch dec.PeekKind() {
+	case '{':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		for dec.PeekKind() != '}' {
+			rawKey, err := dec.ReadValue()
+			if err != nil {
+				return err
+			}
+			if mode == zedIDWalkToolResults && !rawKey.IsValid() {
+				return jsonutil.ErrInvalidStrictString
+			}
+			var key string
+			if err := jsonutil.Unmarshal(rawKey, &key); err != nil {
+				return err
+			}
+			switch {
+			case mode == zedIDWalkToolUse && key == "id" && dec.PeekKind() == '"':
+				rawVal, err := dec.ReadValue()
+				if err != nil {
+					return err
+				}
+				if !rawVal.IsValid() {
+					return jsonutil.ErrInvalidStrictString
+				}
+			case key == "ToolUse" && dec.PeekKind() == '{':
+				if err := walkZedToolIDs(dec, zedIDWalkToolUse); err != nil {
+					return err
+				}
+			case key == "tool_results" && dec.PeekKind() == '{':
+				if err := walkZedToolIDs(dec, zedIDWalkToolResults); err != nil {
+					return err
+				}
+			default:
+				if err := walkZedToolIDs(dec, zedIDWalkNormal); err != nil {
+					return err
+				}
+			}
+		}
+		_, err := dec.ReadToken()
+		return err
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		for dec.PeekKind() != ']' {
+			if err := walkZedToolIDs(dec, zedIDWalkNormal); err != nil {
+				return err
+			}
+		}
+		_, err := dec.ReadToken()
+		return err
+	default:
+		return dec.SkipValue()
+	}
 }

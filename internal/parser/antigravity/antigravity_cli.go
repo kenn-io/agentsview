@@ -1804,8 +1804,8 @@ type agyStep struct {
 }
 
 type agyStepMetadata struct {
-	CreatedAt   string `json:"createdAt"`
-	ExecutionID string `json:"executionId"`
+	CreatedAt   string                `json:"createdAt"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
 }
 
 type agyUserInput struct {
@@ -1819,9 +1819,9 @@ type agyPlannerResponse struct {
 }
 
 type agyToolCall struct {
-	Name          string `json:"name"`
-	ArgumentsJSON string `json:"argumentsJson"`
-	ID            string `json:"id"`
+	Name          string                `json:"name"`
+	ArgumentsJSON string                `json:"argumentsJson"`
+	ID            jsonutil.StrictString `json:"id"`
 }
 
 type agyRunCommand struct {
@@ -2102,7 +2102,7 @@ func parseAntigravityCLITrajectory(
 			var toolHeaders []string
 
 			for _, tc := range pr.ToolCalls {
-				call := parser.AntigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
+				call := parser.AntigravityToolCall(string(tc.ID), tc.Name, tc.ArgumentsJSON)
 				toolCalls = append(toolCalls, call)
 				toolHeaders = append(toolHeaders, parser.FormatToolHeader(call.Category, parser.AgyToolDetail(call)))
 			}
@@ -2138,7 +2138,7 @@ func parseAntigravityCLITrajectory(
 			"CORTEX_STEP_TYPE_LIST_DIRECTORY",
 			"CORTEX_STEP_TYPE_ERROR_MESSAGE":
 
-			tuid := step.Metadata.ExecutionID
+			tuid := string(step.Metadata.ExecutionID)
 			if tuid == "" {
 				continue
 			}

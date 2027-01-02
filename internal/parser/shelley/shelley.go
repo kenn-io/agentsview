@@ -75,17 +75,17 @@ type shelleyLLMMessage struct {
 
 // shelleyContent mirrors the serialized llm.Content block.
 type shelleyContent struct {
-	ID         string           `json:"ID"`
-	Type       int              `json:"Type"`
-	Text       string           `json:"Text"`
-	Thinking   string           `json:"Thinking"`
-	ToolName   string           `json:"ToolName"`
-	ToolInput  jsontext.Value   `json:"ToolInput"`
-	ToolUseID  string           `json:"ToolUseID"`
-	ToolError  bool             `json:"ToolError"`
-	ToolResult []shelleyContent `json:"ToolResult"`
-	Title      string           `json:"Title"`
-	URL        string           `json:"URL"`
+	ID         jsonutil.StrictString `json:"ID"`
+	Type       int                   `json:"Type"`
+	Text       string                `json:"Text"`
+	Thinking   string                `json:"Thinking"`
+	ToolName   string                `json:"ToolName"`
+	ToolInput  jsontext.Value        `json:"ToolInput"`
+	ToolUseID  jsonutil.StrictString `json:"ToolUseID"`
+	ToolError  bool                  `json:"ToolError"`
+	ToolResult []shelleyContent      `json:"ToolResult"`
+	Title      string                `json:"Title"`
+	URL        string                `json:"URL"`
 }
 
 // shelleyUsage mirrors the serialized llm.Usage stored in
@@ -576,7 +576,7 @@ func decodeShelleyMessage(
 				case shelleyContentToolUse, shelleyContentServerToolUse:
 					if c.ToolName != "" {
 						toolCalls = append(toolCalls, parser.ParsedToolCall{
-							ToolUseID: c.ID,
+							ToolUseID: string(c.ID),
 							ToolName:  c.ToolName,
 							Category:  parser.NormalizeToolCategory(c.ToolName),
 							InputJSON: shelleyToolInput(c.ToolInput),
@@ -585,7 +585,7 @@ func decodeShelleyMessage(
 				case shelleyContentToolResult, shelleyContentWebSearchToolResult:
 					text := shelleyToolResultText(c.ToolResult)
 					toolResults = append(toolResults, parser.ParsedToolResult{
-						ToolUseID:     c.ToolUseID,
+						ToolUseID:     string(c.ToolUseID),
 						ContentRaw:    stringutil.QuoteJSON(text),
 						ContentLength: len(text),
 					})

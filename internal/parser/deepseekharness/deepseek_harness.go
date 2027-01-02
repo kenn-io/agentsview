@@ -809,7 +809,7 @@ func deepSeekHarnessToolCallData(
 	if err != nil {
 		return deepSeekHarnessTurnStep{}, "", err
 	}
-	callID, callIDErr := deepSeekHarnessRequiredString(fields, "callId")
+	callID, callIDErr := deepSeekHarnessRequiredStrictString(fields, "callId")
 	name, nameErr := deepSeekHarnessRequiredString(fields, "name")
 	_, argumentsErr := deepSeekHarnessRequiredString(fields, "arguments")
 	if callIDErr != nil || nameErr != nil || argumentsErr != nil || callID == "" || name == "" {
@@ -1055,7 +1055,7 @@ func deepSeekHarnessMessageEnvelope(
 	if err != nil {
 		return deepSeekHarnessEnvelope{}, errors.New("message is not an object")
 	}
-	id, err := deepSeekHarnessRequiredString(fields, "id")
+	id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 	if err != nil || id == "" {
 		return deepSeekHarnessEnvelope{}, errors.New("message has invalid id")
 	}
@@ -1222,7 +1222,14 @@ func normalizeDeepSeekHarnessContentImages(
 			block = jsontext.Value(stringutil.JSONObject(
 				[2]string{"text", "[" + blockType + "]"}, [2]string{"type", "text"},
 			))
+		case "tool-call":
+			if _, err := deepSeekHarnessRequiredStrictString(fields, "id"); err != nil {
+				return nil, errors.New("tool-call block has invalid id")
+			}
 		case "tool-result":
+			if _, err := deepSeekHarnessRequiredStrictString(fields, "toolCallId"); err != nil {
+				return nil, errors.New("tool-result block has invalid toolCallId")
+			}
 			content, ok := fields["content"]
 			if !ok {
 				return nil, errors.New("tool-result block has no content")
@@ -1290,12 +1297,16 @@ func deepSeekHarnessToolResultData(
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result source is not an object")
 	}
-	sourceCallID, err := deepSeekHarnessRequiredString(sourceFields, "callId")
+	sourceCallID, err := deepSeekHarnessRequiredStrictString(sourceFields, "callId")
 	if err != nil || sourceCallID == "" {
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result source has invalid callId")
 	}
 	if role == "tool" {
+		if _, err := deepSeekHarnessRequiredStrictString(messageFields, "toolCallId"); err != nil {
+			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
+				errors.New("tool result has invalid toolCallId")
+		}
 		block := map[string]any{"type": "tool-result", "toolCallId": messageFields["toolCallId"], "content": content}
 		if rawIsError, ok := messageFields["isError"]; ok {
 			block["isError"] = rawIsError
@@ -1404,7 +1415,7 @@ func deepSeekHarnessCompactionUsage(
 	if err != nil {
 		return "", nil, errors.New("compaction summary data is not an object")
 	}
-	compactionID, err := deepSeekHarnessRequiredString(fields, "compactionId")
+	compactionID, err := deepSeekHarnessRequiredStrictString(fields, "compactionId")
 	if err != nil || compactionID == "" {
 		return "", nil, errors.New("compaction summary has invalid compactionId")
 	}
@@ -1543,7 +1554,7 @@ func applyDeepSeekHarnessChunk(
 		if err != nil {
 			return err
 		}
-		id, err := deepSeekHarnessRequiredString(fields, "id")
+		id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 		if err != nil || id == "" {
 			return errors.New("tool-call delta has invalid id")
 		}

@@ -638,3 +638,30 @@ func TestAntigravityDialogueTextAcrossPaths(t *testing.T) {
 		assert.Equal(t, new("legacy prompt"), msgs[1].DialogueText)
 	})
 }
+
+func TestAntigravityCLITrajectoryRejectsDamagedToolCallIDs(t *testing.T) {
+	t.Parallel()
+	sidecarPath := filepath.Join(t.TempDir(), "damaged.trajectory.json")
+	mustWrite(t, sidecarPath, []byte(`{
+		"steps": [
+			{
+				"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+				"metadata": {"createdAt": "2026-05-20T10:00:01Z"},
+				"plannerResponse": {
+					"toolCalls": [
+						{"id": "c-\ud83d", "name": "view_file", "argumentsJson": "{}"},
+						{"id": "c-\ud83e", "name": "run_command", "argumentsJson": "{}"}
+					]
+				}
+			},
+			{
+				"type": "CORTEX_STEP_TYPE_VIEW_FILE",
+				"metadata": {"createdAt": "2026-05-20T10:00:02Z", "executionId": "c-\ud83d"},
+				"viewFile": {"content": "READ OUTPUT"}
+			}
+		]
+	}`))
+
+	_, err := parseAntigravityCLITrajectory(sidecarPath, nil)
+	require.Error(t, err)
+}

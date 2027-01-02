@@ -16,27 +16,27 @@ import (
 // codexCloudItem holds every item field the mapping reads. Fields absent
 // from an item type stay zero.
 type codexCloudItem struct {
-	ID               string           `json:"id"`
-	Type             string           `json:"type"`
-	Status           jsontext.Value   `json:"status"`
-	Text             string           `json:"text"`
-	Content          jsontext.Value   `json:"content"`
-	Summary          []string         `json:"summary"`
-	Command          jsontext.Value   `json:"command"`
-	Cwd              string           `json:"cwd"`
-	AggregatedOutput string           `json:"aggregatedOutput"`
-	ExitCode         *float64         `json:"exitCode"`
-	DurationMs       *float64         `json:"durationMs"`
-	Server           string           `json:"server"`
-	Tool             string           `json:"tool"`
-	Name             string           `json:"name"`
-	Arguments        jsontext.Value   `json:"arguments"`
-	Result           jsontext.Value   `json:"result"`
-	Error            jsontext.Value   `json:"error"`
-	Output           jsontext.Value   `json:"output"`
-	Query            string           `json:"query"`
-	Path             string           `json:"path"`
-	Changes          []codexCloudEdit `json:"changes"`
+	ID               jsonutil.StrictString `json:"id"`
+	Type             string                `json:"type"`
+	Status           jsontext.Value        `json:"status"`
+	Text             string                `json:"text"`
+	Content          jsontext.Value        `json:"content"`
+	Summary          []string              `json:"summary"`
+	Command          jsontext.Value        `json:"command"`
+	Cwd              string                `json:"cwd"`
+	AggregatedOutput string                `json:"aggregatedOutput"`
+	ExitCode         *float64              `json:"exitCode"`
+	DurationMs       *float64              `json:"durationMs"`
+	Server           string                `json:"server"`
+	Tool             string                `json:"tool"`
+	Name             string                `json:"name"`
+	Arguments        jsontext.Value        `json:"arguments"`
+	Result           jsontext.Value        `json:"result"`
+	Error            jsontext.Value        `json:"error"`
+	Output           jsontext.Value        `json:"output"`
+	Query            string                `json:"query"`
+	Path             string                `json:"path"`
+	Changes          []codexCloudEdit      `json:"changes"`
 }
 
 // codexCloudEdit is one fileChange entry, {path, kind, diff}, with its raw
@@ -167,7 +167,7 @@ func codexCloudItemMessages(
 // codexCloudToolCall returns the call and its result text for tool-like
 // items, and a generic call carrying the raw type name for anything else.
 func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedToolCall, string) {
-	call := parser.ParsedToolCall{ToolUseID: item.ID}
+	call := parser.ParsedToolCall{ToolUseID: string(item.ID)}
 	var result string
 	switch item.Type {
 	case "commandExecution":

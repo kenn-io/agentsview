@@ -114,8 +114,8 @@ func CursorIDEComposerExists(ctx context.Context, dbPath, composerID string) boo
 // cursorIDEComposerHeader is one entry of fullConversationHeadersOnly: the
 // bubble to look up and its rendered role, in transcript order.
 type cursorIDEComposerHeader struct {
-	BubbleID string `json:"bubbleId"`
-	Type     int    `json:"type"`
+	BubbleID jsonutil.StrictString `json:"bubbleId"`
+	Type     int                   `json:"type"`
 }
 
 type cursorIDEGitBranch struct {
@@ -352,10 +352,10 @@ func listCursorIDEComposerTokens(
 // separate call/result blocks, Cursor stores one tool invocation (input,
 // status, and output) inline on the assistant bubble that issued it.
 type cursorIDEToolFormerData struct {
-	ToolCallID string         `json:"toolCallId"`
-	Name       string         `json:"name"`
-	RawArgs    string         `json:"rawArgs"`
-	Result     jsontext.Value `json:"result,omitzero"`
+	ToolCallID jsonutil.StrictString `json:"toolCallId"`
+	Name       string                `json:"name"`
+	RawArgs    string                `json:"rawArgs"`
+	Result     jsontext.Value        `json:"result,omitzero"`
 }
 
 type cursorIDEBubble struct {
@@ -448,7 +448,7 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (parser.Par
 		tfd := bubble.ToolFormerData
 		msg.HasToolUse = true
 		msg.ToolCalls = []parser.ParsedToolCall{{
-			ToolUseID: tfd.ToolCallID,
+			ToolUseID: string(tfd.ToolCallID),
 			ToolName:  tfd.Name,
 			Category:  parser.NormalizeToolCategory(tfd.Name),
 			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(tfd.RawArgs)),
@@ -457,7 +457,7 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (parser.Par
 			quoted, err := jsonutil.Marshal(text)
 			if err == nil {
 				msg.ToolResults = []parser.ParsedToolResult{{
-					ToolUseID:     tfd.ToolCallID,
+					ToolUseID:     string(tfd.ToolCallID),
 					ContentLength: len(text),
 					ContentRaw:    string(quoted),
 				}}
@@ -606,7 +606,7 @@ func parseCursorIDEComposer(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		bubble, err := loadCursorIDEBubble(ctx, tx, composerID, header.BubbleID)
+		bubble, err := loadCursorIDEBubble(ctx, tx, composerID, string(header.BubbleID))
 		if err != nil {
 			return nil, err
 		}
@@ -643,7 +643,7 @@ func parseCursorIDEComposer(
 		// The bubble UUID is each message's stable identity; the engine's
 		// truncation guard compares it against the archived messages so a
 		// gap transcript can never drop archived content unnoticed.
-		msg.SourceUUID = header.BubbleID
+		msg.SourceUUID = string(header.BubbleID)
 		messages = append(messages, msg)
 	}
 	if len(messages) == 0 && !headerIncomplete {

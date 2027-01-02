@@ -419,3 +419,17 @@ func TestZedUserMentions(t *testing.T) {
 		assert.Equal(t, "explain "+tc.want+"!", zedUserText(blocks), tc.uri)
 	}
 }
+
+func TestZedRejectsDamagedToolCallAndResultIDs(t *testing.T) {
+	t.Parallel()
+
+	damagedCall := []byte(`{"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-\ud83d","name":"read","input":{}}},{"ToolUse":{"id":"c-\ud83e","name":"write","input":{}}}],"tool_results":{"c-\ud83d":{"output":"READ OUTPUT"}}}}]}`)
+	require.Error(t, validateZedToolIDs(damagedCall))
+
+	damagedResultKey := []byte(`{"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-1","name":"read","input":{}}}],"tool_results":{"c-\ud83d":{"output":"READ OUTPUT"}}}}]}`)
+	require.Error(t, validateZedToolIDs(damagedResultKey))
+
+	// Valid IDs with damaged body text still decode cleanly.
+	validIDsDamagedText := []byte(`{"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-1","name":"read","input":{"path":"a\ud83db"}}}],"tool_results":{"c-1":{"output":"bad \ud83d output"}}}}]}`)
+	require.NoError(t, validateZedToolIDs(validIDsDamagedText))
+}

@@ -31,11 +31,11 @@ type claudeStopHookSummary struct {
 		Command    string `json:"command"`
 		PromptText string `json:"promptText"`
 	} `json:"hookInfos"`
-	HookErrors            []string `json:"-"`
-	HookAdditionalContext []string `json:"hookAdditionalContext"`
-	PreventedContinuation *bool    `json:"preventedContinuation"`
-	StopReason            string   `json:"stopReason"`
-	ToolUseID             string   `json:"toolUseID"`
+	HookErrors            []string              `json:"-"`
+	HookAdditionalContext []string              `json:"hookAdditionalContext"`
+	PreventedContinuation *bool                 `json:"preventedContinuation"`
+	StopReason            string                `json:"stopReason"`
+	ToolUseID             jsonutil.StrictString `json:"toolUseID"`
 }
 
 // extractClaudeHookSuccess decodes the hook output payload of one
@@ -61,7 +61,7 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 		if !hasContent {
 			return claudeHookSuccess{}, false
 		}
-		return claudeHookSuccess{subtype: "stop_hook_summary", toolUseID: summary.ToolUseID, summary: &summary}, true
+		return claudeHookSuccess{subtype: "stop_hook_summary", toolUseID: string(summary.ToolUseID), summary: &summary}, true
 	}
 	attachment := gjson.Get(line, "attachment")
 	attachmentType := attachment.Get("type")

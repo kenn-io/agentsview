@@ -24,3 +24,28 @@ func TestDeepSeekHarnessRejectsDamagedParentAndSanitizesToolArgs(t *testing.T) {
 	assert.True(t, jsontext.Value(msg.ToolCalls[0].InputJSON).IsValid(), "InputJSON must be valid JSON: %s", msg.ToolCalls[0].InputJSON)
 	assert.Contains(t, msg.ToolCalls[0].InputJSON, "\ufffd")
 }
+
+func TestDeepSeekHarnessRejectsDamagedStreamedCallAndResultIDs(t *testing.T) {
+	t.Parallel()
+
+	resp := &deepSeekHarnessResponse{Blocks: map[int64]*deepSeekHarnessBlockState{}}
+	err := applyDeepSeekHarnessChunk(
+		resp,
+		jsontext.Value(`{"type":"tool-call-delta","index":0,"id":"c-\ud83d","name":"read","argumentsDelta":"{}"}`),
+		1700000000000,
+	)
+	require.Error(t, err)
+
+	_, _, _, _, err = deepSeekHarnessToolResultData(deepSeekHarnessEvent{
+		Type: "tool/result",
+		Seq:  1,
+		Time: 1700000000000,
+		Data: jsontext.Value(`{"turn":1,"step":1,"message":{"id":"m1","role":"tool","toolCallId":"c-\ud83d","source":{"kind":"tool","callId":"c-\ud83d"},"content":[{"type":"text","text":"READ OUTPUT"}]}}`),
+	})
+	require.Error(t, err)
+
+	_, err = normalizeDeepSeekHarnessContentImages(
+		jsontext.Value(`[{"type":"tool-result","toolCallId":"c-\ud83d","content":[{"type":"text","text":"READ OUTPUT"}]}]`),
+	)
+	require.Error(t, err)
+}

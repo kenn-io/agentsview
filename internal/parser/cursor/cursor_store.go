@@ -33,8 +33,8 @@ type cursorStoreTurn struct {
 }
 
 type cursorStoreMetaJSON struct {
-	AgentID          string `json:"agentId"`
-	LatestRootBlobID string `json:"latestRootBlobId"`
+	AgentID          jsonutil.StrictString `json:"agentId"`
+	LatestRootBlobID jsonutil.StrictString `json:"latestRootBlobId"`
 }
 
 type cursorStoreIndex struct {
@@ -237,7 +237,7 @@ func readCursorStoreTurns(
 	}
 
 	loader := newCursorStoreBlobLoader(ctx, tx)
-	rootData, ok := loader.load(meta.LatestRootBlobID)
+	rootData, ok := loader.load(string(meta.LatestRootBlobID))
 	if loader.err != nil {
 		return nil, fmt.Errorf(
 			"cursor store %s: reading selected root (latestRootBlobId=%s): %w",
@@ -348,7 +348,7 @@ func loadCursorStoreMeta(
 			errCursorStoreFormat, agentID,
 		)
 	}
-	if meta.AgentID != agentID {
+	if string(meta.AgentID) != agentID {
 		return cursorStoreMetaJSON{}, fmt.Errorf(
 			"%w: metadata agentId %q does not match %s",
 			errCursorStoreFormat, meta.AgentID, agentID,

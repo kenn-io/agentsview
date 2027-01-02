@@ -698,7 +698,7 @@ func expandDeepSeekHarnessPackedRow(
 	}
 	id, name := "", ""
 	if typeName == "tool-call-chunks" {
-		id, err = deepSeekHarnessRequiredString(data, "id")
+		id, err = deepSeekHarnessRequiredStrictString(data, "id")
 		if err != nil || id == "" {
 			return nil, errors.New("packed tool chunk has invalid id")
 		}
