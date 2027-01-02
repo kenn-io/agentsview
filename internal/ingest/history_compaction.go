@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/deepseektui"
@@ -78,7 +79,25 @@ func reconcileCompactedArchive(
 			start = unsyncedCopies(stored, segment, source[:last])
 		} else {
 			start = min(last, history.firstNew(archived, fresh, stored, source))
-			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
+			trimmed := repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)
+			if trimmed == 0 && !usageOnly && slices.ContainsFunc(archived[segment:], isUsageOnlyCompactionRow) {
+				// When switching a timestamped compaction archive (e.g. Kiro)
+				// from usage-only to full transcripts on a new summary, match
+				// textless archived replies against a usage-only projection of
+				// retained turns using timestamps so each retained turn restores
+				// full text once instead of duplicating its empty archived row.
+				usageOpts := options
+				usageOpts.ArchiveContent = config.ArchiveContentUsage
+				keptReplies := slices.DeleteFunc(slices.Clone(kept), func(m db.Message) bool {
+					return m.Role != "assistant"
+				})
+				if len(keptReplies) > 0 {
+					archUsageKeys := compactionKeys(candidate.Session, archived[segment:], usageOpts, false)
+					keptUsageKeys := compactionKeys(candidate.Session, keptReplies, usageOpts, false)
+					trimmed = repeatedTextlessRun(archived[segment:], keptReplies, archUsageKeys, keptUsageKeys)
+				}
+			}
+			frozen = archived[:len(archived)-trimmed]
 		}
 		live = fresh[start:]
 	}
@@ -114,6 +133,7 @@ func reconcileCompactedArchive(
 		}
 	}
 	priorOmittedPrompts := !usageOnly &&
+		slices.ContainsFunc(archived, isUsageOnlyCompactionRow) &&
 		(prior.Session.UserMessageCount > archivedUsers || prior.Session.MessageCount > len(archived))
 	if usageOnly || priorOmittedPrompts {
 		// Usage archives (and full archives restored from a prior usage-only
@@ -129,6 +149,9 @@ func reconcileCompactedArchive(
 		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
 		for _, m := range live {
 			if m.Timestamp == "" || priorEnd == nil || !SessionTimeAfter(&m.Timestamp, priorEnd) {
+				if m.IsCompactBoundary && !history.knows(last) {
+					total++
+				}
 				continue
 			}
 			total++
@@ -412,6 +435,36 @@ func isRepeat(run, segment []string) bool {
 // maxRepeatedRun limits the search for a repeated run. Agents keep far fewer
 // messages. An uploaded session could hold any number of equal ones.
 const maxRepeatedRun = 1000
+
+// isUsageOnlyCompactionRow reports whether an archived compaction row is a
+// textless usage-only assistant reply or compact boundary.
+func isUsageOnlyCompactionRow(m db.Message) bool {
+	if m.IsCompactBoundary {
+		return m.Content == ""
+	}
+	return m.Role == "assistant" && m.Content == "" && len(m.ToolCalls) == 0
+}
+
+// repeatedTextlessRun matches a suffix of textless archived replies against a
+// prefix of retained source replies using matching non-empty timestamps and
+// usage keys so switching a timestamped compaction archive from usage-only to
+// full transcripts restores retained turns once.
+func repeatedTextlessRun(archived, kept []db.Message, archivedKeys, keptKeys []string) int {
+	for n := min(len(archived), len(kept), maxRepeatedRun); n > 0; n-- {
+		start := len(archived) - n
+		if slices.Equal(archivedKeys[start:], keptKeys[:n]) &&
+			slices.EqualFunc(archived[start:], kept[:n], func(a, f db.Message) bool {
+				return isUsageOnlyCompactionRow(a) &&
+					a.Role == "assistant" &&
+					a.Timestamp != "" && f.Timestamp != "" &&
+					a.Timestamp == f.Timestamp &&
+					usagefacts.ParseTokenUsage(string(a.TokenUsage)) == usagefacts.ParseTokenUsage(string(f.TokenUsage))
+			}) {
+			return n
+		}
+	}
+	return 0
+}
 
 // repeatedRun returns how many messages at the end of the archive the kept
 // messages begin with. The source must hold all that the archive has of them,

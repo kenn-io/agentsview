@@ -1804,6 +1804,20 @@ func TestCopilotJournalEdgeCaseRegressions(t *testing.T) {
 		sess, err := database.GetSessionFull(ctx, sid)
 		require.NoError(t, err)
 		assert.Equal(t, 220, sess.TotalOutputTokens)
+		events, err := database.GetUsageEvents(ctx, sid)
+		require.NoError(t, err)
+		var receiptOutputs []int
+		var remainderOutputs []int
+		for _, ev := range events {
+			switch ev.Source {
+			case "usage-record":
+				receiptOutputs = append(receiptOutputs, ev.OutputTokens)
+			case "transcript-output-remainder":
+				remainderOutputs = append(remainderOutputs, ev.OutputTokens)
+			}
+		}
+		assert.ElementsMatch(t, []int{100, 50}, receiptOutputs)
+		assert.Equal(t, []int{70}, remainderOutputs)
 	})
 
 	t.Run("reply-only continuation after receipt-backed shutdown preserves reported charge", func(t *testing.T) {
@@ -2334,6 +2348,16 @@ func TestCopilotJournalEdgeCaseRegressions(t *testing.T) {
 			sess, err := database.GetSessionFull(ctx, sid)
 			require.NoError(t, err)
 			assert.Equal(t, 100, sess.TotalOutputTokens)
+			events, err := database.GetUsageEvents(ctx, sid)
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			assert.Equal(t, "shutdown", events[0].Source)
+			assert.Equal(t, "claude-sonnet-4-6", events[0].Model)
+			assert.Equal(t, 200, events[0].InputTokens)
+			assert.Equal(t, 100, events[0].OutputTokens)
+			require.NotNil(t, events[0].Cost)
+			assert.Equal(t, int64(30_000), events[0].Cost.Microdollars)
+			assert.Equal(t, parser.CopilotReportedCostSource, events[0].CostSource)
 		})
 
 		t.Run("late parent shutdown attributes pruned child nanoAIU cost to child and deducts from root", func(t *testing.T) {
@@ -2540,10 +2564,22 @@ func TestCopilotJournalEdgeCaseRegressions(t *testing.T) {
 		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-15", To: "2026-09-15"})
 		require.NoError(t, err)
 		assert.Equal(t, 150, daily.Totals.OutputTokens, "HistoryReplace with late parent shutdown must clear archived child fallback usage")
+		const childID = "copilot:replace-child-cover-1:subagent:sub-rc"
+		parentEvents, err := database.GetUsageEvents(ctx, "copilot:replace-child-cover-1")
+		require.NoError(t, err)
+		var shutdownOutput int
+		for _, ev := range parentEvents {
+			if ev.Source == "shutdown" {
+				shutdownOutput += ev.OutputTokens
+			}
+		}
+		assert.Equal(t, 150, shutdownOutput, "parent shutdown must retain 150 output tokens")
+		childMsgsBefore := syncenv.FetchMessages(t, database, childID)
+		require.Len(t, childMsgsBefore, 2)
+		assert.Empty(t, childMsgsBefore[1].TokenUsage, "HistoryReplace with late parent shutdown must clear child fallback usage before replay")
 
 		// Simulate an interruption between parent commit and child cleanup by restoring child fallback usage,
 		// then verify a subsequent truncated sync replays descendant cleanup even when parent is unchanged.
-		const childID = "copilot:replace-child-cover-1:subagent:sub-rc"
 		_, err = database.Writer().ExecContext(ctx,
 			`UPDATE messages SET token_usage = '{"output_tokens":50}', usage_output_tokens = 50 WHERE session_id = ? AND ordinal = 1`,
 			childID,
@@ -2654,5 +2690,667 @@ func TestCopilotJournalEdgeCaseRegressions(t *testing.T) {
 			assert.Equal(t, 240, storeIn, "corrected session-store input tokens must replace stale archived row")
 			assert.Equal(t, 90, storeOut, "corrected session-store output tokens must replace stale archived row")
 		})
+	})
+}
+
+func TestCopilotJournalRegressionFixes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("store request key stays stable when charged shutdown arrives after pruning predecessor", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "store-key-stable-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T10:00:00Z","data":{"sessionId":"store-key-stable-1"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-16T10:00:01Z","data":{"content":"P1"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-16T10:00:02Z","data":{"content":"A1","model":"claude-sonnet-4.6","outputTokens":50}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"store-key-stable-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+
+		storePath := filepath.Join(copilotDir, "session-store.db")
+		storeDB, err := sql.Open("sqlite3", storePath)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = storeDB.Close() })
+		_, err = storeDB.ExecContext(ctx, `
+			CREATE TABLE sessions (id TEXT PRIMARY KEY);
+			CREATE TABLE assistant_usage_events (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				session_id TEXT NOT NULL,
+				model TEXT NOT NULL,
+				input_tokens INTEGER NOT NULL,
+				output_tokens INTEGER NOT NULL,
+				cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT NOT NULL
+			);
+			INSERT INTO sessions(id) VALUES ('store-key-stable-1');
+			INSERT INTO assistant_usage_events(id, session_id, model, input_tokens, output_tokens, created_at)
+			VALUES (1, 'store-key-stable-1', 'claude-sonnet-4.6', 100, 50, '2026-09-16T10:00:02Z');
+		`)
+		require.NoError(t, err)
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:store-key-stable-1"
+
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T10:05:10Z","data":{"totalNanoAiu":3000000000,"modelMetrics":{}}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+
+		sess, err := database.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 50, sess.TotalOutputTokens)
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-16", To: "2026-09-16"})
+		require.NoError(t, err)
+		assert.Equal(t, 50, daily.Totals.OutputTokens)
+		usage, err := database.GetSessionUsage(ctx, sid, true)
+		require.NoError(t, err)
+		assert.Equal(t, int64(30_000), usage.Cost.Microdollars)
+	})
+
+	t.Run("skewed receipt and session-store row deduplicate whether store appears or disappears", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"store_appears", "store_disappears"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				database := dbtest.OpenTestDB(t)
+				copilotDir := t.TempDir()
+				engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+					Machine:   "local",
+				})
+
+				idSuffix := "skew-" + mode
+				sessDir := filepath.Join(copilotDir, "session-state", idSuffix)
+				require.NoError(t, os.MkdirAll(sessDir, 0o755))
+				seg1 := filepath.Join(sessDir, "events.1.jsonl")
+				head := filepath.Join(sessDir, "events.jsonl")
+				link := `{"type":"session.journal_link","timestamp":"2026-09-16T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"` + idSuffix + `","version":1}}` + "\n"
+				receiptLine := `{"type":"session.usage_record","id":"r-1","timestamp":"2026-09-16T10:05:01Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":50}}}` + "\n"
+				require.NoError(t, os.WriteFile(seg1, []byte(""+
+					`{"type":"session.start","timestamp":"2026-09-16T10:00:00Z","data":{"sessionId":"`+idSuffix+`"}}`+"\n"+
+					`{"type":"user.message","timestamp":"2026-09-16T10:00:01Z","data":{"content":"P1"}}`+"\n"+
+					`{"type":"assistant.message","timestamp":"2026-09-16T10:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":50}}`+"\n"), 0o644))
+				require.NoError(t, os.WriteFile(head, []byte(link+receiptLine), 0o644))
+
+				storePath := filepath.Join(copilotDir, "session-store.db")
+				createStore := func() *sql.DB {
+					sdb, err := sql.Open("sqlite3", storePath)
+					require.NoError(t, err)
+					t.Cleanup(func() { _ = sdb.Close() })
+					_, err = sdb.ExecContext(ctx, `
+						CREATE TABLE sessions (id TEXT PRIMARY KEY);
+						CREATE TABLE assistant_usage_events (
+							id INTEGER PRIMARY KEY AUTOINCREMENT,
+							session_id TEXT NOT NULL,
+							model TEXT NOT NULL,
+							input_tokens INTEGER NOT NULL,
+							output_tokens INTEGER NOT NULL,
+							cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+							cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+							reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+							created_at TEXT NOT NULL
+						);
+						INSERT INTO sessions(id) VALUES (?);
+						INSERT INTO assistant_usage_events(id, session_id, model, input_tokens, output_tokens, created_at)
+						VALUES (1, ?, 'gpt-5', 100, 50, '2026-09-16T10:05:02Z');
+					`, idSuffix, idSuffix)
+					require.NoError(t, err)
+					return sdb
+				}
+
+				if mode == "store_disappears" {
+					sdb := createStore()
+					require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+					require.NoError(t, sdb.Close())
+					require.NoError(t, os.Remove(storePath))
+				} else {
+					require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+					_ = createStore()
+				}
+
+				require.NoError(t, os.Remove(seg1))
+				require.NoError(t, engine.SyncSingleSessionContext(ctx, "copilot:"+idSuffix))
+
+				sess, err := database.GetSessionFull(ctx, "copilot:"+idSuffix)
+				require.NoError(t, err)
+				assert.Equal(t, 50, sess.TotalOutputTokens)
+			})
+		}
+	})
+
+	t.Run("restoring intermediate segment pairs earlier receipt with archived reply", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "restore-receipt-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg2 := filepath.Join(sessDir, "events.2.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		linkHead := `{"type":"session.journal_link","timestamp":"2026-09-16T11:10:00Z","data":{"previousFile":"events.2.jsonl","sessionId":"restore-receipt-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(linkHead+
+			`{"type":"assistant.message","timestamp":"2026-09-16T11:10:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":50}}`+"\n"), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:restore-receipt-1"
+
+		// Restore intermediate seg2 carrying the turn prompt and earlier receipt (with seg1 still missing).
+		require.NoError(t, os.WriteFile(seg2, []byte(""+
+			`{"type":"session.journal_link","timestamp":"2026-09-16T11:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"restore-receipt-1","version":1}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-16T11:09:45Z","data":{"content":"P1"}}`+"\n"+
+			`{"type":"session.usage_record","id":"r-restored","timestamp":"2026-09-16T11:09:50Z","data":{"usage":{"model":"gpt-5","inputTokens":120,"outputTokens":50}}}`+"\n"), 0o644))
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+
+		sess, err := database.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 50, sess.TotalOutputTokens)
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-16", To: "2026-09-16"})
+		require.NoError(t, err)
+		assert.Equal(t, 50, daily.Totals.OutputTokens)
+	})
+
+	t.Run("cleanly shortened predecessor removing child receipt supersedes overlapping parent shutdown", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "replace-child-receipt-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		parentLines := "" +
+			`{"type":"session.start","timestamp":"2026-09-16T12:00:00Z","data":{"sessionId":"replace-child-receipt-1"}}` + "\n" +
+			`{"type":"user.message","timestamp":"2026-09-16T12:00:01Z","data":{"content":"P1"}}` + "\n" +
+			`{"type":"assistant.message","timestamp":"2026-09-16T12:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":40}}` + "\n"
+		childLines := "" +
+			`{"type":"subagent.started","agentId":"sub-r","timestamp":"2026-09-16T12:00:03Z","data":{"toolCallId":"tc-r","agentDisplayName":"worker"}}` + "\n" +
+			`{"type":"user.message","agentId":"sub-r","timestamp":"2026-09-16T12:00:04Z","data":{"content":"C1"}}` + "\n" +
+			`{"type":"assistant.message","agentId":"sub-r","timestamp":"2026-09-16T12:00:05Z","data":{"content":"CA1","model":"gpt-5","outputTokens":60}}` + "\n" +
+			`{"type":"session.usage_record","id":"cr-1","agentId":"sub-r","timestamp":"2026-09-16T12:00:05Z","data":{"usage":{"model":"gpt-5","inputTokens":150,"outputTokens":60}}}` + "\n"
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T12:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"replace-child-receipt-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(seg1, []byte(parentLines+childLines), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+		require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+
+		// Rewrite seg1 without child lines (parent keeps all its messages -> HistoryReplace) and append inclusive shutdown.
+		require.NoError(t, os.WriteFile(seg1, []byte(parentLines), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T12:05:05Z","data":{"modelMetrics":{"gpt-5":{"usage":{"inputTokens":250,"outputTokens":100}}}}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-16", To: "2026-09-16"})
+		require.NoError(t, err)
+		assert.Equal(t, 100, daily.Totals.OutputTokens, "inclusive parent shutdown must not double-count archived child receipt")
+	})
+
+	t.Run("pruned child receipt and new child receipt both accumulate into first parent shutdown", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "child-first-sh-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T13:00:00Z","data":{"sessionId":"child-first-sh-1"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-16T13:00:01Z","data":{"content":"Main"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-16T13:00:02Z","data":{"content":"Delegating","model":"claude-sonnet-4.6","outputTokens":40}}`+"\n"+
+			`{"type":"subagent.started","agentId":"sub-c","timestamp":"2026-09-16T13:00:03Z","data":{"toolCallId":"tc-c","agentDisplayName":"worker"}}`+"\n"+
+			`{"type":"user.message","agentId":"sub-c","timestamp":"2026-09-16T13:00:04Z","data":{"content":"C1"}}`+"\n"+
+			`{"type":"assistant.message","agentId":"sub-c","timestamp":"2026-09-16T13:00:05Z","data":{"content":"CA1","model":"claude-sonnet-4.6","outputTokens":30}}`+"\n"+
+			`{"type":"session.usage_record","id":"cr-old","agentId":"sub-c","timestamp":"2026-09-16T13:00:05Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":100,"outputTokens":30,"copilotUsage":{"totalNanoAiu":1000000000}}}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T13:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"child-first-sh-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+		require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"assistant.message","agentId":"sub-c","timestamp":"2026-09-16T13:05:02Z","data":{"content":"CA2","model":"claude-sonnet-4.6","outputTokens":30}}`+"\n"+
+			`{"type":"session.usage_record","id":"cr-new","agentId":"sub-c","timestamp":"2026-09-16T13:05:02Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":100,"outputTokens":30,"copilotUsage":{"totalNanoAiu":2000000000}}}}`+"\n"+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T13:05:05Z","data":{"totalNanoAiu":5000000000,"modelMetrics":{}}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+
+		const rootID = "copilot:child-first-sh-1"
+		const childID = "copilot:child-first-sh-1:subagent:sub-c"
+		childUsage, err := database.GetSessionUsage(ctx, childID, true)
+		require.NoError(t, err)
+		assert.Equal(t, int64(30_000), childUsage.Cost.Microdollars, "child must receive both 10k pruned and 20k new microdollars")
+		rootUsage, err := database.GetSessionUsage(ctx, rootID, true)
+		require.NoError(t, err)
+		assert.Equal(t, int64(20_000), rootUsage.Cost.Microdollars, "root must deduct total 30k child cost from 50k shutdown")
+	})
+
+	t.Run("child-only continuation after split shutdown clears stale parent charge and supersedes parent shutdown tokens", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "child-cont-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T14:00:00Z","data":{"sessionId":"child-cont-1"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-16T14:00:01Z","data":{"content":"Main"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-16T14:00:02Z","data":{"content":"A1","model":"claude-sonnet-4.6","outputTokens":40}}`+"\n"+
+			`{"type":"session.usage_record","id":"pr-1","timestamp":"2026-09-16T14:00:02Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":100,"outputTokens":40,"copilotUsage":{"totalNanoAiu":1000000000}}}}`+"\n"+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T14:00:10Z","data":{"totalNanoAiu":2000000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":200,"outputTokens":100}}}}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T14:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"child-cont-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+		// Delete seg1 and append only a child receipt after the archived shutdown.
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"subagent.started","agentId":"sub-after","timestamp":"2026-09-16T14:05:01Z","data":{"toolCallId":"tc-after","agentDisplayName":"worker"}}`+"\n"+
+			`{"type":"user.message","agentId":"sub-after","timestamp":"2026-09-16T14:05:02Z","data":{"content":"C2"}}`+"\n"+
+			`{"type":"assistant.message","agentId":"sub-after","timestamp":"2026-09-16T14:05:03Z","data":{"content":"CA2","model":"claude-sonnet-4.6","outputTokens":60}}`+"\n"+
+			`{"type":"session.usage_record","id":"cr-after","agentId":"sub-after","timestamp":"2026-09-16T14:05:03Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":150,"outputTokens":60,"copilotUsage":{"totalNanoAiu":1000000000}}}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+
+		const rootID = "copilot:child-cont-1"
+		rootEvents, err := database.GetUsageEvents(ctx, rootID)
+		require.NoError(t, err)
+		for _, ev := range rootEvents {
+			assert.NotEqual(t, parser.CopilotReportedCostSource, ev.CostSource, "stale parent reported charge must clear after child-only continuation")
+			assert.NotEqual(t, "copilot-settled", ev.CostSource, "stale parent reported charge must clear after child-only continuation")
+		}
+	})
+
+	t.Run("distinct receipt event IDs with identical timestamp and tokens survive pruning", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "distinct-receipt-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T15:00:00Z","data":{"sessionId":"distinct-receipt-1"}}`+"\n"+
+			`{"type":"session.usage_record","id":"rcpt-1","timestamp":"2026-09-16T15:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":50}}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T15:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"distinct-receipt-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"session.usage_record","id":"rcpt-2","timestamp":"2026-09-16T15:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":50}}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+
+		sess, err := database.GetSessionFull(ctx, "copilot:distinct-receipt-1")
+		require.NoError(t, err)
+		assert.Equal(t, 100, sess.TotalOutputTokens)
+	})
+
+	t.Run("pruned model_change matches reply by event ID and recovers model on restore", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "model-change-id-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		seg1Content := "" +
+			`{"type":"session.start","timestamp":"2026-09-16T16:00:00Z","data":{"sessionId":"model-change-id-1"}}` + "\n" +
+			`{"type":"session.model_change","timestamp":"2026-09-16T16:00:00Z","data":{"newModel":"gpt-5"}}` + "\n"
+		headContent := "" +
+			`{"type":"session.journal_link","timestamp":"2026-09-16T16:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"model-change-id-1","version":1}}` + "\n" +
+			`{"type":"user.message","id":"u-1","timestamp":"2026-09-16T16:05:01Z","data":{"content":"P1"}}` + "\n" +
+			`{"type":"assistant.message","id":"a-1","timestamp":"2026-09-16T16:05:02Z","data":{"content":"A1","outputTokens":40}}` + "\n"
+		require.NoError(t, os.WriteFile(seg1, []byte(seg1Content), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(headContent), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:model-change-id-1"
+
+		// Prune seg1 so head reply loses inherited model, then append a second turn: must not duplicate a-1.
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(headContent+
+			`{"type":"user.message","id":"u-2","timestamp":"2026-09-16T16:06:01Z","data":{"content":"P2"}}`+"\n"+
+			`{"type":"assistant.message","id":"a-2","timestamp":"2026-09-16T16:06:02Z","data":{"content":"A2","outputTokens":30}}`+"\n"), 0o644))
+		engine.SyncAll(ctx, nil)
+		msgs := syncenv.FetchMessages(t, database, sid)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, "gpt-5", msgs[1].Model, "archived inherited model must survive pruned model_change")
+
+		// Restore seg1 and verify a-2 also recovers inherited model without duplication.
+		require.NoError(t, os.WriteFile(seg1, []byte(seg1Content), 0o644))
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+		msgs = syncenv.FetchMessages(t, database, sid)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, "gpt-5", msgs[1].Model)
+		assert.Equal(t, "gpt-5", msgs[3].Model)
+	})
+
+	t.Run("pre-chain checkpoint in intermediate segment preserves order and avoids duplication on restore", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "prechain-mid-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		seg2 := filepath.Join(sessDir, "events.2.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg2, []byte(""+
+			`{"type":"session.journal_link","timestamp":"2026-09-16T17:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"prechain-mid-1","version":1}}`+"\n"+
+			`{"type":"user.message","id":"u-pre","checkpoint":true,"timestamp":"2026-09-16T17:00:01Z","data":{"content":"Early prompt"}}`+"\n"+
+			`{"type":"user.message","id":"u-mid","timestamp":"2026-09-16T17:05:01Z","data":{"content":"Middle prompt"}}`+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(""+
+			`{"type":"session.journal_link","timestamp":"2026-09-16T17:10:00Z","data":{"previousFile":"events.2.jsonl","sessionId":"prechain-mid-1","version":1}}`+"\n"+
+			`{"type":"assistant.message","id":"a-pre","checkpoint":true,"timestamp":"2026-09-16T17:00:02Z","data":{"content":"Early answer","model":"gpt-5","outputTokens":25}}`+"\n"+
+			`{"type":"assistant.message","id":"a-head","timestamp":"2026-09-16T17:10:02Z","data":{"content":"Head answer","model":"gpt-5","outputTokens":35}}`+"\n"), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:prechain-mid-1"
+
+		msgs := syncenv.FetchMessages(t, database, sid)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, []string{"Early prompt", "Early answer", "Middle prompt", "Head answer"}, []string{
+			msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content,
+		})
+
+		// Restore seg1 carrying the original early turn and verify no duplication.
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T17:00:00Z","data":{"sessionId":"prechain-mid-1"}}`+"\n"+
+			`{"type":"user.message","id":"u-pre","timestamp":"2026-09-16T17:00:01Z","data":{"content":"Early prompt"}}`+"\n"+
+			`{"type":"assistant.message","id":"a-pre","timestamp":"2026-09-16T17:00:02Z","data":{"content":"Early answer","model":"gpt-5","outputTokens":25}}`+"\n"), 0o644))
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+		msgs = syncenv.FetchMessages(t, database, sid)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, []string{"Early prompt", "Early answer", "Middle prompt", "Head answer"}, []string{
+			msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content,
+		})
+	})
+
+	t.Run("usage-only to full upgrade preserves subagent link and omitted prompt counts across syncs", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		database.SetArchiveContent(config.ArchiveContentUsage)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "usage-subagent-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T18:00:00Z","data":{"sessionId":"usage-subagent-1"}}`+"\n"+
+			`{"type":"user.message","id":"u1","timestamp":"2026-09-16T18:00:01Z","data":{"content":"P1"}}`+"\n"+
+			`{"type":"assistant.message","id":"a1","timestamp":"2026-09-16T18:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":20}}`+"\n"), 0o644))
+		headBase := "" +
+			`{"type":"session.journal_link","timestamp":"2026-09-16T18:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"usage-subagent-1","version":1}}` + "\n" +
+			`{"type":"user.message","id":"u2","timestamp":"2026-09-16T18:05:01Z","data":{"content":"P2"}}` + "\n" +
+			`{"type":"assistant.message","id":"a2","timestamp":"2026-09-16T18:05:02Z","data":{"content":"Delegating","model":"gpt-5","outputTokens":30,"toolRequests":[{"toolCallId":"tc-u","name":"task","arguments":{"description":"work"}}]}}` + "\n" +
+			`{"type":"subagent.started","agentId":"sub-u","timestamp":"2026-09-16T18:05:03Z","data":{"toolCallId":"tc-u","agentDisplayName":"worker"}}` + "\n" +
+			`{"type":"user.message","agentId":"sub-u","timestamp":"2026-09-16T18:05:04Z","data":{"content":"Sub"}}` + "\n" +
+			`{"type":"assistant.message","agentId":"sub-u","timestamp":"2026-09-16T18:05:05Z","data":{"content":"SubDone","model":"gpt-5","outputTokens":10}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(headBase), 0o644))
+		require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:usage-subagent-1"
+
+		// Prune seg1, reopen as ArchiveContentFull, rebuild, then append a third turn.
+		require.NoError(t, os.Remove(seg1))
+		dbPath := database.Path()
+		require.NoError(t, database.Close())
+		fullDB, err := archivedb.Wrap(db.OpenWithArchiveContent(ctx, dbPath, config.ArchiveContentFull))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = fullDB.Close() })
+		fullEngine := sync.NewEngine(ctx, fullDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+		res := fullEngine.ResyncAll(ctx, nil)
+		require.False(t, res.Aborted)
+
+		msgs := syncenv.FetchMessages(t, fullDB, sid)
+		require.Len(t, msgs, 3, "a1 stub + u2 + a2 upgraded without duplicating a2")
+		assert.Equal(t, "Delegating", msgs[2].Content)
+		sess, err := fullDB.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 2, sess.UserMessageCount, "omitted P1 prompt must remain counted after upgrade")
+		assert.Equal(t, 4, sess.MessageCount)
+
+		// Append P3/A3 and verify omitted P1 count is still preserved across subsequent syncs.
+		require.NoError(t, os.WriteFile(head, []byte(headBase+
+			`{"type":"user.message","id":"u3","timestamp":"2026-09-16T18:06:01Z","data":{"content":"P3"}}`+"\n"+
+			`{"type":"assistant.message","id":"a3","timestamp":"2026-09-16T18:06:02Z","data":{"content":"A3","model":"gpt-5","outputTokens":15}}`+"\n"), 0o644))
+		fullEngine.SyncAll(ctx, nil)
+		sess, err = fullDB.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 3, sess.UserMessageCount, "omitted P1 prompt must stay counted across later syncs")
+		assert.Equal(t, 6, sess.MessageCount)
+	})
+
+	t.Run("full to usage-only policy switch aligns replies after pruned predecessor prompt", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "full-to-usage-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T19:00:00Z","data":{"sessionId":"full-to-usage-1"}}`+"\n"+
+			`{"type":"user.message","id":"u1","timestamp":"2026-09-16T19:00:01Z","data":{"content":"P1"}}`+"\n"+
+			`{"type":"assistant.message","id":"a1","timestamp":"2026-09-16T19:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":20}}`+"\n"), 0o644))
+		headBase := "" +
+			`{"type":"session.journal_link","timestamp":"2026-09-16T19:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"full-to-usage-1","version":1}}` + "\n" +
+			`{"type":"user.message","id":"u2","timestamp":"2026-09-16T19:05:01Z","data":{"content":"P2"}}` + "\n" +
+			`{"type":"assistant.message","id":"a2","timestamp":"2026-09-16T19:05:02Z","data":{"content":"A2","model":"gpt-5","outputTokens":30}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(headBase), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:full-to-usage-1"
+
+		require.NoError(t, os.Remove(seg1))
+		dbPath := database.Path()
+		require.NoError(t, database.Close())
+		usageDB, err := archivedb.Wrap(db.OpenWithArchiveContent(ctx, dbPath, config.ArchiveContentUsage))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = usageDB.Close() })
+		usageEngine := sync.NewEngine(ctx, usageDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+		require.NoError(t, os.WriteFile(head, []byte(headBase+
+			`{"type":"user.message","id":"u3","timestamp":"2026-09-16T19:06:01Z","data":{"content":"P3"}}`+"\n"+
+			`{"type":"assistant.message","id":"a3","timestamp":"2026-09-16T19:06:02Z","data":{"content":"A3","model":"gpt-5","outputTokens":40}}`+"\n"), 0o644))
+		usageEngine.SyncAll(ctx, nil)
+
+		sess, err := usageDB.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 90, sess.TotalOutputTokens, "full-to-usage switch must not duplicate a2")
+	})
+
+	t.Run("cleanly shortened usage-only predecessor removing prompt preserves prompt count", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		database.SetArchiveContent(config.ArchiveContentUsage)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "short-usage-prompt-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T20:00:00Z","data":{"sessionId":"short-usage-prompt-1"}}`+"\n"+
+			`{"type":"user.message","id":"u1","timestamp":"2026-09-16T20:00:01Z","data":{"content":"P1"}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T20:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"short-usage-prompt-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"user.message","id":"u2","timestamp":"2026-09-16T20:05:01Z","data":{"content":"P2"}}`+"\n"+
+			`{"type":"assistant.message","id":"a2","timestamp":"2026-09-16T20:05:02Z","data":{"content":"A2","model":"gpt-5","outputTokens":30}}`+"\n"), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:short-usage-prompt-1"
+
+		// Shorten seg1 to drop u1 while keeping session.start so chain still appears intact.
+		require.NoError(t, os.WriteFile(seg1, []byte(
+			`{"type":"session.start","timestamp":"2026-09-16T20:00:00Z","data":{"sessionId":"short-usage-prompt-1"}}`+"\n"), 0o644))
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+
+		sess, err := database.GetSessionFull(ctx, sid)
+		require.NoError(t, err)
+		assert.Equal(t, 2, sess.UserMessageCount, "shortened usage-only predecessor must not lose archived prompt count")
+	})
+
+	t.Run("remote contributor resync transfers deferred Copilot post-orphan work", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		remoteDir := t.TempDir()
+		remoteCfg := sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {remoteDir}},
+			Machine:   "remote-box",
+			IDPrefix:  "remote-box:",
+		}
+		remoteEngine := sync.NewEngine(ctx, database, remoteCfg)
+
+		sessDir := filepath.Join(remoteDir, "session-state", "contrib-post-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T21:00:00Z","data":{"sessionId":"contrib-post-1"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-16T21:00:01Z","data":{"content":"Main"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-16T21:00:02Z","data":{"content":"A1","model":"claude-sonnet-4.6","outputTokens":40}}`+"\n"+
+			`{"type":"subagent.started","agentId":"sub-rc","timestamp":"2026-09-16T21:00:03Z","data":{"toolCallId":"tc-rc","agentDisplayName":"worker"}}`+"\n"+
+			`{"type":"user.message","agentId":"sub-rc","timestamp":"2026-09-16T21:00:04Z","data":{"content":"C1"}}`+"\n"+
+			`{"type":"assistant.message","agentId":"sub-rc","timestamp":"2026-09-16T21:00:05Z","data":{"content":"CA1","model":"claude-sonnet-4.6","outputTokens":60}}`+"\n"+
+			`{"type":"session.usage_record","id":"cr-rc","agentId":"sub-rc","timestamp":"2026-09-16T21:00:05Z","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":150,"outputTokens":60,"copilotUsage":{"totalNanoAiu":1000000000}}}}`+"\n"), 0o644))
+		link := `{"type":"session.journal_link","timestamp":"2026-09-16T21:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"contrib-post-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+		require.Equal(t, 2, remoteEngine.SyncAll(ctx, nil).Synced)
+
+		// Prune seg1 and add late parent shutdown, then rebuild via host ResyncAllWithOptions with remote contributor.
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(head, []byte(link+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T21:05:05Z","data":{"totalNanoAiu":3000000000,"modelMetrics":{}}}`+"\n"), 0o644))
+		hostEngine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local"})
+		stats, err := hostEngine.ResyncAllWithOptions(ctx, nil, sync.RebuildOptions{
+			Contributors: []sync.RebuildContributor{{Name: "remote-box", Config: remoteCfg}},
+		})
+		require.NoError(t, err)
+		require.False(t, stats.Aborted)
+
+		const rootID = "remote-box:copilot:contrib-post-1"
+		const childID = "remote-box:copilot:contrib-post-1:subagent:sub-rc"
+		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, rootID))
+		childUsage, err := database.GetSessionUsage(ctx, childID, true)
+		require.NoError(t, err)
+		assert.Equal(t, int64(10_000), childUsage.Cost.Microdollars, "contributor rebuild must attribute pruned child cost")
+		rootUsage, err := database.GetSessionUsage(ctx, rootID, true)
+		require.NoError(t, err)
+		assert.Equal(t, int64(20_000), rootUsage.Cost.Microdollars, "contributor rebuild must deduct child cost from root")
+	})
+
+	t.Run("empty first-import incomplete head resolves without failing child promotion", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "empty-head-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(head, []byte(""+
+			`{"type":"session.journal_link","timestamp":"2026-09-16T22:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"empty-head-1","version":1}}`+"\n"+
+			`{"type":"subagent.started","agentId":"sub-only","timestamp":"2026-09-16T22:05:01Z","data":{"toolCallId":"tc-only","agentDisplayName":"worker"}}`+"\n"+
+			`{"type":"user.message","agentId":"sub-only","timestamp":"2026-09-16T22:05:02Z","data":{"content":"Only child"}}`+"\n"+
+			`{"type":"assistant.message","agentId":"sub-only","timestamp":"2026-09-16T22:05:03Z","data":{"content":"Child reply","model":"gpt-5","outputTokens":20}}`+"\n"), 0o644))
+
+		stats := engine.SyncAll(ctx, nil)
+		assert.Zero(t, stats.Failed, "empty incomplete parent placeholder must not fail source completion")
+		const childID = "copilot:empty-head-1:subagent:sub-only"
+		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, childID))
+	})
+
+	t.Run("archived model-specific shutdown suppresses fallback tokens for restored earlier reply", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {copilotDir}},
+			Machine:   "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "archived-sh-cover-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1 := filepath.Join(sessDir, "events.1.jsonl")
+		seg2 := filepath.Join(sessDir, "events.2.jsonl")
+		head := filepath.Join(sessDir, "events.jsonl")
+		require.NoError(t, os.WriteFile(seg1, []byte(""+
+			`{"type":"session.start","timestamp":"2026-09-16T23:00:00Z","data":{"sessionId":"archived-sh-cover-1"}}`+"\n"+
+			`{"type":"user.message","id":"u1","timestamp":"2026-09-16T23:00:01Z","data":{"content":"P1"}}`+"\n"+
+			`{"type":"assistant.message","id":"a1","timestamp":"2026-09-16T23:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":50}}`+"\n"+
+			`{"type":"session.shutdown","timestamp":"2026-09-16T23:00:10Z","data":{"modelMetrics":{"gpt-5":{"usage":{"inputTokens":200,"outputTokens":100}}}}}`+"\n"), 0o644))
+		link2 := `{"type":"session.journal_link","timestamp":"2026-09-16T23:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"archived-sh-cover-1","version":1}}` + "\n"
+		linkHead := `{"type":"session.journal_link","timestamp":"2026-09-16T23:10:00Z","data":{"previousFile":"events.2.jsonl","sessionId":"archived-sh-cover-1","version":1}}` + "\n"
+		require.NoError(t, os.WriteFile(seg2, []byte(link2), 0o644))
+		require.NoError(t, os.WriteFile(head, []byte(linkHead), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		const sid = "copilot:archived-sh-cover-1"
+
+		// Remove seg1 (which held the model-specific shutdown) and restore a pre-shutdown reply in seg2.
+		require.NoError(t, os.Remove(seg1))
+		require.NoError(t, os.WriteFile(seg2, []byte(link2+
+			`{"type":"user.message","id":"u-pre","timestamp":"2026-09-16T23:00:04Z","data":{"content":"P1b"}}`+"\n"+
+			`{"type":"assistant.message","id":"a-pre","timestamp":"2026-09-16T23:00:05Z","data":{"content":"A1b","model":"gpt-5","outputTokens":50}}`+"\n"), 0o644))
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-16", To: "2026-09-16"})
+		require.NoError(t, err)
+		assert.Equal(t, 100, daily.Totals.OutputTokens, "archived model-specific shutdown must cover restored pre-shutdown reply")
 	})
 }

@@ -1795,10 +1795,13 @@ type CodexMessageOrigin struct {
 	TurnContext int
 }
 
-// CopilotChildRequestCost records a single per-request nano-AIU charge
-// attributed to a Copilot subagent in the current parse.
+// CopilotChildRequestCost records a single per-request receipt or store entry
+// attributed to a Copilot subagent in the current parse (including zero-charge
+// entries so parent reconciliation shares child receipt and store provenance).
 type CopilotChildRequestCost struct {
 	SessionID  string
+	Source     string
+	DedupKey   string
 	OccurredAt string
 	NanoAIU    int64
 }

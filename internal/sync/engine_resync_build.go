@@ -364,6 +364,8 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 	e.writer.ArchiveStore = origDB
+	e.writer.ResetPendingCopilotPostOrphanWork()
+	defer e.writer.ResetPendingCopilotPostOrphanWork()
 	longerArchived := &gosync.Map{}
 	e.writer.LongerArchived = longerArchived
 	defer func() { e.writer.LongerArchived = nil }()
@@ -592,6 +594,7 @@ func (e *Engine) resyncBuildLocked(
 				}
 			}
 		}
+		e.writer.AbsorbPendingCopilotPostOrphanWork(contributorEngine.writer)
 		contributorEngine.Close()
 		if contributor.Finished != nil {
 			contributor.Finished(contributorStats, nil)

@@ -22,6 +22,7 @@ const (
 	OK Verdict = iota
 	sessionWritePreserved
 	sessionWritePreservedResolved
+	sessionWriteEmptyResolved
 	sessionWritePreservedNeedsFullReparse
 	sessionWritePreservedFromArchive
 	SessionWriteCwdFiltered
@@ -172,7 +173,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		len(history.Candidate.Messages) == 0 &&
 		len(history.Candidate.Parsed.UsageEvents) == 0 &&
 		history.Action != ingest.HistoryPreserve {
-		return preparedSessionWrite{}, sessionWritePreservedResolved, nil
+		return preparedSessionWrite{}, sessionWriteEmptyResolved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(w.ArchiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {

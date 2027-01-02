@@ -342,6 +342,50 @@ func TestKiroUsageOnlyToFullPolicySwitchPreservesPromptCounts(t *testing.T) {
 	require.Equal(t, 7, prepared.Session.MessageCount)
 }
 
+func TestKiroCompactionUsageOnlyToFullUpgradeDoesNotDuplicateRetainedTurn(t *testing.T) {
+	t.Parallel()
+	reply1 := compactionRow("assistant", "", 0)
+	reply1.Timestamp = "2026-06-01T10:00:02Z"
+	reply2 := compactionRow("assistant", "", 0)
+	reply2.Timestamp = "2026-06-01T10:01:02Z"
+	priorStart := "2026-06-01T10:00:01Z"
+	priorEnd := "2026-06-01T10:01:02Z"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:               "kiro:usage-to-full-compact",
+			Agent:            string(parser.AgentKiro),
+			MessageCount:     4,
+			UserMessageCount: 2,
+			StartedAt:        &priorStart,
+			EndedAt:          &priorEnd,
+		},
+		Messages: []db.Message{reply1, reply2},
+	}
+
+	summary := compactionSummary("Compacted summary", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	keptUser := compactionRow("user", "Second question", 0)
+	keptUser.Timestamp = "2026-06-01T10:01:01Z"
+	keptReply := compactionRow("assistant", "Second answer", 0)
+	keptReply.Timestamp = "2026-06-01T10:01:02Z"
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-to-full-compact", Agent: string(parser.AgentKiro), MessageCount: 3, UserMessageCount: 1},
+		Messages: []db.Message{summary, keptUser, keptReply},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, prior, opts)
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, result.Action)
+	// Archived reply1 (10:00:02Z) stays before the summary; archived empty reply2
+	// (10:01:02Z) must be replaced by the retained full turn 2, not duplicated.
+	require.Len(t, result.Candidate.Messages, 4)
+	require.Equal(t, "2026-06-01T10:00:02Z", result.Candidate.Messages[0].Timestamp)
+	require.True(t, result.Candidate.Messages[1].IsCompactBoundary)
+	require.Equal(t, "Second question", result.Candidate.Messages[2].Content)
+	require.Equal(t, "Second answer", result.Candidate.Messages[3].Content)
+	require.Equal(t, 2, result.Candidate.Session.UserMessageCount)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {

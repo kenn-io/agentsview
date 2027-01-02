@@ -53,6 +53,7 @@ var copilotUsageBasedPricingStartedAt = time.Date(
 
 type copilotRequest struct {
 	parser.ParsedUsageEvent
+	eventID        string
 	messagesBefore int
 	agentID        string
 	nanoAIU        int64
@@ -214,9 +215,11 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string, in
 				msgsBefore = len(child.messages)
 			}
 			b.usageRecords = append(b.usageRecords, copilotRequest{
-				ParsedUsageEvent: event, agentID: agentID,
-				messagesBefore: msgsBefore,
-				nanoAIU:        data.Get("usage.copilotUsage.totalNanoAiu").Int(),
+				ParsedUsageEvent: event,
+				eventID:          strings.Clone(gjson.Get(line, "id").Str),
+				agentID:          agentID,
+				messagesBefore:   msgsBefore,
+				nanoAIU:          data.Get("usage.copilotUsage.totalNanoAiu").Int(),
 			})
 			b.receiptAfterReportedCost = true
 		}
@@ -1449,14 +1452,17 @@ func (p *copilotProvider) parseJournalSegments(
 	}
 	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
 	allowOrphanSubagents := incomplete || hasRotatedJournal
+	hoistedPreChain := false
 	if incomplete && len(chain) > 1 {
-		if err := replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents); err != nil {
+		var err error
+		hoistedPreChain, err = replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents)
+		if err != nil {
 			return nil, err
 		}
 	}
 	for i := range chain {
 		skippedLines += chain[i].skippedLines
-		if err := replayJournalSegment(ctx, &chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0, i < len(chain)-1); err != nil {
+		if err := replayJournalSegment(ctx, &chain[i], b, seenIDs, seenKeys, allowOrphanSubagents, i > 0 || hoistedPreChain, i < len(chain)-1); err != nil {
 			return nil, err
 		}
 		chain[i].cleanup()
@@ -1597,41 +1603,49 @@ func (p *copilotProvider) finalizeCopilotBuilder(
 	return results, nil
 }
 
-// replayPreChainCheckpoints hoists uncovered checkpoint copies from later
-// segments whose timestamps strictly precede chain[0]'s earliest live event.
-// When an older rotated segment (e.g. events.1.jsonl) is still missing while an
-// intermediate segment (events.2.jsonl) is present, later segments carry
-// checkpoint copies from the missing predecessor that belong chronologically
-// before chain[0].
+// replayPreChainCheckpoints hoists uncovered checkpoint copies from segments
+// whose timestamps strictly precede chain[0]'s earliest live event, replaying
+// them in chronological order across segments. When an older rotated segment
+// (e.g. events.1.jsonl) is missing while an intermediate segment
+// (events.2.jsonl) and head (events.jsonl) are present, sorting pre-chain
+// checkpoints by timestamp prevents a later segment's checkpointed answer from
+// replaying before an earlier segment's checkpointed prompt.
 func replayPreChainCheckpoints(
 	ctx context.Context,
 	chain []copilotJournalSegment,
 	b *copilotSessionBuilder,
 	seenIDs, seenKeys map[string]bool,
 	incomplete bool,
-) error {
-	seg0IDs := make(map[string]bool)
-	seg0Keys := make(map[string]bool)
+) (bool, error) {
 	var seg0MinTS time.Time
-	err := chain[0].forEachLine(ctx, func(line string) {
-		if id := gjson.Get(line, "id").Str; id != "" {
-			seg0IDs[id] = true
+	for i := 0; i < len(chain) && seg0MinTS.IsZero(); i++ {
+		err := chain[i].forEachLine(ctx, func(line string) {
+			if gjson.Get(line, "checkpoint").Bool() || gjson.Get(line, "type").Str == copilotEventJournalLink {
+				return
+			}
+			ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
+			if !ts.IsZero() && (seg0MinTS.IsZero() || ts.Before(seg0MinTS)) {
+				seg0MinTS = ts
+			}
+		})
+		if err != nil {
+			return false, err
 		}
-		if key := copilotCheckpointKey(line); key != "" {
-			seg0Keys[key] = true
-		}
-		if gjson.Get(line, "checkpoint").Bool() || gjson.Get(line, "type").Str == "session.journal_link" {
-			return
-		}
-		ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-		if !ts.IsZero() && (seg0MinTS.IsZero() || ts.Before(seg0MinTS)) {
-			seg0MinTS = ts
-		}
-	})
-	if err != nil || seg0MinTS.IsZero() {
-		return err
 	}
-	for i := 1; i < len(chain); i++ {
+	if seg0MinTS.IsZero() {
+		return false, nil
+	}
+	type preChainCheckpoint struct {
+		line     string
+		ts       time.Time
+		eventID  string
+		eventKey string
+	}
+	var collected []preChainCheckpoint
+	collectedIDs := make(map[string]bool)
+	collectedKeys := make(map[string]bool)
+	hasLaterSegmentCheckpoint := false
+	for i := range chain {
 		err := chain[i].forEachLine(ctx, func(line string) {
 			if !gjson.Get(line, "checkpoint").Bool() {
 				return
@@ -1643,27 +1657,46 @@ func replayPreChainCheckpoints(
 			eventID := gjson.Get(line, "id").Str
 			eventKey := copilotCheckpointKey(line)
 			if eventID != "" {
-				if seg0IDs[eventID] || seenIDs[eventID] {
+				if collectedIDs[eventID] || seenIDs[eventID] {
 					return
 				}
+				collectedIDs[eventID] = true
 			} else if eventKey != "" {
-				if seg0Keys[eventKey] || seenKeys[eventKey] {
+				if collectedKeys[eventKey] || seenKeys[eventKey] {
 					return
 				}
+				collectedKeys[eventKey] = true
 			}
-			b.processLine(ctx, line, incomplete)
-			if eventID != "" {
-				seenIDs[eventID] = true
+			if i > 0 {
+				hasLaterSegmentCheckpoint = true
 			}
-			if eventKey != "" {
-				seenKeys[eventKey] = true
-			}
+			collected = append(collected, preChainCheckpoint{
+				line:     line,
+				ts:       ts,
+				eventID:  eventID,
+				eventKey: eventKey,
+			})
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	if !hasLaterSegmentCheckpoint {
+		return false, nil
+	}
+	slices.SortStableFunc(collected, func(a, b preChainCheckpoint) int {
+		return a.ts.Compare(b.ts)
+	})
+	for _, entry := range collected {
+		b.processLine(ctx, entry.line, incomplete)
+		if entry.eventID != "" {
+			seenIDs[entry.eventID] = true
+		}
+		if entry.eventKey != "" {
+			seenKeys[entry.eventKey] = true
+		}
+	}
+	return true, nil
 }
 
 func replayJournalSegment(
@@ -1727,6 +1760,10 @@ func replayJournalSegment(
 func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSessionID string, allowOrphanSubagents, isEventsDir bool) {
 	shutdowns := b.usageEvents
 	b.usageEvents = nil
+	// Request rows replace raw shutdown slices, so prior shutdown slice
+	// positions in b.charges no longer index b.usageEvents and must not tag
+	// request DedupKeys in result().
+	b.charges = nil
 	shared := len(b.uncoveredShutdownUsage) > 0
 	for _, request := range requests {
 		reqAt := parser.ParseTimestamp(request.OccurredAt)
@@ -1751,25 +1788,37 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, rootSes
 			}
 		}
 		ev := request.ParsedUsageEvent
-		if isEventsDir && owner != b && request.Source == "usage-record" && request.nanoAIU > 0 && ev.DedupKey == "" {
-			// Record child request nanoAIU on directory-session usage-record
-			// keys so a late parent shutdown arriving after the child segment
-			// is pruned can still deduct the child's exact reported charge.
-			ev.DedupKey = fmt.Sprintf("usage-record:%s:subagent:%s:%s:%d|nano=%d",
-				rootSessionID, request.agentID, ev.Model, len(owner.usageEvents), request.nanoAIU)
+		if isEventsDir && request.Source == "usage-record" && ev.DedupKey == "" {
+			if request.eventID != "" {
+				ev.DedupKey = "usage-record:id:" + request.eventID
+				if owner != b && request.nanoAIU > 0 {
+					ev.DedupKey += fmt.Sprintf("|nano=%d", request.nanoAIU)
+				}
+			} else if owner != b && request.nanoAIU > 0 {
+				// Record child request nanoAIU on directory-session usage-record
+				// keys so a late parent shutdown arriving after the child segment
+				// is pruned can still deduct the child's exact reported charge.
+				ev.DedupKey = fmt.Sprintf("usage-record:%s:subagent:%s:%s:%d|nano=%d",
+					rootSessionID, request.agentID, ev.Model, len(owner.usageEvents), request.nanoAIU)
+			}
+		} else if isEventsDir && owner != b && request.Source == "session-store" && request.nanoAIU > 0 && ev.DedupKey != "" && !strings.Contains(ev.DedupKey, "|nano=") {
+			// Attach child store nanoAIU metadata while preserving the stable
+			// session-store:<id> base identity before '|', so child charges
+			// remain deducible if session-store.db disappears before shutdown.
+			ev.DedupKey += fmt.Sprintf("|nano=%d", request.nanoAIU)
 		}
 		owner.usageEvents = append(owner.usageEvents, ev)
 		owner.nanoAIU += request.nanoAIU
 		if owner != b && request.agentID != "" {
 			reqCost := parser.CopilotChildRequestCost{
 				SessionID:  rootSessionID + ":subagent:" + request.agentID,
+				Source:     request.Source,
+				DedupKey:   ev.DedupKey,
 				OccurredAt: request.OccurredAt,
 				NanoAIU:    request.nanoAIU,
 			}
 			owner.childRequestCosts = append(owner.childRequestCosts, reqCost)
-			if request.nanoAIU > 0 {
-				b.childRequestCosts = append(b.childRequestCosts, reqCost)
-			}
+			b.childRequestCosts = append(b.childRequestCosts, reqCost)
 		}
 		b.markUsageCoveredAt(reqAt)
 		if owner != b {
@@ -1960,15 +2009,19 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.Fi
 	}
 	for i := range b.usageEvents {
 		b.usageEvents[i].SessionID = sessionID
+		tag := ""
+		if b.usageEvents[i].Source == "shutdown" {
+			tag = chargeBoundaryTag[i]
+		}
 		if b.usageEvents[i].DedupKey == "" {
 			b.usageEvents[i].DedupKey = fmt.Sprintf(
 				"shutdown:%s:%s:%d%s",
 				sessionID,
 				b.usageEvents[i].Model,
 				i,
-				chargeBoundaryTag[i],
+				tag,
 			)
-		} else if tag := chargeBoundaryTag[i]; tag != "" && !strings.Contains(b.usageEvents[i].DedupKey, "|charge=") {
+		} else if tag != "" && !strings.Contains(b.usageEvents[i].DedupKey, "|charge=") {
 			b.usageEvents[i].DedupKey += tag
 		}
 	}

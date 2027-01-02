@@ -581,6 +581,8 @@ func (w *Writer) writeBatchWithResolver(
 					outcome.Preserved[pendingIndex] = true
 					outcome.PreservedResolved[pendingIndex] = true
 					outcome.Resolved[pendingIndex] = true
+				case sessionWriteEmptyResolved:
+					outcome.Resolved[pendingIndex] = true
 				case OK, sessionWritePreserved:
 				case SessionWriteCwdFiltered:
 					outcome.CwdFiltered++

@@ -1,7 +1,7 @@
 {
   "version": 295,
   "bump": true,
-  "digest": "cd03dee3a396bb9293df7762669099e37406492c622a39e16152a0a3411fd10e",
+  "digest": "496da513d3d4c9306f0839d1a0d2f4a702cb73ff96df88ba3ddfe78c5f7ddb75",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -126,7 +126,7 @@
       "session-state/resumed.jsonl": "df2a72d1d363dfc094fdb762d829b431d776ba7966118afb2677bf6fe8173296",
       "session-state/rotated/events.jsonl": "5c8787d23655354404647a2eeb54bbfa8c69bb2435fe7cc20196d9a7a6207e99",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
-      "session-state/skills.jsonl": "2cb5d4b3e9348b86da6c8a6ed054b1d29fe994984c6bfda8d8feba26b23be8b0",
+      "session-state/skills.jsonl": "c1892fed135a7afc2178321675dbc306b674440804d4b5b9849307ebb7c81685",
       "session-state/tools.jsonl": "775d2a0228b4898bbef796200390970658519422a5de74a6291945b152bc44b4"
     },
     "cortex": {

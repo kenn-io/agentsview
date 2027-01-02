@@ -387,6 +387,10 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, results, 1)
 		assert.Equal(t, 40, results[0].Session.TotalOutputTokens, "checkpoint receipt must be counted once, not doubled")
+		require.Len(t, results[0].UsageEvents, 1)
+		assert.Equal(t, "usage-record", results[0].UsageEvents[0].Source)
+		assert.Equal(t, 100, results[0].UsageEvents[0].InputTokens)
+		assert.Equal(t, 40, results[0].UsageEvents[0].OutputTokens)
 	})
 
 	t.Run("meaningless predecessor marks chain incomplete", func(t *testing.T) {
