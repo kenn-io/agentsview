@@ -540,7 +540,7 @@ func kiroIDEResolveAssistant(
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", nil, nil
+		return "", nil, nil //nolint:nilerr // Missing or unreadable execution log falls back to prompt logs.
 	}
 
 	var exec struct {
