@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { sync } from "../../stores/sync.svelte.js";
 import PanelStatus from "./PanelStatus.svelte";
 
 it("shows loading, or the error with Retry that is withheld while a retry runs", async () => {
@@ -84,5 +85,58 @@ it("keeps the loaded content's height while a filter change reloads the panel", 
     await unmount(component);
     panel.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("counts a slow read up, starts again for a new read, and covers a retry", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+  const props = $state({
+    hasData: false,
+    pending: true,
+    error: null as string | null,
+    since: performance.now(),
+    onRetry: () => {},
+  });
+  const component = mount(PanelStatus, { target: document.body, props });
+  const text = () => document.querySelector(".load-wait")?.textContent?.replace(/\s+/g, " ").trim();
+  const wait = async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    await tick();
+  };
+  try {
+    await tick();
+    await wait(2000);
+    expect(text()).toBeUndefined();
+    await wait(10_000);
+    expect(text()).toBe("Loading · 12 s");
+    sync.syncing = true;
+    await tick();
+    expect(text()).toBe("Loading · 12 s Slower while a sync is running");
+    sync.syncing = false;
+
+    // A filter change replaces the read.
+    props.since = performance.now();
+    await tick();
+    expect(text()).toBeUndefined();
+    await wait(4000);
+    expect(text()).toBe("Loading · 4 s");
+
+    props.pending = false;
+    props.error = "stopped";
+    await tick();
+    expect(text()).toBeUndefined();
+    expect(document.querySelector("button")).not.toBeNull();
+
+    props.pending = true;
+    props.since = performance.now();
+    await tick();
+    await wait(5000);
+    expect(text()).toBe("Loading · 5 s");
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("stopped");
+    expect(document.querySelector("button")).toBeNull();
+  } finally {
+    sync.syncing = false;
+    await unmount(component);
+    vi.useRealTimers();
   }
 });

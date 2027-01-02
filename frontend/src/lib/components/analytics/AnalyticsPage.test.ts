@@ -1472,6 +1472,52 @@ describe("AnalyticsPage failed load", () => {
     );
   });
 
+  it("announces one chart's retry outside the busy area while it runs", async () => {
+    await start();
+    analytics.summary = makeSummary();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools")
+      .mockRejectedValueOnce(new ApiError(500, "boom"))
+      .mockReturnValueOnce(new Promise(() => {}));
+    await analytics.fetchTools();
+    await flushEffects();
+    const region = [...document.querySelectorAll('[role="status"]')].find(
+      (status) => status.closest("[aria-busy]") === null && status.matches(".kit-sr-only"),
+    )!;
+    expect(region.textContent).toBe("");
+
+    const failed = () =>
+      [...document.querySelectorAll(".load-error")].find((card) =>
+        card.textContent!.includes("boom"),
+      );
+    failed()!.querySelector("button")!.click();
+    await flushEffects();
+    expect(document.querySelector(".analytics-content")!.getAttribute("aria-busy")).toBe("true");
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe("Loading analytics...");
+    expect(failed()).toBeDefined();
+
+    analytics.cancelInFlightReads();
+    await flushEffects();
+    expect(region.textContent).toBe("");
+
+    // The GitHub totals come from another store, and can take minutes.
+    await failTotals(new ApiError(500, "totals failed"));
+    await flushEffects();
+    expect(region.textContent).toBe("");
+    let settle = (_: Response) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (settle = resolve))),
+    );
+    const retried = outcomeTotals.retry({ since: "2026-03-01", until: "2026-03-31" });
+    await flushEffects();
+    expect(region.textContent).toBe("Loading analytics...");
+    settle(Response.json({ error: "totals failed again" }, { status: 500 }));
+    await retried;
+    await flushEffects();
+    expect(region.textContent).toBe("");
+  });
+
   it("keeps the charts when a refresh fails over loaded data", async () => {
     await start();
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockResolvedValue({

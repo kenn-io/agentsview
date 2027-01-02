@@ -590,6 +590,7 @@
     }
   ],
   "shared_refresh_not_updated": "未更新",
+  "shared_refresh_loading": "正在加载",
   "shared_refresh_just_now": "刚刚更新",
   "shared_refresh_minutes_ago": "{count} 分钟前更新",
   "shared_refresh_hours_ago": "{count} 小时前更新",
@@ -691,6 +692,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | 总计 {total} | {parts}",
   "analytics_tool_usage_empty": "无 tool 使用数据",
+  "analytics_slower_during_sync": "同步运行时速度较慢",
+  "analytics_load_stopped": "耗时过长，已停止。请尝试更短的日期范围。",
   "analytics_tool_usage_loading": "正在加载 tool 使用数据...",
   "analytics_tool_usage_top_tools": "热门 Tool",
   "analytics_tool_usage_sessions": [

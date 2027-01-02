@@ -51,6 +51,7 @@
   <PanelStatus
     hasData={analytics.velocity !== null}
     pending={analytics.querying.velocity}
+    since={analytics.queriedAt.velocity}
     error={analytics.errors.velocity}
     onRetry={() => analytics.fetchVelocity()}
     skeleton={{ kind: activeTab === "overall" ? "tiles" : "rows" }}

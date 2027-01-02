@@ -500,6 +500,7 @@
   <PanelStatus
     hasData={analytics.activity !== null}
     pending={analytics.querying.activity}
+    since={analytics.queriedAt.activity}
     error={analytics.errors.activity}
     onRetry={() => analytics.fetchActivity()}
     skeleton={{ kind: "bars" }}
