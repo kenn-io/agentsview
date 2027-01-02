@@ -1045,3 +1045,63 @@ func TestReconcileRetryRespectsMinSessionsOnConcurrentTrash(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileRetryTransitionsToNeedsPersonWhenDigestRebuiltWithoutSignal(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "claude:s1", "proj")
+	dbtest.SeedSession(t, d, "claude:s2", "proj")
+
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "missing signal error", Ordinal: new(1),
+	}
+	fp := sig.Fingerprint()
+	// Save a digest whose snapshot was rebuilt without the matching signal,
+	// while the pattern row itself remains live and eligible.
+	snap, err := review.EncodeSnapshot(review.Snapshot{
+		Date: "2026-09-01", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Signals: []friction.Signal{}, SessionsScanned: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: "2026-09-01", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+		MarkdownSHA256: "sha", RunID: "run-1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "claude:s1", Date: "2026-09-01", SubjectKind: friction.SubjectSession},
+		{SubjectID: "claude:s2", Date: "2026-09-01", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: fp, Kind: "error", Title: sig.Title(), Date: "2026-09-01", SubjectID: "claude:s1", Ordinal: sig.Ordinal, Occurrences: 1},
+		{Fingerprint: fp, Kind: "error", Title: sig.Title(), Date: "2026-09-01", SubjectID: "claude:s2", Ordinal: sig.Ordinal, Occurrences: 1},
+	}))
+
+	now := time.Date(2026, 9, 20, 9, 0, 0, 0, time.UTC)
+	firstFailed := now.Add(-15 * 24 * time.Hour)
+	nextRetry := now.Add(-time.Minute)
+	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+		Fingerprint:   fp,
+		State:         frictiondb.FrictionFilingRetry,
+		Attempts:      5,
+		FirstFailedAt: &firstFailed,
+		NextAttemptAt: &nextRetry,
+		LastError:     "previous failure",
+		UpdatedAt:     firstFailed,
+	}))
+
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{
+		Kata:  conn,
+		Store: d,
+		Now:   func() time.Time { return now },
+	}
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-15",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{NeedsPerson: 1}, rep)
+	row := patternRow(t, d, fp)
+	require.NotNil(t, row.Filing)
+	assert.Equal(t, frictiondb.FrictionFilingNeedsPerson, row.Filing.State, "aged retry whose pattern still exists without a matching digest signal must escalate to needs_person")
+}

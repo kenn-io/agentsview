@@ -648,8 +648,10 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
 			case strings.Contains(query, "pg_advisory_xact_lock"):
 				return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-			case strings.Contains(query, "SELECT DISTINCT date"):
-				return &staticDriverRows{cols: []string{"date"}}, nil
+			case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+				return &staticDriverRows{cols: []string{"sid", "date"}}, nil
+			case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+				return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 			case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
 				return &staticDriverRows{cols: []string{"d", "s"}}, nil
 			case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
@@ -676,8 +678,10 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
 			case strings.Contains(query, "pg_advisory_xact_lock"):
 				return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-			case strings.Contains(query, "SELECT DISTINCT date"):
-				return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+			case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+				return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"sess-1", "2026-09-15"}}}, nil
+			case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+				return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 			case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
 				return &staticDriverRows{cols: []string{"d", "s"}}, nil
 			case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
@@ -717,8 +721,10 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 						order = append(order, "lock:other")
 					}
 					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-				case strings.Contains(query, "SELECT DISTINCT date"):
-					return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+				case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+					return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"sess-1", "2026-09-15"}}}, nil
+				case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+					return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 				case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
 					return &staticDriverRows{cols: []string{"d", "s"}}, nil
 				case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
@@ -731,7 +737,9 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				case strings.Contains(query, "to_regclass('sync_metadata')"):
 					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{false}}}, nil
 				case strings.Contains(query, "FROM friction_digest_sessions ds"):
-					return &staticDriverRows{cols: []string{"id", "m", "p", "a", "sub"}}, nil
+					return &staticDriverRows{cols: []string{"id", "m", "p", "a", "sub", "rv"}}, nil
+				case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
+					return &staticDriverRows{cols: []string{"id", "ts"}}, nil
 				case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL"):
 					return &staticDriverRows{cols: []string{"id"}}, nil
 				case strings.Contains(query, "UPDATE friction_digests"):
@@ -1375,8 +1383,10 @@ func TestPrepareServeStore_DowngradesOnIncompleteCleanupPrivilegeCheck(t *testin
 			return &staticDriverRows{cols: []string{"has", "can", "crdb"}, rows: [][]driver.Value{{true, true, false}}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-		case strings.Contains(query, "SELECT DISTINCT date") && strings.Contains(query, "FROM friction_digest_sessions"):
-			return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT subject_id, date") && strings.Contains(query, "FROM friction_digest_sessions"):
+			return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"orphan-1", "2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+			return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 		case strings.Contains(query, "FROM friction_patterns") && strings.Contains(query, "last_subject_id"):
 			return &staticDriverRows{cols: []string{"fp", "date"}}, nil
 		case strings.Contains(query, "has_table_privilege(to_regclass('friction_filing_state')"):

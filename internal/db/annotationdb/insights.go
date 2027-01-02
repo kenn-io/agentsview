@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,24 +22,7 @@ var ErrStaleFrictionInsight = errors.New("friction digest changed while generati
 // FrictionDigestRevisionFromProvenance extracts source_versions.friction_digest_revision
 // from a canned insight's provenance JSON, if present and valid.
 func FrictionDigestRevisionFromProvenance(provJSON string) (int, bool) {
-	if strings.TrimSpace(provJSON) == "" {
-		return 0, false
-	}
-	var prov struct {
-		SourceVersions map[string]string `json:"source_versions"`
-	}
-	if err := json.Unmarshal([]byte(provJSON), &prov); err != nil {
-		return 0, false
-	}
-	raw := strings.TrimSpace(prov.SourceVersions["friction_digest_revision"])
-	if raw == "" {
-		return 0, false
-	}
-	rev, err := strconv.Atoi(raw)
-	if err != nil || rev <= 0 {
-		return 0, false
-	}
-	return rev, true
+	return friction.DigestRevisionFromProvenance(provJSON)
 }
 
 // Insight represents a row in the insights table.

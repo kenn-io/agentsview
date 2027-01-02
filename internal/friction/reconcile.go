@@ -11,9 +11,39 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// DigestRevisionFromProvenance extracts source_versions.friction_digest_revision
+// from a canned insight's provenance JSON, if present and valid.
+func DigestRevisionFromProvenance(provJSON string) (int, bool) {
+	if strings.TrimSpace(provJSON) == "" {
+		return 0, false
+	}
+	var prov struct {
+		SourceVersions map[string]string `json:"source_versions"`
+	}
+	if err := json.Unmarshal([]byte(provJSON), &prov); err != nil {
+		return 0, false
+	}
+	raw := strings.TrimSpace(prov.SourceVersions["friction_digest_revision"])
+	if raw == "" {
+		return 0, false
+	}
+	rev, err := strconv.Atoi(raw)
+	if err != nil || rev <= 0 {
+		return 0, false
+	}
+	return rev, true
+}
+
+// IsSkippedRulesVersion reports whether a session's stored
+// friction_rules_version marks it as over-budget / skipped.
+func IsSkippedRulesVersion(rv string) bool {
+	return rv == SkippedRulesVersion || strings.HasSuffix(rv, ":skipped")
+}
 
 // PatternSubject pairs a pattern fingerprint with a subject ID that counted
 // toward its recurrence row.
@@ -176,15 +206,21 @@ type ReconcileStore interface {
 	LiveDigestMembers(ctx context.Context, date string) (map[string]DigestMember, error)
 	// LiveSessionIDs returns the subset of ids currently live (deleted_at IS NULL).
 	LiveSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
+	// LiveSkippedSessionIDsForDate returns the subset of ids that are currently
+	// live, marked over-budget/skipped, not recorded in friction_digest_sessions
+	// for another date, and whose last activity falls on date in timezone.
+	LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error)
 	// LoadRestoredSignals loads stored friction_findings for restored session
 	// ids and builds Signal values using members.
 	LoadRestoredSignals(ctx context.Context, members map[string]DigestMember, ids []string) ([]Signal, error)
 	// SaveReconciledDigest writes the rebuilt digest row and increments revision.
 	SaveReconciledDigest(ctx context.Context, date string, sessionsScanned int, snapJSON, summaryJSON, markdown []byte, markdownSHA256 string, nextRevision int) error
 	// DeleteFrictionReviewInsights removes saved friction_review summaries for
-	// date. Implementations must return an error if matching rows exist and
-	// cannot be deleted.
-	DeleteFrictionReviewInsights(ctx context.Context, date string) error
+	// date. When keepRevision > 0, only summaries whose provenance revision is
+	// missing or differs from keepRevision are removed; when keepRevision <= 0,
+	// all summaries for date are removed. Implementations must return an error
+	// if matching rows exist and cannot be deleted.
+	DeleteFrictionReviewInsights(ctx context.Context, date string, keepRevision int) error
 	// LoadPatternRanges returns the existing subset of fingerprints plus the
 	// min first_seen_date and max last_seen_date across them.
 	LoadPatternRanges(ctx context.Context, fingerprints []string) (existing map[string]bool, minDate, maxDate string, err error)
@@ -283,6 +319,9 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 			affectedFingerprints[fp] = true
 		}
 		if !changed {
+			if err := store.DeleteFrictionReviewInsights(ctx, date, revision); err != nil {
+				return err
+			}
 			continue
 		}
 		newSnapJSON, err := EncodeStoredSnapshot(rebuilt)
@@ -293,8 +332,10 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		summary := RenderSummaryJSON(rebuilt.DigestSnapshot)
 		sum := sha256.Sum256(md)
 		nextRevision := revision
+		keepRevision := revision
 		if visibleChanged {
 			nextRevision = revision + 1
+			keepRevision = 0
 		}
 		if err := store.SaveReconciledDigest(
 			ctx, date, rebuilt.SessionsScanned, newSnapJSON, summary, md,
@@ -302,10 +343,8 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		); err != nil {
 			return err
 		}
-		if visibleChanged {
-			if err := store.DeleteFrictionReviewInsights(ctx, date); err != nil {
-				return err
-			}
+		if err := store.DeleteFrictionReviewInsights(ctx, date, keepRevision); err != nil {
+			return err
 		}
 	}
 
@@ -570,11 +609,32 @@ func rebuildSnapshot(
 		}
 	}
 	addedSkipped := false
+	var checkSkipped []string
 	for id := range changedSet {
-		if m, ok := liveMembers[id]; ok && m.IsSkipped && !skippedSet[id] {
-			skippedSet[id] = true
-			keptSkipped = append(keptSkipped, id)
-			addedSkipped = true
+		if m, ok := liveMembers[id]; ok {
+			if m.IsSkipped && !skippedSet[id] {
+				skippedSet[id] = true
+				keptSkipped = append(keptSkipped, id)
+				addedSkipped = true
+			}
+			continue
+		}
+		if !skippedSet[id] {
+			checkSkipped = append(checkSkipped, id)
+		}
+	}
+	if len(checkSkipped) > 0 {
+		slices.Sort(checkSkipped)
+		restoredSkipped, err := store.LiveSkippedSessionIDsForDate(ctx, prior.Date, prior.Timezone, checkSkipped)
+		if err != nil {
+			return StoredSnapshot{}, false, false, nil, err
+		}
+		for _, id := range restoredSkipped {
+			if !skippedSet[id] {
+				skippedSet[id] = true
+				keptSkipped = append(keptSkipped, id)
+				addedSkipped = true
+			}
 		}
 	}
 	if addedSkipped {

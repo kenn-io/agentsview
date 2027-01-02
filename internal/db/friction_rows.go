@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -384,45 +385,184 @@ type sqliteFrictionReconcileStore struct {
 
 func (s *sqliteFrictionReconcileStore) CheckWriteAccess(context.Context, bool) error { return nil }
 
+func frictionLocation(timezone string) *time.Location {
+	if timezone != "" {
+		if loc, err := time.LoadLocation(timezone); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
 func (s *sqliteFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, ids []string) ([]string, error) {
-	seen := map[string]bool{}
-	var out []string
-	err := QueryChunkedSize(ids, MaxSQLVars/2, func(chunk []string) error {
+	dateSet := map[string]bool{}
+	memberIDs := map[string]bool{}
+	if err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := s.tx.QueryContext(ctx, `
-			SELECT DISTINCT date
+			SELECT DISTINCT subject_id, date
 			FROM friction_digest_sessions
-			WHERE subject_kind = 'session' AND subject_id IN `+ph+`
-			UNION
-			SELECT DISTINCT d.date
-			FROM friction_digests d
-			WHERE instr(d.snapshot_json, '"sessions_skipped"') > 0
-			  AND CASE
-			      WHEN json_valid(d.snapshot_json) AND json_type(d.snapshot_json, '$.sessions_skipped') = 'array'
-			      THEN EXISTS (
-			          SELECT 1 FROM json_each(d.snapshot_json, '$.sessions_skipped') j
-			          WHERE j.value IN `+ph+`
-			      )
-			      ELSE 0
-			  END`, append(slices.Clone(args), args...)...)
+			WHERE subject_kind = 'session' AND subject_id IN `+ph, args...)
 		if err != nil {
 			return fmt.Errorf("finding friction digest dates for sessions: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var date string
-			if err := rows.Scan(&date); err != nil {
+			var sid, date string
+			if err := rows.Scan(&sid, &date); err != nil {
 				return err
 			}
-			if !seen[date] {
-				seen[date] = true
-				out = append(out, date)
+			memberIDs[sid] = true
+			dateSet[date] = true
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+
+	wantID := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wantID[id] = true
+	}
+	foundInSessions := make(map[string]bool, len(ids))
+	candidateDates := map[string]bool{}
+	liveSkippedTS := map[string]time.Time{}
+	fallbackSet := map[string]bool{}
+
+	if err := QueryChunked(ids, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		rows, err := s.tx.QueryContext(ctx, `
+			SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version, ''),
+			       COALESCE(NULLIF(ended_at, ''), NULLIF(started_at, ''), '')
+			FROM sessions
+			WHERE id IN `+ph, args...)
+		if err != nil {
+			return fmt.Errorf("reading session metadata for friction reconcile: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id, rv, rawTS string
+				live          bool
+			)
+			if err := rows.Scan(&id, &live, &rv, &rawTS); err != nil {
+				return err
+			}
+			foundInSessions[id] = true
+			isSkipped := friction.IsSkippedRulesVersion(rv)
+			ts, err := ParseTimestamp(rawTS)
+			if err != nil || rawTS == "" {
+				fallbackSet[id] = true
+				continue
+			}
+			utc := ts.UTC()
+			for delta := -1; delta <= 1; delta++ {
+				candidateDates[utc.AddDate(0, 0, delta).Format("2006-01-02")] = true
+			}
+			if isSkipped {
+				// An over-budget session's ended_at may have advanced past the
+				// date it was originally skipped on, so also check snapshots.
+				fallbackSet[id] = true
+				if live && !memberIDs[id] {
+					liveSkippedTS[id] = ts
+				}
 			}
 		}
 		return rows.Err()
-	})
-	slices.Sort(out)
-	return out, err
+	}); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if !foundInSessions[id] {
+			fallbackSet[id] = true
+		}
+	}
+
+	if len(candidateDates) > 0 {
+		candList := slices.Sorted(maps.Keys(candidateDates))
+		if err := QueryChunked(candList, func(chunk []string) error {
+			ph, args := InPlaceholders(chunk)
+			rows, err := s.tx.QueryContext(ctx, `
+				SELECT date, timezone, snapshot_json
+				FROM friction_digests
+				WHERE date IN `+ph, args...)
+			if err != nil {
+				return fmt.Errorf("checking candidate friction digests: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var date, tz, raw string
+				if err := rows.Scan(&date, &tz, &raw); err != nil {
+					return err
+				}
+				if dateSet[date] {
+					continue
+				}
+				matched := false
+				if len(liveSkippedTS) > 0 {
+					loc := frictionLocation(tz)
+					for _, ts := range liveSkippedTS {
+						if ts.In(loc).Format("2006-01-02") == date {
+							dateSet[date] = true
+							matched = true
+							break
+						}
+					}
+				}
+				if matched || !strings.Contains(raw, `"sessions_skipped"`) {
+					continue
+				}
+				skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
+				if err != nil {
+					continue
+				}
+				for _, sid := range skippedIDs {
+					if wantID[sid] {
+						dateSet[date] = true
+						break
+					}
+				}
+			}
+			return rows.Err()
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(fallbackSet) > 0 {
+		fallbackIDs := slices.Sorted(maps.Keys(fallbackSet))
+		if err := QueryChunked(fallbackIDs, func(chunk []string) error {
+			ph, args := InPlaceholders(chunk)
+			rows, err := s.tx.QueryContext(ctx, `
+				SELECT DISTINCT d.date
+				FROM friction_digests d
+				WHERE instr(d.snapshot_json, '"sessions_skipped"') > 0
+				  AND CASE
+				      WHEN json_valid(d.snapshot_json) AND json_type(d.snapshot_json, '$.sessions_skipped') = 'array'
+				      THEN EXISTS (
+				          SELECT 1 FROM json_each(d.snapshot_json, '$.sessions_skipped') j
+				          WHERE j.value IN `+ph+`
+				      )
+				      ELSE 0
+				  END`, args...)
+			if err != nil {
+				return fmt.Errorf("finding skipped friction digest dates for sessions: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var date string
+				if err := rows.Scan(&date); err != nil {
+					return err
+				}
+				dateSet[date] = true
+			}
+			return rows.Err()
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return slices.Sorted(maps.Keys(dateSet)), nil
 }
 
 func (s *sqliteFrictionReconcileStore) PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error) {
@@ -528,7 +668,7 @@ func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, da
 			return nil, err
 		}
 		m.IsSubAgent = sub != 0
-		m.IsSkipped = rulesVersion == friction.SkippedRulesVersion || strings.HasSuffix(rulesVersion, ":skipped")
+		m.IsSkipped = friction.IsSkippedRulesVersion(rulesVersion)
 		m.Machine = machine
 		if label := labels[machine]; label != "" {
 			m.Machine = label
@@ -556,6 +696,48 @@ func (s *sqliteFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids [
 		}
 		return rows.Err()
 	})
+	return out, err
+}
+
+func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error) {
+	loc := frictionLocation(timezone)
+	var out []string
+	err := QueryChunkedSize(ids, MaxSQLVars-2, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		args = append(args, friction.SkippedRulesVersion, date)
+		rows, err := s.tx.QueryContext(ctx, `
+			SELECT s.id, COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), '')
+			FROM sessions s
+			WHERE s.deleted_at IS NULL
+			  AND s.id IN `+ph+`
+			  AND (s.friction_rules_version = ? OR s.friction_rules_version LIKE '%:skipped')
+			  AND NOT EXISTS (
+			      SELECT 1 FROM friction_digest_sessions ds
+			      WHERE ds.subject_id = s.id AND ds.date <> ?
+			  )`, args...)
+		if err != nil {
+			return fmt.Errorf("loading live skipped friction sessions for %s: %w", date, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, rawTS string
+			if err := rows.Scan(&id, &rawTS); err != nil {
+				return err
+			}
+			if rawTS == "" {
+				continue
+			}
+			ts, err := ParseTimestamp(rawTS)
+			if err != nil {
+				continue
+			}
+			if ts.In(loc).Format("2006-01-02") == date {
+				out = append(out, id)
+			}
+		}
+		return rows.Err()
+	})
+	slices.Sort(out)
 	return out, err
 }
 
@@ -638,13 +820,56 @@ func (s *sqliteFrictionReconcileStore) SaveReconciledDigest(
 	return nil
 }
 
-func (s *sqliteFrictionReconcileStore) DeleteFrictionReviewInsights(ctx context.Context, date string) error {
-	if _, err := s.tx.ExecContext(ctx, `
-		DELETE FROM insights
+func (s *sqliteFrictionReconcileStore) DeleteFrictionReviewInsights(ctx context.Context, date string, keepRevision int) error {
+	if keepRevision <= 0 {
+		if _, err := s.tx.ExecContext(ctx, `
+			DELETE FROM insights
+			WHERE type = 'llm_canned' AND kind = 'friction_review'
+			  AND date_from = ? AND date_to = ?`, date, date,
+		); err != nil {
+			return fmt.Errorf("deleting friction review insights for %s: %w", date, err)
+		}
+		return nil
+	}
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT id, COALESCE(provenance_json, '')
+		FROM insights
 		WHERE type = 'llm_canned' AND kind = 'friction_review'
-		  AND date_from = ? AND date_to = ?`, date, date,
-	); err != nil {
-		return fmt.Errorf("deleting friction review insights for %s: %w", date, err)
+		  AND date_from = ? AND date_to = ?`, date, date)
+	if err != nil {
+		return fmt.Errorf("reading friction review insights for %s: %w", date, err)
+	}
+	defer rows.Close()
+	var staleIDs []int64
+	for rows.Next() {
+		var (
+			id   int64
+			prov string
+		)
+		if err := rows.Scan(&id, &prov); err != nil {
+			return fmt.Errorf("scanning friction review insight for %s: %w", date, err)
+		}
+		if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != keepRevision {
+			staleIDs = append(staleIDs, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading friction review insights for %s: %w", date, err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("reading friction review insights for %s: %w", date, err)
+	}
+	for chunk := range slices.Chunk(staleIDs, MaxSQLVars) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		if _, err := s.tx.ExecContext(ctx,
+			`DELETE FROM insights WHERE id IN (`+ph+`)`, args...,
+		); err != nil {
+			return fmt.Errorf("deleting stale friction review insights for %s: %w", date, err)
+		}
 	}
 	return nil
 }

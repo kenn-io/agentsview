@@ -194,7 +194,19 @@ func (f *Filer) loadLivePatternSignal(
 				if attempt < 2 {
 					continue
 				}
-				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+				current, perr := f.pattern(ctx, fingerprint)
+				if perr != nil {
+					if errors.Is(perr, ErrPatternNotFound) {
+						return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+					}
+					return frictiondb.FrictionPattern{}, friction.Signal{}, "", perr
+				}
+				if current.Issue != nil {
+					return current, friction.Signal{}, "", nil
+				}
+				if cerr := checkPattern(current); cerr != nil {
+					return frictiondb.FrictionPattern{}, friction.Signal{}, "", cerr
+				}
 			}
 			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
 		}

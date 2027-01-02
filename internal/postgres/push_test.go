@@ -736,13 +736,15 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-		case strings.Contains(query, "SELECT DISTINCT date"):
+		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
 			if len(args) > 0 {
 				if ids, ok := args[0].Value.([]string); ok {
 					reconciledIDs = append(reconciledIDs, ids...)
 				}
 			}
-			return &staticDriverRows{cols: []string{"date"}}, nil
+			return &staticDriverRows{cols: []string{"sid", "date"}}, nil
+		case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+			return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
 			return &staticDriverRows{cols: []string{"d", "s"}}, nil
 		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
@@ -788,8 +790,10 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
-		case strings.Contains(query, "SELECT DISTINCT date"):
-			return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+			return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"s-seat", "2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version"):
+			return &staticDriverRows{cols: []string{"id", "live", "rv", "ts"}}, nil
 		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
 			return &staticDriverRows{cols: []string{"d", "s"}}, nil
 		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
