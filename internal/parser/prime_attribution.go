@@ -208,6 +208,18 @@ type PrimeChildMessageUsage struct {
 	Timestamp time.Time
 }
 
+// PrimeChildOriginalMessageUsage captures a Prime Agent child message's
+// pre-suppression token fields so archive reconciliation can restore tokens
+// when an archived sibling already consumed the parent's attribution budget.
+type PrimeChildOriginalMessageUsage struct {
+	Ordinal          int
+	TokenUsage       []byte
+	OutputTokens     int
+	HasOutputTokens  bool
+	ContextTokens    int
+	HasContextTokens bool
+}
+
 // PrimeChildUsageSummary describes one Prime Agent subagent child for
 // deterministic per-child attribution allocation.
 type PrimeChildUsageSummary struct {

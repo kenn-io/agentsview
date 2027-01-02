@@ -380,6 +380,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 	// to local sync even when the parent lives in a sibling sessions directory.
 	if p.Def.Type == parser.AgentPrimeAgent && readErr == nil {
 		if artifactsDir, parentRawID, ok := primeAgentArtifactParentForRoots(src.Path, p.sources.Roots); ok {
+			parentAttributed := false
 			if parentPath, found := findPrimeParentFile(
 				ctx, artifactsDir, parentRawID, p.sources.Roots,
 				p.Config.StoredPathResolver, p.Config.PathRewriter != nil,
@@ -392,6 +393,9 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 								hdr, hdrOK, _ := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: f})
 								_ = f.Close()
 								if hdrOK && gjson.Valid(hdr) {
+									if matched, _, attr := piInspectPrimeParentFile(ctx, resolved, parentRawID, nil); matched && len(attr.Entries) > 0 && attr.TotalDelta.NonZero() {
+										parentAttributed = true
+									}
 									logical := primeCapturedParentDirName + "/" + parentRawID + ".jsonl"
 									if relArt, under := parser.RelUnder(cleanRoot, filepath.Clean(artifactsDir)); under && relArt != "." {
 										logical = filepath.ToSlash(filepath.Join(relArt, primeCapturedParentDirName, parentRawID+".jsonl"))
@@ -414,6 +418,91 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 								}
 							}
 							_ = parentRootFS.Close()
+						}
+					}
+				}
+			}
+			// Capture sibling child transcripts under <artifactsDir>/<parentRawID>
+			// when the parent attributes child usage so hosted replay allocates
+			// the parent's attribution budget across the same sibling set as local sync.
+			if parentAttributed {
+				cleanPrimary := filepath.Clean(src.Path)
+				parentArtifactsDir := filepath.Join(artifactsDir, parentRawID)
+				if childDirs, err := os.ReadDir(parentArtifactsDir); err == nil {
+					for _, childDir := range childDirs {
+						if err := ctx.Err(); err != nil {
+							readErr = err
+							break
+						}
+						if !childDir.IsDir() || childDir.Name() == primeCapturedParentDirName {
+							continue
+						}
+						subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+						files, err := os.ReadDir(subDir)
+						if err != nil {
+							continue
+						}
+						for _, entry := range files {
+							if err := ctx.Err(); err != nil {
+								readErr = err
+								break
+							}
+							if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+								continue
+							}
+							candidate := filepath.Clean(filepath.Join(subDir, entry.Name()))
+							if candidate == cleanPrimary {
+								continue
+							}
+							info, statErr := os.Stat(candidate)
+							if statErr != nil || !info.Mode().IsRegular() {
+								continue
+							}
+							resolved, evalErr := filepath.EvalSymlinks(candidate)
+							if evalErr != nil {
+								continue
+							}
+							rel, inRoot := parser.RelUnder(cleanRoot, candidate)
+							resolvedRel, resolvedUnder := parser.RelUnder(canonicalRoot, resolved)
+							if !inRoot || !resolvedUnder {
+								continue
+							}
+							logical := filepath.ToSlash(rel)
+							if seen[logical] {
+								continue
+							}
+							key := strings.ReplaceAll(source.Key, `\`, "/")
+							if len(logical) > len(plan.Entries[0].Path) && strings.HasSuffix(key, "/"+logical) {
+								continue
+							}
+							if rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
+								continue
+							}
+							file, openErr := directory.Open(resolvedRel)
+							if openErr != nil {
+								continue
+							}
+							hdr, hdrOK, scanErr := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: file})
+							_ = file.Close()
+							if scanErr != nil && !errors.Is(scanErr, bufio.ErrTooLong) {
+								if ctx.Err() != nil {
+									readErr = scanErr
+									break
+								}
+								continue
+							}
+							if !hdrOK || !gjson.Valid(hdr) {
+								continue
+							}
+							if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+								continue
+							}
+							seen[logical] = true
+							plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+								Path:       logical,
+								LocalPath:  resolved,
+								Appendable: false,
+							})
 						}
 					}
 				}

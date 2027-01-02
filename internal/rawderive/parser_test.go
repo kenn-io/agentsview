@@ -1813,3 +1813,69 @@ func TestProviderParserHostedCodexSkillNameStaysLexical(t *testing.T) {
 	require.Len(t, out.Outcome.Results[0].Result.Messages[0].ToolCalls, 1)
 	assert.Empty(t, out.Outcome.Results[0].Result.Messages[0].ToolCalls[0].SkillName)
 }
+
+func TestProviderParserHostedParseMatchesLocalPrimeAgentIdenticalSiblings(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sessionsDir := filepath.Join(root, "sessions")
+	artifactsDir := filepath.Join(root, "session-artifacts")
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(artifactsDir, "prime-hosted-1", "c1"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(artifactsDir, "prime-hosted-1", "c2"), 0o755))
+
+	parentContent := `{"type":"session","version":3,"id":"prime-hosted-1","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}` + "\n" +
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":10,"output":1}}}` + "\n" +
+		`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:09Z","targetId":"a1","childUsage":{"input":20,"output":6},"aggregateUsage":{"input":30,"output":7}}` + "\n"
+	child1Content := `{"type":"session","version":3,"id":"prime-hosted-c1","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}` + "\n" +
+		`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Child 1"}}` + "\n" +
+		`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done 1"}],"model":"intellect-3","usage":{"input":20,"output":6}}}` + "\n"
+	child2Content := `{"type":"session","version":3,"id":"prime-hosted-c2","timestamp":"2026-08-06T12:00:05Z","cwd":"/workspace/prime"}` + "\n" +
+		`{"type":"message","id":"cu2","parentId":null,"timestamp":"2026-08-06T12:00:05Z","message":{"role":"user","content":"Child 2"}}` + "\n" +
+		`{"type":"message","id":"ca2","parentId":"cu2","timestamp":"2026-08-06T12:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"Done 2"}],"model":"intellect-3","usage":{"input":20,"output":6}}}` + "\n"
+
+	require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "prime-hosted-1.jsonl"), []byte(parentContent), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(artifactsDir, "prime-hosted-1", "c1", "child.jsonl"), []byte(child1Content), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(artifactsDir, "prime-hosted-1", "c2", "child.jsonl"), []byte(child2Content), 0o600))
+
+	provider, ok := providers.New(parser.AgentPrimeAgent, parser.ProviderConfig{
+		Roots: []string{sessionsDir, artifactsDir},
+	})
+	require.True(t, ok)
+	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, discovery.Sources, 3)
+
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
+	require.NoError(t, err)
+
+	localTotal := 0
+	hostedTotal := 0
+	for _, source := range discovery.Sources {
+		local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, local.Results, 1)
+		localTotal += local.Results[0].Result.Session.TotalOutputTokens
+
+		manifest, objects := manifestFromCapturePlan(t, parser.AgentPrimeAgent, provider, source)
+		materialized, err := (Materializer{
+			Store:         &materializerStore{objects: objects},
+			BaseDir:       t.TempDir(),
+			MaxTotalBytes: 1 << 20,
+		}).Materialize(t.Context(), manifest)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
+
+		hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
+		require.NoError(t, err)
+		require.Len(t, hosted.Outcome.Results, 1)
+		assert.Equal(t,
+			local.Results[0].Result.Session.TotalOutputTokens,
+			hosted.Outcome.Results[0].Result.Session.TotalOutputTokens,
+			"hosted output tokens must match local for %s", source.DisplayPath,
+		)
+		hostedTotal += hosted.Outcome.Results[0].Result.Session.TotalOutputTokens
+	}
+	assert.Equal(t, 13, localTotal)
+	assert.Equal(t, 13, hostedTotal)
+}

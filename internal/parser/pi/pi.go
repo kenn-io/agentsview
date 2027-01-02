@@ -537,6 +537,14 @@ func parsePiLikeSessionContext(
 						continue
 					}
 					if matchedOrdinals[messages[i].Ordinal] {
+						sess.PrimeChildOriginalUsage = append(sess.PrimeChildOriginalUsage, parser.PrimeChildOriginalMessageUsage{
+							Ordinal:          messages[i].Ordinal,
+							TokenUsage:       slices.Clone(messages[i].TokenUsage),
+							OutputTokens:     messages[i].OutputTokens,
+							HasOutputTokens:  messages[i].HasOutputTokens,
+							ContextTokens:    messages[i].ContextTokens,
+							HasContextTokens: messages[i].HasContextTokens,
+						})
 						suppressedOrdinals = append(suppressedOrdinals, messages[i].Ordinal)
 						suppressedUsage = suppressedUsage.Add(u)
 						messages[i].TokenUsage = nil
