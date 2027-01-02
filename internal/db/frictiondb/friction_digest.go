@@ -508,21 +508,24 @@ func (store *Friction) sanitizeDigestForReadOnly(ctx context.Context, d *Frictio
 	friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(id string) bool {
 		return liveMembers[id] || extraLive[id]
 	})
+	var staleAllowed map[string]map[friction.FindingSignature]int
 	if len(digestSigs) > 0 {
 		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)), store.ArchiveContent())
 		if err != nil {
 			return fmt.Errorf("checking friction digest signal freshness for %s: %w", d.Date, err)
 		}
-		for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
-			delete(liveMembers, staleID)
-			delete(extraLive, staleID)
-			hasDirtyMember = true
+		if staleIDs := friction.StaleSignalSessionIDs(digestSigs, currentSigs); len(staleIDs) > 0 {
+			staleAllowed = make(map[string]map[friction.FindingSignature]int, len(staleIDs))
+			for _, staleID := range staleIDs {
+				staleAllowed[staleID] = currentSigs[staleID]
+			}
 		}
 	}
 	rebuilt, dirty := friction.SanitizeSnapshotForReadOnly(
 		snap, liveMembers, hasDirtyMember,
 		func(id string) bool { return liveMembers[id] || extraLive[id] },
 		func(id string) bool { return subAgent[id] },
+		staleAllowed,
 	)
 	if !dirty {
 		return nil

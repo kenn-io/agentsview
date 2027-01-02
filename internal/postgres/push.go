@@ -3272,7 +3272,11 @@ func reconcilePushedSessionReplacedFrictionTx(
 	if len(replacedSet) == 0 {
 		return nil
 	}
-	return reconcilePGReplacedFrictionForSessionsTx(ctx, tx, slices.Sorted(maps.Keys(replacedSet)), seatPatterns)
+	allowed := make(map[string]map[friction.FindingSignature]int, len(replacedSet))
+	for id := range replacedSet {
+		allowed[id] = currentFindings[id]
+	}
+	return reconcilePGStaleDigestSignalsTx(ctx, tx, allowed, seatPatterns)
 }
 
 func loadPGDigestSignalSignaturesForSessionsTx(

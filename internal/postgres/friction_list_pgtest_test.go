@@ -2379,3 +2379,198 @@ func TestPGReconcileConcurrentRebuildPreservesFreshDigest(t *testing.T) {
 	require.Len(t, freshPats, 1)
 	assert.Equal(t, 1, freshPats[0].SessionCount)
 }
+
+func TestPGPartialRewriteRestoreAndOversizedUnverifiedFailClosed(t *testing.T) {
+	restore := db.SetFrictionVerifyMaxRowsForTest(3)
+	t.Cleanup(restore)
+
+	const schema = "agentsview_friction_partial_oversized_restore"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+	store.DetectFrictionAvailability(ctx)
+	require.True(t, store.FrictionAvailable())
+
+	// 1. Partial rewrite on read-only PG keeps surviving signal and session count = 1.
+	keepSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-part-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-PARTIAL-KEEP", Ordinal: new(1),
+	}
+	dropSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-part-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-PARTIAL-DROP", Ordinal: new(3),
+	}
+	keepFP, dropFP := keepSig.Fingerprint(), dropSig.Fingerprint()
+
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-part-1', 'proj', 'm1', 'claude', '2026-09-13T10:00:00Z', '2026-09-13T11:00:00Z', 2, 1, $1, 'h')`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-part-1', 'error', 'error', 1, 'Bash', '', 'PG-PARTIAL-KEEP', '', $1, $2, '2026-09-13T10:01:00Z', 0, $3)`,
+		keepSig.Title(), keepFP, friction.RulesVersion)
+	require.NoError(t, err)
+
+	partSnap := friction.StoredSnapshot{
+		Date: "2026-09-13", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{keepSig, dropSig},
+		Counted: []friction.PatternSubject{
+			{Fingerprint: keepFP, SubjectID: "pg-part-1"},
+			{Fingerprint: dropFP, SubjectID: "pg-part-1"},
+		},
+	}
+	partJSON, err := friction.EncodeStoredSnapshot(partSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-13", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: partJSON, SummaryJSON: friction.RenderSummaryJSON(partSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(partSnap.DigestSnapshot), MarkdownSHA256: "sha-p1", RunID: "run-p1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-part-1", Date: "2026-09-13", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: keepFP, Kind: "error", Title: keepSig.Title(), Date: "2026-09-13", SubjectID: "pg-part-1", Ordinal: keepSig.Ordinal, Occurrences: 1},
+		{Fingerprint: dropFP, Kind: "error", Title: dropSig.Title(), Date: "2026-09-13", SubjectID: "pg-part-1", Ordinal: dropSig.Ordinal, Occurrences: 1},
+	}))
+
+	roStore := &Store{pg: pg}
+	require.False(t, roStore.FrictionAvailable())
+	roD, err := roStore.GetFrictionDigest(ctx, "2026-09-13")
+	require.NoError(t, err)
+	assert.Equal(t, 1, roD.SessionsScanned)
+	assert.Contains(t, string(roD.SnapshotJSON), "PG-PARTIAL-KEEP")
+	assert.NotContains(t, string(roD.SnapshotJSON), "PG-PARTIAL-DROP")
+
+	roList, err := roStore.ListFrictionDigests(ctx, "2026-09-13", "2026-09-13")
+	require.NoError(t, err)
+	require.Len(t, roList, 1)
+	assert.Equal(t, 1, roList[0].SessionsScanned)
+
+	roPats, _, err := roStore.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{keepFP, dropFP}})
+	require.NoError(t, err)
+	require.Len(t, roPats, 1)
+	assert.Equal(t, keepFP, roPats[0].Fingerprint)
+
+	// 2. Oversized unverified session (> 3 messages, empty friction_rules_version)
+	// fails closed on startup reconciliation and blocks manual Kata filing.
+	bigSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-big-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-OVERSIZED-SECRET", Ordinal: new(1),
+	}
+	bigFP := bigSig.Fingerprint()
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-big-1', 'proj', 'm1', 'claude', '2026-09-14T10:00:00Z', '2026-09-14T11:00:00Z', 4, 1, '', 'h')`)
+	require.NoError(t, err)
+	for ord := range 4 {
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+			VALUES ('pg-big-1', $1, 'user', 'clean', '2026-09-14T10:00:00Z', 5)`, ord)
+		require.NoError(t, err)
+	}
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-big-1', 'error', 'error', 1, 'Bash', '', 'PG-OVERSIZED-SECRET', '', $1, $2, '2026-09-14T10:01:00Z', 0, $3)`,
+		bigSig.Title(), bigFP, friction.RulesVersion)
+	require.NoError(t, err)
+
+	bigSnap := friction.StoredSnapshot{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{bigSig},
+		Counted: []friction.PatternSubject{{Fingerprint: bigFP, SubjectID: "pg-big-1"}},
+	}
+	bigJSON, err := friction.EncodeStoredSnapshot(bigSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: bigJSON, SummaryJSON: friction.RenderSummaryJSON(bigSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(bigSnap.DigestSnapshot), MarkdownSHA256: "sha-b1", RunID: "run-b1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-big-1", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: bigFP, Kind: "error", Title: bigSig.Title(), Date: "2026-09-14",
+		SubjectID: "pg-big-1", Ordinal: bigSig.Ordinal, Occurrences: 1,
+	}}))
+
+	// 3. Rewritten trashed session on PG must not resurrect stale findings on Restore.
+	trSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "pg-tr-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "PG-TRASH-REWRITE-SECRET", Ordinal: new(1),
+	}
+	trFP := trSig.Fingerprint()
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, deleted_at, message_count, friction_count, friction_rules_version, friction_hash)
+		VALUES ('pg-tr-1', 'proj', 'm1', 'claude', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', '2026-09-15T12:00:00Z', 2, 1, '', 'h')`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+		VALUES ('pg-tr-1', 0, 'user', 'hi', '2026-09-15T10:00:00Z', 2),
+		       ('pg-tr-1', 1, 'assistant', 'clean', '2026-09-15T10:00:01Z', 5)`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('pg-tr-1', 'error', 'error', 1, 'Bash', '', 'PG-TRASH-REWRITE-SECRET', '', $1, $2, '2026-09-15T10:01:00Z', 0, $3)`,
+		trSig.Title(), trFP, friction.RulesVersion)
+	require.NoError(t, err)
+	trSnap := friction.StoredSnapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{trSig},
+		Counted: []friction.PatternSubject{{Fingerprint: trFP, SubjectID: "pg-tr-1"}},
+	}
+	trJSON, err := friction.EncodeStoredSnapshot(trSnap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: trJSON, SummaryJSON: friction.RenderSummaryJSON(trSnap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(trSnap.DigestSnapshot), MarkdownSHA256: "sha-t1", RunID: "run-t1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "pg-tr-1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: trFP, Kind: "error", Title: trSig.Title(), Date: "2026-09-15",
+		SubjectID: "pg-tr-1", Ordinal: trSig.Ordinal, Occurrences: 1,
+	}}))
+
+	require.NoError(t, store.reconcilePGOrphanAndTrashedFrictionSessions(ctx))
+
+	// Check partial rewrite writable reconciliation preserved keepSig and dropped dropSig.
+	rwPart, err := store.GetFrictionDigest(ctx, "2026-09-13")
+	require.NoError(t, err)
+	assert.Equal(t, 1, rwPart.SessionsScanned)
+	assert.Contains(t, string(rwPart.SnapshotJSON), "PG-PARTIAL-KEEP")
+	assert.NotContains(t, string(rwPart.SnapshotJSON), "PG-PARTIAL-DROP")
+
+	// Check oversized unverified session scrubbed & manual filing blocked.
+	rwBig, err := store.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	assert.Zero(t, rwBig.SessionsScanned)
+	assert.NotContains(t, string(rwBig.SnapshotJSON), "PG-OVERSIZED-SECRET")
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) },
+	}
+	_, err = filer.File(ctx, bigFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+
+	// Restore pg-tr-1: stale findings must not return to digest or patterns.
+	_, err = store.RestoreSession(ctx, "pg-tr-1")
+	require.NoError(t, err)
+	rwTr, err := store.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.NotContains(t, string(rwTr.SnapshotJSON), "PG-TRASH-REWRITE-SECRET")
+	_, err = filer.File(ctx, trFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}

@@ -732,8 +732,12 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
 		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
 			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL") && strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"h", "s"}, rows: [][]driver.Value{{true, true}}}, nil
 		case strings.Contains(query, "has_table_privilege"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		case strings.Contains(query, "WHERE s.friction_rules_version = ''"):
+			return &staticDriverRows{cols: []string{"id", "ag", "m", "p", "rt", "cp", "mc"}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
 		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
@@ -788,8 +792,12 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
 		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
 			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL") && strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"h", "s"}, rows: [][]driver.Value{{true, true}}}, nil
 		case strings.Contains(query, "has_table_privilege"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		case strings.Contains(query, "WHERE s.friction_rules_version = ''"):
+			return &staticDriverRows{cols: []string{"id", "ag", "m", "p", "rt", "cp", "mc"}}, nil
 		case strings.Contains(query, "pg_advisory_xact_lock"):
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
 		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
@@ -818,9 +826,9 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			}, nil
 		case strings.Contains(query, "FROM friction_findings"):
 			return &staticDriverRows{
-				cols: []string{"sid", "kind", "det", "ord", "ci", "tn", "lbl", "txt", "ev", "title", "fp", "occ", "seq"},
+				cols: []string{"id", "sid", "kind", "det", "ord", "ci", "tn", "lbl", "txt", "ev", "title", "fp", "occ", "seq"},
 				rows: [][]driver.Value{{
-					"s-seat", "correction", "correction", int64(1), nil, "", "", "fix seat label", "",
+					int64(1), "s-seat", "correction", "correction", int64(1), nil, "", "", "fix seat label", "",
 					"[friction/correction] s-seat: fix seat label", "",
 					nil, int64(0),
 				}},

@@ -209,6 +209,10 @@ type ReconcileStore interface {
 	// DeleteDigestMembers removes permanently deleted session rows from
 	// friction_digest_sessions.
 	DeleteDigestMembers(ctx context.Context, ids []string) error
+	// DeleteDigestMembersForDate removes session rows from
+	// friction_digest_sessions for one digest date when all of those sessions'
+	// signals on that date were invalidated.
+	DeleteDigestMembersForDate(ctx context.Context, date string, ids []string) error
 	// LoadDigestForReconcile locks date (including insight coordination on PG)
 	// and loads (snapshot_json, revision, found).
 	LoadDigestForReconcile(ctx context.Context, date string) (snapshotJSON string, revision int, found bool, err error)
@@ -266,6 +270,28 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 func ReconcileSessionsWithOptions(
 	ctx context.Context, store ReconcileStore, ids []string, permanent, dropChanged bool,
 ) error {
+	return reconcileSessions(ctx, store, ids, permanent, dropChanged, nil)
+}
+
+// ReconcileStaleSignals prunes only stale digest signals for live sessions in
+// allowedSignals while keeping surviving signals, digest membership, and
+// pattern counts intact. When every signal for a session on a digest date is
+// removed, that session's membership row for that date is deleted too.
+func ReconcileStaleSignals(
+	ctx context.Context, store ReconcileStore,
+	allowedSignals map[string]map[FindingSignature]int,
+) error {
+	if len(allowedSignals) == 0 {
+		return nil
+	}
+	return reconcileSessions(ctx, store, slices.Sorted(maps.Keys(allowedSignals)), false, false, allowedSignals)
+}
+
+func reconcileSessions(
+	ctx context.Context, store ReconcileStore, ids []string,
+	permanent, dropChanged bool,
+	allowedSignals map[string]map[FindingSignature]int,
+) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -306,7 +332,7 @@ func ReconcileSessionsWithOptions(
 		return nil
 	}
 
-	if err := store.CheckWriteAccess(ctx, permanent); err != nil {
+	if err := store.CheckWriteAccess(ctx, permanent || len(allowedSignals) > 0); err != nil {
 		return err
 	}
 
@@ -335,9 +361,16 @@ func ReconcileSessionsWithOptions(
 			return err
 		}
 
-		rebuilt, changed, bumpRevision, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet, dropChanged)
+		rebuilt, dropMemberIDs, changed, bumpRevision, touchedFPs, err := rebuildSnapshot(
+			ctx, store, prior, liveMembers, changedSet, dropChanged, allowedSignals,
+		)
 		if err != nil {
 			return fmt.Errorf("rebuilding friction digest %s: %w", date, err)
+		}
+		if len(dropMemberIDs) > 0 {
+			if err := store.DeleteDigestMembersForDate(ctx, date, dropMemberIDs); err != nil {
+				return err
+			}
 		}
 		for fp := range touchedFPs {
 			affectedFingerprints[fp] = true
@@ -553,7 +586,8 @@ func rebuildSnapshot(
 	liveMembers map[string]DigestMember,
 	changedSet map[string]bool,
 	dropChanged bool,
-) (StoredSnapshot, bool, bool, map[string]bool, error) {
+	allowedSignals map[string]map[FindingSignature]int,
+) (StoredSnapshot, []string, bool, bool, map[string]bool, error) {
 	// Collect any non-member session IDs referenced by prior (e.g. skipped
 	// sessions or fixtures with partial membership) so we only drop sessions
 	// that are actually trashed or deleted.
@@ -584,7 +618,7 @@ func rebuildSnapshot(
 		var err error
 		extraLive, err = store.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(extraCheckSet)))
 		if err != nil {
-			return StoredSnapshot{}, false, false, nil, err
+			return StoredSnapshot{}, nil, false, false, nil, err
 		}
 	}
 	isLive := func(id string) bool {
@@ -601,6 +635,10 @@ func rebuildSnapshot(
 	sessionSignals := make([]Signal, 0, len(prior.Signals))
 	diagnosticSignals := make([]Signal, 0)
 	presentInPrior := map[string]bool{}
+	remAllowed := map[string]map[FindingSignature]int{}
+	hadAllowedSignal := map[string]bool{}
+	keptAllowedSignal := map[string]bool{}
+	droppedAllowedSignal := map[string]bool{}
 
 	for _, sig := range prior.Signals {
 		if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession {
@@ -611,11 +649,36 @@ func rebuildSnapshot(
 			touchedFPs[sig.Fingerprint()] = true
 			continue
 		}
+		if allowed, ok := allowedSignals[sig.SubjectID]; ok {
+			hadAllowedSignal[sig.SubjectID] = true
+			rem, initialized := remAllowed[sig.SubjectID]
+			if !initialized {
+				rem = maps.Clone(allowed)
+				remAllowed[sig.SubjectID] = rem
+			}
+			fSig := FindingSignatureFromSignal(sig)
+			if rem[fSig] > 0 {
+				rem[fSig]--
+				keptAllowedSignal[sig.SubjectID] = true
+			} else {
+				touchedFPs[sig.Fingerprint()] = true
+				droppedAllowedSignal[sig.SubjectID] = true
+				continue
+			}
+		}
 		sessionSignals = append(sessionSignals, sig)
 		presentInPrior[sig.SubjectID] = true
 	}
+	var dropMemberIDs []string
+	for sid := range hadAllowedSignal {
+		if !keptAllowedSignal[sid] {
+			dropMemberIDs = append(dropMemberIDs, sid)
+			delete(liveMembers, sid)
+		}
+	}
+	slices.Sort(dropMemberIDs)
 	for _, ps := range prior.Counted {
-		if ps.SubjectID != "" && !isLive(ps.SubjectID) {
+		if ps.SubjectID != "" && (!isLive(ps.SubjectID) || droppedAllowedSignal[ps.SubjectID]) {
 			touchedFPs[ps.Fingerprint] = true
 		}
 	}
@@ -632,7 +695,7 @@ func rebuildSnapshot(
 		}
 	}
 	addedSkipped := false
-	if !dropChanged {
+	if !dropChanged && len(allowedSignals) == 0 {
 		var checkSkipped []string
 		for id := range changedSet {
 			if !skippedSet[id] {
@@ -643,7 +706,7 @@ func rebuildSnapshot(
 			slices.Sort(checkSkipped)
 			restoredSkipped, err := store.LiveSkippedSessionIDsForDate(ctx, prior.Date, prior.Timezone, checkSkipped)
 			if err != nil {
-				return StoredSnapshot{}, false, false, nil, err
+				return StoredSnapshot{}, nil, false, false, nil, err
 			}
 			for _, id := range restoredSkipped {
 				if !skippedSet[id] {
@@ -662,7 +725,7 @@ func rebuildSnapshot(
 	// present in prior.Signals. Load their findings from friction_findings and
 	// merge them.
 	var restoredIDs []string
-	if !dropChanged {
+	if !dropChanged && len(allowedSignals) == 0 {
 		for id := range changedSet {
 			if _, ok := liveMembers[id]; ok && !presentInPrior[id] && !skippedSet[id] {
 				restoredIDs = append(restoredIDs, id)
@@ -673,7 +736,7 @@ func rebuildSnapshot(
 	if len(restoredIDs) > 0 {
 		restoredSignals, err := store.LoadRestoredSignals(ctx, liveMembers, restoredIDs)
 		if err != nil {
-			return StoredSnapshot{}, false, false, nil, err
+			return StoredSnapshot{}, nil, false, false, nil, err
 		}
 		if len(restoredSignals) > 0 {
 			for _, sig := range restoredSignals {
@@ -700,7 +763,7 @@ func rebuildSnapshot(
 
 	countedSet := map[PatternSubject]bool{}
 	for _, ps := range prior.Counted {
-		if ps.SubjectID != "" && isLive(ps.SubjectID) && !touchedFPs[ps.Fingerprint] {
+		if ps.SubjectID != "" && isLive(ps.SubjectID) && !droppedAllowedSignal[ps.SubjectID] && !touchedFPs[ps.Fingerprint] {
 			countedSet[ps] = true
 		}
 	}
@@ -752,11 +815,11 @@ func rebuildSnapshot(
 	}
 	priorCanon, err := EncodeStoredSnapshot(priorNormalized)
 	if err != nil {
-		return StoredSnapshot{}, false, false, nil, err
+		return StoredSnapshot{}, nil, false, false, nil, err
 	}
 	rebuiltCanon, err := EncodeStoredSnapshot(rebuilt)
 	if err != nil {
-		return StoredSnapshot{}, false, false, nil, err
+		return StoredSnapshot{}, nil, false, false, nil, err
 	}
 	changed := !bytes.Equal(priorCanon, rebuiltCanon)
 	bumpRevision := false
@@ -770,16 +833,16 @@ func rebuildSnapshot(
 			rebuiltVis.Counted = nil
 			priorVisCanon, err := EncodeStoredSnapshot(priorVis)
 			if err != nil {
-				return StoredSnapshot{}, false, false, nil, err
+				return StoredSnapshot{}, nil, false, false, nil, err
 			}
 			rebuiltVisCanon, err := EncodeStoredSnapshot(rebuiltVis)
 			if err != nil {
-				return StoredSnapshot{}, false, false, nil, err
+				return StoredSnapshot{}, nil, false, false, nil, err
 			}
 			bumpRevision = !bytes.Equal(priorVisCanon, rebuiltVisCanon)
 		}
 	}
-	return rebuilt, changed, bumpRevision, touchedFPs, nil
+	return rebuilt, dropMemberIDs, changed, bumpRevision, touchedFPs, nil
 }
 
 func sortSessionSignals(signals []Signal, members map[string]DigestMember) {
@@ -1009,32 +1072,68 @@ func SkippedSessionIDs(snapshotJSON []byte) ([]string, error) {
 
 // SanitizeSnapshotForReadOnly strips non-live session signals, skipped session
 // IDs, and counted pairs from a stored digest snapshot in memory for read-only
-// stores that could not run startup reconciliation. Clean digests are returned
-// untouched so stored counts and rendered Markdown never drift.
+// stores that could not run startup reconciliation. When allowedSignals is
+// non-nil, live sessions present in allowedSignals are filtered per-signal
+// against their allowed signature multiset so partial rewrites keep surviving
+// signals and membership while full replacements drop the session. Clean
+// digests are returned untouched so stored counts and rendered Markdown never
+// drift.
 func SanitizeSnapshotForReadOnly(
 	snap StoredSnapshot,
 	liveMembers map[string]bool,
 	hasDirtyMember bool,
 	isLive func(string) bool,
 	isSubAgent func(string) bool,
+	allowedSignals map[string]map[FindingSignature]int,
 ) (StoredSnapshot, bool) {
 	dirty := false
 	var (
-		keptSignals  []Signal
-		errorSignals []Signal
-		liveSignalID = map[string]bool{}
+		keptSignals   []Signal
+		errorSignals  []Signal
+		liveSignalID  = map[string]bool{}
+		remAllowed    = map[string]map[FindingSignature]int{}
+		hadSignal     = map[string]bool{}
+		keptSignal    = map[string]bool{}
+		droppedSignal = map[string]bool{}
 	)
 	for _, sig := range snap.Signals {
-		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && !isLive(sig.SubjectID) {
+		isSession := cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession
+		if isSession && !isLive(sig.SubjectID) {
 			dirty = true
 			continue
 		}
+		if isSession && len(allowedSignals) > 0 {
+			if allowed, ok := allowedSignals[sig.SubjectID]; ok {
+				hadSignal[sig.SubjectID] = true
+				rem, initialized := remAllowed[sig.SubjectID]
+				if !initialized {
+					rem = maps.Clone(allowed)
+					remAllowed[sig.SubjectID] = rem
+				}
+				fSig := FindingSignatureFromSignal(sig)
+				if rem[fSig] > 0 {
+					rem[fSig]--
+					keptSignal[sig.SubjectID] = true
+				} else {
+					dirty = true
+					droppedSignal[sig.SubjectID] = true
+					continue
+				}
+			}
+		}
 		keptSignals = append(keptSignals, sig)
-		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+		if isSession && sig.SubjectID != "" {
 			liveSignalID[sig.SubjectID] = true
 		}
 		if sig.Kind == KindError {
 			errorSignals = append(errorSignals, sig)
+		}
+	}
+	droppedAll := map[string]bool{}
+	for sid := range hadSignal {
+		if !keptSignal[sid] {
+			droppedAll[sid] = true
+			hasDirtyMember = true
 		}
 	}
 	var keptSkipped []string
@@ -1048,16 +1147,40 @@ func SanitizeSnapshotForReadOnly(
 		}
 	}
 	var keptCounted []PatternSubject
+	countedSeen := map[PatternSubject]bool{}
 	for _, ps := range snap.Counted {
-		if ps.SubjectID == "" || isLive(ps.SubjectID) {
+		if ps.SubjectID == "" || (isLive(ps.SubjectID) && !droppedSignal[ps.SubjectID]) {
 			keptCounted = append(keptCounted, ps)
+			countedSeen[ps] = true
 		} else {
 			dirty = true
 		}
 	}
+	if len(droppedSignal) > 0 {
+		addedCounted := false
+		for _, sig := range keptSignals {
+			if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession || !droppedSignal[sig.SubjectID] {
+				continue
+			}
+			ps := PatternSubject{Fingerprint: sig.Fingerprint(), SubjectID: sig.SubjectID}
+			if !countedSeen[ps] {
+				countedSeen[ps] = true
+				keptCounted = append(keptCounted, ps)
+				addedCounted = true
+			}
+		}
+		if addedCounted {
+			slices.SortFunc(keptCounted, func(a, b PatternSubject) int {
+				if a.Fingerprint != b.Fingerprint {
+					return strings.Compare(a.Fingerprint, b.Fingerprint)
+				}
+				return strings.Compare(a.SubjectID, b.SubjectID)
+			})
+		}
+	}
 	liveScanned := 0
 	for id := range liveMembers {
-		if !skippedSet[id] {
+		if !skippedSet[id] && !droppedAll[id] {
 			liveScanned++
 		}
 	}

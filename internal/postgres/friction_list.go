@@ -148,7 +148,7 @@ func (s *Store) ListFrictionDigests(
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
 	if !s.FrictionAvailable() && len(out) > 0 {
-		staleList, staleErr := stalePGDigestSignalSessionIDs(ctx, s.pg, nil)
+		staleAllowed, staleErr := stalePGDigestSignalSignatures(ctx, s.pg, nil)
 		if staleErr != nil {
 			if IsReadOnlyError(staleErr) {
 				// Fail closed when the role cannot verify whether saved
@@ -158,10 +158,6 @@ func (s *Store) ListFrictionDigests(
 			if !isUndefinedTable(staleErr) {
 				return nil, staleErr
 			}
-		}
-		staleSet := make(map[string]bool, len(staleList))
-		for _, id := range staleList {
-			staleSet[id] = true
 		}
 		dates := make([]string, len(out))
 		for i, d := range out {
@@ -189,11 +185,14 @@ func (s *Store) ListFrictionDigests(
 				if err := liveRows.Scan(&date, &id, &live); err != nil {
 					return nil, fmt.Errorf("scanning live friction digest count: %w", err)
 				}
-				if live && !staleSet[id] {
+				if live {
 					if liveByDate[date] == nil {
 						liveByDate[date] = map[string]bool{}
 					}
 					liveByDate[date][id] = true
+					if _, isStale := staleAllowed[id]; isStale {
+						dirtyDates[date] = true
+					}
 				} else {
 					dirtyDates[date] = true
 				}
@@ -212,23 +211,29 @@ func (s *Store) ListFrictionDigests(
 					return nil, fmt.Errorf("checking skipped friction digest sessions: %w", err)
 				}
 				defer snapRows.Close()
-				skippedByDate := map[string]map[string]bool{}
+				scannedByDate := map[string]int{}
 				for snapRows.Next() {
 					var date, rawSnap string
 					if err := snapRows.Scan(&date, &rawSnap); err != nil {
 						return nil, fmt.Errorf("scanning skipped friction digest sessions: %w", err)
 					}
-					skipped, err := friction.SkippedSessionIDs([]byte(rawSnap))
+					trimmed := strings.TrimSpace(rawSnap)
+					if trimmed == "" || trimmed == "{}" {
+						scannedByDate[date] = len(liveByDate[date])
+						continue
+					}
+					snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
 					if err != nil {
-						return nil, fmt.Errorf("decoding skipped friction digest sessions for %s: %w", date, err)
+						return nil, fmt.Errorf("decoding friction digest sessions for %s: %w", date, err)
 					}
-					if len(skipped) > 0 {
-						set := make(map[string]bool, len(skipped))
-						for _, id := range skipped {
-							set[id] = true
-						}
-						skippedByDate[date] = set
-					}
+					liveSet := liveByDate[date]
+					rebuilt, _ := friction.SanitizeSnapshotForReadOnly(
+						snap, liveSet, true,
+						func(id string) bool { return liveSet[id] },
+						func(string) bool { return false },
+						staleAllowed,
+					)
+					scannedByDate[date] = rebuilt.SessionsScanned
 				}
 				if err := snapRows.Err(); err != nil {
 					return nil, fmt.Errorf("checking skipped friction digest sessions: %w", err)
@@ -237,15 +242,8 @@ func (s *Store) ListFrictionDigests(
 					if !dirtyDates[out[i].Date] {
 						continue
 					}
-					skipped := skippedByDate[out[i].Date]
-					liveScanned := 0
-					for id := range liveByDate[out[i].Date] {
-						if !skipped[id] {
-							liveScanned++
-						}
-					}
-					if liveScanned < out[i].SessionsScanned {
-						out[i].SessionsScanned = liveScanned
+					if scanned, ok := scannedByDate[out[i].Date]; ok && scanned < out[i].SessionsScanned {
+						out[i].SessionsScanned = scanned
 					}
 				}
 			}
@@ -437,7 +435,7 @@ func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, fa
 	if dirty {
 		return true, false, nil
 	}
-	stale, err := stalePGDigestSignalSessionIDs(ctx, s.pg, nil)
+	stale, err := stalePGDigestSignalSignatures(ctx, s.pg, nil)
 	if err != nil {
 		if IsReadOnlyError(err) || isInsufficientPrivilege(err) {
 			return false, true, nil
@@ -587,8 +585,22 @@ func (s *Store) listFrictionPatternsReadOnly(
 				}
 				return nil, "", err
 			}
-			for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
-				delete(liveSessions, staleID)
+			if staleIDs := friction.StaleSignalSessionIDs(digestSigs, currentSigs); len(staleIDs) > 0 {
+				staleAllowed := make(map[string]map[friction.FindingSignature]int, len(staleIDs))
+				for _, staleID := range staleIDs {
+					staleAllowed[staleID] = currentSigs[staleID]
+				}
+				for date, snap := range snapshots {
+					rebuilt, dirty := friction.SanitizeSnapshotForReadOnly(
+						snap, liveSessions, false,
+						func(id string) bool { return liveSessions[id] },
+						func(string) bool { return false },
+						staleAllowed,
+					)
+					if dirty {
+						snapshots[date] = rebuilt
+					}
+				}
 			}
 		}
 	}

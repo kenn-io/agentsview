@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -592,6 +594,371 @@ func TestStreamingClaudeAppendPreservesEarlierFrictionFindings(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pats, 1)
 	assert.Equal(t, 1, pats[0].SessionCount)
+}
+
+func TestPartialRewritePreservesSurvivingHistoryInDigestsPatternsAndReadOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const keepMarker = "bash: PARTIAL-KEEP-ERR: command not found"
+	const dropMarker = "bash: PARTIAL-DROP-ERR: command not found"
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-15T10:00:00Z", "run first").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_keep", "name": "Bash",
+			"input": map[string]string{"command": "keep-cmd"},
+		}}, "2026-09-15T10:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_keep", keepMarker, "2026-09-15T10:00:02Z")).
+		AddRaw(`{"type":"assistant","timestamp":"2026-09-15T10:00:03Z","message":{"id":"msg_tail_1","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_drop","name":"Bash","input":{"command":"drop-cmd"}}]}}`).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_drop", dropMarker, "2026-09-15T10:00:04Z"))
+	path := filepath.Join(fx.claudeDir, "proj", "partial-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	// Snapshot pre-rewrite digest JSON to also verify read-only partial-rewrite
+	// sanitization on a copy whose digest still holds both signals.
+	origDigest, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.Contains(t, string(origDigest.SnapshotJSON), "PARTIAL-KEEP-ERR")
+	require.Contains(t, string(origDigest.SnapshotJSON), "PARTIAL-DROP-ERR")
+
+	// Rewrite only the tail turn so toolu_drop disappears while toolu_keep
+	// remains untouched.
+	rewritten := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-15T10:00:00Z", "run first").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_keep", "name": "Bash",
+			"input": map[string]string{"command": "keep-cmd"},
+		}}, "2026-09-15T10:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_keep", keepMarker, "2026-09-15T10:00:02Z")).
+		AddRaw(`{"type":"assistant","timestamp":"2026-09-15T10:00:05Z","message":{"id":"msg_tail_1","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"All done."}]}}`)
+	require.NoError(t, os.WriteFile(path, []byte(rewritten.String()), 0o644))
+	future := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(path, future, future))
+
+	fx.engine.SyncAll(ctx, nil)
+
+	findings, err := fx.db.SessionFrictionFindings(ctx, "partial-1")
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Contains(t, findings[0].Text, "PARTIAL-KEEP-ERR")
+
+	d, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Equal(t, 1, d.SessionsScanned, "partial rewrite must keep session in saved digest")
+	assert.Contains(t, string(d.SnapshotJSON), "PARTIAL-KEEP-ERR")
+	assert.NotContains(t, string(d.SnapshotJSON), "PARTIAL-DROP-ERR")
+	assert.NotContains(t, string(d.Markdown), "PARTIAL-DROP-ERR")
+
+	listed, err := fx.db.ListFrictionDigests(ctx, "2026-09-15", "2026-09-15")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, 1, listed[0].SessionsScanned)
+
+	pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, pats, 1, "surviving error pattern must stay while pruned suffix pattern disappears")
+	assert.Equal(t, 1, pats[0].SessionCount)
+	assert.Contains(t, pats[0].Title, "PARTIAL-KEEP-ERR")
+
+	// Also verify read-only sanitization when an un-reconciled digest holds
+	// both signals while current messages/findings retain only the surviving one.
+	require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE friction_digests
+			SET snapshot_json = ?, summary_json = ?, markdown = ?, sessions_scanned = 1
+			WHERE date = '2026-09-15'`,
+			string(origDigest.SnapshotJSON), string(origDigest.SummaryJSON), string(origDigest.Markdown))
+		return err
+	}))
+	dbPath := fx.db.Path()
+	require.NoError(t, fx.db.Close())
+
+	roDB, err := archivedb.Wrap(db.OpenReadOnly(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = roDB.Close() })
+
+	roD, err := roDB.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, roD)
+	assert.Equal(t, 1, roD.SessionsScanned)
+	assert.Contains(t, string(roD.SnapshotJSON), "PARTIAL-KEEP-ERR")
+	assert.NotContains(t, string(roD.SnapshotJSON), "PARTIAL-DROP-ERR")
+
+	roList, err := roDB.ListFrictionDigests(ctx, "2026-09-15", "2026-09-15")
+	require.NoError(t, err)
+	require.Len(t, roList, 1)
+	assert.Equal(t, 1, roList[0].SessionsScanned)
+
+	roPats, _, err := roDB.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, roPats, 1)
+	assert.Equal(t, 1, roPats[0].SessionCount)
+	assert.Contains(t, roPats[0].Title, "PARTIAL-KEEP-ERR")
+}
+
+func TestToolPayloadRetentionSweepReconcilesSavedDigestAndBlocksManualFiling(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const expiredMarker = "bash: SWEEP-EXPIRED-SECRET: command not found"
+	const freshMarker = "bash: SWEEP-FRESH-KEEP: command not found"
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-15T08:00:00Z", "old command").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_old", "name": "Bash",
+			"input": map[string]string{"command": "old-cmd"},
+		}}, "2026-09-15T08:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_old", expiredMarker, "2026-09-15T08:00:02Z")).
+		AddClaudeUser("2026-09-15T12:00:00Z", "fresh command").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_fresh", "name": "Bash",
+			"input": map[string]string{"command": "fresh-cmd"},
+		}}, "2026-09-15T12:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_fresh", freshMarker, "2026-09-15T12:00:02Z"))
+	path := filepath.Join(fx.claudeDir, "proj", "sweep-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	origPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, origPats, 2)
+	var expiredFP, freshFP string
+	for _, p := range origPats {
+		if strings.Contains(p.Title, "SWEEP-EXPIRED-SECRET") {
+			expiredFP = p.Fingerprint
+		} else if strings.Contains(p.Title, "SWEEP-FRESH-KEEP") {
+			freshFP = p.Fingerprint
+		}
+	}
+	require.NotEmpty(t, expiredFP)
+	require.NotEmpty(t, freshFP)
+
+	// Sweep tool payloads older than 2026-09-15T10:00:00Z (expires toolu_old,
+	// keeps toolu_fresh) WITHOUT running BackfillFriction or CatchUp afterward.
+	fx.db.ToolPayloadRetentionDays = 1
+	swept, err := rebuilddb.New(fx.db.DB).ExpireToolPayloads(ctx, time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, 1, swept)
+
+	d, err := fx.db.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Equal(t, 1, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), "SWEEP-EXPIRED-SECRET")
+	assert.NotContains(t, string(d.Markdown), "SWEEP-EXPIRED-SECRET")
+	assert.Contains(t, string(d.SnapshotJSON), "SWEEP-FRESH-KEEP")
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: fx.db, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) },
+	}
+	_, err = filer.File(ctx, expiredFP)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+
+	survivingPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{freshFP}})
+	require.NoError(t, err)
+	require.Len(t, survivingPats, 1)
+	assert.Equal(t, 1, survivingPats[0].SessionCount)
+}
+
+func TestRestoreDoesNotResurrectPreUpgradeRewrittenTrashedFindings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const marker = "bash: TRASHED-REWRITE-SECRET: command not found"
+	_ = writeTimedFrictionClaudeSession(t, fx.claudeDir, "tr-1", "2026-09-14T10:00:", marker)
+	_ = writeTimedFrictionClaudeSession(t, fx.claudeDir, "tr-2", "2026-09-15T10:00:", marker)
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	// Simulate pre-upgrade origin/main: both sessions were rewritten to clean
+	// messages (friction_rules_version = '' with stale friction_findings left
+	// behind) and then moved to Trash before upgrading.
+	require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+		for _, sid := range []string{"tr-1", "tr-2"} {
+			for _, q := range []string{
+				`DELETE FROM tool_result_events WHERE session_id = ?`,
+				`DELETE FROM tool_calls WHERE session_id = ?`,
+				`DELETE FROM messages WHERE session_id = ?`,
+			} {
+				if _, err := tx.ExecContext(ctx, q, sid); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+				VALUES (?, 0, 'user', 'hi', '2026-09-15T10:00:00Z', 2),
+				       (?, 1, 'assistant', 'clean', '2026-09-15T10:00:01Z', 5)`,
+				sid, sid); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE sessions
+				SET message_count = 2, friction_rules_version = '',
+				    deleted_at = '2026-09-16T09:15:00Z'
+				WHERE id = ?`, sid); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	dbPath := fx.db.Path()
+	require.NoError(t, fx.db.Close())
+
+	rwDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rwDB.Close() })
+
+	// Restore both sessions after upgrading; stale findings must NOT return.
+	for _, sid := range []string{"tr-1", "tr-2"} {
+		_, err := rwDB.RestoreSession(ctx, sid)
+		require.NoError(t, err)
+		findings, err := rwDB.SessionFrictionFindings(ctx, sid)
+		require.NoError(t, err)
+		assert.Empty(t, findings)
+	}
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := rwDB.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		require.NotNil(t, d)
+		assert.NotContains(t, string(d.SnapshotJSON), "TRASHED-REWRITE-SECRET")
+		assert.NotContains(t, string(d.Markdown), "TRASHED-REWRITE-SECRET")
+	}
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: rwDB, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) },
+	}
+	rep, err := filer.Reconcile(ctx, filing.Policy{
+		Kinds: friction.FileableKinds, Since: "2026-09-14", MinSessions: 2,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, rep)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestOversizedUnverifiedSessionFailsClosedOnUpgradeAndFiling(t *testing.T) {
+	restore := db.SetFrictionVerifyMaxRowsForTest(3)
+	t.Cleanup(restore)
+
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+
+	const marker = "bash: OVERSIZED-UNVERIFIED-SECRET: command not found"
+	_ = writeTimedFrictionClaudeSession(t, fx.claudeDir, "big-1", "2026-09-15T10:00:", marker)
+
+	syncAndReview(t, fx)
+	runner := &review.Runner{
+		Store: fx.db, Loc: time.UTC,
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	_, err := runner.CatchUp(ctx)
+	require.NoError(t, err)
+
+	origPats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, origPats, 1)
+	fp := origPats[0].Fingerprint
+
+	insightID, err := fx.db.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Agent: "claude", Model: new("m"), Content: "review quoting " + marker,
+		Kind: "friction_review", SchemaVersion: "1", TemplateID: "tpl", TemplateVersion: "1",
+		AggregateHash: "h", CacheKey: "big-cache-1", CacheStatus: "hit",
+		ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"1"}}`,
+		StructuredJSON: `{}`,
+	})
+	require.NoError(t, err)
+
+	// Mark the session unverified with > FrictionVerifyMaxRows (4 > 3) clean
+	// messages while leaving stale friction_findings, digest, pattern, and
+	// cached review behind.
+	require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM tool_result_events WHERE session_id = 'big-1'`,
+			`DELETE FROM tool_calls WHERE session_id = 'big-1'`,
+			`DELETE FROM messages WHERE session_id = 'big-1'`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
+			VALUES ('big-1', 0, 'user', 'm0', '2026-09-15T10:00:00Z', 2),
+			       ('big-1', 1, 'assistant', 'm1', '2026-09-15T10:00:01Z', 2),
+			       ('big-1', 2, 'user', 'm2', '2026-09-15T10:00:02Z', 2),
+			       ('big-1', 3, 'assistant', 'm3', '2026-09-15T10:00:03Z', 2)`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET message_count = 4, friction_rules_version = '' WHERE id = 'big-1'`)
+		return err
+	}))
+
+	dbPath := fx.db.Path()
+	require.NoError(t, fx.db.Close())
+
+	rwDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rwDB.Close() })
+
+	findings, err := rwDB.SessionFrictionFindings(ctx, "big-1")
+	require.NoError(t, err)
+	assert.Empty(t, findings)
+
+	d, err := rwDB.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Zero(t, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), "OVERSIZED-UNVERIFIED-SECRET")
+	assert.NotContains(t, string(d.Markdown), "OVERSIZED-UNVERIFIED-SECRET")
+
+	ins, err := rwDB.GetInsight(ctx, insightID)
+	require.NoError(t, err)
+	assert.Nil(t, ins)
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: rwDB, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) },
+	}
+	_, err = filer.File(ctx, fp)
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
 }
 
 func TestFullResyncAfterAppendPreservesHistoricalPatternsOutsideCatchUpWindow(t *testing.T) {
