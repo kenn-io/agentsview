@@ -1929,16 +1929,8 @@ type ParsedSession struct {
 	// timestamp when reading a session_v2 session whose legacy session table
 	// is still present. OpenCode's v2 migration never modifies the legacy
 	// session row, so an advance past the archived session timestamp indicates
-	// pre-migration edits (such as CLI undos or API reverts) before migration.
+	// pre-migration edits before migration.
 	OpenCodeLegacySessionUpdatedAt time.Time `json:"-"`
-	// OpenCodeHasLegacySessionMeta, OpenCodeLegacySessionTitle, and
-	// OpenCodeLegacySessionDirectory record the normalized title and directory
-	// from the retained legacy v1 session row (which OpenCode's v2 migration
-	// never modifies), so post-migration renames in session_v2 are never
-	// confused with pre-migration metadata changes.
-	OpenCodeHasLegacySessionMeta   bool   `json:"-"`
-	OpenCodeLegacySessionTitle     string `json:"-"`
-	OpenCodeLegacySessionDirectory string `json:"-"`
 	// OpenCodeLegacyMessageIDs records non-reverted message IDs still present
 	// in the retained legacy message table for a session_v2 session, so
 	// matching-ID part-degradation protection can preserve messages whose
@@ -1956,11 +1948,11 @@ type ParsedSession struct {
 	// legacy assistant turns carried content or step-start parts independently
 	// of v2 projection rows or post-cutoff replacements.
 	OpenCodeLegacyAsstSummaries []OpenCodeLegacyAsstSummary `json:"-"`
-	// OpenCodeLegacyZeroPartUserTimesMs records the creation timestamp (in unix
-	// ms) of surviving legacy user message rows that currently have zero rows in
-	// the legacy part table, so pre-295 missing-part checks do not mistake a
-	// stripped surviving user text part for an undone turn.
-	OpenCodeLegacyZeroPartUserTimesMs []int64 `json:"-"`
+	// OpenCodeLegacyZeroPartUsers records surviving legacy user message rows
+	// that currently have zero rows in the legacy part table, so missing-part
+	// checks do not mistake a stripped surviving user text part for an undone
+	// turn and usage-only count rescue still preserves the prompt count.
+	OpenCodeLegacyZeroPartUsers []OpenCodeLegacyZeroPartUser `json:"-"`
 	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.
@@ -2028,6 +2020,13 @@ type OpenCodeLegacyAsstSummary struct {
 	HasContent       bool
 	ContentPartCount int
 	HasCost          bool
+}
+
+// OpenCodeLegacyZeroPartUser records a surviving OpenCode v1 user message row
+// that currently has zero rows in the legacy part table.
+type OpenCodeLegacyZeroPartUser struct {
+	MessageID     string
+	TimeCreatedMs int64
 }
 
 // ParsedToolCall holds a single tool invocation extracted from

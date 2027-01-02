@@ -626,88 +626,6 @@ func openCodeMissingPreCutoffLegacyParts(
 	return 0
 }
 
-func openCodeHadPreMigrationRevertWithoutNewLegacy(
-	candidate Candidate,
-	prior *PriorSession,
-	options ContentOptions,
-	storedHash string,
-	priorCutoffMs int64,
-) bool {
-	// OpenCode's v2 migration never modifies the legacy session row. In full
-	// archives (where SessionName is persisted), if session.time_updated
-	// advanced without changing legacy session metadata (title/cwd) and without
-	// appending new legacy message rows, the user reverted the session before
-	// migration rather than losing /api/session rows to loose_psylocke. In
-	// usage-only archives, SessionName is stripped for privacy, so a
-	// pre-migration rename + loose_psylocke is indistinguishable from a
-	// pre-migration API revert + loose_psylocke; preserve archived usage rather
-	// than risking data loss on a rename.
-	if options.ArchiveContent.UsageOnly() {
-		return false
-	}
-	stats, hasChildDigest := opencode.ParseOpenCodeChildDigest(storedHash)
-	priorSessionTimeMs := priorCutoffMs
-	if hasChildDigest && stats.SessionTimeMs > 0 {
-		priorSessionTimeMs = stats.SessionTimeMs
-	}
-	var legacyUpdatedMs int64
-	if !candidate.Parsed.Session.OpenCodeLegacySessionUpdatedAt.IsZero() {
-		legacyUpdatedMs = candidate.Parsed.Session.OpenCodeLegacySessionUpdatedAt.UnixMilli()
-	}
-	var maxLegacyAtMs int64
-	if !candidate.Parsed.Session.OpenCodeMaxLegacyAt.IsZero() {
-		maxLegacyAtMs = candidate.Parsed.Session.OpenCodeMaxLegacyAt.UnixMilli()
-	}
-	sessionAdvanced := legacyUpdatedMs > 0 && priorSessionTimeMs > 0 && legacyUpdatedMs > priorSessionTimeMs
-	candName := ""
-	candCwd := candidate.Session.Cwd
-	if candidate.Parsed.Session.OpenCodeHasLegacySessionMeta {
-		candName = candidate.Parsed.Session.OpenCodeLegacySessionTitle
-		if candidate.Parsed.Session.OpenCodeLegacySessionDirectory != "" {
-			candCwd = candidate.Parsed.Session.OpenCodeLegacySessionDirectory
-		}
-	} else if candidate.Session.SessionName != nil {
-		candName = *candidate.Session.SessionName
-	}
-	priorName := ""
-	if prior.Session.SessionName != nil {
-		priorName = *prior.Session.SessionName
-	}
-	metadataChanged := candName != priorName ||
-		(candCwd != "" && prior.Session.Cwd != "" && candCwd != prior.Session.Cwd)
-	return sessionAdvanced && !metadataChanged && (priorCutoffMs == 0 || maxLegacyAtMs <= priorCutoffMs)
-}
-
-func openCodePriorHasMissingCLIMessage(
-	priorMessages []db.Message,
-	storedAPIHashes map[string]struct{},
-	legacyMsgIDs map[string]struct{},
-	revertedIDs map[string]struct{},
-	isPreCutoff func(string) bool,
-) bool {
-	if len(storedAPIHashes) == 0 || len(priorMessages) == 0 {
-		return false
-	}
-	for _, pm := range priorMessages {
-		if !isPreCutoff(pm.Timestamp) || pm.SourceUUID == "" {
-			continue
-		}
-		if hasOpenCodeAPIHash(storedAPIHashes, pm.SourceUUID) {
-			continue
-		}
-		if _, isRev := revertedIDs[pm.SourceUUID]; isRev {
-			continue
-		}
-		baseID := openCodeMessageBaseID(pm.SourceUUID)
-		_, inUUID := legacyMsgIDs[pm.SourceUUID]
-		_, inBase := legacyMsgIDs[baseID]
-		if !inUUID && !inBase {
-			return true
-		}
-	}
-	return false
-}
-
 func openCodeAnyStoredAPISurvives(candMessages []db.Message, storedAPIHashes map[string]struct{}) bool {
 	if len(storedAPIHashes) == 0 {
 		return false
@@ -808,12 +726,19 @@ func openCodeSurvivingLostLegacyParts(
 			}
 		}
 	}
-	for _, tsMs := range sess.OpenCodeLegacyZeroPartUserTimesMs {
-		if watermarkMs <= 0 || tsMs <= watermarkMs {
+	for _, u := range sess.OpenCodeLegacyZeroPartUsers {
+		if watermarkMs <= 0 || u.TimeCreatedMs <= watermarkMs {
 			lost++
 		}
 	}
 	return lost
+}
+
+func openCodeMessageHasRecordedCost(m db.Message) bool {
+	if len(m.TokenUsage) == 0 {
+		return false
+	}
+	return usagefacts.ParseTokenUsage(string(m.TokenUsage)).RecordedCostMicrodollars != nil
 }
 
 func openCodeMinLegacyPartsFull(m db.Message, allAsstStepStart bool) int {
@@ -913,12 +838,14 @@ func openCodeUndonePre295FullIndices(
 	}
 	surviving := make([]bool, len(preCutoffPrior))
 	attachedCount := 0
-	survivingUserPrompts := 0
+	survivingCLIUserPrompts := 0
 	survivingCLIUserAllHaveModel := true
+	anyPreCutoffUserHasModel := false
 	for i, sm := range preCutoffPrior {
 		if strings.HasSuffix(sm.SourceUUID, ":attached") {
 			attachedCount++
 		}
+		survivingCLI := false
 		if sm.SourceUUID != "" {
 			baseID := openCodeMessageBaseID(sm.SourceUUID)
 			_, inUUID := parsedByUUID[sm.SourceUUID]
@@ -926,17 +853,25 @@ func openCodeUndonePre295FullIndices(
 			_, inLegUUID := legacyMsgIDs[sm.SourceUUID]
 			_, inLegBase := legacyMsgIDs[baseID]
 			surviving[i] = inUUID || inBase || inLegUUID || inLegBase
+			survivingCLI = inLegUUID || inLegBase
 		} else {
 			_, surviving[i] = parsedByOrdRole[openCodeMessageIdentity{ordinal: sm.Ordinal, role: sm.Role}]
+			survivingCLI = surviving[i]
 		}
-		if surviving[i] && openCodeIsUserPrompt(sm) {
-			survivingUserPrompts++
-			if sm.Model == "" {
-				survivingCLIUserAllHaveModel = false
+		if openCodeIsUserPrompt(sm) {
+			if sm.Model != "" {
+				anyPreCutoffUserHasModel = true
+			}
+			if survivingCLI {
+				survivingCLIUserPrompts++
+				if sm.Model == "" {
+					survivingCLIUserAllHaveModel = false
+				}
 			}
 		}
 	}
-	survivingCLIUserHasModel := survivingUserPrompts > 0 && survivingCLIUserAllHaveModel
+	cliUsersHaveModel := (survivingCLIUserPrompts > 0 && survivingCLIUserAllHaveModel) ||
+		(survivingCLIUserPrompts == 0 && anyPreCutoffUserHasModel)
 	visibleNonAttached := len(preCutoffPrior) - attachedCount
 	hiddenUserRows := 0
 	if priorDigestTotalMsgs > visibleNonAttached {
@@ -994,7 +929,7 @@ func openCodeUndonePre295FullIndices(
 				continue
 			}
 		}
-		if survivingCLIUserHasModel && openCodeIsUserPrompt(preCutoffPrior[start]) && preCutoffPrior[start].Model == "" {
+		if cliUsersHaveModel && openCodeIsUserPrompt(preCutoffPrior[start]) && preCutoffPrior[start].Model == "" {
 			// Genuine v294 /api/session user rows never populate Model, whereas
 			// OpenCode v1 CLI user rows carry the active model. Skip the API
 			// exchange without stopping, so earlier undone CLI exchanges still
@@ -1038,7 +973,7 @@ func openCodeUndonePre295FullIndices(
 		if usedHiddenUser {
 			hiddenUserRows--
 		}
-		if hasAttached && !survivingCLIUserHasModel {
+		if hasAttached && !cliUsersHaveModel {
 			// Without Model provenance on user prompts, a :attached row merges
 			// an unbounded number of synthetic text and file parts, so
 			// remaining parts cannot safely consume an earlier exchange (which
@@ -1058,6 +993,7 @@ func openCodeUndonePre295UsageIndices(
 	projPrior []db.Message,
 	priorTotal, priorUsers, survivingPreCutoffUsers, survivingNonUserZero, survivingAttached int,
 	surviving []bool,
+	legacyMsgIDs map[string]struct{},
 	isPreCutoff func(string) bool,
 	candMessages []db.Message,
 	missingParts int,
@@ -1068,22 +1004,39 @@ func openCodeUndonePre295UsageIndices(
 	if missingParts <= 0 || len(projPrior) == 0 {
 		return nil, 0, 0
 	}
+	hiddenUserRows := 0
+	missingAttachedExcess := 0
+	if priorDigestTotalMsgs > 0 {
+		if priorDigestTotalMsgs > priorTotal {
+			hiddenUserRows = priorDigestTotalMsgs - priorTotal
+		}
+		if priorTotal > priorDigestTotalMsgs {
+			missingAttachedExcess = max(priorTotal-priorDigestTotalMsgs-survivingAttached, 0)
+		}
+	}
 	// When /api/session replies lie strictly after legacy session.time_updated
-	// (priorSessionTimeMs), an exchange i whose reply is > priorSessionTimeMs
-	// cannot have started at or before priorSessionTimeMs if its predecessor
-	// assistant reply already reached or passed priorSessionTimeMs. Guard with
-	// at least one missing pre-cutoff row remaining eligible so an artificially
-	// old session.time_updated never blocks dropping a genuine CLI undo.
+	// (priorSessionTimeMs), an exchange whose first reply is > priorSessionTimeMs
+	// cannot have started at or before priorSessionTimeMs if the predecessor
+	// reply before that exchange already reached or passed priorSessionTimeMs.
+	// Walk back across consecutive missing assistant steps (gap == 0) of the
+	// same exchange so a multi-step CLI reply whose prompt started <=
+	// priorSessionTimeMs is not shielded by its own earlier step timestamp.
 	rawIsAfterSessionTime := func(idx int) bool {
 		if priorSessionTimeMs <= 0 || priorWatermarkMs <= priorSessionTimeMs {
 			return false
 		}
-		ms, ok := openCodeParseTimestampMillis(projPrior[idx].Timestamp)
+		start := idx
+		for start > 0 && !surviving[start-1] && !openCodeIsUserPrompt(projPrior[start]) &&
+			projPrior[start].Ordinal == projPrior[start-1].Ordinal+1 &&
+			(hiddenUserRows == 0 || len(projPrior[start-1].ToolCalls) > 0) {
+			start--
+		}
+		ms, ok := openCodeParseTimestampMillis(projPrior[start].Timestamp)
 		if !ok || ms <= priorSessionTimeMs {
 			return false
 		}
-		if idx > 0 {
-			if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs >= priorSessionTimeMs {
+		if start > 0 {
+			if prevMs, ok := openCodeParseTimestampMillis(projPrior[start-1].Timestamp); ok && prevMs >= priorSessionTimeMs {
 				return true
 			}
 		}
@@ -1104,16 +1057,51 @@ func openCodeUndonePre295UsageIndices(
 	isAfterSessionTime := func(idx int) bool {
 		return hasEligibleMissing && rawIsAfterSessionTime(idx)
 	}
-	hiddenUserRows := 0
-	missingAttachedExcess := 0
-	if priorDigestTotalMsgs > 0 {
-		if priorDigestTotalMsgs > priorTotal {
-			hiddenUserRows = priorDigestTotalMsgs - priorTotal
+	// OpenCode 1.18.25's /api/session writer emits cost: 0 without
+	// time.streamed, so v294 omits RecordedCostMicrodollars on those API rows
+	// while retaining explicit step-finish cost (including $0) on CLI rows.
+	// When every surviving CLI assistant carries RecordedCostMicrodollars (or
+	// all original CLI turns were undone and some pre-cutoff assistant carries
+	// it) and both costed and uncosted missing assistant rows exist, cost
+	// provenance distinguishes undone CLI turns from wiped /api/session turns.
+	survivingCLIAssts := 0
+	survivingCLIAsstsAllHaveCost := true
+	anyPreCutoffAsstHasCost := false
+	hasMissingWithCost := false
+	hasMissingWithoutCost := false
+	for idx, pm := range projPrior {
+		if !isPreCutoff(pm.Timestamp) || pm.Role != string(parser.RoleAssistant) || pm.IsSystem || len(pm.TokenUsage) == 0 {
+			continue
 		}
-		if priorTotal > priorDigestTotalMsgs {
-			missingAttachedExcess = max(priorTotal-priorDigestTotalMsgs-survivingAttached, 0)
+		hasCost := openCodeMessageHasRecordedCost(pm)
+		if hasCost {
+			anyPreCutoffAsstHasCost = true
+		}
+		survivingCLI := surviving[idx]
+		if len(legacyMsgIDs) > 0 && pm.SourceUUID != "" {
+			baseID := openCodeMessageBaseID(pm.SourceUUID)
+			_, inLeg := legacyMsgIDs[pm.SourceUUID]
+			if !inLeg && baseID != pm.SourceUUID {
+				_, inLeg = legacyMsgIDs[baseID]
+			}
+			survivingCLI = inLeg
+		}
+		if survivingCLI {
+			survivingCLIAssts++
+			if !hasCost {
+				survivingCLIAsstsAllHaveCost = false
+			}
+		} else if !surviving[idx] {
+			if hasCost {
+				hasMissingWithCost = true
+			} else {
+				hasMissingWithoutCost = true
+			}
 		}
 	}
+	costDistinguishesCLIAndAPI := ((survivingCLIAssts > 0 && survivingCLIAsstsAllHaveCost) ||
+		(survivingCLIAssts == 0 && anyPreCutoffAsstHasCost)) &&
+		hasMissingWithCost && hasMissingWithoutCost
 	maxDroppableUsers := max(priorUsers-survivingPreCutoffUsers, 0)
 	remainingNonUserZero := max(priorTotal-len(projPrior)-priorUsers-survivingNonUserZero, 0)
 	remParts := missingParts
@@ -1163,6 +1151,9 @@ func openCodeUndonePre295UsageIndices(
 		if surviving[i] {
 			break
 		}
+		if costDistinguishesCLIAndAPI && projPrior[i].Role == string(parser.RoleAssistant) && !projPrior[i].IsSystem && len(projPrior[i].TokenUsage) > 0 && !openCodeMessageHasRecordedCost(projPrior[i]) {
+			continue
+		}
 		prevOrd := -1
 		if i > 0 {
 			prevOrd = projPrior[i-1].Ordinal
@@ -1200,7 +1191,7 @@ func openCodeUndonePre295UsageIndices(
 			droppedUsers += addUsers
 		}
 		remParts -= exParts
-		if consumedAttached {
+		if consumedAttached && !costDistinguishesCLIAndAPI {
 			break
 		}
 	}
@@ -1310,15 +1301,14 @@ func reconcileOpenCodeCutoverRescue(
 			case priorBase == opencode.SourceVersionV1:
 				rescueMatchingIDsOnly = true
 			case priorBase == opencode.SourceVersionV1Mixed:
-				hasMissingLegacyCLI := openCodePriorHasMissingCLIMessage(
-					prior.Messages, storedAPIHashes,
-					candidate.Parsed.Session.OpenCodeLegacyMessageIDs,
-					candidate.Parsed.Session.OpenCodeRevertedIDs,
-					isPreCutoff,
-				)
-				if !hasMissingLegacyCLI && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
-					rescueMatchingIDsOnly = true
-				} else if len(storedAPIHashes) > 0 {
+				// Do not infer an API deletion from session.time_updated
+				// advancing alone: OpenCode's unrevert (undo followed by redo)
+				// advances session.time_updated without changing legacy
+				// title/directory or deleting messages, producing the same
+				// post-migration state as an offline sole-API revert followed
+				// by loose_psylocke. Preserve archived API history instead of
+				// risking silent data loss.
+				if len(storedAPIHashes) > 0 {
 					rescueAPIAndMatchingIDs = true
 				}
 			case prior.Session.SourceVersion == "":
@@ -1329,9 +1319,6 @@ func reconcileOpenCodeCutoverRescue(
 						watermarkMs = stats.WatermarkMs
 					}
 					pre295MissingLegacyParts = max(pre295MissingLegacyParts-openCodeSurvivingLostLegacyParts(candidate.Parsed.Session, prior.Messages, isPreCutoff, options.ArchiveContent.UsageOnly(), watermarkMs), 0)
-				}
-				if pre295MissingLegacyParts == 0 && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
-					rescueMatchingIDsOnly = true
 				}
 			}
 		case currentSV == opencode.SourceVersionV2 && priorBase == opencode.SourceVersionV1Mixed && len(storedAPIHashes) > 0:
@@ -1480,7 +1467,7 @@ func reconcileOpenCodeCutoverRescue(
 			undoneUsageIdx, undoneDroppedTotal, undoneDroppedUsers = openCodeUndonePre295UsageIndices(
 				projPrior, prior.Session.MessageCount, prior.Session.UserMessageCount,
 				survivingPreCutoffUsers, survivingNonUserZero, survivingAttached,
-				survivingUsage, isPreCutoff, candidate.Messages, pre295MissingLegacyParts,
+				survivingUsage, legacyMsgIDs, isPreCutoff, candidate.Messages, pre295MissingLegacyParts,
 				priorDigestStats.TotalMsgs,
 				priorDigestStats.SessionTimeMs, priorDigestStats.WatermarkMs,
 				asstHasContent, allAsstStepStart,
@@ -1627,6 +1614,49 @@ func reconcileOpenCodeCutoverRescue(
 
 		var rescuedTotal, rescuedUsers int
 		var nextBuckets []openCodeRescuedBucket
+		recoverZeroPartLegacyUsers := func(fullWipe bool) {
+			if fullWipe || len(candidate.Parsed.Session.OpenCodeLegacyZeroPartUsers) == 0 {
+				return
+			}
+			basePriorTotal := prior.Session.MessageCount
+			basePriorUsers := prior.Session.UserMessageCount
+			if hasStoredLegacy {
+				basePriorTotal = storedLegacyTotal
+				basePriorUsers = storedLegacyUsers
+			}
+			capAdd := min(
+				max(basePriorTotal-prefixTotal-rescuedTotal, 0),
+				max(basePriorUsers-prefixUsers-rescuedUsers, 0),
+			)
+			if capAdd <= 0 {
+				return
+			}
+			for _, u := range candidate.Parsed.Session.OpenCodeLegacyZeroPartUsers {
+				if capAdd <= 0 {
+					break
+				}
+				if hasCutoff && u.TimeCreatedMs > effectiveCutoffMs {
+					continue
+				}
+				if _, isRev := revertedIDs[u.MessageID]; isRev {
+					continue
+				}
+				if _, inCand := candMsgUUIDs[u.MessageID]; inCand {
+					continue
+				}
+				rescuedTotal++
+				rescuedUsers++
+				nextBuckets = append(nextBuckets, openCodeRescuedBucket{
+					tsMs:  u.TimeCreatedMs,
+					total: 1,
+					users: 1,
+				})
+				capAdd--
+			}
+			slices.SortFunc(nextBuckets, func(a, b openCodeRescuedBucket) int {
+				return cmp.Compare(a.tsMs, b.tsMs)
+			})
+		}
 		if rescueAPIAndMatchingIDs {
 			for _, idx := range netNewPriorIdx {
 				if idx < 0 || idx >= len(projPrior) {
@@ -1691,6 +1721,7 @@ func reconcileOpenCodeCutoverRescue(
 					nextBuckets = append(nextBuckets, openCodeRescuedBucket{tsMs: b.tsMs, total: tot, users: usr})
 				}
 			}
+			recoverZeroPartLegacyUsers(fullWipe)
 		} else if rescueMatchingIDsOnly {
 			rescuedTotal = len(netNewPriorIdx)
 			for _, idx := range netNewPriorIdx {
@@ -1705,6 +1736,8 @@ func reconcileOpenCodeCutoverRescue(
 					crossingV1ToV2, migrationNotices, pre295Prior, subtaskPrompts,
 				)
 			}
+			fullWipe := revertedIntoCutoff && priorStartMs > 0 && effectiveCutoffMs < priorStartMs
+			recoverZeroPartLegacyUsers(fullWipe)
 		} else if hasStoredRescue {
 			if revertedIntoCutoff {
 				fullWipe := priorStartMs > 0 && effectiveCutoffMs < priorStartMs

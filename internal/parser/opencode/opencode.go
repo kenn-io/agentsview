@@ -1397,20 +1397,17 @@ func buildOpenCodeSessionContext(
 	rawLegacyCount := 0
 	var maxLegacyAt time.Time
 	var legacySessionUpdatedAt time.Time
-	var hasLegacySessionMeta bool
-	var legacySessionTitle string
-	var legacySessionDirectory string
 	var legacyMessageIDs map[string]struct{}
 	var legacyPartTimesMs []int64
 	var legacyAsstSummaries []parser.OpenCodeLegacyAsstSummary
-	var legacyZeroPartUserTimesMs []int64
-	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary, []int64) {
+	var legacyZeroPartUsers []parser.OpenCodeLegacyZeroPartUser
+	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary, []parser.OpenCodeLegacyZeroPartUser) {
 		if len(rawMsgs) == 0 && len(rawParts) == 0 {
 			return nil, nil, nil
 		}
 		msgCreated := make(map[string]int64, len(rawMsgs))
 		var summaries []parser.OpenCodeLegacyAsstSummary
-		var zeroPartUsers []int64
+		var zeroPartUsers []parser.OpenCodeLegacyZeroPartUser
 		for _, m := range rawMsgs {
 			msgCreated[m.id] = m.timeCreated
 			var md openCodeMessageData
@@ -1437,7 +1434,10 @@ func buildOpenCodeSessionContext(
 					summaries = append(summaries, summary)
 				case "user":
 					if len(rawParts[m.id]) == 0 {
-						zeroPartUsers = append(zeroPartUsers, m.timeCreated)
+						zeroPartUsers = append(zeroPartUsers, parser.OpenCodeLegacyZeroPartUser{
+							MessageID:     m.id,
+							TimeCreatedMs: m.timeCreated,
+						})
 					}
 				}
 			}
@@ -1471,9 +1471,6 @@ func buildOpenCodeSessionContext(
 		if s.timeUpdated > 0 {
 			legacySessionUpdatedAt = parser.MillisToTime(s.timeUpdated)
 		}
-		hasLegacySessionMeta = true
-		legacySessionTitle = normalizeOpenCodeSessionTitle(s.title)
-		legacySessionDirectory = cwd
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
@@ -1498,7 +1495,7 @@ func buildOpenCodeSessionContext(
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
-		legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUserTimesMs = collectLegacyPartTimes(msgs, parts)
+		legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUsers = collectLegacyPartTimes(msgs, parts)
 		var legacy []parser.ParsedMessage
 		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
 		for _, lm := range legacy {
@@ -1534,9 +1531,6 @@ func buildOpenCodeSessionContext(
 					if legacyRow.timeUpdated > 0 {
 						legacySessionUpdatedAt = parser.MillisToTime(legacyRow.timeUpdated)
 					}
-					hasLegacySessionMeta = true
-					legacySessionTitle = normalizeOpenCodeSessionTitle(legacyRow.title)
-					legacySessionDirectory = legacyRow.directory
 				}
 			}
 			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
@@ -1558,7 +1552,7 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
-				legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUserTimesMs = collectLegacyPartTimes(msgs, parts)
+				legacyPartTimesMs, legacyAsstSummaries, legacyZeroPartUsers = collectLegacyPartTimes(msgs, parts)
 				rawMalformed, rawUnrecovered := countOpenCodeMalformedLegacyRows(msgs, parts, decodedProjectedIDs)
 				unrecoveredMalformed = rawUnrecovered
 				var trimmed []openCodeMessageRow
@@ -1623,13 +1617,10 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt
-	sess.OpenCodeHasLegacySessionMeta = hasLegacySessionMeta
-	sess.OpenCodeLegacySessionTitle = legacySessionTitle
-	sess.OpenCodeLegacySessionDirectory = legacySessionDirectory
 	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
 	sess.OpenCodeLegacyPartTimesMs = legacyPartTimesMs
 	sess.OpenCodeLegacyAsstSummaries = legacyAsstSummaries
-	sess.OpenCodeLegacyZeroPartUserTimesMs = legacyZeroPartUserTimesMs
+	sess.OpenCodeLegacyZeroPartUsers = legacyZeroPartUsers
 	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
 	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
 	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
