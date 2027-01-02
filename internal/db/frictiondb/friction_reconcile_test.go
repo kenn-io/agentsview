@@ -2099,54 +2099,68 @@ func TestReadOnlyLegacyDigestWithoutCountedAndDroppedMembershipReturnsLiveCounts
 }
 
 func TestStartupScrubsPreUpgradeReplacedTranscriptStaleDigestSignal(t *testing.T) {
-	ctx := t.Context()
-	fdb := testDB(t)
-	path := fdb.Path()
+	for _, tc := range []struct {
+		name         string
+		rulesVersion string
+	}{
+		{name: "after_backfill", rulesVersion: friction.RulesVersion},
+		{name: "before_backfill", rulesVersion: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fdb := testDB(t)
+			path := fdb.Path()
 
-	const secretErr = "SQLITE-PRE-UPGRADE-REPLACED-SECRET"
-	f1 := makeFinding("s-stale-1", friction.KindError, "Bash", secretErr, 0)
-	f2 := makeFinding("s-stale-2", friction.KindError, "Bash", secretErr, 0)
-	fp := f1.Fingerprint
+			const secretErr = "SQLITE-PRE-UPGRADE-REPLACED-SECRET"
+			f1 := makeFinding("s-stale-1", friction.KindError, "Bash", secretErr, 0)
+			f2 := makeFinding("s-stale-2", friction.KindError, "Bash", secretErr, 0)
+			fp := f1.Fingerprint
 
-	seedFrictionFindingSession(t, fdb.DB, "s-stale-1", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", []db.FrictionFinding{f1})
-	seedFrictionFindingSession(t, fdb.DB, "s-stale-2", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f2})
+			seedFrictionFindingSession(t, fdb.DB, "s-stale-1", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", []db.FrictionFinding{f1})
+			seedFrictionFindingSession(t, fdb.DB, "s-stale-2", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f2})
 
-	saveTestDigest(t, fdb, "2026-09-14",
-		[]friction.Signal{signalFromTestFinding(f1)},
-		[]string{"s-stale-1"},
-		[]FrictionPatternUpdate{{
-			Fingerprint: fp, Kind: "error", Title: f1.Title,
-			Date: "2026-09-14", SubjectID: "s-stale-1", Ordinal: f1.MessageOrdinal, Occurrences: 1,
-		}},
-	)
-	saveTestDigest(t, fdb, "2026-09-15",
-		[]friction.Signal{signalFromTestFinding(f2)},
-		[]string{"s-stale-2"},
-		[]FrictionPatternUpdate{{
-			Fingerprint: fp, Kind: "error", Title: f2.Title,
-			Date: "2026-09-15", SubjectID: "s-stale-2", Ordinal: f2.MessageOrdinal, Occurrences: 1,
-		}},
-	)
+			saveTestDigest(t, fdb, "2026-09-14",
+				[]friction.Signal{signalFromTestFinding(f1)},
+				[]string{"s-stale-1"},
+				[]FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: f1.Title,
+					Date: "2026-09-14", SubjectID: "s-stale-1", Ordinal: f1.MessageOrdinal, Occurrences: 1,
+				}},
+			)
+			saveTestDigest(t, fdb, "2026-09-15",
+				[]friction.Signal{signalFromTestFinding(f2)},
+				[]string{"s-stale-2"},
+				[]FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: f2.Title,
+					Date: "2026-09-15", SubjectID: "s-stale-2", Ordinal: f2.MessageOrdinal, Occurrences: 1,
+				}},
+			)
 
-	// Simulate pre-upgrade transcript replacement that cleared s-stale-1's
-	// friction_findings without scrubbing Day 1's saved digest.
-	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-stale-1", nil, friction.RulesVersion, "h-clean"))
-	require.NoError(t, fdb.Close())
+			// Simulate pre-upgrade transcript replacement that cleared s-stale-1's
+			// friction_findings without scrubbing Day 1's saved digest.
+			hash := "h-clean"
+			if tc.rulesVersion == "" {
+				hash = ""
+			}
+			require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-stale-1", nil, tc.rulesVersion, hash))
+			require.NoError(t, fdb.Close())
 
-	reopened, err := db.Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reopened.Close() })
-	rfdb := New(reopened)
+			reopened, err := db.Open(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reopened.Close() })
+			rfdb := New(reopened)
 
-	d1, err := rfdb.GetFrictionDigest(ctx, "2026-09-14")
-	require.NoError(t, err)
-	assert.Zero(t, d1.SessionsScanned)
-	assert.NotContains(t, string(d1.SnapshotJSON), secretErr)
-	assert.NotContains(t, string(d1.Markdown), secretErr)
+			d1, err := rfdb.GetFrictionDigest(ctx, "2026-09-14")
+			require.NoError(t, err)
+			assert.Zero(t, d1.SessionsScanned)
+			assert.NotContains(t, string(d1.SnapshotJSON), secretErr)
+			assert.NotContains(t, string(d1.Markdown), secretErr)
 
-	patterns, _, err := rfdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{fp}})
-	require.NoError(t, err)
-	require.Len(t, patterns, 1)
-	assert.Equal(t, 1, patterns[0].SessionCount)
-	assert.Equal(t, "2026-09-15", patterns[0].FirstSeenDate)
+			patterns, _, err := rfdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{fp}})
+			require.NoError(t, err)
+			require.Len(t, patterns, 1)
+			assert.Equal(t, 1, patterns[0].SessionCount)
+			assert.Equal(t, "2026-09-15", patterns[0].FirstSeenDate)
+		})
+	}
 }

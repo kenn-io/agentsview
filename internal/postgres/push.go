@@ -1848,7 +1848,7 @@ func (s *Sync) pushBatchAttempt(
 		*pushed = (*pushed)[:pushedStart]
 		return batchResult{}, err
 	}
-	if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, (*pushed)[pushedStart:], rewriteTranscripts, seatPatterns); err != nil {
+	if err := reconcilePushedSessionReplacedFrictionTx(ctx, tx, priorFindings, (*pushed)[pushedStart:], seatPatterns); err != nil {
 		_ = tx.Rollback()
 		*pushed = (*pushed)[:pushedStart]
 		return batchResult{}, err
@@ -3195,27 +3195,14 @@ func reconcilePushedSessionReplacedFrictionTx(
 	ctx context.Context, tx *sql.Tx,
 	priorFindings map[string]map[friction.FindingSignature]int,
 	pushed []db.Session,
-	rewriteTranscripts bool,
 	seatPatterns []friction.SeatPattern,
 ) error {
-	if len(pushed) == 0 || (len(priorFindings) == 0 && !rewriteTranscripts) {
+	if len(pushed) == 0 {
 		return nil
 	}
-	var candidateIDs []string
-	if rewriteTranscripts {
-		candidateIDs = make([]string, 0, len(pushed))
-		for _, sess := range pushed {
-			candidateIDs = append(candidateIDs, sess.ID)
-		}
-	} else {
-		for _, sess := range pushed {
-			if len(priorFindings[sess.ID]) > 0 {
-				candidateIDs = append(candidateIDs, sess.ID)
-			}
-		}
-	}
-	if len(candidateIDs) == 0 {
-		return nil
+	candidateIDs := make([]string, 0, len(pushed))
+	for _, sess := range pushed {
+		candidateIDs = append(candidateIDs, sess.ID)
 	}
 	// Sessions that are now trashed were already reconciled by
 	// reconcilePushedSessionTrashTogglesTx; only inspect still-live sessions.
@@ -3244,24 +3231,22 @@ func reconcilePushedSessionReplacedFrictionTx(
 			}
 		}
 	}
-	// On a full push, also detect pre-upgrade replacements whose PG
-	// friction_findings were already cleared before this binary ran while
-	// saved friction_digests still carry their deleted text.
-	if rewriteTranscripts {
-		var remaining []string
-		for _, id := range liveIDs {
-			if !replacedSet[id] {
-				remaining = append(remaining, id)
-			}
+	// Also compare saved digest signals against current friction_findings so
+	// pre-upgrade replacements pushed before backfill (whose PG prior count was
+	// already 0) are scrubbed on both incremental and full pushes.
+	var remaining []string
+	for _, id := range liveIDs {
+		if !replacedSet[id] {
+			remaining = append(remaining, id)
 		}
-		if len(remaining) > 0 {
-			digestSigs, err := loadPGDigestSignalSignaturesForSessionsTx(ctx, tx, remaining)
-			if err != nil {
-				return err
-			}
-			for _, id := range friction.StaleSignalSessionIDs(digestSigs, currentFindings) {
-				replacedSet[id] = true
-			}
+	}
+	if len(remaining) > 0 {
+		digestSigs, err := loadPGDigestSignalSignaturesForSessionsTx(ctx, tx, remaining)
+		if err != nil {
+			return err
+		}
+		for _, id := range friction.StaleSignalSessionIDs(digestSigs, currentFindings) {
+			replacedSet[id] = true
 		}
 	}
 	if len(replacedSet) == 0 {

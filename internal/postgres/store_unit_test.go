@@ -697,8 +697,8 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 		defer func() { _ = tx.Rollback() }()
 
 		err = reconcilePGFrictionForSessionsTx(t.Context(), tx, []string{"sess-1"}, true)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "lacks required INSERT/UPDATE/DELETE privileges")
+		require.ErrorIs(t, err, errInsufficientFrictionPrivileges)
+		assert.Contains(t, err.Error(), "lacks required SELECT/INSERT/UPDATE/DELETE privileges")
 	})
 
 	for _, hasMatchingInsight := range []bool{false, true} {
@@ -1199,7 +1199,7 @@ func TestReadOnlyPG_RecomputesPatternsWhenOlderOrNewerSessionTrashed(t *testing.
 			pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
 				switch {
 				case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM friction_digests)"):
-					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+					return &staticDriverRows{cols: []string{"ok", "unreadable"}, rows: [][]driver.Value{{true, false}}}, nil
 				case strings.Contains(query, "FROM friction_digest_sessions ds"):
 					return &staticDriverRows{cols: []string{"dirty"}, rows: [][]driver.Value{{true}}}, nil
 				case strings.Contains(query, "information_schema.tables"):

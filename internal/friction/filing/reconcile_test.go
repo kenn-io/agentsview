@@ -576,6 +576,11 @@ func TestReconcileRespectsMinSessionsAfterLegacyDigestUpgradeCleanup(t *testing.
 					StartedAt: new(item.date + "T10:00:00Z"), EndedAt: new(item.date + "T11:00:00Z"),
 					MessageCount: 2,
 				}))
+				_, err := d.Writer().Exec(ctx, `
+					INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+					item.sid, string(item.sig.Kind), item.sig.Detector, item.sig.Ordinal, item.sig.ToolName, item.sig.Label, item.sig.Text, item.sig.Evidence, item.sig.Title(), fp, friction.RulesVersion)
+				require.NoError(t, err)
 				snap := friction.StoredSnapshot{
 					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 					SessionsScanned: 1, Signals: []friction.Signal{item.sig},

@@ -690,7 +690,7 @@ func staleSQLiteDigestSignalSessionIDs(
 		ph, args := InPlaceholders(chunk)
 		sRows, err := q.QueryContext(ctx, `
 			SELECT id FROM sessions
-			WHERE deleted_at IS NULL AND friction_rules_version <> '' AND id IN `+ph, args...)
+			WHERE deleted_at IS NULL AND id IN `+ph, args...)
 		if err != nil {
 			return err
 		}

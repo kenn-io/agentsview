@@ -97,6 +97,19 @@ func (s *Store) DetectFrictionAvailability(ctx context.Context) {
 			return
 		}
 	}
+	var canReadFindings bool
+	if err := s.pg.QueryRowContext(ctx, `
+		SELECT to_regclass('friction_findings') IS NULL
+		    OR COALESCE(has_table_privilege(to_regclass('friction_findings'), 'SELECT'), false)`,
+	).Scan(&canReadFindings); err != nil {
+		log.Printf("friction: findings read probe: %v", err)
+		s.runtimeState().frictionAvailable.Store(false)
+		return
+	}
+	if !canReadFindings {
+		s.runtimeState().frictionAvailable.Store(false)
+		return
+	}
 	column, err := sessionVersionColumnPG(ctx, s.pg)
 	if err == nil {
 		_, err = s.pg.ExecContext(ctx, "SELECT "+column+" FROM sessions LIMIT 0")
@@ -913,6 +926,7 @@ func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQue
 			AND has_table_privilege(to_regclass('friction_patterns'), 'UPDATE')
 			AND has_table_privilege(to_regclass('friction_patterns'), 'DELETE')
 			AND (to_regclass('friction_filing_state') IS NULL OR (has_table_privilege(to_regclass('friction_filing_state'), 'SELECT') AND has_table_privilege(to_regclass('friction_filing_state'), 'DELETE')))
+			AND (to_regclass('friction_findings') IS NULL OR NOT $2 OR has_table_privilege(to_regclass('friction_findings'), 'SELECT'))
 			AND (to_regclass('insights') IS NULL OR (has_table_privilege(to_regclass('insights'), 'SELECT') AND (NOT $2 OR has_table_privilege(to_regclass('insights'), 'DELETE'))))
 			AND (NOT $1 OR has_table_privilege(to_regclass('friction_digest_sessions'), 'DELETE')),
 			false)`, permanent, requireInsightsDelete,
@@ -920,7 +934,7 @@ func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQue
 		return fmt.Errorf("checking friction reconcile write privileges: %w", err)
 	}
 	if !canWrite {
-		return fmt.Errorf("reconciling friction tables: role lacks required INSERT/UPDATE/DELETE privileges on friction_digests, friction_digest_sessions, friction_digest_skipped_sessions, friction_patterns, friction_filing_state, or insights: %w", errInsufficientFrictionPrivileges)
+		return fmt.Errorf("reconciling friction tables: role lacks required SELECT/INSERT/UPDATE/DELETE privileges on friction_digests, friction_digest_sessions, friction_digest_skipped_sessions, friction_patterns, friction_findings, friction_filing_state, or insights: %w", errInsufficientFrictionPrivileges)
 	}
 	return nil
 }
@@ -1215,32 +1229,37 @@ func driftedPGFrictionPatterns(
 	return toDelete, toUpsert, snapshots, nil
 }
 
-func canReadPGFrictionFindings(ctx context.Context, q pgSessionQueryer) (bool, error) {
+func pgFrictionFindingsReadAccess(ctx context.Context, q pgSessionQueryer) (exists, canRead bool, err error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT to_regclass('friction_findings') IS NOT NULL
-		   AND COALESCE(has_table_privilege(to_regclass('friction_findings'), 'SELECT'), false)`)
+		SELECT to_regclass('friction_findings') IS NOT NULL,
+		       COALESCE(has_table_privilege(to_regclass('friction_findings'), 'SELECT'), false)`)
 	if err != nil {
-		return false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
+		return false, false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
 	}
 	defer rows.Close()
-	var ok bool
 	if rows.Next() {
-		if err := rows.Scan(&ok); err != nil {
-			return false, fmt.Errorf("scanning friction_findings privilege for stale signal check: %w", err)
+		if err := rows.Scan(&exists, &canRead); err != nil {
+			return false, false, fmt.Errorf("scanning friction_findings privilege for stale signal check: %w", err)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
+		return false, false, fmt.Errorf("checking friction_findings for stale signal check: %w", err)
 	}
-	return ok, nil
+	return exists, canRead, nil
 }
 
 func stalePGDigestSignalSessionIDs(
 	ctx context.Context, q pgSessionQueryer, exclude map[string]bool,
 ) ([]string, error) {
-	canReadFindings, err := canReadPGFrictionFindings(ctx, q)
-	if err != nil || !canReadFindings {
+	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, q)
+	if err != nil {
 		return nil, err
+	}
+	if !hasFindings {
+		return nil, nil
+	}
+	if !canReadFindings {
+		return nil, fmt.Errorf("checking friction_findings for stale signal check: role lacks SELECT privilege on friction_findings: %w", errInsufficientFrictionPrivileges)
 	}
 	rows, err := q.QueryContext(ctx, `SELECT date, snapshot_json FROM friction_digests`)
 	if err != nil {

@@ -321,10 +321,12 @@ func (s *Store) ListFrictionPatterns(
 }
 
 func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, failClosed bool, err error) {
-	var hasDigests bool
-	err = s.pg.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM friction_digests)`,
-	).Scan(&hasDigests)
+	var hasDigests, findingsUnreadable bool
+	err = s.pg.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM friction_digests),
+		       to_regclass('friction_findings') IS NOT NULL
+		         AND NOT COALESCE(has_table_privilege(to_regclass('friction_findings'), 'SELECT'), false)`,
+	).Scan(&hasDigests, &findingsUnreadable)
 	if err != nil {
 		if isUndefinedTable(err) {
 			return false, false, nil
@@ -333,6 +335,9 @@ func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, fa
 			return false, true, nil
 		}
 		return false, false, fmt.Errorf("checking friction digests for read-only patterns: %w", err)
+	}
+	if findingsUnreadable {
+		return false, true, nil
 	}
 	if !hasDigests {
 		return false, false, nil
