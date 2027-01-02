@@ -4,20 +4,25 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/money"
@@ -174,8 +179,12 @@ func forEachOpenCodeSessionWatermarkMeta(
 	if err != nil {
 		return err
 	}
+	hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+	if err != nil {
+		return err
+	}
 	replyTime := "0"
-	if checkReplies && composite {
+	if checkReplies && composite && hasLegacy {
 		indexed, err := openCodeTableIndexesColumns(ctx, db, "message", "session_id", "time_created")
 		if err != nil {
 			return err
@@ -194,7 +203,7 @@ func forEachOpenCodeSessionWatermarkMeta(
 	for _, table := range tables {
 		from := openCodeSessionFrom(table, idle, migration)
 		reply := "0"
-		if table == "session" {
+		if table == "session" || hasLegacy {
 			reply = replyTime
 		}
 		query := "SELECT s.id, " + openCodeSessionRowWatermarkExpr + ", " + reply + " FROM " + from + " s"
@@ -278,9 +287,13 @@ func ForEachOpenCodeSessionMeta(
 			if err != nil {
 				return err
 			}
+			hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+			if err != nil {
+				return err
+			}
 			columns, joins := openCodeV2AggregateSQL(v2, partRows, false)
 			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoins
-			if table == "session_v2" {
+			if table == "session_v2" && !hasLegacy {
 				watermark, counts, baseJoins = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr, openCodeSessionCompositeMtimeJoins
 			}
 			query = "SELECT s.id, " + watermark + ", " + counts + columns +
@@ -363,9 +376,13 @@ func openCodeSessionCompositeMtime(ctx context.Context,
 		if err != nil {
 			return 0, "", false, err
 		}
+		hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, "", false, err
+		}
 		columns, _ := openCodeV2AggregateSQL(v2, partRows, true)
 		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsExpr
-		if table == "session_v2" {
+		if table == "session_v2" && !hasLegacy {
 			watermark, counts = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr
 		}
 		query = "SELECT " + watermark + ", " + counts + columns +
@@ -423,8 +440,12 @@ func openCodeSessionWatermark(ctx context.Context,
 		if err != nil {
 			return 0, false, err
 		}
+		hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, false, err
+		}
 		watermark := openCodeSessionCompositeMtimeExpr
-		if table == "session_v2" {
+		if table == "session_v2" && !hasLegacy {
 			watermark = openCodeSessionRowWatermarkExpr
 		}
 		if v2 != openCodeProjectionAbsent {
@@ -502,6 +523,42 @@ func (a openCodeChildAggregate) digest(composite bool) string {
 
 const openCodeChildDigestPrefix = "opencode-child:v1:"
 
+// OpenCodeChildDigestStats holds the numeric fields recorded in an
+// opencode-child:v1 fingerprint hash.
+type OpenCodeChildDigestStats struct {
+	WatermarkMs   int64
+	SessionTimeMs int64
+	TotalMsgs     int
+	Parts         int
+}
+
+// ParseOpenCodeChildDigest decodes the numeric fields from an
+// opencode-child:v1 fingerprint hash. Returns false for any other hash shape.
+func ParseOpenCodeChildDigest(hash string) (OpenCodeChildDigestStats, bool) {
+	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	if !ok {
+		return OpenCodeChildDigestStats{}, false
+	}
+	fields := strings.Split(rest, ":")
+	if len(fields) != 6 {
+		return OpenCodeChildDigestStats{}, false
+	}
+	var vals [5]int64
+	for i, field := range fields[:5] {
+		v, err := strconv.ParseInt(field, 10, 64)
+		if err != nil {
+			return OpenCodeChildDigestStats{}, false
+		}
+		vals[i] = v
+	}
+	return OpenCodeChildDigestStats{
+		WatermarkMs:   vals[0],
+		SessionTimeMs: vals[1],
+		TotalMsgs:     int(vals[3]),
+		Parts:         int(vals[4]),
+	}, true
+}
+
 // OpenCodeChildDigestMetadataWatermarkNS reads the session time in nanoseconds.
 // Older digests also include the project time; new ones store zero there. The
 // watermark filter compares the live session-row watermark like-for-like
@@ -513,24 +570,23 @@ const openCodeChildDigestPrefix = "opencode-child:v1:"
 // callers treat as "compare against the composite instead", the
 // conservative pre-digest behavior.
 func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
-	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	stats, ok := ParseOpenCodeChildDigest(hash)
 	if !ok {
 		return 0, false
 	}
-	fields := strings.Split(rest, ":")
-	if len(fields) != 6 {
-		return 0, false
+	return stats.SessionTimeMs * 1_000_000, true
+}
+
+// OpenCodeChildDigestHasLegacyParts reports whether a stored opencode-child:v1
+// digest recorded legacy v1 part rows (parts > 0). Pre-295 archives left
+// SourceVersion empty: native v2 rows always recorded parts == 0, whereas
+// non-empty v1 SQLite sessions recorded parts > 0.
+func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest bool) {
+	stats, ok := ParseOpenCodeChildDigest(hash)
+	if !ok {
+		return false, false
 	}
-	// Validate every numeric field, not just the session time: a digest with
-	// any malformed component is not a digest this version wrote, and the
-	// caller's composite fallback is the safe answer for it.
-	for _, field := range fields[:5] {
-		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
-			return 0, false
-		}
-	}
-	sessionTime, _ := strconv.ParseInt(fields[1], 10, 64)
-	return sessionTime * 1_000_000, true
+	return stats.Parts > 0, true
 }
 
 // parseOpenCodeDBSession parses a single session by ID from the
@@ -845,6 +901,8 @@ type openCodeSessionSchemaCacheEntry struct {
 	v2Once            bool
 	hasPartRows       bool
 	partRowsOnce      bool
+	hasLegacyTables   bool
+	legacyTablesOnce  bool
 	sessionTables     []string
 	hasTimeIdle       bool
 	hasMigrationState bool
@@ -1026,8 +1084,24 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 			return false, err
 		}
 		legacy, err := openCodeTableHasColumn(ctx, db, "session", "id")
-		if err != nil || !legacy {
-			return !legacy, err
+		if err != nil {
+			return false, err
+		}
+		if !legacy {
+			hasMsg, err := openCodeTableHasColumn(ctx, db, "message", "id")
+			if err != nil {
+				return false, err
+			}
+			hasPart := false
+			if hasMsg {
+				hasPart, err = openCodeTableHasColumn(ctx, db, "part", "message_id")
+				if err != nil {
+					return false, err
+				}
+			}
+			if !hasMsg || !hasPart {
+				return true, nil
+			}
 		}
 	}
 
@@ -1289,37 +1363,173 @@ func buildOpenCodeSessionContext(
 	if err != nil {
 		return nil, nil, err
 	}
+	tables, _, _, err := openCodeSessionTablesCached(ctx, db, dbPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	hasSessionV2Table := slices.Contains(tables, "session_v2")
 	table, err := openCodeSessionTableCached(ctx, db, dbPath, s.id)
 	if err != nil {
 		return nil, nil, err
 	}
 	var projected []parser.ParsedMessage
+	var projectedIDs map[string]struct{}
+	var v2SystemIDs map[string]struct{}
+	var migrationNoticeIDs map[string]struct{}
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
 		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
+		projected, projectedIDs, v2SystemIDs, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
 			return nil, nil, err
 		}
+		migrationNoticeIDs = v2SystemIDs
 	}
 	var msgs []openCodeMessageRow
 	var parts map[string][]openCodePartRow
 	parsed := projected
 	malformed := 0
-	if table == "session" {
+	usedLegacyForV2 := false
+	hasLegacyTables := table == "session"
+	rawLegacyCount := 0
+	var maxLegacyAt time.Time
+	var legacySessionUpdatedAt time.Time
+	var legacyMessageIDs map[string]struct{}
+	var legacyPartTimesMs []int64
+	var legacyAsstSummaries []parser.OpenCodeLegacyAsstSummary
+	var legacyZeroPartUsers []parser.OpenCodeLegacyZeroPartUser
+	collectLegacyPartTimes := func(rawMsgs []openCodeMessageRow, rawParts map[string][]openCodePartRow) ([]int64, []parser.OpenCodeLegacyAsstSummary) {
+		if len(rawMsgs) == 0 && len(rawParts) == 0 {
+			return nil, nil
+		}
+		msgCreated := make(map[string]int64, len(rawMsgs))
+		var summaries []parser.OpenCodeLegacyAsstSummary
+		for _, m := range rawMsgs {
+			msgCreated[m.id] = m.timeCreated
+			var md openCodeMessageData
+			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "assistant" {
+				summary := parser.OpenCodeLegacyAsstSummary{
+					MessageID:     m.id,
+					TimeCreatedMs: m.timeCreated,
+				}
+				for _, p := range rawParts[m.id] {
+					switch extractOpenCodePartType(p.data) {
+					case "step-start":
+						summary.HasStepStart = true
+					case "step-finish":
+						if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
+							summary.HasCost = true
+						}
+					default:
+						summary.HasContent = true
+						summary.ContentPartCount++
+					}
+				}
+				summaries = append(summaries, summary)
+			}
+		}
+		var times []int64
+		for msgID, list := range rawParts {
+			mc := msgCreated[msgID]
+			for _, p := range list {
+				times = append(times, max(p.timeCreated, mc))
+			}
+		}
+		return times, summaries
+	}
+	collectOmittedLegacyUsers := func(
+		rawMsgs []openCodeMessageRow,
+		rawParts map[string][]openCodePartRow,
+		decoded []parser.ParsedMessage,
+		subtasks map[string]struct{},
+	) []parser.OpenCodeLegacyZeroPartUser {
+		if len(rawMsgs) == 0 {
+			return nil
+		}
+		decodedIDs := make(map[string]struct{}, len(decoded))
+		for _, dm := range decoded {
+			if base := openCodeV2MessageBaseID(dm.SourceUUID); base != "" {
+				decodedIDs[base] = struct{}{}
+			}
+		}
+		var omitted []parser.OpenCodeLegacyZeroPartUser
+		for _, m := range rawMsgs {
+			if m.id == "" {
+				continue
+			}
+			if _, ok := decodedIDs[m.id]; ok {
+				continue
+			}
+			if _, ok := subtasks[m.id]; ok {
+				continue
+			}
+			var md openCodeMessageData
+			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "user" {
+				omitted = append(omitted, parser.OpenCodeLegacyZeroPartUser{
+					MessageID:     m.id,
+					TimeCreatedMs: m.timeCreated,
+					PartCount:     len(rawParts[m.id]),
+				})
+			}
+		}
+		return omitted
+	}
+	var decodedProjectedIDs map[string]struct{}
+	if table == "session_v2" && len(projected) > 0 {
+		decodedProjectedIDs = make(map[string]struct{}, len(projected))
+		for _, pm := range projected {
+			if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+				decodedProjectedIDs[base] = struct{}{}
+			}
+		}
+	}
+	unrecoveredMalformed := 0
+	var revertAt time.Time
+	var revertedMsgs, revertedUsers int
+	var revertedSubtaskMsgs, revertedSubtaskUsers int
+	var revertedIDs map[string]struct{}
+	var subtaskPromptIDs map[string]struct{}
+	switch table {
+	case "session":
+		if s.timeUpdated > 0 {
+			legacySessionUpdatedAt = parser.MillisToTime(s.timeUpdated)
+		}
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
+		}
+		rawLegacyCount = len(msgs)
+		if len(msgs) > 0 {
+			legacyMessageIDs = make(map[string]struct{}, len(msgs))
+			var maxLegacyCreated int64
+			for _, m := range msgs {
+				if m.id != "" {
+					legacyMessageIDs[m.id] = struct{}{}
+				}
+				if m.timeCreated > maxLegacyCreated {
+					maxLegacyCreated = m.timeCreated
+				}
+			}
+			if maxLegacyCreated > 0 {
+				maxLegacyAt = parser.MillisToTime(maxLegacyCreated)
+			}
 		}
 		parts, err = loadOpenCodeParts(ctx, db, s.id)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
+		legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
 		var legacy []parser.ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+		legacyZeroPartUsers = collectOmittedLegacyUsers(msgs, parts, legacy, subtaskPromptIDs)
+		for _, lm := range legacy {
+			if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
+				maxLegacyAt = lm.Timestamp
+			}
+		}
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1331,6 +1541,91 @@ func buildOpenCodeSessionContext(
 			parsed = append(parsed, message)
 		}
 		parsed = append(parsed, legacy...)
+	case "session_v2":
+		// OpenCode 2's v1-to-v2 migration retains the v1 message and part
+		// tables as backups while dropping subtask turns, failed compactions,
+		// unreadable rows, and compaction tokens/cost from session_message.
+		// Read retained v1 rows first, then append genuinely new v2 messages.
+		hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		hasLegacyTables = hasLegacy
+		if hasLegacy {
+			if slices.Contains(tables, "session") {
+				hasLegacyDir, _ := openCodeTableHasColumn(ctx, db, "session", "directory")
+				if legacyRow, rowErr := loadOneOpenCodeSession(ctx, db, "session", s.id, hasLegacyDir); rowErr == nil {
+					if legacyRow.timeUpdated > 0 {
+						legacySessionUpdatedAt = parser.MillisToTime(legacyRow.timeUpdated)
+					}
+				}
+			}
+			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
+			if err != nil {
+				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
+			}
+			rawLegacyCount = len(msgs)
+			if len(msgs) > 0 {
+				var maxLegacyCreated int64
+				for _, m := range msgs {
+					if m.timeCreated > maxLegacyCreated {
+						maxLegacyCreated = m.timeCreated
+					}
+				}
+				if maxLegacyCreated > 0 {
+					maxLegacyAt = parser.MillisToTime(maxLegacyCreated)
+				}
+				parts, err = loadOpenCodeParts(ctx, db, s.id)
+				if err != nil {
+					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
+				}
+				legacyPartTimesMs, legacyAsstSummaries = collectLegacyPartTimes(msgs, parts)
+				rawMalformed, rawUnrecovered := countOpenCodeMalformedLegacyRows(msgs, parts, decodedProjectedIDs)
+				unrecoveredMalformed = rawUnrecovered
+				var trimmed []openCodeMessageRow
+				msgs, trimmed = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
+				if len(trimmed) > 0 {
+					revertAt = parser.MillisToTime(trimmed[0].timeCreated)
+					revertedIDs = make(map[string]struct{}, len(trimmed))
+					for _, tm := range trimmed {
+						revertedIDs[tm.id] = struct{}{}
+					}
+					trimmedDecoded, _, _, trimmedSubtasks := decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, trimmed, parts)
+					revertedMsgs = len(trimmedDecoded)
+					for _, tm := range trimmedDecoded {
+						_, isSubtask := trimmedSubtasks[tm.SourceUUID]
+						if isSubtask {
+							revertedSubtaskMsgs++
+						}
+						if tm.Role == parser.RoleUser && !tm.IsSystem && tm.SourceSubtype != parser.SourceSubtypeToolResult {
+							revertedUsers++
+							if isSubtask {
+								revertedSubtaskUsers++
+							}
+						}
+					}
+				}
+				if len(msgs) > 0 {
+					legacyMessageIDs = make(map[string]struct{}, len(msgs))
+					for _, lm := range msgs {
+						if lm.id != "" {
+							legacyMessageIDs[lm.id] = struct{}{}
+						}
+					}
+					var legacy []parser.ParsedMessage
+					legacy, _, malformed, subtaskPromptIDs = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+					legacyZeroPartUsers = collectOmittedLegacyUsers(msgs, parts, legacy, subtaskPromptIDs)
+					for _, lm := range legacy {
+						if !lm.Timestamp.IsZero() && lm.Timestamp.After(maxLegacyAt) {
+							maxLegacyAt = lm.Timestamp
+						}
+					}
+					parsed, migrationNoticeIDs = mergeOpenCodeV2WithLegacy(legacy, projected, msgs, v2SystemIDs)
+					usedLegacyForV2 = true
+				}
+				malformed = max(malformed, rawMalformed)
+			}
+		}
 	}
 	for i := range parsed {
 		parsed[i].Ordinal = i
@@ -1340,10 +1635,56 @@ func buildOpenCodeSessionContext(
 		return sess, parsed, err
 	}
 	sess.MalformedLines = malformed
+	sess.OpenCodeRevertAt = revertAt
+	sess.OpenCodeRevertedMessages = revertedMsgs
+	sess.OpenCodeRevertedUsers = revertedUsers
+	sess.OpenCodeRevertedIDs = revertedIDs
+	sess.OpenCodeHasV2Projection = v2 != openCodeProjectionAbsent
+	sess.OpenCodeHasSessionV2Table = hasSessionV2Table
+	sess.OpenCodeHasLegacyTables = hasLegacyTables
+	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
+	sess.OpenCodeMaxLegacyAt = maxLegacyAt
+	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt
+	sess.OpenCodeLegacyMessageIDs = legacyMessageIDs
+	sess.OpenCodeLegacyPartTimesMs = legacyPartTimesMs
+	sess.OpenCodeLegacyAsstSummaries = legacyAsstSummaries
+	sess.OpenCodeLegacyZeroPartUsers = legacyZeroPartUsers
+	sess.OpenCodeMigrationNoticeIDs = migrationNoticeIDs
+	sess.OpenCodeSubtaskPromptIDs = subtaskPromptIDs
+	sess.OpenCodeRevertedSubtaskMsgs = revertedSubtaskMsgs
+	sess.OpenCodeRevertedSubtaskUsers = revertedSubtaskUsers
+	if table == "session" && len(projectedIDs) > 0 {
+		sess.OpenCodeProjectedIDs = projectedIDs
+	}
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
+	switch table {
+	case "session_v2":
+		if rawLegacyCount > 0 && unrecoveredMalformed == 0 {
+			// Keep SourceVersionV2V1 even when a full revert trimmed all v1 rows
+			// or a malformed legacy part was recovered from an intact v2
+			// projection, so ingest recognizes the legacy tables are still
+			// present on disk and does not resurrect pre-migration undone turns.
+			// If any retained legacy row was unreadable without an intact v2
+			// projection, report SourceVersionV2 so archive protection retains
+			// prior messages/usage.
+			sess.SourceVersion = SourceVersionV2V1
+		} else {
+			sess.SourceVersion = SourceVersionV2
+		}
+	default:
+		if len(projected) > 0 {
+			sess.SourceVersion = SourceVersionV1Mixed
+		} else {
+			sess.SourceVersion = SourceVersionV1
+		}
+	}
 	if v2 != openCodeProjectionAbsent {
-		sess.File.Hash = fmt.Sprintf("opencode-v2:%x", sha256.Sum256([]byte(metadata+projectionHash)))
+		prefix := "opencode-v2:"
+		if usedLegacyForV2 {
+			prefix = "opencode-v2+v1:"
+		}
+		sess.File.Hash = fmt.Sprintf("%s%x", prefix, sha256.Sum256([]byte(metadata+projectionHash)))
 	}
 	return sess, parsed, nil
 }
@@ -1430,10 +1771,20 @@ func decodeOpenCodeMessageRowsContext(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int) {
+	parsed, hasUserOrAst, malformed, _ = decodeOpenCodeMessageRowsWithSubtasks(ctx, cwd, msgs, parts)
+	return parsed, hasUserOrAst, malformed
+}
+
+func decodeOpenCodeMessageRowsWithSubtasks(
+	ctx context.Context,
+	cwd string,
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int, subtaskPromptIDs map[string]struct{}) {
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(m.data), &md) != nil {
+		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() || json.Unmarshal([]byte(m.data), &md) != nil {
 			malformed++
 			continue
 		}
@@ -1452,16 +1803,17 @@ func decodeOpenCodeMessageRowsContext(
 			return msgParts[a].timeCreated <
 				msgParts[b].timeCreated
 		})
-		// buildOpenCodeMessage drops a part whose data is not a JSON object.
+		// buildOpenCodeMessage drops a part whose data is not a JSON object with a type.
 		for _, p := range msgParts {
-			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+			if !openCodePartDataValid(p.data) {
 				malformed++
 			}
 		}
 
-		pm, attached := buildOpenCodeMessage(
+		built := buildOpenCodeMessageWithMeta(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
+		pm, attached, subtaskOnly := built.msg, built.attached, built.subtaskOnly
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
 		if role == parser.RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
@@ -1476,12 +1828,26 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		parsed = append(parsed, pm)
+		if subtaskOnly && pm.SourceUUID != "" {
+			if subtaskPromptIDs == nil {
+				subtaskPromptIDs = make(map[string]struct{})
+			}
+			subtaskPromptIDs[pm.SourceUUID] = struct{}{}
+		}
 		if attached != "" {
 			parsed = append(parsed, parser.AttachedText(pm, attached))
 		}
 		ordinal = len(parsed)
 	}
-	return parsed, hasUserOrAst, malformed
+	return parsed, hasUserOrAst, malformed, subtaskPromptIDs
+}
+
+func normalizeOpenCodeSessionTitle(title string) string {
+	name := strings.TrimSpace(title)
+	if isOpenCodeDefaultTitle(name) {
+		return ""
+	}
+	return name
 }
 
 func finishOpenCodeSessionContext(
@@ -1494,10 +1860,7 @@ func finishOpenCodeSessionContext(
 	}
 	// session.title holds both /rename names and generated titles; the
 	// placeholder OpenCode assigns before generating one is not a title.
-	sessionName := strings.TrimSpace(s.title)
-	if isOpenCodeDefaultTitle(sessionName) {
-		sessionName = ""
-	}
+	sessionName := normalizeOpenCodeSessionTitle(s.title)
 	firstMsg := ""
 	for _, m := range parsed {
 		if m.Role == parser.RoleUser && !m.IsSystem {
@@ -1768,6 +2131,55 @@ func openCodeAttachment(name, mime string) string {
 	return "[Attachment: " + parser.FirstNonEmptyJSONLString(name, mime) + "]"
 }
 
+func decodeOpenCodeV1TextFile(mime, rawURL string) (string, bool) {
+	if !strings.HasPrefix(mime, "text/") || !strings.HasPrefix(rawURL, "data:") {
+		return "", false
+	}
+	header, payload, ok := strings.Cut(rawURL[len("data:"):], ",")
+	if !ok {
+		return "", false
+	}
+	var (
+		decoded []byte
+		err     error
+	)
+	if strings.HasSuffix(header, ";base64") {
+		decoded, err = base64.StdEncoding.DecodeString(payload)
+	} else {
+		var unescaped string
+		unescaped, err = url.PathUnescape(payload)
+		decoded = []byte(unescaped)
+	}
+	if err != nil || !utf8.Valid(decoded) || len(decoded) == 0 {
+		return "", false
+	}
+	return string(decoded), true
+}
+
+func formatOpenCodeSubtask(data string) string {
+	command := strings.TrimSpace(gjson.Get(data, "command").Str)
+	prompt := strings.TrimSpace(gjson.Get(data, "prompt").Str)
+	desc := strings.TrimSpace(gjson.Get(data, "description").Str)
+	body := parser.FirstNonEmptyJSONLString(prompt, desc)
+	if command != "" {
+		cmd := "/" + strings.TrimPrefix(command, "/")
+		if body == "" || body == cmd || body == command {
+			return cmd
+		}
+		if strings.HasPrefix(body, cmd+" ") || strings.HasPrefix(body, cmd+"\n") {
+			return body
+		}
+		return cmd + "\n" + body
+	}
+	return body
+}
+
+type openCodeBuiltMessage struct {
+	msg         parser.ParsedMessage
+	attached    string
+	subtaskOnly bool
+}
+
 func buildOpenCodeMessage(
 	ctx context.Context,
 	ordinal int,
@@ -1777,13 +2189,33 @@ func buildOpenCodeMessage(
 	parts []openCodePartRow,
 	cwd string,
 ) (parser.ParsedMessage, string) {
-	var synthetic []string
+	built := buildOpenCodeMessageWithMeta(ctx, ordinal, messageID, role, timeCreatedMs, parts, cwd)
+	return built.msg, built.attached
+}
+
+func buildOpenCodeMessageWithMeta(
+	ctx context.Context,
+	ordinal int,
+	messageID string,
+	role parser.RoleType,
+	timeCreatedMs int64,
+	parts []openCodePartRow,
+	cwd string,
+) openCodeBuiltMessage {
+	type inlineTextFile struct {
+		label string
+		body  string
+	}
 	var (
-		texts       []string
-		thinking    []string
-		toolCalls   []parser.ParsedToolCall
-		hasThinking bool
-		hasToolUse  bool
+		inlineFiles     []inlineTextFile
+		synthetic       []string
+		texts           []string
+		thinking        []string
+		toolCalls       []parser.ParsedToolCall
+		hasThinking     bool
+		hasToolUse      bool
+		hasSubtaskText  bool
+		hasNonSubtaskTx bool
 	)
 
 	for _, p := range parts {
@@ -1793,7 +2225,23 @@ func buildOpenCodeMessage(
 			if role != parser.RoleUser {
 				continue
 			}
-			texts = append(texts, openCodeAttachment(gjson.Get(p.data, "filename").Str, gjson.Get(p.data, "mime").Str))
+			filename := gjson.Get(p.data, "filename").Str
+			mime := gjson.Get(p.data, "mime").Str
+			attachment := openCodeAttachment(filename, mime)
+			if body, ok := decodeOpenCodeV1TextFile(mime, gjson.Get(p.data, "url").Str); ok {
+				inlineFiles = append(inlineFiles, inlineTextFile{label: attachment, body: body})
+				continue
+			}
+			texts = append(texts, attachment)
+			hasNonSubtaskTx = true
+		case "subtask":
+			if role != parser.RoleUser {
+				continue
+			}
+			if text := formatOpenCodeSubtask(p.data); text != "" {
+				texts = append(texts, text)
+				hasSubtaskText = true
+			}
 		case "text":
 			d := decodeOpenCodeText(p.data)
 			text := d.Text
@@ -1803,6 +2251,7 @@ func buildOpenCodeMessage(
 			}
 			if text != "" {
 				texts = append(texts, text)
+				hasNonSubtaskTx = true
 			}
 		case "tool":
 			hasToolUse = true
@@ -1817,34 +2266,74 @@ func buildOpenCodeMessage(
 				thinking = append(thinking, text)
 				texts = append(texts,
 					"[Thinking]\n"+text+"\n[/Thinking]")
+				hasNonSubtaskTx = true
 			}
 		}
 		// skip step-start, step-finish, patch, etc.
 	}
 
-	content := strings.Join(texts, "\n")
-	hidden := len(synthetic) > 0 && strings.TrimSpace(content) == ""
-	if hidden {
-		content = strings.Join(synthetic, "\n")
-		synthetic = nil
+	// OpenCode v1 emits both a synthetic text part with the file's contents
+	// and the inline file part for plain-text attachments. Skip expanding the
+	// file body into :attached when a synthetic part already carries it so the
+	// searchable row does not duplicate the file contents.
+	var attachedFiles []string
+	for _, f := range inlineFiles {
+		trimmed := strings.TrimSpace(f.body)
+		dupInSynthetic := false
+		if trimmed != "" {
+			for _, s := range synthetic {
+				if strings.Contains(s, trimmed) {
+					dupInSynthetic = true
+					break
+				}
+			}
+		}
+		if dupInSynthetic {
+			texts = append(texts, f.label)
+			hasNonSubtaskTx = true
+			continue
+		}
+		attachedFiles = append(attachedFiles, f.label+"\n"+f.body)
 	}
-	return parser.ParsedMessage{
-		IsSystem: hidden,
-		Ordinal:  ordinal,
-		Role:     role,
-		Content:  content,
-		// Reasoning text is carried separately for consumers that read
-		// thinking_text; the inline marker above stays for older renderers.
-		ThinkingText: strings.Join(thinking, "\n\n"),
-		// The storage message ID is the stable identity archive guards use
-		// to match stored rows when ordinals shift or are sparse.
-		SourceUUID:    messageID,
-		Timestamp:     parser.MillisToTime(timeCreatedMs),
-		HasThinking:   hasThinking,
-		HasToolUse:    hasToolUse,
-		ContentLength: len(content),
-		ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
-	}, strings.Join(synthetic, "\n")
+
+	content := strings.Join(texts, "\n")
+	attachedParts := make([]string, 0, len(attachedFiles)+len(synthetic))
+	attachedParts = append(attachedParts, attachedFiles...)
+	attachedParts = append(attachedParts, synthetic...)
+	subtaskOnly := role == parser.RoleUser && hasSubtaskText && !hasNonSubtaskTx && !hasToolUse && len(attachedFiles) == 0
+	hidden := false
+	if len(attachedFiles) > 0 && strings.TrimSpace(content) == "" {
+		labels := make([]string, len(attachedFiles))
+		for i, file := range attachedFiles {
+			labels[i], _, _ = strings.Cut(file, "\n")
+		}
+		content = strings.Join(labels, "\n")
+	} else if len(synthetic) > 0 && strings.TrimSpace(content) == "" {
+		hidden = true
+		content = strings.Join(synthetic, "\n")
+		attachedParts = nil
+	}
+	return openCodeBuiltMessage{
+		msg: parser.ParsedMessage{
+			IsSystem: hidden,
+			Ordinal:  ordinal,
+			Role:     role,
+			Content:  content,
+			// Reasoning text is carried separately for consumers that read
+			// thinking_text; the inline marker above stays for older renderers.
+			ThinkingText: strings.Join(thinking, "\n\n"),
+			// The storage message ID is the stable identity archive guards use
+			// to match stored rows when ordinals shift or are sparse.
+			SourceUUID:    messageID,
+			Timestamp:     parser.MillisToTime(timeCreatedMs),
+			HasThinking:   hasThinking,
+			HasToolUse:    hasToolUse,
+			ContentLength: len(content),
+			ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
+		},
+		attached:    strings.Join(attachedParts, "\n"),
+		subtaskOnly: subtaskOnly,
+	}
 }
 
 // openCodePartTypeData extracts just the type from a part's

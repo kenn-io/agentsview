@@ -9,12 +9,14 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // Upgrades retain v1 tables and copy one complete session at a time. Prefer
@@ -175,6 +177,69 @@ func openCodePartRowsCached(ctx context.Context, db *sql.DB, dbPath string) (boo
 	return has, nil
 }
 
+// openCodeHasLegacyTablesCached reports whether the SQLite database still
+// contains the v1 message and part tables alongside session_v2. Fresh OpenCode
+// 2 databases omit both tables; upgraded databases keep them as backups.
+func openCodeHasLegacyTablesCached(ctx context.Context, db *sql.DB, dbPath string) (bool, error) {
+	state, cacheable := parser.StatSQLiteContainerState(dbPath)
+	openCodeSessionSchemaCacheMu.Lock()
+	entry, hit := openCodeSessionSchemaCache[dbPath]
+	openCodeSessionSchemaCacheMu.Unlock()
+	if cacheable && hit && entry.state == state && entry.legacyTablesOnce {
+		return entry.hasLegacyTables, nil
+	}
+	hasMessages, err := openCodeTableHasColumn(ctx, db, "message", "id")
+	if err != nil {
+		return false, err
+	}
+	hasParts := false
+	if hasMessages {
+		hasParts, err = openCodeTableHasColumn(ctx, db, "part", "message_id")
+		if err != nil {
+			return false, err
+		}
+	}
+	has := hasMessages && hasParts
+	if !cacheable {
+		return has, nil
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	previous := openCodeSessionSchemaCache[dbPath]
+	if previous.state != state {
+		previous = openCodeSessionSchemaCacheEntry{state: state}
+	}
+	previous.hasLegacyTables, previous.legacyTablesOnce = has, true
+	openCodeSessionSchemaCache[dbPath] = previous
+	openCodeSessionSchemaCacheMu.Unlock()
+	return has, nil
+}
+
+const (
+	// SourceVersionV1 marks a session parsed from OpenCode v1 SQLite tables.
+	SourceVersionV1 = "opencode-v1"
+	// SourceVersionV1Mixed marks a pre-session_v2 OpenCode 1.18.25 session
+	// whose session row lives in the legacy session table and has direct
+	// /api/session projections in session_message (with or without legacy
+	// message/part rows), which OpenCode's loose_psylocke migration drops.
+	SourceVersionV1Mixed = "opencode-v1+api"
+	// SourceVersionV2 marks a session parsed solely from OpenCode v2
+	// session_message tables (no legacy v1 rows contributed).
+	SourceVersionV2 = "opencode-v2"
+	// SourceVersionV2V1 marks an upgraded session_v2 session whose SQLite
+	// database still contains retained legacy v1 rows for this session.
+	SourceVersionV2V1 = "opencode-v2+v1"
+)
+
+func openCodeV2MessageBaseID(sourceUUID string) string {
+	if base, ok := strings.CutSuffix(sourceUUID, ":attached"); ok {
+		return base
+	}
+	if base, ok := strings.CutSuffix(sourceUUID, ":reasoning"); ok {
+		return base
+	}
+	return sourceUUID
+}
+
 // Full discovery groups the projection table once. Polls and single-session
 // fingerprints use the producer's session_id index and never read other sessions.
 // Include the ordering column in the identity to detect transcript reordering.
@@ -305,13 +370,13 @@ func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash
 	return parts, rows.Err()
 }
 
-func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]parser.ParsedMessage, bool, string, error) {
+func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]parser.ParsedMessage, map[string]struct{}, map[string]struct{}, string, error) {
 	hash := sha256.New()
 	var parts map[string][]openCodeV2Content
 	if partRows {
 		var err error
 		if parts, err = loadOpenCodeV2Parts(ctx, db, sessionID, hash); err != nil {
-			return nil, false, "", err
+			return nil, nil, nil, "", err
 		}
 	}
 	order := "seq"
@@ -320,22 +385,23 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, type, time_created, data FROM session_message WHERE session_id = ? ORDER BY `+order, sessionID)
 	if err != nil {
-		return nil, false, "", fmt.Errorf("loading opencode v2 messages: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("loading opencode v2 messages: %w", err)
 	}
 	defer rows.Close()
 	var parsed []parser.ParsedMessage
-	present := false
+	projectedIDs := make(map[string]struct{})
+	var systemIDs map[string]struct{}
 	for rows.Next() {
 		var id, kind, raw string
 		var created int64
 		if err := rows.Scan(&id, &kind, &created, &raw); err != nil {
-			return nil, false, "", fmt.Errorf("scanning opencode v2 message: %w", err)
+			return nil, nil, nil, "", fmt.Errorf("scanning opencode v2 message: %w", err)
 		}
-		present = true
+		projectedIDs[id] = struct{}{}
 		fmt.Fprintf(hash, "%s\x00%s\x00%d\x00%s\x00", id, kind, created, raw)
 		var data openCodeV2Message
 		if err := json.Unmarshal([]byte(raw), &data, jsontext.AllowInvalidUTF8(true)); err != nil {
-			return nil, true, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
+			return nil, projectedIDs, systemIDs, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
 		}
 		pm := parser.ParsedMessage{Ordinal: len(parsed), Timestamp: parser.MillisToTime(created), SourceUUID: id}
 		var attached []string
@@ -385,7 +451,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 					pm.HasToolUse = true
 					call, err := openCodeV2ToolCall(ctx, item, cwd)
 					if err != nil {
-						return nil, true, "", fmt.Errorf("decoding opencode v2 tool %s: %w", item.ID, err)
+						return nil, projectedIDs, systemIDs, "", fmt.Errorf("decoding opencode v2 tool %s: %w", item.ID, err)
 					}
 					pm.ToolCalls = append(pm.ToolCalls, call)
 				}
@@ -414,7 +480,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
-				return nil, true, "", err
+				return nil, projectedIDs, systemIDs, "", err
 			}
 			id, name := data.CallID, "bash"
 			output := gjson.ParseBytes(data.Output).Str
@@ -438,13 +504,735 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		if strings.TrimSpace(pm.Content) == "" && !pm.HasToolUse && !pm.IsCompactBoundary && len(pm.TokenUsage) == 0 {
 			continue
 		}
+		if kind == "system" && pm.SourceUUID != "" {
+			if systemIDs == nil {
+				systemIDs = make(map[string]struct{})
+			}
+			systemIDs[pm.SourceUUID] = struct{}{}
+		}
 		pm.ContentLength = len(pm.Content)
 		parsed = append(parsed, pm)
 		if len(attached) > 0 {
 			parsed = append(parsed, parser.AttachedText(pm, strings.Join(attached, "\n")))
 		}
 	}
-	return parsed, present, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
+	return parsed, projectedIDs, systemIDs, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
+}
+
+// openCodePartDataValid reports whether a legacy part row's JSON payload is a
+// valid object with a non-empty string "type" field. Rows like "{}" or NULL
+// (coalesced to "{}") are unreadable and must count as malformed rather than
+// silently disappearing.
+func openCodePartDataValid(data string) bool {
+	if !gjson.Valid(data) {
+		return false
+	}
+	root := gjson.Parse(data)
+	if !root.IsObject() {
+		return false
+	}
+	t := root.Get("type")
+	return t.Type == gjson.String && t.Str != ""
+}
+
+// countOpenCodeMalformedLegacyRows counts unreadable message and part JSON
+// rows across all retained v1 rows before revert trimming so corrupted parts
+// on trailing turns cannot be hidden by revert detection. It also returns how
+// many of those malformed rows lack a decoded v2 projection in session_message.
+func countOpenCodeMalformedLegacyRows(
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+	decodedProjectedIDs map[string]struct{},
+) (total, unrecovered int) {
+	for _, m := range msgs {
+		_, recovered := decodedProjectedIDs[m.id]
+		var md openCodeMessageData
+		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() || json.Unmarshal([]byte(m.data), &md) != nil {
+			total++
+			if !recovered {
+				unrecovered++
+			}
+			continue
+		}
+		if normalizeOpenCodeRole(md.Role) == "" {
+			continue
+		}
+		for _, p := range parts[m.id] {
+			if !openCodePartDataValid(p.data) {
+				total++
+				if !recovered {
+					unrecovered++
+				}
+			}
+		}
+	}
+	return total, unrecovered
+}
+
+// trimOpenCodeV1RevertedRows removes retained v1 message rows that OpenCode 2's
+// committed revert projector deleted from session_message (seq >= boundary.seq).
+// Rows that v1-migration itself skips (subtask turns, failed/incomplete
+// compactions, or schema-invalid SessionV1 records), or rows whose parts are
+// corrupted JSON, are not treated as reverts. When rows are trimmed, it returns
+// the retained prefix and the trimmed suffix.
+func trimOpenCodeV1RevertedRows(
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+	projectedIDs map[string]struct{},
+) (kept, trimmed []openCodeMessageRow) {
+	if len(msgs) == 0 {
+		return msgs, nil
+	}
+	hasSubtask := make(map[string]bool, len(msgs))
+	hasCompaction := make(map[string]bool, len(msgs))
+	hasVisibleUserPart := make(map[string]bool, len(msgs))
+	hasMalformedPart := make(map[string]bool, len(msgs))
+	for _, m := range msgs {
+		for _, p := range parts[m.id] {
+			if !openCodePartDataValid(p.data) {
+				hasMalformedPart[m.id] = true
+				continue
+			}
+			switch extractOpenCodePartType(p.data) {
+			case "subtask":
+				hasSubtask[m.id] = true
+			case "compaction":
+				hasCompaction[m.id] = true
+			case "text":
+				if !gjson.Get(p.data, "ignored").Bool() {
+					hasVisibleUserPart[m.id] = true
+				}
+			case "file", "agent":
+				hasVisibleUserPart[m.id] = true
+			}
+		}
+	}
+	completedCompactionTriggers := make(map[string]bool)
+	for _, m := range msgs {
+		if !openCodeV1AssistantValid(m.id, m.data) {
+			continue
+		}
+		if !gjson.Get(m.data, "summary").Bool() {
+			continue
+		}
+		pid := gjson.Get(m.data, "parentID").Str
+		if pid == "" || !hasCompaction[pid] {
+			continue
+		}
+		if gjson.Get(m.data, "error").Exists() {
+			continue
+		}
+		if !openCodeV1NonNegInt(gjson.Get(m.data, "time.completed")) {
+			continue
+		}
+		completedCompactionTriggers[pid] = true
+	}
+
+	// A genuine revert truncates a trailing suffix of v1 rows, so no message
+	// before the last surviving v2 row can be a revert boundary even if one of
+	// its legacy parts (such as a /review task part) was later stripped.
+	lastInV2 := -1
+	for i, m := range msgs {
+		if _, inV2 := projectedIDs[m.id]; inV2 {
+			lastInV2 = i
+		}
+	}
+	for i := lastInV2 + 1; i < len(msgs); i++ {
+		if openCodeV1RowShouldMigrateToV2(
+			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasMalformedPart, completedCompactionTriggers,
+		) {
+			return msgs[:i], msgs[i:]
+		}
+	}
+	return msgs, nil
+}
+
+func openCodeV1RowShouldMigrateToV2(
+	m openCodeMessageRow,
+	hasSubtask, hasCompaction, hasVisibleUserPart, hasMalformedPart, completedCompactionTriggers map[string]bool,
+) bool {
+	role := gjson.Get(m.data, "role").Str
+	switch role {
+	case "user":
+		if hasMalformedPart[m.id] || !openCodeV1UserValid(m.id, m.data) {
+			return false
+		}
+		if hasCompaction[m.id] {
+			return completedCompactionTriggers[m.id]
+		}
+		if !hasVisibleUserPart[m.id] {
+			return false
+		}
+		return true
+	case "assistant":
+		if hasMalformedPart[m.id] || !openCodeV1AssistantValid(m.id, m.data) {
+			return false
+		}
+		if gjson.Get(m.data, "summary").Bool() {
+			return false
+		}
+		pid := gjson.Get(m.data, "parentID").Str
+		if hasMalformedPart[pid] || hasSubtask[pid] || !hasVisibleUserPart[pid] {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func openCodeV1NonNegInt(r gjson.Result) bool {
+	if r.Type != gjson.Number {
+		return false
+	}
+	v := r.Float()
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && math.Trunc(v) == v
+}
+
+func openCodeV1FiniteNum(r gjson.Result) bool {
+	if r.Type != gjson.Number {
+		return false
+	}
+	v := r.Float()
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func openCodeV1Bool(r gjson.Result) bool {
+	return r.Type == gjson.True || r.Type == gjson.False
+}
+
+func openCodeV1StringRecord(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	valid := true
+	r.ForEach(func(_, v gjson.Result) bool {
+		if v.Type != gjson.String {
+			valid = false
+			return false
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1BoolRecord(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	valid := true
+	r.ForEach(func(_, v gjson.Result) bool {
+		if !openCodeV1Bool(v) {
+			valid = false
+			return false
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1OutputFormatValid(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	switch r.Get("type").Str {
+	case "text":
+		return true
+	case "json_schema":
+		if !r.Get("schema").IsObject() {
+			return false
+		}
+		if rc := r.Get("retryCount"); rc.Exists() && !openCodeV1NonNegInt(rc) {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func openCodeV1UserSummaryValid(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	if title := r.Get("title"); title.Exists() && title.Type != gjson.String {
+		return false
+	}
+	if body := r.Get("body"); body.Exists() && body.Type != gjson.String {
+		return false
+	}
+	diffs := r.Get("diffs")
+	if !diffs.IsArray() {
+		return false
+	}
+	valid := true
+	diffs.ForEach(func(_, d gjson.Result) bool {
+		if !d.IsObject() {
+			valid = false
+			return false
+		}
+		if file := d.Get("file"); file.Exists() && file.Type != gjson.String {
+			valid = false
+			return false
+		}
+		if patch := d.Get("patch"); patch.Exists() && patch.Type != gjson.String {
+			valid = false
+			return false
+		}
+		if !openCodeV1FiniteNum(d.Get("additions")) || !openCodeV1FiniteNum(d.Get("deletions")) {
+			valid = false
+			return false
+		}
+		if status := d.Get("status"); status.Exists() {
+			if status.Type != gjson.String ||
+				(status.Str != "added" && status.Str != "deleted" && status.Str != "modified") {
+				valid = false
+				return false
+			}
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1UserValid(id, data string) bool {
+	root := gjson.Parse(data)
+	if !root.IsObject() || !strings.HasPrefix(id, "msg") || root.Get("role").Str != "user" {
+		return false
+	}
+	created := root.Get("time.created")
+	if !openCodeV1FiniteNum(created) || created.Float() < 0 {
+		return false
+	}
+	if root.Get("agent").Type != gjson.String ||
+		root.Get("model.providerID").Type != gjson.String ||
+		root.Get("model.modelID").Type != gjson.String {
+		return false
+	}
+	if variant := root.Get("model.variant"); variant.Exists() && variant.Type != gjson.String {
+		return false
+	}
+	if sys := root.Get("system"); sys.Exists() && sys.Type != gjson.String {
+		return false
+	}
+	if tools := root.Get("tools"); tools.Exists() && !openCodeV1BoolRecord(tools) {
+		return false
+	}
+	if format := root.Get("format"); format.Exists() && !openCodeV1OutputFormatValid(format) {
+		return false
+	}
+	if summary := root.Get("summary"); summary.Exists() && !openCodeV1UserSummaryValid(summary) {
+		return false
+	}
+	return true
+}
+
+func openCodeV1AssistantValid(id, data string) bool {
+	root := gjson.Parse(data)
+	if !root.IsObject() || !strings.HasPrefix(id, "msg") || root.Get("role").Str != "assistant" {
+		return false
+	}
+	if !openCodeV1NonNegInt(root.Get("time.created")) {
+		return false
+	}
+	if comp := root.Get("time.completed"); comp.Exists() && !openCodeV1NonNegInt(comp) {
+		return false
+	}
+	pid := root.Get("parentID")
+	if pid.Type != gjson.String || !strings.HasPrefix(pid.Str, "msg") {
+		return false
+	}
+	for _, field := range []string{"modelID", "providerID", "mode", "agent", "path.cwd", "path.root"} {
+		if root.Get(field).Type != gjson.String {
+			return false
+		}
+	}
+	for _, field := range []string{
+		"cost", "tokens.input", "tokens.output", "tokens.reasoning",
+		"tokens.cache.read", "tokens.cache.write",
+	} {
+		if !openCodeV1FiniteNum(root.Get(field)) {
+			return false
+		}
+	}
+	if total := root.Get("tokens.total"); total.Exists() && !openCodeV1FiniteNum(total) {
+		return false
+	}
+	if summary := root.Get("summary"); summary.Exists() && !openCodeV1Bool(summary) {
+		return false
+	}
+	if variant := root.Get("variant"); variant.Exists() && variant.Type != gjson.String {
+		return false
+	}
+	if finish := root.Get("finish"); finish.Exists() && finish.Type != gjson.String {
+		return false
+	}
+	if errVal := root.Get("error"); errVal.Exists() && !openCodeV1AssistantErrorValid(errVal) {
+		return false
+	}
+	return true
+}
+
+func openCodeV1AssistantErrorValid(errVal gjson.Result) bool {
+	if !errVal.IsObject() {
+		return false
+	}
+	data := errVal.Get("data")
+	if !data.IsObject() {
+		return false
+	}
+	switch errVal.Get("name").Str {
+	case "MessageOutputLengthError":
+		return true
+	case "ProviderAuthError":
+		return data.Get("providerID").Type == gjson.String && data.Get("message").Type == gjson.String
+	case "UnknownError":
+		if data.Get("message").Type != gjson.String {
+			return false
+		}
+		if ref := data.Get("ref"); ref.Exists() && ref.Type != gjson.String {
+			return false
+		}
+		return true
+	case "MessageAbortedError", "ContentFilterError":
+		return data.Get("message").Type == gjson.String
+	case "ContextOverflowError":
+		if data.Get("message").Type != gjson.String {
+			return false
+		}
+		if body := data.Get("responseBody"); body.Exists() && body.Type != gjson.String {
+			return false
+		}
+		return true
+	case "StructuredOutputError":
+		return data.Get("message").Type == gjson.String && openCodeV1NonNegInt(data.Get("retries"))
+	case "APIError":
+		if data.Get("message").Type != gjson.String {
+			return false
+		}
+		if !openCodeV1Bool(data.Get("isRetryable")) {
+			return false
+		}
+		if sc := data.Get("statusCode"); sc.Exists() && !openCodeV1NonNegInt(sc) {
+			return false
+		}
+		if hdrs := data.Get("responseHeaders"); hdrs.Exists() && !openCodeV1StringRecord(hdrs) {
+			return false
+		}
+		if body := data.Get("responseBody"); body.Exists() && body.Type != gjson.String {
+			return false
+		}
+		if meta := data.Get("metadata"); meta.Exists() && !openCodeV1StringRecord(meta) {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+type openCodeMessageGroupStats struct {
+	mainText              string
+	attachedText          string
+	allText               string
+	toolCalls             int
+	outputTokens          int
+	reasoningTokens       int
+	costMicros            int64
+	hasCost               bool
+	hasThinking           bool
+	hasCompactionBoundary bool
+}
+
+func summarizeOpenCodeMessageGroup(group []parser.ParsedMessage) openCodeMessageGroupStats {
+	var st openCodeMessageGroupStats
+	var mainParts, attachedParts, allParts []string
+	for _, m := range group {
+		trimmed := strings.TrimSpace(m.Content)
+		if trimmed != "" {
+			allParts = append(allParts, trimmed)
+			if strings.HasSuffix(m.SourceUUID, ":attached") {
+				attachedParts = append(attachedParts, trimmed)
+			} else if !m.IsSystem {
+				mainParts = append(mainParts, trimmed)
+			}
+		}
+		st.toolCalls += len(m.ToolCalls)
+		st.outputTokens += m.OutputTokens
+		if m.HasThinking {
+			st.hasThinking = true
+		}
+		if m.IsCompactBoundary {
+			st.hasCompactionBoundary = true
+		}
+		if len(m.TokenUsage) > 0 {
+			u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+			st.reasoningTokens += int(u.ReasoningTokens)
+			if u.RecordedCostMicrodollars != nil {
+				st.hasCost = true
+				st.costMicros += *u.RecordedCostMicrodollars
+			}
+		}
+	}
+	st.mainText = strings.Join(mainParts, "\n")
+	st.attachedText = strings.Join(attachedParts, "\n")
+	st.allText = strings.Join(allParts, "\n")
+	return st
+}
+
+func openCodeLinesSubset(needle, haystack string) bool {
+	var needed map[string]int
+	for line := range strings.SplitSeq(needle, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if needed == nil {
+			needed = make(map[string]int)
+		}
+		needed[trimmed]++
+	}
+	if len(needed) == 0 {
+		return true
+	}
+	for line := range strings.SplitSeq(haystack, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if count := needed[trimmed]; count > 0 {
+			if count == 1 {
+				delete(needed, trimmed)
+				if len(needed) == 0 {
+					return true
+				}
+			} else {
+				needed[trimmed] = count - 1
+			}
+		}
+	}
+	return false
+}
+
+// openCodeProjectedRicherThanLegacy reports whether the v2 projected rows for
+// a shared base message ID carry content, attachments, tool calls, tokens, or
+// recorded cost missing from a damaged or part-stripped legacy v1 decode.
+func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMessage, projectedSystemAtTS string) bool {
+	p := summarizeOpenCodeMessageGroup(projGroup)
+	l := summarizeOpenCodeMessageGroup(legacyGroup)
+	if l.hasCompactionBoundary {
+		return false
+	}
+	if l.outputTokens > p.outputTokens || l.toolCalls > p.toolCalls {
+		return false
+	}
+	if l.costMicros > 0 && (!p.hasCost || l.costMicros > p.costMicros) {
+		return false
+	}
+	if l.mainText == "" && p.mainText != "" {
+		return true
+	}
+	if l.mainText != "" && p.mainText != "" &&
+		openCodeLinesSubset(l.mainText, p.allText) &&
+		!openCodeLinesSubset(p.mainText, l.allText) {
+		return true
+	}
+	if p.attachedText != "" &&
+		openCodeLinesSubset(l.mainText, p.allText) &&
+		openCodeLinesSubset(l.attachedText, p.allText+"\n"+projectedSystemAtTS) &&
+		!openCodeLinesSubset(p.attachedText, l.allText) {
+		return true
+	}
+	if p.hasThinking && !l.hasThinking {
+		return true
+	}
+	if p.toolCalls > l.toolCalls {
+		return true
+	}
+	// Do not prefer v2 solely because projection decoding adds reasoning onto
+	// older v1 records whose tokens.output already included reasoning.
+	if (l.outputTokens == 0 && p.outputTokens > 0) ||
+		p.outputTokens-p.reasoningTokens > l.outputTokens {
+		return true
+	}
+	if p.hasCost && p.costMicros > l.costMicros {
+		return true
+	}
+	return false
+}
+
+// mergeOpenCodeV2WithLegacy combines retained v1 messages with v2 projected
+// rows, preferring intact v2 copies over damaged/part-stripped legacy decodes
+// while preserving migration-omitted v1 turns, compaction usage/cost, and
+// distinct v2 system notices.
+func mergeOpenCodeV2WithLegacy(
+	legacy, projected []parser.ParsedMessage,
+	msgs []openCodeMessageRow,
+	v2SystemIDs map[string]struct{},
+) ([]parser.ParsedMessage, map[string]struct{}) {
+	var noticeIDs map[string]struct{}
+	if len(v2SystemIDs) > 0 {
+		noticeIDs = make(map[string]struct{}, len(v2SystemIDs))
+		for id := range v2SystemIDs {
+			noticeIDs[id] = struct{}{}
+		}
+	}
+	rawMsgIDs := make(map[string]struct{}, len(msgs))
+	for _, rm := range msgs {
+		rawMsgIDs[rm.id] = struct{}{}
+	}
+	legacyByBase := make(map[string][]parser.ParsedMessage, len(legacy))
+	for _, pm := range legacy {
+		if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+			legacyByBase[base] = append(legacyByBase[base], pm)
+		}
+	}
+	projectedByBase := make(map[string][]parser.ParsedMessage, len(projected))
+	projectedSystemByTS := make(map[int64][]string)
+	for _, pm := range projected {
+		if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+			projectedByBase[base] = append(projectedByBase[base], pm)
+		}
+		if pm.Role == parser.RoleUser && pm.IsSystem && !pm.IsCompactBoundary && !pm.Timestamp.IsZero() {
+			if txt := strings.TrimSpace(pm.Content); txt != "" {
+				ts := pm.Timestamp.UnixMilli()
+				projectedSystemByTS[ts] = append(projectedSystemByTS[ts], txt)
+			}
+		}
+	}
+	preferProjected := make(map[string]struct{})
+	legacyUsageOverride := make(map[string]parser.ParsedMessage)
+	for base, projGroup := range projectedByBase {
+		legacyGroup, ok := legacyByBase[base]
+		if !ok {
+			continue
+		}
+		var projSysAtTS string
+		for _, pm := range projGroup {
+			if !pm.Timestamp.IsZero() {
+				if lines := projectedSystemByTS[pm.Timestamp.UnixMilli()]; len(lines) > 0 {
+					projSysAtTS = strings.Join(lines, "\n")
+					break
+				}
+			}
+		}
+		if openCodeProjectedRicherThanLegacy(projGroup, legacyGroup, projSysAtTS) {
+			preferProjected[base] = struct{}{}
+			p := summarizeOpenCodeMessageGroup(projGroup)
+			l := summarizeOpenCodeMessageGroup(legacyGroup)
+			// Older OpenCode v1 records store tokens.output inclusive of
+			// reasoning, whereas v2 decoding adds output+reasoning. Keep v1's
+			// token counters when recovering missing text from v2 so reasoning
+			// is not double-counted.
+			if l.outputTokens > 0 && l.reasoningTokens > 0 &&
+				p.outputTokens > l.outputTokens &&
+				p.outputTokens-p.reasoningTokens == l.outputTokens {
+				for _, lm := range legacyGroup {
+					if lm.OutputTokens > 0 || len(lm.TokenUsage) > 0 {
+						legacyUsageOverride[base] = lm
+						break
+					}
+				}
+			}
+		}
+	}
+
+	retainedLegacy := make([]parser.ParsedMessage, 0, len(legacy))
+	representedV1IDs := make(map[string]struct{}, len(legacy)+4)
+	attachedTextsByTS := make(map[int64][]string)
+	for _, pm := range legacy {
+		base := openCodeV2MessageBaseID(pm.SourceUUID)
+		if _, drop := preferProjected[base]; drop {
+			continue
+		}
+		retainedLegacy = append(retainedLegacy, pm)
+		if base != "" {
+			representedV1IDs[base] = struct{}{}
+		}
+		if (strings.HasSuffix(pm.SourceUUID, ":attached") || pm.IsSystem) && !pm.Timestamp.IsZero() {
+			if txt := strings.TrimSpace(pm.Content); txt != "" {
+				ts := pm.Timestamp.UnixMilli()
+				attachedTextsByTS[ts] = append(attachedTextsByTS[ts], txt)
+			}
+		}
+	}
+
+	parentByID := make(map[string]string, len(msgs))
+	for _, m := range msgs {
+		if pid := gjson.Get(m.data, "parentID").Str; pid != "" {
+			parentByID[m.id] = pid
+		}
+	}
+	for _, pm := range retainedLegacy {
+		if pm.IsCompactBoundary {
+			if pid := parentByID[openCodeV2MessageBaseID(pm.SourceUUID)]; pid != "" {
+				representedV1IDs[pid] = struct{}{}
+			}
+		}
+	}
+
+	parsed := make([]parser.ParsedMessage, 0, len(retainedLegacy)+len(projected))
+	for _, message := range projected {
+		baseID := openCodeV2MessageBaseID(message.SourceUUID)
+		if baseID != "" {
+			if _, migrated := representedV1IDs[baseID]; migrated {
+				continue
+			}
+			if leg, ok := legacyUsageOverride[baseID]; ok && (message.OutputTokens > 0 || len(message.TokenUsage) > 0) {
+				projCost, hasProjCost := message.RecordedCost()
+				legCost, hasLegCost := leg.RecordedCost()
+				message.OutputTokens = leg.OutputTokens
+				message.HasOutputTokens = leg.HasOutputTokens
+				message.ContextTokens = leg.ContextTokens
+				message.HasContextTokens = leg.HasContextTokens
+				message.TokenUsage = leg.TokenUsage
+				message.TokenPresenceKnown = leg.TokenPresenceKnown
+				if hasProjCost && (!hasLegCost || projCost.Microdollars > legCost.Microdollars) {
+					message.SetRecordedCost(projCost)
+				}
+			}
+		}
+		// OpenCode's v1-to-v2 migration splits synthetic parts out of v1 user
+		// messages into standalone synthetic rows with new IDs at the parent
+		// user message's timestamp, and may also emit a distinct tool-migration
+		// system notice at the last message's timestamp. Deduplicate only when
+		// the text is already carried in a retained legacy attached/system row
+		// at the same timestamp.
+		if message.Role == parser.RoleUser &&
+			message.IsSystem &&
+			!message.IsCompactBoundary &&
+			len(message.ToolCalls) == 0 &&
+			len(message.TokenUsage) == 0 &&
+			!message.Timestamp.IsZero() {
+			if trimmed := strings.TrimSpace(message.Content); trimmed != "" {
+				dup := false
+				for _, legacyText := range attachedTextsByTS[message.Timestamp.UnixMilli()] {
+					if openCodeLinesSubset(trimmed, legacyText) {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				if message.SourceUUID != "" {
+					if _, inLegacy := rawMsgIDs[openCodeV2MessageBaseID(message.SourceUUID)]; !inLegacy {
+						if noticeIDs == nil {
+							noticeIDs = make(map[string]struct{})
+						}
+						noticeIDs[message.SourceUUID] = struct{}{}
+					}
+				}
+			}
+		}
+		for len(retainedLegacy) > 0 && !retainedLegacy[0].Timestamp.After(message.Timestamp) {
+			parsed = append(parsed, retainedLegacy[0])
+			retainedLegacy = retainedLegacy[1:]
+		}
+		parsed = append(parsed, message)
+	}
+	parsed = append(parsed, retainedLegacy...)
+	return parsed, noticeIDs
 }
 
 // applyOpenCodeV2RecordedCost keeps the cost an OpenCode v2 assistant row

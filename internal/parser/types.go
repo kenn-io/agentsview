@@ -1899,6 +1899,76 @@ type ParsedSession struct {
 	// archived transcript content instead of overwriting it with placeholders.
 	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
+	// OpenCodeRevertAt records the earliest timestamp of legacy v1 rows trimmed
+	// by an OpenCode 2 committed revert, along with their message IDs and counts
+	// so cutover reconciliation does not resurrect reverted turns or misattribute
+	// reverted CLI turns to rescued API turns.
+	OpenCodeRevertAt         time.Time           `json:"-"`
+	OpenCodeRevertedMessages int                 `json:"-"`
+	OpenCodeRevertedUsers    int                 `json:"-"`
+	OpenCodeRevertedIDs      map[string]struct{} `json:"-"`
+	// OpenCodeHasV2Projection reports that the source SQLite database contains
+	// OpenCode 2's session_message projection table, distinguishing plain v1
+	// databases from 1.18.25/2.0 databases during loose_psylocke migration.
+	OpenCodeHasV2Projection bool `json:"-"`
+	// OpenCodeHasSessionV2Table reports that the source SQLite database already
+	// has OpenCode 2's session_v2 table (created by loose_psylocke before
+	// copying individual session rows from session into session_v2).
+	OpenCodeHasSessionV2Table bool `json:"-"`
+	// OpenCodeHasLegacyTables reports that the source SQLite database still
+	// contains the retained legacy v1 message and part tables, distinguishing
+	// OpenCode's API-preserving migration (tables intact, zero legacy rows)
+	// from destructive legacy table drops.
+	OpenCodeHasLegacyTables bool `json:"-"`
+	// OpenCodeHasLegacyRows and OpenCodeMaxLegacyAt report when a session_v2
+	// row still has retained legacy v1 message rows on disk (even when some
+	// legacy row is malformed) and the latest legacy message creation time.
+	OpenCodeHasLegacyRows bool      `json:"-"`
+	OpenCodeMaxLegacyAt   time.Time `json:"-"`
+	// OpenCodeLegacySessionUpdatedAt records the legacy session.time_updated
+	// timestamp when reading a session_v2 session whose legacy session table
+	// is still present. OpenCode's v2 migration never modifies the legacy
+	// session row, so an advance past the archived session timestamp indicates
+	// pre-migration edits before migration.
+	OpenCodeLegacySessionUpdatedAt time.Time `json:"-"`
+	// OpenCodeLegacyMessageIDs records non-reverted message IDs still present
+	// in the retained legacy message table for a session_v2 session, so
+	// matching-ID part-degradation protection can preserve messages whose
+	// step-finish or content parts were lost without resurrecting deleted rows.
+	OpenCodeLegacyMessageIDs map[string]struct{} `json:"-"`
+	// OpenCodeLegacyPartTimesMs records the creation timestamp (in unix ms,
+	// floored by the owning message's creation time) of every retained legacy
+	// part row on disk (before in-memory v2 revert trimming). Pre-295 archives
+	// compare the surviving pre-archive part count against opencode-child:v1's
+	// recorded part count to distinguish pre-migration CLI deletions from
+	// mixed-session CLI appends before loose_psylocke.
+	OpenCodeLegacyPartTimesMs []int64 `json:"-"`
+	// OpenCodeLegacyAsstSummaries records the part shape of surviving legacy
+	// assistant rows so pre-295 part-count checks can tell whether pre-cutoff
+	// legacy assistant turns carried content or step-start parts independently
+	// of v2 projection rows or post-cutoff replacements.
+	OpenCodeLegacyAsstSummaries []OpenCodeLegacyAsstSummary `json:"-"`
+	// OpenCodeLegacyZeroPartUsers records surviving legacy user message rows
+	// that currently have zero rows in the legacy part table, so missing-part
+	// checks do not mistake a stripped surviving user text part for an undone
+	// turn and usage-only count rescue still preserves the prompt count.
+	OpenCodeLegacyZeroPartUsers []OpenCodeLegacyZeroPartUser `json:"-"`
+	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
+	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
+	// notice) that had no counterpart in the pre-migration v1 transcript.
+	OpenCodeMigrationNoticeIDs map[string]struct{} `json:"-"`
+	// OpenCodeSubtaskPromptIDs records SourceUUIDs of legacy v1 user rows
+	// (and any attached rows) whose content came exclusively from subtask
+	// parts. Pre-295 archives skipped subtask parts, so those rows were absent
+	// from pre-295 MessageCount / UserMessageCount totals.
+	OpenCodeSubtaskPromptIDs     map[string]struct{} `json:"-"`
+	OpenCodeRevertedSubtaskMsgs  int                 `json:"-"`
+	OpenCodeRevertedSubtaskUsers int                 `json:"-"`
+	// OpenCodeProjectedIDs records message IDs loaded from session_message on a
+	// pre-session_v2 mixed CLI/API session so usage-only archives preserve the
+	// exact timestamps of zero-token /api/session prompts across migration.
+	OpenCodeProjectedIDs map[string]struct{} `json:"-"`
+
 	TotalOutputTokens    int
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
@@ -1939,6 +2009,26 @@ type ParsedSession struct {
 	// than a caller-supplied project hint, so fork relabels can rebrand
 	// the producer name without touching explicit hints.
 	ProjectSynthesizedByHermes bool `json:"-"`
+}
+
+// OpenCodeLegacyAsstSummary records the legacy part shape of one surviving
+// OpenCode v1 assistant message row.
+type OpenCodeLegacyAsstSummary struct {
+	MessageID        string
+	TimeCreatedMs    int64
+	HasStepStart     bool
+	HasContent       bool
+	ContentPartCount int
+	HasCost          bool
+}
+
+// OpenCodeLegacyZeroPartUser records a surviving OpenCode v1 user message row
+// that currently produces zero decoded messages (either zero legacy part rows
+// or only empty/invalid part payloads).
+type OpenCodeLegacyZeroPartUser struct {
+	MessageID     string
+	TimeCreatedMs int64
+	PartCount     int
 }
 
 // ParsedToolCall holds a single tool invocation extracted from

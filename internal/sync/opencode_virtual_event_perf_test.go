@@ -62,9 +62,9 @@ func seedOpenCodeLayoutSQLite(tb testing.TB, dbPath, layout string, count int, w
  CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
  CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
  CREATE INDEX session_message_time_created_idx ON session_message(time_created);
- INSERT INTO session_message SELECT 'v2_user_' || id, id, 'user', 1, time_created, time_updated,
+ INSERT INTO session_message SELECT id || '-msg-user', id, 'user', 1, time_created, time_updated,
  '{"text":"prompt"}' FROM session_v2;
- INSERT INTO session_message SELECT 'v2_assistant_' || id, id, 'assistant', 2, time_created, time_updated,
+ INSERT INTO session_message SELECT id || '-msg-assistant', id, 'assistant', 2, time_created, time_updated,
  '{"content":[{"type":"text","id":"text-a","text":"answer"}]}' FROM session_v2;`)
 		require.NoError(tb, err)
 	}

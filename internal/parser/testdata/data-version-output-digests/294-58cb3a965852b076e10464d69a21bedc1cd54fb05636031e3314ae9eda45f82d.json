@@ -1,0 +1,9 @@
+{
+  "version": 294,
+  "digest": "58cb3a965852b076e10464d69a21bedc1cd54fb05636031e3314ae9eda45f82d",
+  "providers": {
+    "opencode": {
+      "opencode-v2-upgrade.db#ses_up": "9452171867598386662861be36f588f08761992d51f296b82f3e1729c501ab86"
+    }
+  }
+}
