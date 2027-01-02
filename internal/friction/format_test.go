@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 func TestTruncateWithMarker(t *testing.T) {
@@ -106,6 +108,16 @@ func TestRedactTitlePreservesProviderSessionID(t *testing.T) {
 	assert.Equal(t,
 		"[friction/correction] codex:password: …9ZmG",
 		RedactTitle("[friction/correction] codex:password: "+key),
+	)
+	assert.Equal(t,
+		"[friction/correction] codex:…9ZmG: foo",
+		RedactTitle("[friction/correction] codex:"+key+": foo"),
+	)
+	jwt := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+	assert.NotContains(t, RedactTitle("[friction/correction] codex:"+jwt+": foo"), jwt)
+	assert.Equal(t,
+		"[friction/correction] codex:"+secrets.Redact(jwt)+": foo",
+		RedactTitle("[friction/correction] codex:"+jwt+": foo"),
 	)
 	assert.Equal(t,
 		"[friction/correction] password:…9ZmG~codex:…"+sid[len(sid)-4:]+": foo",

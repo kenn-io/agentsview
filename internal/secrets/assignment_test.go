@@ -479,6 +479,12 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 			secret: key,
 		},
 		{
+			name:   "cli_flag_dot_file_extension_path_check_keeps_original",
+			input:  "deploy --token " + slashKey + ".json",
+			want:   "deploy --token " + maskOf(slashKey) + ".json",
+			secret: slashKey,
+		},
+		{
 			name:   "quoted_json_location_suffix_key_still_masked",
 			input:  `{"passwordForHost":"` + key + `"}`,
 			want:   `{"passwordForHost":"` + maskOf(key) + `"}`,
@@ -520,5 +526,25 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 		assert.Equal(t, "high-entropy-assignment", got[0].Rule)
 		assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
 		assert.Equal(t, "aws-access-key", got[1].Rule)
+	})
+
+	t.Run("multipart_before_definite_vendor_suffix_masks_all_segments", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA3GB6TZJ9SPX2Y7NR"
+		for _, prefix := range []string{"API_TOKEN=", "deploy --token "} {
+			input := prefix + key + "." + secondKey + "." + awsKey
+			gotRedact := Redact(input)
+			assert.Equal(t, prefix+maskOf(secondKey)+".AKIA…Y7NR", gotRedact)
+			assert.NotContains(t, gotRedact, key)
+			assert.NotContains(t, gotRedact, secondKey)
+			assert.NotContains(t, gotRedact, awsKey)
+
+			got := Scan(input)
+			require.Len(t, got, 2, input)
+			assert.Equal(t, key+"."+secondKey, input[got[0].Start:got[0].End])
+			assert.Equal(t, "high-entropy-assignment", got[0].Rule)
+			assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
+			assert.Equal(t, "aws-access-key", got[1].Rule)
+		}
 	})
 }

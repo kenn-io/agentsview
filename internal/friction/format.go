@@ -158,22 +158,51 @@ func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
 }
 
 func isProviderSessionID(id string) bool {
-	if id == "" || strings.ContainsAny(id, " \t\r\n=") {
-		return false
-	}
 	if before, after, ok := strings.Cut(id, "~"); ok {
-		if before == "" || strings.ContainsRune(before, ':') || len(secrets.Scan(before)) > 0 {
+		if !isMachinePrefix(before) {
 			return false
 		}
 		id = after
 	}
 	for _, def := range parser.Registry {
 		if def.IDPrefix != "" && strings.HasPrefix(id, def.IDPrefix) {
-			rest := id[len(def.IDPrefix):]
-			return len(rest) >= 20 && !strings.ContainsRune(rest, ':') && len(secrets.ScanDefinite(rest)) == 0
+			return isUUID(id[len(def.IDPrefix):])
 		}
 	}
 	return false
+}
+
+func isMachinePrefix(s string) bool {
+	if s == "" || len(secrets.Scan(s)) > 0 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		isWord := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isWord && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range 36 {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func redactTitleBody(body string) string {

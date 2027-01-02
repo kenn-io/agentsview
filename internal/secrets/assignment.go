@@ -167,10 +167,8 @@ func findAssignments(text string) []span {
 
 		origEnd := end
 		if namesCredentialValue(name, quoted) && end < len(text) && (text[end] == '.' || text[end] == ':') {
-			extEnd := extendStructuredCredential(text, start, end)
-			if extEnd > origEnd &&
-				validAssignmentValue(name, text[start:extEnd], quoted) &&
-				len(scanRulesRaw(text[origEnd+1:extEnd], definiteRules)) == 0 {
+			extEnd := trimBeforeDefinite(text, origEnd, extendStructuredCredential(text, start, end))
+			if extEnd > origEnd && validAssignmentValue(name, text[start:extEnd], quoted) {
 				out = append(out, span{start, extEnd})
 				continue
 			}
@@ -263,14 +261,14 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 		}
 		origEnd := end
 		if end < len(text) && (text[end] == '.' || text[end] == ':') {
-			extEnd := extendStructuredCredential(text, start, end)
+			extEnd := trimBeforeDefinite(text, origEnd, extendStructuredCredential(text, start, end))
 			if extEnd > origEnd {
 				extValue := text[start:extEnd]
 				if isNonSecretPathOrURL(extValue) {
-					continue
-				}
-				if highEntropyValue(extValue) &&
-					len(scanRulesRaw(text[origEnd+1:extEnd], definiteRules)) == 0 {
+					if looksLikeRelativePath(text[start:origEnd]) {
+						continue
+					}
+				} else if highEntropyValue(extValue) {
 					out = append(out, span{start, extEnd})
 					continue
 				}
@@ -286,6 +284,73 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 		out = append(out, span{start, origEnd})
 	}
 	return out
+}
+
+// trimBeforeDefinite shortens an extended credential span [start, extEnd) so
+// it stops before the earliest definite vendor secret inside text[origEnd+1:extEnd].
+// Dropping a trailing "." or ":" separator right before the vendor secret keeps
+// preceding multipart segments masked and scanned while letting the definite
+// rule emit its own finding.
+func trimBeforeDefinite(text string, origEnd, extEnd int) int {
+	if extEnd <= origEnd+1 {
+		return extEnd
+	}
+	definite := scanRulesRaw(text[origEnd+1:extEnd], definiteRules)
+	if len(definite) == 0 {
+		return extEnd
+	}
+	earliest := definite[0].Start
+	for _, m := range definite[1:] {
+		if m.Start < earliest {
+			earliest = m.Start
+		}
+	}
+	cut := origEnd + 1 + earliest
+	if cut > origEnd && (text[cut-1] == '.' || text[cut-1] == ':') {
+		cut--
+	}
+	return cut
+}
+
+// looksLikeRelativePath reports whether v reads like a slash-separated
+// lowercase filesystem path (such as "config/production/login_token_v2")
+// rather than a random secret that happens to contain "/" before an extension.
+func looksLikeRelativePath(v string) bool {
+	if !strings.ContainsRune(v, '/') || strings.ContainsAny(v, "+=") {
+		return false
+	}
+	for seg := range strings.SplitSeq(v, "/") {
+		if seg == "" {
+			continue
+		}
+		if !isPathWordSegment(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPathWordSegment(seg string) bool {
+	for part := range strings.FieldsFuncSeq(seg, func(r rune) bool { return r == '_' || r == '-' }) {
+		if part == "" {
+			continue
+		}
+		sawDigit := false
+		for i := range len(part) {
+			c := part[i]
+			switch {
+			case c >= 'a' && c <= 'z':
+				if sawDigit {
+					return false
+				}
+			case c >= '0' && c <= '9':
+				sawDigit = true
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isCLIFlagBoundary(c byte) bool {
