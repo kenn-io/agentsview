@@ -703,6 +703,10 @@ CREATE TABLE IF NOT EXISTS friction_digests (
     run_id           TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_friction_digests_skipped
+    ON friction_digests (date)
+    WHERE strpos(snapshot_json, '"sessions_skipped"') > 0;
+
 CREATE TABLE IF NOT EXISTS friction_digest_sessions (
     subject_id   TEXT PRIMARY KEY,
     date         TEXT NOT NULL,

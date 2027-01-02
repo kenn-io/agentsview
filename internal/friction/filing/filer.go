@@ -149,6 +149,11 @@ var errPatternGone = fmt.Errorf("%w: no live sessions remain", ErrPatternNotFoun
 // pattern below the automatic filing policy before Kata issue creation.
 var errPolicyNotMet = fmt.Errorf("%w: automatic filing policy no longer met", ErrPatternNotFound)
 
+// errPatternChanged reports that concurrent session curation kept changing the
+// pattern across reload attempts, so filing defers to the next pass rather
+// than quoting a stale or trashed session.
+var errPatternChanged = fmt.Errorf("%w: pattern changed concurrently during filing", ErrPatternNotFound)
+
 // loadLivePatternSignal loads the pattern and its latest live signal. If a
 // concurrent trash or deletion moved the pattern to an earlier digest date,
 // changed its session count, or removed it between the pattern and digest
@@ -237,11 +242,11 @@ func (f *Filer) loadLivePatternSignal(
 			if attempt < 2 {
 				continue
 			}
-			return current, sig, date, nil
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternChanged
 		}
 		return current, sig, date, nil
 	}
-	return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+	return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternChanged
 }
 
 // file is File; automatic filing sets auto, so its link never undoes a

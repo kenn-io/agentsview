@@ -878,7 +878,7 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	// whose sessions row is missing or trashed.
 	skipRows, err := s.pg.QueryContext(ctx, `
 		SELECT snapshot_json FROM friction_digests
-		WHERE snapshot_json LIKE '%"sessions_skipped"%'`)
+		WHERE strpos(snapshot_json, '"sessions_skipped"') > 0`)
 	if err != nil {
 		return fmt.Errorf("scanning skipped friction sessions: %w", err)
 	}
@@ -934,9 +934,47 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 		}
 	}
 
+	var staleInsightIDs []int64
+	var hasInsights bool
+	if err := s.pg.QueryRowContext(ctx, `SELECT to_regclass('insights') IS NOT NULL`).Scan(&hasInsights); err != nil {
+		return fmt.Errorf("checking insights table for startup cleanup: %w", err)
+	}
+	if hasInsights {
+		insRows, err := s.pg.QueryContext(ctx, `
+			SELECT i.id, COALESCE(i.provenance_json, ''), d.revision
+			FROM insights i
+			LEFT JOIN friction_digests d ON d.date = i.date_from
+			WHERE i.type = 'llm_canned' AND i.kind = 'friction_review'
+			  AND i.date_from <> '' AND i.date_from = i.date_to`)
+		if err != nil {
+			return fmt.Errorf("finding stale friction review insights: %w", err)
+		}
+		defer insRows.Close()
+		for insRows.Next() {
+			var (
+				id   int64
+				prov string
+				dRev sql.NullInt64
+			)
+			if err := insRows.Scan(&id, &prov, &dRev); err != nil {
+				return fmt.Errorf("scanning stale friction review insight: %w", err)
+			}
+			if !dRev.Valid {
+				staleInsightIDs = append(staleInsightIDs, id)
+				continue
+			}
+			if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != int(dRev.Int64) {
+				staleInsightIDs = append(staleInsightIDs, id)
+			}
+		}
+		if err := insRows.Err(); err != nil {
+			return fmt.Errorf("finding stale friction review insights: %w", err)
+		}
+	}
+
 	orphans := slices.Sorted(maps.Keys(orphanSet))
 	trashed := slices.Sorted(maps.Keys(trashedSet))
-	if len(orphans) == 0 && len(trashed) == 0 {
+	if len(orphans) == 0 && len(trashed) == 0 && len(staleInsightIDs) == 0 {
 		return nil
 	}
 	tx, err := s.beginTx(ctx, nil)
@@ -952,6 +990,11 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	if len(trashed) > 0 {
 		if err := reconcilePGFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
 			return err
+		}
+	}
+	if len(staleInsightIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM insights WHERE id = ANY($1)`, staleInsightIDs); err != nil {
+			return fmt.Errorf("deleting stale startup friction review insights: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1058,46 +1101,75 @@ func (s *pgFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, i
 	for _, id := range ids {
 		wantID[id] = true
 	}
-	foundInSessions := make(map[string]bool, len(ids))
+
+	// Scan only digests carrying sessions_skipped via idx_friction_digests_skipped
+	// so formerly skipped sessions that later became reviewable on another date
+	// are still scrubbed from their original digest without scanning all digests.
+	skipRows, err := s.tx.QueryContext(ctx, `
+		SELECT date, snapshot_json
+		FROM friction_digests
+		WHERE strpos(snapshot_json, '"sessions_skipped"') > 0`)
+	if err != nil {
+		return nil, fmt.Errorf("finding skipped friction digest dates for sessions: %w", err)
+	}
+	defer skipRows.Close()
+	for skipRows.Next() {
+		var date, raw string
+		if err := skipRows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		if dateSet[date] {
+			continue
+		}
+		skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
+		if err != nil {
+			continue
+		}
+		for _, sid := range skippedIDs {
+			if wantID[sid] {
+				dateSet[date] = true
+				break
+			}
+		}
+	}
+	if err := skipRows.Err(); err != nil {
+		return nil, err
+	}
+	if err := skipRows.Close(); err != nil {
+		return nil, err
+	}
+
+	// When restoring a live over-budget skipped session not recorded in
+	// friction_digest_sessions, locate its digest date by primary key using
+	// its activity timestamp +/- 1 UTC day.
 	candidateDates := map[string]bool{}
 	liveSkippedTS := map[string]time.Time{}
-	fallbackSet := map[string]bool{}
-
 	sessRows, err := s.tx.QueryContext(ctx, `
-		SELECT id, deleted_at IS NULL, COALESCE(friction_rules_version, ''),
-		       COALESCE(ended_at, started_at)
+		SELECT id, COALESCE(ended_at, started_at)
 		FROM sessions
-		WHERE id = ANY($1)`, ids)
+		WHERE deleted_at IS NULL
+		  AND id = ANY($1)
+		  AND (friction_rules_version = $2 OR friction_rules_version LIKE '%:skipped')`,
+		ids, friction.SkippedRulesVersion)
 	if err != nil {
-		return nil, fmt.Errorf("reading session metadata for friction reconcile: %w", err)
+		return nil, fmt.Errorf("reading skipped session metadata for friction reconcile: %w", err)
 	}
 	defer sessRows.Close()
 	for sessRows.Next() {
 		var (
-			id, rv string
-			live   bool
-			ts     sql.NullTime
+			id string
+			ts sql.NullTime
 		)
-		if err := sessRows.Scan(&id, &live, &rv, &ts); err != nil {
+		if err := sessRows.Scan(&id, &ts); err != nil {
 			return nil, err
 		}
-		foundInSessions[id] = true
-		isSkipped := friction.IsSkippedRulesVersion(rv)
-		if !ts.Valid {
-			fallbackSet[id] = true
+		if memberIDs[id] || !ts.Valid {
 			continue
 		}
+		liveSkippedTS[id] = ts.Time
 		utc := ts.Time.UTC()
 		for delta := -1; delta <= 1; delta++ {
 			candidateDates[utc.AddDate(0, 0, delta).Format("2006-01-02")] = true
-		}
-		if isSkipped {
-			// An over-budget session's ended_at may have advanced past the date
-			// it was originally skipped on, so also check snapshots.
-			fallbackSet[id] = true
-			if live && !memberIDs[id] {
-				liveSkippedTS[id] = ts.Time
-			}
 		}
 	}
 	if err := sessRows.Err(); err != nil {
@@ -1106,15 +1178,10 @@ func (s *pgFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, i
 	if err := sessRows.Close(); err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		if !foundInSessions[id] {
-			fallbackSet[id] = true
-		}
-	}
 
 	if len(candidateDates) > 0 {
 		candRows, err := s.tx.QueryContext(ctx, `
-			SELECT date, timezone, snapshot_json
+			SELECT date, timezone
 			FROM friction_digests
 			WHERE date = ANY($1)`, slices.Sorted(maps.Keys(candidateDates)))
 		if err != nil {
@@ -1122,75 +1189,22 @@ func (s *pgFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, i
 		}
 		defer candRows.Close()
 		for candRows.Next() {
-			var date, tz, raw string
-			if err := candRows.Scan(&date, &tz, &raw); err != nil {
+			var date, tz string
+			if err := candRows.Scan(&date, &tz); err != nil {
 				return nil, err
 			}
 			if dateSet[date] {
 				continue
 			}
-			matched := false
-			if len(liveSkippedTS) > 0 {
-				loc := pgFrictionLocation(tz)
-				for _, ts := range liveSkippedTS {
-					if ts.In(loc).Format("2006-01-02") == date {
-						dateSet[date] = true
-						matched = true
-						break
-					}
-				}
-			}
-			if matched || !strings.Contains(raw, `"sessions_skipped"`) {
-				continue
-			}
-			skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
-			if err != nil {
-				continue
-			}
-			for _, sid := range skippedIDs {
-				if wantID[sid] {
+			loc := pgFrictionLocation(tz)
+			for _, ts := range liveSkippedTS {
+				if ts.In(loc).Format("2006-01-02") == date {
 					dateSet[date] = true
 					break
 				}
 			}
 		}
 		if err := candRows.Err(); err != nil {
-			return nil, err
-		}
-		if err := candRows.Close(); err != nil {
-			return nil, err
-		}
-	}
-
-	if len(fallbackSet) > 0 {
-		skipRows, err := s.tx.QueryContext(ctx, `
-			SELECT date, snapshot_json
-			FROM friction_digests
-			WHERE snapshot_json LIKE '%"sessions_skipped"%'`)
-		if err != nil {
-			return nil, fmt.Errorf("finding skipped friction digest dates for sessions: %w", err)
-		}
-		defer skipRows.Close()
-		for skipRows.Next() {
-			var date, raw string
-			if err := skipRows.Scan(&date, &raw); err != nil {
-				return nil, err
-			}
-			if dateSet[date] {
-				continue
-			}
-			skippedIDs, err := friction.SkippedSessionIDs([]byte(raw))
-			if err != nil {
-				continue
-			}
-			for _, sid := range skippedIDs {
-				if fallbackSet[sid] {
-					dateSet[date] = true
-					break
-				}
-			}
-		}
-		if err := skipRows.Err(); err != nil {
 			return nil, err
 		}
 	}

@@ -953,10 +953,11 @@ Then run the rollout in [Reparse and rollback](#reparse-and-rollback) so
 sessions projected before the upgrade get findings.
 
 Replace `agentsview` and `raw_sync_runtime` with your schema and runtime role.
-When `replica pg serve` runs with hosted raw-sync enabled
-(`raw_derivation = true`), startup fails until you apply these grants. Without
-`raw_derivation = true`, the normal session UI keeps working while raw-sync HTTP
-routes are omitted.
+When `raw_tenant` is configured on the PostgreSQL target (whether
+`raw_derivation` is `true` or `false`), `replica pg serve` fails startup until
+you apply these grants. On a standard PostgreSQL mirror target without
+`raw_tenant`, the normal session UI keeps working while raw-sync HTTP routes are
+omitted.
 
 The health read uses `SELECT` on the raw-sync metadata tables and needs no
 privilege beyond the grants above.

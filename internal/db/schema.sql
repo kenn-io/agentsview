@@ -1576,6 +1576,10 @@ CREATE TABLE IF NOT EXISTS friction_digests (
     run_id           TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_friction_digests_skipped
+    ON friction_digests(date)
+    WHERE instr(snapshot_json, '"sessions_skipped"') > 0;
+
 -- A subject enters one digest only, even if the session resumes later.
 CREATE TABLE IF NOT EXISTS friction_digest_sessions (
     subject_id   TEXT PRIMARY KEY,

@@ -1105,3 +1105,84 @@ func TestReconcileRetryTransitionsToNeedsPersonWhenDigestRebuiltWithoutSignal(t 
 	require.NotNil(t, row.Filing)
 	assert.Equal(t, frictiondb.FrictionFilingNeedsPerson, row.Filing.State, "aged retry whose pattern still exists without a matching digest signal must escalate to needs_person")
 }
+
+func TestReconcileDefersWhenPatternChangesAcrossAllReloadAttempts(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	var (
+		sigs     []friction.Signal
+		subjects []frictiondb.FrictionDigestSubject
+		updates  []frictiondb.FrictionPatternUpdate
+	)
+	for i := 1; i <= 5; i++ {
+		sid := fmt.Sprintf("claude:s%d", i)
+		dbtest.SeedSession(t, d, sid, "proj")
+		sig := friction.Signal{
+			Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+			Detector: "error", ToolName: "Bash", Text: "repeated churn failure",
+			Ordinal: new(i), Evidence: fmt.Sprintf("EVIDENCE-%d", i),
+			OccurredAt: time.Date(2026, 9, 15, 10, i, 0, 0, time.UTC),
+		}
+		sigs = append(sigs, sig)
+		subjects = append(subjects, frictiondb.FrictionDigestSubject{
+			SubjectID: sid, Date: "2026-09-15", SubjectKind: friction.SubjectSession,
+		})
+		updates = append(updates, frictiondb.FrictionPatternUpdate{
+			Fingerprint: sig.Fingerprint(), Kind: "error", Title: sig.Title(),
+			Date: "2026-09-15", SubjectID: sid, Ordinal: sig.Ordinal, Occurrences: 1,
+		})
+	}
+	fp := sigs[0].Fingerprint()
+	snap, err := review.EncodeSnapshot(review.Snapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Signals: sigs, SessionsScanned: len(sigs),
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: len(sigs),
+		SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+		MarkdownSHA256: "sha", RunID: "run-1",
+	}, subjects, updates))
+
+	// Trash the current last_subject_id on each GetFrictionDigest call so all
+	// 3 reload attempts see a concurrent change. Reconcile must defer instead
+	// of filing an issue quoting an already-trashed session.
+	trashOrder := []string{"claude:s5", "claude:s4", "claude:s3"}
+	trashIdx := 0
+	hookStore := &hookDigestStore{
+		Store: d,
+		afterGetDigest: func() {
+			if trashIdx < len(trashOrder) {
+				id := trashOrder[trashIdx]
+				trashIdx++
+				_, err := d.SoftDeleteSessions(t.Context(), []string{id})
+				require.NoError(t, err)
+			}
+		},
+	}
+
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{Kata: conn, Store: hookStore}
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-15",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{}, rep, "exhausted concurrent reload retries must defer rather than filing a trashed session")
+	row := patternRow(t, d, fp)
+	assert.Nil(t, row.Issue, "no Kata issue may be created quoting a trashed session")
+	assert.Nil(t, row.Filing, "deferring on concurrent churn must not mark needs_person")
+}
+
+type hookDigestStore struct {
+	filing.Store
+	afterGetDigest func()
+}
+
+func (h *hookDigestStore) GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
+	got, err := h.Store.GetFrictionDigest(ctx, date)
+	if err == nil && h.afterGetDigest != nil {
+		h.afterGetDigest()
+	}
+	return got, err
+}

@@ -1222,3 +1222,146 @@ func TestReconcileCountedOnlyCleanupPreservesCleanInsightAndRevision(t *testing.
 	require.Len(t, listed, 1)
 	assert.Equal(t, insightID, listed[0].ID)
 }
+
+func TestReconcileFormerlySkippedSessionNowReviewableOnLaterDate(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	// s-evolved was skipped on Day 1 (2026-09-10) and later became reviewable
+	// on Day 5 (2026-09-15), where it is now recorded in friction_digest_sessions.
+	fDay1 := makeFinding("s-live-1", friction.KindError, "Bash", "day 1 error", 0)
+	fEvolved := makeFinding("s-evolved", friction.KindError, "Bash", "day 5 error", 0)
+	seedFrictionFindingSession(t, fdb.DB, "s-live-1", "2026-09-10T10:00:00Z", "2026-09-10T11:00:00Z", []db.FrictionFinding{fDay1})
+	seedFrictionFindingSession(t, fdb.DB, "s-evolved", "2026-09-10T12:00:00Z", "2026-09-15T13:00:00Z", []db.FrictionFinding{fEvolved})
+
+	snap1 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-10",
+		Signals: []friction.Signal{signalFromTestFinding(fDay1)}, SessionsScanned: 1,
+		SessionsSkipped: []string{"s-evolved"},
+	}
+	snap1JSON, err := friction.EncodeStoredSnapshot(snap1)
+	require.NoError(t, err)
+	md1 := friction.RenderMarkdown(snap1.DigestSnapshot)
+	sum1 := sha256.Sum256(md1)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-10", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 11, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snap1JSON, SummaryJSON: friction.RenderSummaryJSON(snap1.DigestSnapshot),
+		Markdown: md1, MarkdownSHA256: hex.EncodeToString(sum1[:]), RunID: "run-day1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-live-1", Date: "2026-09-10", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	saveTestDigest(t, fdb, "2026-09-15", []friction.Signal{signalFromTestFinding(fEvolved)}, []string{"s-evolved"}, []FrictionPatternUpdate{{
+		Fingerprint: fEvolved.Fingerprint, Kind: "error", Title: fEvolved.Title,
+		Date: "2026-09-15", SubjectID: "s-evolved", Ordinal: fEvolved.MessageOrdinal, Occurrences: 1,
+	}})
+
+	// Trashing s-evolved must scrub it from BOTH Day 5 and Day 1's sessions_skipped.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-evolved"})
+	require.NoError(t, err)
+	d1, err := fdb.GetFrictionDigest(ctx, "2026-09-10")
+	require.NoError(t, err)
+	assert.NotContains(t, string(d1.SnapshotJSON), "s-evolved")
+	assert.NotContains(t, string(d1.Markdown), "s-evolved")
+
+	// Also verify startup scrub for pre-upgrade state where s-evolved was
+	// trashed directly without running reconcile.
+	_, err = fdb.Writer().Exec(ctx, `UPDATE friction_digests SET snapshot_json = ? WHERE date = '2026-09-10'`, string(snap1JSON))
+	require.NoError(t, err)
+	require.NoError(t, fdb.Close())
+
+	reopened, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	rfdb := New(reopened)
+	d1After, err := rfdb.GetFrictionDigest(ctx, "2026-09-10")
+	require.NoError(t, err)
+	assert.NotContains(t, string(d1After.SnapshotJSON), "s-evolved", "startup must scrub formerly skipped session from original digest")
+}
+
+func TestStartupPurgesStaleRevisionInsightAfterSkippedSessionRemoved(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	adb := annotationdb.New(fdb.DB)
+	path := fdb.Path()
+
+	seedFrictionFindingSession(t, fdb.DB, "s-live", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-skip", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", nil)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-skip", nil, friction.SkippedRulesVersion, "h-skip"))
+
+	// Revision 1 includes s-skip in SessionsSkipped (not in friction_digest_sessions).
+	snap1 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 1, SessionsSkipped: []string{"s-skip"},
+	}
+	snap1JSON, err := friction.EncodeStoredSnapshot(snap1)
+	require.NoError(t, err)
+	md1 := friction.RenderMarkdown(snap1.DigestSnapshot)
+	sum1 := sha256.Sum256(md1)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snap1JSON, SummaryJSON: friction.RenderSummaryJSON(snap1.DigestSnapshot),
+		Markdown: md1, MarkdownSHA256: hex.EncodeToString(sum1[:]), RunID: "run-1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-live", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	rev1ID, err := adb.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review", DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "stale rev1 quoting s-skip", CacheKey: "k-skip-rev1",
+		ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"1"}}`,
+	})
+	require.NoError(t, err)
+
+	// Pre-upgrade trash s-skip, then rebuild Revision 2 so s-skip is no longer
+	// referenced anywhere in friction_digests or friction_digest_sessions.
+	_, err = fdb.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-16T01:00:00Z' WHERE id = 's-skip'`)
+	require.NoError(t, err)
+	snap2 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 1,
+	}
+	snap2JSON, err := friction.EncodeStoredSnapshot(snap2)
+	require.NoError(t, err)
+	md2 := friction.RenderMarkdown(snap2.DigestSnapshot)
+	sum2 := sha256.Sum256(md2)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC), Revision: 2, SessionsScanned: 1,
+		SnapshotJSON: snap2JSON, SummaryJSON: friction.RenderSummaryJSON(snap2.DigestSnapshot),
+		Markdown: md2, MarkdownSHA256: hex.EncodeToString(sum2[:]), RunID: "run-2",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-live", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	rev2ID, err := adb.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review", DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "clean rev2 summary", CacheKey: "k-skip-rev2",
+		ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"2"}}`,
+	})
+	require.NoError(t, err)
+	require.NoError(t, fdb.Close())
+
+	reopened, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	radb := annotationdb.New(reopened)
+
+	got1, err := radb.GetInsight(ctx, rev1ID)
+	require.NoError(t, err)
+	assert.Nil(t, got1, "stale Revision 1 summary must be removed on startup even when skipped session is no longer referenced")
+	cached1, err := radb.GetCachedInsight(ctx, "k-skip-rev1")
+	require.NoError(t, err)
+	assert.Nil(t, cached1)
+
+	got2, err := radb.GetInsight(ctx, rev2ID)
+	require.NoError(t, err)
+	require.NotNil(t, got2)
+	listed, err := radb.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, rev2ID, listed[0].ID)
+}
