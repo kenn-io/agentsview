@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"net/url"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 type frictionFixtureFinding struct {
@@ -580,4 +582,217 @@ func TestFrictionLinkWritersDoNotDeadlock(t *testing.T) {
 	for err := range errs {
 		require.NoError(t, err)
 	}
+}
+
+func TestPGReconcileRestoreRecoversDay1SkippedAndDay2ReviewedSession(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_skip_review_restore"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+		VALUES ('s-pg-skip-rev', 'proj', 'm1', 'claude', '2026-09-14T10:00:00Z', '2026-09-14T11:00:00Z', $1)`,
+		friction.SkippedRulesVersion)
+	require.NoError(t, err)
+
+	day1Snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-14",
+		SessionsScanned: 0, SessionsSkipped: []string{"s-pg-skip-rev"},
+	}
+	day1JSON, err := friction.EncodeStoredSnapshot(day1Snap)
+	require.NoError(t, err)
+	day1MD := friction.RenderMarkdown(day1Snap.DigestSnapshot)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 0,
+		SnapshotJSON: day1JSON, SummaryJSON: friction.RenderSummaryJSON(day1Snap.DigestSnapshot),
+		Markdown: day1MD, MarkdownSHA256: "sha-day1", RunID: "run-day1",
+	}, nil, nil))
+
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-pg-skip-rev", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "pg day2 failure",
+		Ordinal: new(2), OccurredAt: time.Date(2026, 9, 15, 14, 0, 0, 0, time.UTC),
+	}
+	_, err = pg.ExecContext(ctx, `
+		UPDATE sessions SET ended_at = '2026-09-15T14:00:00Z', friction_rules_version = $1 WHERE id = 's-pg-skip-rev'`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (
+			session_id, kind, detector, message_ordinal, tool_name, text, title, fingerprint, occurred_at, seq, rules_version
+		) VALUES ('s-pg-skip-rev', $1, $2, 2, $3, $4, $5, $6, $7, 1, $8)`,
+		string(sig.Kind), sig.Detector, sig.ToolName, sig.Text, sig.Title(), sig.Fingerprint(), sig.OccurredAt, friction.RulesVersion)
+	require.NoError(t, err)
+
+	day2Snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-15", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: "s-pg-skip-rev"}},
+	}
+	day2JSON, err := friction.EncodeStoredSnapshot(day2Snap)
+	require.NoError(t, err)
+	day2MD := friction.RenderMarkdown(day2Snap.DigestSnapshot)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: day2JSON, SummaryJSON: friction.RenderSummaryJSON(day2Snap.DigestSnapshot),
+		Markdown: day2MD, MarkdownSHA256: "sha-day2", RunID: "run-day2",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "s-pg-skip-rev", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
+		Date: "2026-09-15", Occurrences: 1, SubjectID: "s-pg-skip-rev", Ordinal: sig.Ordinal,
+	}}))
+
+	_, err = store.SoftDeleteSessions(ctx, []string{"s-pg-skip-rev"})
+	require.NoError(t, err)
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := store.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		assert.NotContains(t, string(d.SnapshotJSON), "s-pg-skip-rev", "Trash must scrub %s", date)
+	}
+
+	_, err = store.RestoreSession(ctx, "s-pg-skip-rev")
+	require.NoError(t, err)
+
+	d1, err := store.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	s1, err := friction.DecodeStoredSnapshot(d1.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s-pg-skip-rev"}, s1.SessionsSkipped, "PG Restore must recover historical skipped day even after session was reviewed on Day 2")
+
+	d2, err := store.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	s2, err := friction.DecodeStoredSnapshot(d2.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, 1, s2.SessionsScanned)
+	require.Len(t, s2.Signals, 1)
+	assert.Equal(t, "s-pg-skip-rev", s2.Signals[0].SubjectID)
+}
+
+func TestPGRestrictedWriterTrashesReviewedSessionWithoutInsightsDeleteWhenEmpty(t *testing.T) {
+	t.Parallel()
+	const (
+		schema = "agentsview_friction_restricted_writer"
+		role   = "agentsview_friction_restricted_role"
+	)
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	admin, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.WithoutCancel(ctx), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+		_, _ = admin.ExecContext(context.WithoutCancel(ctx), `DROP ROLE IF EXISTS `+role)
+		require.NoError(t, admin.Close())
+	})
+	require.NoError(t, EnsureSchema(ctx, admin, schema))
+	adminStore := &Store{pg: admin, ownedDB: admin}
+
+	_, err = admin.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+		VALUES ('s-restricted', 'proj', 'm1', 'claude', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', $1)`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-restricted", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "restricted writer error",
+		Ordinal: new(1), OccurredAt: time.Date(2026, 9, 15, 10, 30, 0, 0, time.UTC),
+	}
+	_, err = admin.ExecContext(ctx, `
+		INSERT INTO friction_findings (
+			session_id, kind, detector, message_ordinal, tool_name, text, title, fingerprint, occurred_at, seq, rules_version
+		) VALUES ('s-restricted', $1, $2, 1, $3, $4, $5, $6, $7, 1, $8)`,
+		string(sig.Kind), sig.Detector, sig.ToolName, sig.Text, sig.Title(), sig.Fingerprint(), sig.OccurredAt, friction.RulesVersion)
+	require.NoError(t, err)
+
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-15", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: "s-restricted"}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	require.NoError(t, adminStore.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: "sha-r", RunID: "run-r",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "s-restricted", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
+		Date: "2026-09-15", Occurrences: 1, SubjectID: "s-restricted", Ordinal: sig.Ordinal,
+	}}))
+
+	// Create a restricted role with friction write grants and SELECT on
+	// insights, but WITHOUT DELETE on insights.
+	_, err = admin.ExecContext(ctx, `
+		DO $$ BEGIN
+			IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '`+role+`') THEN
+				DROP ROLE `+role+`;
+			END IF;
+			CREATE ROLE `+role+` LOGIN PASSWORD 'pw';
+		END $$;
+		GRANT USAGE ON SCHEMA `+schema+` TO `+role+`;
+		GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA `+schema+` TO `+role+`;
+		GRANT INSERT, DELETE ON `+schema+`.friction_digest_skipped_sessions,
+			`+schema+`.friction_patterns,
+			`+schema+`.friction_filing_state TO `+role+`;
+		REVOKE DELETE ON `+schema+`.insights FROM `+role+`;`)
+	require.NoError(t, err)
+
+	parsedURL, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	parsedURL.User = url.UserPassword(role, "pw")
+	restrictedPG, err := Open(ctx, parsedURL.String(), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, restrictedPG.Close()) })
+	restrictedStore := &Store{pg: restrictedPG, ownedDB: restrictedPG}
+
+	// Empty insights table: Trash of reviewed session succeeds without insights DELETE.
+	trashed, err := restrictedStore.SoftDeleteSessions(ctx, []string{"s-restricted"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, trashed)
+	d, err := adminStore.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Zero(t, d.SessionsScanned)
+
+	// Restore session and seed a matching friction_review insight via admin.
+	_, err = restrictedStore.RestoreSession(ctx, "s-restricted")
+	require.NoError(t, err)
+	_, err = admin.ExecContext(ctx, `
+		INSERT INTO insights (type, kind, date_from, date_to, project, agent, content, model, prompt, provenance_json)
+		VALUES ('llm_canned', 'friction_review', '2026-09-15', '2026-09-15', '', '', 'cached summary', 'm', 'p', '{}')`)
+	require.NoError(t, err)
+
+	// Matching insight present without DELETE grant: Trash must fail and roll back.
+	_, err = restrictedStore.SoftDeleteSessions(ctx, []string{"s-restricted"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lacks DELETE privilege on insights")
+	var deletedAt sql.NullTime
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = 's-restricted'`).Scan(&deletedAt))
+	assert.False(t, deletedAt.Valid, "failed Trash must roll back deleted_at")
+
+	// Granting DELETE on insights allows Trash to succeed and purge the summary.
+	_, err = admin.ExecContext(ctx, `GRANT DELETE ON `+schema+`.insights TO `+role)
+	require.NoError(t, err)
+	trashed, err = restrictedStore.SoftDeleteSessions(ctx, []string{"s-restricted"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, trashed)
+	var insightCount int
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM insights`).Scan(&insightCount))
+	assert.Zero(t, insightCount)
 }

@@ -803,12 +803,12 @@ func (s *sqliteFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids [
 func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error) {
 	loc := frictionLocation(timezone)
 	var out []string
-	err := QueryChunkedSize(ids, MaxSQLVars-3, func(chunk []string) error {
+	err := QueryChunkedSize(ids, MaxSQLVars-5, func(chunk []string) error {
 		ph, phArgs := InPlaceholders(chunk)
-		args := make([]any, 0, len(phArgs)+3)
+		args := make([]any, 0, len(phArgs)+5)
 		args = append(args, date)
 		args = append(args, phArgs...)
-		args = append(args, friction.SkippedRulesVersion, date)
+		args = append(args, date, date, friction.SkippedRulesVersion, date)
 		rows, err := s.tx.QueryContext(ctx, `
 			SELECT s.id, COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), ''),
 			       EXISTS (
@@ -818,10 +818,22 @@ func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.
 			FROM sessions s
 			WHERE s.deleted_at IS NULL
 			  AND s.id IN `+ph+`
-			  AND (s.friction_rules_version = ? OR s.friction_rules_version LIKE '%:skipped')
 			  AND NOT EXISTS (
 			      SELECT 1 FROM friction_digest_sessions ds
-			      WHERE ds.subject_id = s.id AND ds.date <> ?
+			      WHERE ds.subject_id = s.id AND ds.date = ?
+			  )
+			  AND (
+			      EXISTS (
+			          SELECT 1 FROM friction_digest_skipped_sessions sk
+			          WHERE sk.subject_id = s.id AND sk.date = ?
+			      )
+			      OR (
+			          (s.friction_rules_version = ? OR s.friction_rules_version LIKE '%:skipped')
+			          AND NOT EXISTS (
+			              SELECT 1 FROM friction_digest_sessions ds
+			              WHERE ds.subject_id = s.id AND ds.date <> ?
+			          )
+			      )
 			  )`, args...)
 		if err != nil {
 			return fmt.Errorf("loading live skipped friction sessions for %s: %w", date, err)

@@ -898,7 +898,7 @@ func backfillFrictionDigestSkippedTx(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQuerier, permanent bool) error {
+func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQuerier, permanent, requireInsightsDelete bool) error {
 	var canWrite bool
 	if err := q.QueryRowContext(ctx, `
 		SELECT COALESCE(
@@ -913,9 +913,9 @@ func checkPGFrictionReconcilePrivileges(ctx context.Context, q pgGenAIPricingQue
 			AND has_table_privilege(to_regclass('friction_patterns'), 'UPDATE')
 			AND has_table_privilege(to_regclass('friction_patterns'), 'DELETE')
 			AND (to_regclass('friction_filing_state') IS NULL OR (has_table_privilege(to_regclass('friction_filing_state'), 'SELECT') AND has_table_privilege(to_regclass('friction_filing_state'), 'DELETE')))
-			AND (to_regclass('insights') IS NULL OR (has_table_privilege(to_regclass('insights'), 'SELECT') AND has_table_privilege(to_regclass('insights'), 'DELETE')))
+			AND (to_regclass('insights') IS NULL OR (has_table_privilege(to_regclass('insights'), 'SELECT') AND (NOT $2 OR has_table_privilege(to_regclass('insights'), 'DELETE'))))
 			AND (NOT $1 OR has_table_privilege(to_regclass('friction_digest_sessions'), 'DELETE')),
-			false)`, permanent,
+			false)`, permanent, requireInsightsDelete,
 	).Scan(&canWrite); err != nil {
 		return fmt.Errorf("checking friction reconcile write privileges: %w", err)
 	}
@@ -937,7 +937,7 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	// orphan or trashed sessions exist yet — so a role lacking filing-state or
 	// insight delete grants downgrades FrictionAvailable and keeps read-time
 	// filtering active if another writer later trashes or deletes a session.
-	if err := checkPGFrictionReconcilePrivileges(ctx, s.pg, true); err != nil {
+	if err := checkPGFrictionReconcilePrivileges(ctx, s.pg, true, true); err != nil {
 		return err
 	}
 	rows, err := s.pg.QueryContext(ctx, `
@@ -1114,7 +1114,10 @@ type pgFrictionReconcileStore struct {
 }
 
 func (s *pgFrictionReconcileStore) CheckWriteAccess(ctx context.Context, permanent bool) error {
-	return checkPGFrictionReconcilePrivileges(ctx, s.tx, permanent)
+	// Per-session Trash/Restore/Delete checks SELECT on insights up front and
+	// lets DeleteFrictionReviewInsights require DELETE only when a matching
+	// friction_review summary row exists for an affected date.
+	return checkPGFrictionReconcilePrivileges(ctx, s.tx, permanent, false)
 }
 
 func pgFrictionLocation(timezone string) *time.Location {
@@ -1411,10 +1414,22 @@ func (s *pgFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Cont
 		FROM sessions s
 		WHERE s.deleted_at IS NULL
 		  AND s.id = ANY($1)
-		  AND (s.friction_rules_version = $2 OR s.friction_rules_version LIKE '%:skipped')
 		  AND NOT EXISTS (
 		      SELECT 1 FROM friction_digest_sessions ds
-		      WHERE ds.subject_id = s.id AND ds.date <> $3
+		      WHERE ds.subject_id = s.id AND ds.date = $3
+		  )
+		  AND (
+		      EXISTS (
+		          SELECT 1 FROM friction_digest_skipped_sessions sk
+		          WHERE sk.subject_id = s.id AND sk.date = $3
+		      )
+		      OR (
+		          (s.friction_rules_version = $2 OR s.friction_rules_version LIKE '%:skipped')
+		          AND NOT EXISTS (
+		              SELECT 1 FROM friction_digest_sessions ds
+		              WHERE ds.subject_id = s.id AND ds.date <> $3
+		          )
+		      )
 		  )`, ids, friction.SkippedRulesVersion, date)
 	if err != nil {
 		return nil, fmt.Errorf("loading live skipped friction sessions for %s: %w", date, err)

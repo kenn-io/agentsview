@@ -1420,6 +1420,96 @@ func TestReconcileRestoreRecoversMultiDaySkippedSession(t *testing.T) {
 	assert.Zero(t, remaining, "permanent deletion must remove skipped lookup rows")
 }
 
+func TestReconcileRestoreRecoversDay1SkippedAndDay2ReviewedSession(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	// Session s-skip-then-review is skipped on Day 1 (2026-09-14), then
+	// becomes reviewable and is reviewed on Day 2 (2026-09-15).
+	seedFrictionFindingSession(t, fdb.DB, "s-skip-then-review", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", nil)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-skip-then-review", nil, friction.SkippedRulesVersion, "h-skip"))
+
+	day1Snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-14",
+		SessionsScanned: 0, SessionsSkipped: []string{"s-skip-then-review"},
+	}
+	day1JSON, err := friction.EncodeStoredSnapshot(day1Snap)
+	require.NoError(t, err)
+	day1MD := friction.RenderMarkdown(day1Snap.DigestSnapshot)
+	day1Sum := sha256.Sum256(day1MD)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 0,
+		SnapshotJSON: day1JSON, SummaryJSON: friction.RenderSummaryJSON(day1Snap.DigestSnapshot),
+		Markdown: day1MD, MarkdownSHA256: hex.EncodeToString(day1Sum[:]), RunID: "run-day1",
+	}, nil, nil))
+
+	// On Day 2 the session is reviewed (rules_version is no longer :skipped)
+	// and has a genuine error finding recorded on 2026-09-15.
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-skip-then-review", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "day2 failure",
+		Ordinal: new(2), OccurredAt: time.Date(2026, 9, 15, 14, 0, 0, 0, time.UTC),
+	}
+	_, err = fdb.Writer().Exec(ctx, `UPDATE sessions SET ended_at = '2026-09-15T14:00:00Z' WHERE id = 's-skip-then-review'`)
+	require.NoError(t, err)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-skip-then-review", []db.FrictionFinding{{
+		SessionID: "s-skip-then-review", Kind: string(sig.Kind), Detector: sig.Detector,
+		MessageOrdinal: sig.Ordinal, ToolName: sig.ToolName, Text: sig.Text,
+		Title: sig.Title(), Fingerprint: sig.Fingerprint(),
+		OccurredAt: new(sig.OccurredAt), Seq: 1,
+	}}, friction.RulesVersion, "h-reviewed"))
+
+	day2Snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-15", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: "s-skip-then-review"}},
+	}
+	day2JSON, err := friction.EncodeStoredSnapshot(day2Snap)
+	require.NoError(t, err)
+	day2MD := friction.RenderMarkdown(day2Snap.DigestSnapshot)
+	day2Sum := sha256.Sum256(day2MD)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: day2JSON, SummaryJSON: friction.RenderSummaryJSON(day2Snap.DigestSnapshot),
+		Markdown: day2MD, MarkdownSHA256: hex.EncodeToString(day2Sum[:]), RunID: "run-day2",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-skip-then-review", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
+		Date: "2026-09-15", Occurrences: 1, SubjectID: "s-skip-then-review", Ordinal: sig.Ordinal,
+	}}))
+
+	// Trash removes the session from BOTH Day 1 (skipped) and Day 2 (reviewed).
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-skip-then-review"})
+	require.NoError(t, err)
+	for _, date := range []string{"2026-09-14", "2026-09-15"} {
+		d, err := fdb.GetFrictionDigest(ctx, date)
+		require.NoError(t, err)
+		assert.NotContains(t, string(d.SnapshotJSON), "s-skip-then-review", "Trash must scrub %s", date)
+	}
+
+	// Restore must return s-skip-then-review to BOTH Day 1 (skipped) AND Day 2 (reviewed).
+	_, err = fdb.RestoreSession(ctx, "s-skip-then-review")
+	require.NoError(t, err)
+
+	d1, err := fdb.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	s1, err := friction.DecodeStoredSnapshot(d1.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s-skip-then-review"}, s1.SessionsSkipped, "Restore must recover historical skipped day even after session was reviewed on Day 2")
+
+	d2, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	s2, err := friction.DecodeStoredSnapshot(d2.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, 1, s2.SessionsScanned)
+	require.Len(t, s2.Signals, 1)
+	assert.Equal(t, "s-skip-then-review", s2.Signals[0].SubjectID)
+	assert.Empty(t, s2.SessionsSkipped)
+}
+
 func TestStartupPurgesStaleRevisionInsightAfterSkippedSessionRemoved(t *testing.T) {
 	ctx := t.Context()
 	fdb := testDB(t)

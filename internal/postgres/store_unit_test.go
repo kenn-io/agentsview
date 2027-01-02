@@ -730,7 +730,12 @@ func TestReconcilePGFrictionForSessionsTx_PrivilegesAndLockOrder(t *testing.T) {
 				case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
 					return &staticDriverRows{cols: []string{"fp", "d"}}, nil
 				case strings.Contains(query, "has_table_privilege(to_regclass('friction_digests'), 'UPDATE')"):
-					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+					// Simulate a role that has SELECT on insights but lacks
+					// DELETE on insights: CheckWriteAccess passes $2=false so
+					// it succeeds, while a requireInsightsDelete=true check
+					// would fail.
+					requireInsightsDelete := len(args) >= 2 && args[1].Value == true
+					return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{!requireInsightsDelete}}}, nil
 				case strings.Contains(query, "SELECT snapshot_json, revision") && strings.Contains(query, "FOR UPDATE"):
 					order = append(order, "lock:digest-row")
 					return &staticDriverRows{cols: []string{"s", "r"}, rows: [][]driver.Value{{snapJSON, int64(1)}}}, nil

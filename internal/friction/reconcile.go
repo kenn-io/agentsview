@@ -207,8 +207,10 @@ type ReconcileStore interface {
 	// LiveSessionIDs returns the subset of ids currently live (deleted_at IS NULL).
 	LiveSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
 	// LiveSkippedSessionIDsForDate returns the subset of ids that are currently
-	// live, marked over-budget/skipped, not recorded in friction_digest_sessions
-	// for another date, and whose last activity falls on date in timezone.
+	// live, not reviewed in friction_digest_sessions on date, and either
+	// explicitly recorded in friction_digest_skipped_sessions for date (even if
+	// later reviewed on another date) or currently marked over-budget/skipped
+	// with no membership on another date and last activity on date in timezone.
 	LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error)
 	// LoadRestoredSignals loads stored friction_findings for restored session
 	// ids and builds Signal values using members.
