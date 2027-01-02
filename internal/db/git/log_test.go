@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -408,35 +407,50 @@ func TestAggregateLogSignedCommit(t *testing.T) {
 	assert.Equal(t, 1, got.Commits)
 }
 
-func TestAggregateLogSharesLimitWithCounting(t *testing.T) {
+func TestSmallReportDoesNotWaitForLargeReport(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script to block Git batches")
+	}
 	skipIfNoGit(t)
-	listRepo, countRepo := initRepo(t), initRepo(t)
-	synctest.Test(t, func(t *testing.T) {
-		original := logSlots
-		defer func() { logSlots = original }()
-		logSlots = make(chan struct{}, cap(original))
-		for range cap(logSlots) {
-			logSlots <- struct{}{}
-		}
-
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		errs := make(chan error, 2)
-		go func() {
-			_, err := AggregateLog(ctx, listRepo, "test@example.com", "1970-01-01", "2099-01-01")
-			errs <- err
-		}()
-		go func() {
-			_, err := countBatch(ctx, countRepo, []string{"HEAD"})
-			errs <- err
-		}()
-		synctest.Wait()
-		assert.Empty(t, errs, "both Git commands must wait for a slot")
-		cancel()
-		for range 2 {
-			assert.ErrorIs(t, <-errs, context.Canceled)
-		}
-	})
+	large, small := t.TempDir(), t.TempDir()
+	const script = `#!/bin/sh
+case "$*" in
+	*--numstat*)
+		if test -f large; then
+			touch "started-$$"
+			exec sleep 30
+		fi
+		cat;;
+	*) n=1
+		if test -f large; then n=1600; fi
+		awk -v n="$n" 'BEGIN { for (i = 1; i <= n; i++) printf "%040d\n", i }';;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(large, "large"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(large, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", large+":"+os.Getenv("PATH"))
+	load := func(ctx context.Context, repo string) (LogResult, error) {
+		return AggregateLog(ctx, repo, "test@example.com", "1970-01-01", "2099-01-01")
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = load(ctx, large)
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	require.Eventually(t, func() bool {
+		files, err := filepath.Glob(filepath.Join(large, "started-*"))
+		return err == nil && len(files) == 8
+	}, 5*time.Second, 10*time.Millisecond)
+	request, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := load(request, small)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Commits)
 }
 
 func TestAggregateLogStopsAfterBatchFailure(t *testing.T) {
