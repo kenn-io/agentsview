@@ -422,9 +422,9 @@ func (w *Writer) reconcileProviderHistoryContext(
 			case hasDiskParentAttr && archivedParent != nil &&
 				archivedParent.DataVersion < db.AgentDataVersion(parser.AgentPrimeAgent) &&
 				primeParentDiskFileUnchanged(archivedParent):
-				// Pre-295 archived parents lack prime-attributed markers; trust
+				// Pre-297 archived parents lack prime-attributed markers; trust
 				// the on-disk attribution only when the parent file is
-				// unchanged since that pre-295 archive.
+				// unchanged since that pre-297 archive.
 				effectiveAttr = diskAttr
 				hasEffectiveAttr = true
 			}
@@ -529,7 +529,7 @@ func (w *Writer) reconcileProviderHistoryContext(
 }
 
 // primeArchivedParent returns the archived Prime Agent parent session and its
-// explicit v295 prime-attributed attribution record, checking the target DB
+// explicit v297 prime-attributed attribution record, checking the target DB
 // before the fallback history store (origDB during rebuild).
 func (w *Writer) primeArchivedParent(
 	ctx context.Context,

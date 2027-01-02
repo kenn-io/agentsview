@@ -85,6 +85,7 @@
   skeleton={null}
   hasData
   pending={analytics.querying.summary}
+  since={analytics.queriedAt.summary}
   error={analytics.errors.summary}
   onRetry={() => analytics.fetchSummary()}
 />

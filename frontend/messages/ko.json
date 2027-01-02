@@ -590,6 +590,7 @@
     }
   ],
   "shared_refresh_not_updated": "업데이트되지 않음",
+  "shared_refresh_loading": "불러오는 중",
   "shared_refresh_just_now": "방금 업데이트됨",
   "shared_refresh_minutes_ago": "{count}분 전 업데이트됨",
   "shared_refresh_hours_ago": "{count}시간 전 업데이트됨",
@@ -691,6 +692,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | 총 {total} | {parts}",
   "analytics_tool_usage_empty": "도구 사용 데이터 없음",
+  "analytics_slower_during_sync": "동기화 중에는 더 오래 걸립니다",
+  "analytics_load_stopped": "시간이 너무 오래 걸려 중단되었습니다. 기간을 줄여 보세요.",
   "analytics_tool_usage_loading": "도구 사용 데이터 불러오는 중...",
   "analytics_tool_usage_top_tools": "상위 도구",
   "analytics_tool_usage_sessions": [

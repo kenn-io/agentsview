@@ -82,6 +82,7 @@ func assertTimeoutResponse(
 		"body is not valid JSON; body=%q", string(body))
 	t.Logf("timeout body: %s", string(body))
 	require.Equal(t, "request timed out", je.Error)
+	require.Equal(t, "request_timeout", je.Code)
 	require.NotEmpty(t, je.Detail)
 	for _, want := range detailSubstrings {
 		require.Contains(t, je.Detail, want)

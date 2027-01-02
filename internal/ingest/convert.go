@@ -96,7 +96,7 @@ func ConvertMessagesContext(
 		}
 		messages[i] = db.Message{
 			SessionID: sessionID, Ordinal: message.Ordinal,
-			Role: string(message.Role), Content: message.Content,
+			Role: string(message.Role), Content: message.Content, PriorContent: message.PriorContent,
 			ThinkingText: message.ThinkingText,
 			DialogueText: message.DialogueText,
 			Images:       message.Images,

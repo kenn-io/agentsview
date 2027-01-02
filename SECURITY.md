@@ -273,14 +273,18 @@ agentsview includes best-effort detection of secrets that appear in session
 content (API keys, tokens, credentials). Detected secrets are:
 
 - recorded as findings in the database;
-- redacted by default in CLI and UI views;
-- masked by default in every export that returns message text: the HTML and
-  Markdown session exports, the raw `agentsview session export` source stream,
-  and `agentsview export conversations message`. Each has one opt-out: a
-  `reveal=true` query parameter that only localhost callers may use, or a
-  `--reveal` flag on the local CLI. Session summary and reporting exports
-  carry no message text;
-- revealable only via localhost-gated paths or an explicit local CLI flag.
+- masked by default in session exports (HTML, Markdown, raw
+  `agentsview session export`, and `agentsview export conversations message`),
+  search results, the Friction Log, tool-call lists
+  (`agentsview session tool-calls` and
+  `GET /api/v1/sessions/{id}/tool-calls`), and MCP `get_messages` and
+  `get_tool_calls`. On those masked endpoints and CLI commands that support
+  revealing full values, revealing is gated behind a `reveal=true` query
+  parameter that only localhost callers may use, or a `--reveal` flag on the
+  local CLI. Session summary and reporting exports carry no message text;
+- returned unmasked by raw session message read paths
+  (`GET /api/v1/sessions/{id}/messages`, `agentsview session messages`, and
+  the session viewer UI), which serve stored archive text directly.
 
 Secret masking and `--reveal` apply to text only; exported image bytes are
 returned unmasked.

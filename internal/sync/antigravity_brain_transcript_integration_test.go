@@ -49,9 +49,11 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 			require.Len(t, before, 1)
 			require.Equal(t, "keep this archived message", before[0].Content)
 
-			require.NoError(t, os.Truncate(path, (64<<20)+1))
+			// A folder opens like a file, and then fails to read.
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.Mkdir(path, 0o755))
 			_, err = provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-			require.Error(t, err, "an oversized transcript must fail the parse")
+			require.Error(t, err, "an unreadable transcript must fail the parse")
 			_ = engine.SyncPathsContext(t.Context(), []string{path})
 			after, err := archive.GetMessages(t.Context(), sessionID, 0, 10, true)
 			require.NoError(t, err)

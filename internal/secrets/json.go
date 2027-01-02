@@ -49,19 +49,32 @@ func (m *jsonMember) read(dec *jsontext.Decoder, tok jsontext.Token) {
 	}
 }
 
-// credentialPrefix goes before a JSON value whose name says it is a credential,
-// so that rules that need a name read the value as they do in plain text. It
-// stands in for the real name, which can hold text that a rule matches.
-// credentialName is the member-name half used when fallback scanning resumes
-// at the ":" separator after a member name was already decoded.
+// namePrefix prepends a synthetic JSON key before a value whose name says it is
+// a credential, so rules that need a name read the value as they do in plain
+// text. It stands in for the real name, which can hold text that a rule
+// matches. credentialName is used when fallback scanning resumes at the ":"
+// separator after a member name was already decoded. locationCredentialName
+// stands in for a credential-named member that carries a location suffix (such
+// as "passwordForHost" or "SECRET_HOST"): high-entropy assignments still match
+// it, while structured host:port or URL values do not.
 const (
-	credentialName   = `"secret"`
-	credentialPrefix = credentialName + `:"`
+	credentialName         = `"secret"`
+	locationCredentialName = `"secret_host"`
 )
 
-func namePrefix(name string) string {
+func nameMember(name string) string {
+	if namesCredentialValue(name, true) {
+		return credentialName
+	}
 	if namesCredential(name) {
-		return credentialPrefix
+		return locationCredentialName
+	}
+	return ""
+}
+
+func namePrefix(name string) string {
+	if member := nameMember(name); member != "" {
+		return member + `:"`
 	}
 	return ""
 }
@@ -276,7 +289,15 @@ func redactJSONString(name, value string, secretKey bool) string {
 // looksLikeJSON reports whether a decoded string holds a JSON object or array.
 func looksLikeJSON(value string) bool {
 	trimmed := strings.TrimSpace(value)
-	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	if strings.HasPrefix(trimmed, "{") {
+		return true
+	}
+	if !strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	// SanitizeUTF8 strips ESC from ANSI SGR codes, turning "\x1b[31m..." into
+	// "[31m...". A leading SGR sequence is terminal formatting, not a JSON array.
+	return orphanedSGREnd(trimmed, 0) < 0
 }
 
 // isJSONValue reports whether text is exactly one JSON value.
@@ -345,10 +366,7 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 			return matches
 		}
 		if err != nil {
-			var prefix string
-			if namesCredential(member.next) {
-				prefix = credentialName
-			}
+			prefix := nameMember(member.next)
 			for _, m := range shiftMatches(scan(prefix+text[prev:]), len(prefix)) {
 				m.Start += prev
 				m.End += prev

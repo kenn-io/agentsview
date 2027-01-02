@@ -538,3 +538,85 @@ func TestRebuildPatternCounts(t *testing.T) {
 		})
 	}
 }
+
+type readOnlyFrictionStore struct{ review.Store }
+
+func (readOnlyFrictionStore) ReadOnly() bool { return true }
+
+// TestReadOnlyMixedVersionCatchUpMasksLegacyFindings verifies that when a
+// read-only mirror builds a v12 digest across a v11 session (still carrying
+// unmasked text and a credential cut at the 500-rune boundary) and a late v12
+// session, the resulting snapshot, Markdown, and pattern rows never retain raw
+// or partial credentials while preserving the v11 fingerprints.
+func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	ctx := t.Context()
+
+	fullKey := "AKIA9X8W7V6U5T4S3R2Q"
+	cutKey := "AKIA7M6N5B4V3C2X1Z9W"
+	workCutRaw := "AKIA5K4J3H2G1F0D9S8A"
+	workCutJSON := "AKIA3Q2W1E4R5T6Y7U8I"
+	// Legacy v11 error finding with an unmasked key AND an ESC-stripped SGR
+	// colored key crossing the 500-rune truncation limit.
+	v11Text := "auth failed with " + fullKey + " " + strings.Repeat("z", 450) + " [31m" + cutKey[:9] + friction.TruncatedMarker
+	v11Finding := finding("s-v11", friction.KindError, "error", v11Text, "", "Bash", 0, 0)
+	v11Finding.RulesVersion = "friction-v11"
+
+	// Legacy v11 workaround findings whose truncated Evidence carries partial
+	// credentials with ESC-stripped SGR and JSON-escaped ANSI escapes.
+	v11WorkRaw := finding("s-v11", friction.KindWorkaround, "workaround", "workaround for now", "for now", "", 1, 1)
+	v11WorkRaw.Evidence = "using workaround for now " + strings.Repeat("w", 160) + " [31m" + workCutRaw[:9] + friction.TruncatedMarker
+	v11WorkRaw.RulesVersion = "friction-v11"
+
+	v11WorkJSON := finding("s-v11", friction.KindWorkaround, "workaround", "temporary fix", "temporary", "", 2, 2)
+	v11WorkJSON.Evidence = `temporary fix ` + strings.Repeat("v", 160) + ` \u001b[31m` + workCutJSON[:9] + friction.TruncatedMarker
+	v11WorkJSON.RulesVersion = "friction-v11"
+
+	// Legacy v11 200-rune frustration finding whose earlier AWS key shortens
+	// the masked text to 189 runes while a newline-split "--password\nshortval"
+	// sits at the truncation boundary.
+	v11FrustText := "wtf " + fullKey + " " + strings.Repeat("q", 155) + " --password\nshortval"
+	v11Frust := finding("s-v11", friction.KindFrustration, "frustration", v11FrustText, "", "", 3, 3)
+	v11Frust.RulesVersion = "friction-v11"
+
+	// Late v12 session with already-masked text and preserved v11 fingerprint.
+	v12Finding := finding("s-v12", friction.KindError, "error", "auth failed with AKIA…3R2Q", "", "Bash", 0, 0)
+	v12Finding.RulesVersion = friction.RulesVersion
+	v12Finding.Fingerprint = v11Finding.Fingerprint
+
+	seed(t, d,
+		subject{id: "s-v11", ended: day + "T08:00:00Z", rules: "friction-v11", findings: []db.FrictionFinding{v11Finding, v11WorkRaw, v11WorkJSON, v11Frust}},
+		subject{id: "s-v12", ended: day + "T18:00:00Z", rules: friction.RulesVersion, findings: []db.FrictionFinding{v12Finding}},
+	)
+
+	r := newRunner(d)
+	r.Store = readOnlyFrictionStore{Store: d}
+	rep, err := r.BuildDate(ctx, day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+	require.True(t, rep.Written)
+
+	got := stored(t, d, day)
+	require.NotNil(t, got)
+	assert.Equal(t, friction.RulesVersion, got.RulesVersion)
+	for _, secretBody := range []string{fullKey, cutKey[4:9], workCutRaw[4:9], workCutJSON[4:9]} {
+		assert.NotContains(t, string(got.SnapshotJSON), secretBody)
+		assert.NotContains(t, string(got.Markdown), secretBody)
+	}
+	assert.NotContains(t, string(got.Markdown), "shortval")
+	assert.NotContains(t, string(review.RedactDigestMarkdown(got.SnapshotJSON, got.Markdown)), "shortval")
+	assert.Contains(t, string(got.Markdown), "--password …`\n")
+	require.NoError(t, r.Rerender(ctx, day))
+	rebuilt := stored(t, d, day)
+	require.NotNil(t, rebuilt)
+	assert.NotContains(t, string(rebuilt.Markdown), "shortval")
+	assert.Contains(t, string(got.SnapshotJSON), "AKIA…3R2Q")
+	assert.Contains(t, string(got.SnapshotJSON), "AKIA…"+friction.TruncatedMarker)
+
+	patterns, _, err := d.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1, "v11 and v12 sessions must share one pattern identity")
+	assert.Equal(t, v11Finding.Fingerprint, patterns[0].Fingerprint)
+	assert.Equal(t, 2, patterns[0].SessionCount)
+	assert.NotContains(t, patterns[0].Title, fullKey)
+}

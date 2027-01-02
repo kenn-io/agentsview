@@ -11,6 +11,7 @@ import (
 // jsonError is the standard JSON error response.
 type jsonError struct {
 	Error  string `json:"error"`
+	Code   string `json:"code,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -22,6 +23,7 @@ func timeoutErrorBody(
 	}
 	return stringutil.JSONObject(
 		[2]string{"error", "request timed out"},
+		[2]string{"code", "request_timeout"},
 		[2]string{"detail", fmt.Sprintf(
 			"%s did not finish writing a response within the %s write timeout; the request or backing store is likely too slow. Retry, narrow the query, or raise --write-timeout if this request is expected to run longer.",
 			operation, timeout,

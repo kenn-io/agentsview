@@ -103,7 +103,7 @@ func (p *PreparedRemote) finishCheckpoint(ctx context.Context) {
 	if checkpoint.ID == "" && (m.outcome == JournalRetired || len(checkpoint.Sources) == 0) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(syncpkg.WithFreshWriteTurn(context.WithoutCancel(ctx)), 3*time.Minute)
 	defer cancel()
 	key := mirrorCheckpointPrefix + p.sync.Host
 	if m.outcome == JournalRetired {

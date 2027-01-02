@@ -52,6 +52,7 @@
     skeleton={null}
     hasData
     pending={analytics.querying.signals}
+    since={analytics.queriedAt.signals}
     error={analytics.errors.signals}
     onRetry={() => analytics.fetchSignals()}
   />
