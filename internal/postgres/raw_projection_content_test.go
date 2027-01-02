@@ -342,6 +342,10 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	withModels, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.Equal(t, got, withModels, "list-only Models never change content revision")
+	p.UsageTurnDigests = map[string]string{"usage-turn:abc": "deadbeef"}
+	withDigests, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, got, withDigests, "archive-local UsageTurnDigests never change content revision")
 	derivedKey, err := rawMessageKey(p.Messages[0])
 	require.NoError(t, err)
 	assert.Equal(t, key, derivedKey)

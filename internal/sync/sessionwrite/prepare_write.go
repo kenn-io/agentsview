@@ -149,7 +149,11 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
+		(ingest.IsEmptiedTranscript(candidate) ||
+			((candidate.Parsed.Session.Agent == parser.AgentGptme ||
+				candidate.Parsed.Session.Agent == parser.AgentDeepSeekTUI) &&
+				candidate.Parsed.Session.MalformedLines > 0)) {
 		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
@@ -194,9 +198,21 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	// Keep arguments through repository attribution and timestamp validation.
 	// Fork digests and signals must describe the rows that will be stored.
 	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
+	var gptmeEvidence db.GptmeTimestampEvidence
+	if len(pw.Sess.GptmeTimestampObservations) > 0 {
+		salt := w.DB.CachedArchiveSalt()
+		if salt == "" {
+			if loaded, saltErr := w.DB.GetArchiveSalt(ctx); saltErr == nil {
+				salt = loaded
+			}
+		}
+		gptmeEvidence = db.BuildGptmeTimestampEvidence(pw.Sess.GptmeTimestampObservations, salt)
+	}
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
-		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
+		stagedToolKeys: stagedToolKeys, usageTurnAliases: history.UsageTurnAliases,
+		gptmeEvidence: gptmeEvidence,
+		imagePolicy:   imagePolicy,
 	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that

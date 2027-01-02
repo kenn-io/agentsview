@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -30,7 +31,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 {"role":"system","content":"hello.py"}
 `},
 		{"timestamp", 261, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
-{"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01"}
+{"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01","metadata":{"model":"gpt-5.4","usage":{"input_tokens":50,"output_tokens":100}}}
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,6 +61,14 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			hashBefore, ok := database.GetSessionFileHash(t.Context(), sessionID)
 			require.True(t, ok)
 			require.NotEmpty(t, hashBefore)
+			if tc.version == 261 {
+				seededMsgs, err := database.GetAllMessages(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.Len(t, seededMsgs, 2)
+				note := "keep upgraded pin"
+				_, err = database.PinMessage(t.Context(), sessionID, seededMsgs[1].ID, &note)
+				require.NoError(t, err)
+			}
 			engine.Close()
 			require.NoError(t, database.Close())
 
@@ -118,6 +127,34 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 				assert.Equal(t, "2026-10-19T14:00:01Z", *after.EndedAt)
 				assert.Equal(t, "2026-10-19T14:00:00Z", messages[0].Timestamp)
 				assert.Equal(t, "2026-10-19T14:00:01Z", messages[1].Timestamp)
+
+				livePins, err := reopened.ListPinnedMessages(t.Context(), sessionID, "")
+				require.NoError(t, err)
+				require.Len(t, livePins, 1, "unchanged v261->262 timestamp upgrade must preserve live pin in place")
+				assert.Equal(t, 1, livePins[0].Ordinal)
+				trashed, err := reopened.ListTrashedSessions(t.Context())
+				require.NoError(t, err)
+				assert.Empty(t, trashed, "unchanged v261->262 timestamp upgrade must not create a spurious Trash copy")
+				daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{
+					From: "2026-10-19", To: "2026-10-19", Timezone: "UTC",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, 100, daily.Totals.OutputTokens)
+
+				// Also verify ResyncAll on a v261 archive preserves the live pin and avoids Trash copies.
+				_, err = reopened.Writer().Exec(t.Context(), "UPDATE messages SET timestamp = CASE role WHEN 'user' THEN ? ELSE ? END WHERE session_id = ?", "2026-10-19T10:00:00Z", "2026-10-19T10:00:01Z", sessionID)
+				require.NoError(t, err)
+				_, err = reopened.Writer().Exec(t.Context(), "UPDATE sessions SET data_version = 261 WHERE id = ?", sessionID)
+				require.NoError(t, err)
+				res := upgraded.ResyncAll(t.Context(), nil)
+				require.Equal(t, 1, res.Synced)
+				require.Empty(t, res.RebuildRefused)
+				livePins, err = reopened.ListPinnedMessages(t.Context(), sessionID, "")
+				require.NoError(t, err)
+				require.Len(t, livePins, 1, "ResyncAll on unchanged v261 archive must preserve live pin")
+				trashed, err = reopened.ListTrashedSessions(t.Context())
+				require.NoError(t, err)
+				assert.Empty(t, trashed, "ResyncAll on unchanged v261 archive must not create a spurious Trash copy")
 			}
 
 			assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), sessionID))

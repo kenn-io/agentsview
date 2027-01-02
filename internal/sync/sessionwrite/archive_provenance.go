@@ -22,6 +22,7 @@ func (w *Writer) writeAttachedStaged(ctx context.Context, prepared preparedSessi
 	snapshotProject := w.snapshotProjectForWrite(ctx, pw, prepared.Session)
 	write := db.SessionBatchWrite{
 		CodexForkState: prepared.codexForkState, StagedToolKeys: prepared.stagedToolKeys,
+		UsageTurnAliases: prepared.usageTurnAliases, UsageTurnDigests: prepared.UsageTurnDigests, GptmeTimestampEvidence: prepared.gptmeEvidence,
 		Session: prepared.Session, Messages: prepared.Messages, UsageEvents: prepared.UsageEvents, PlanUsage: prepared.PlanUsage,
 		SessionTotal: prepared.SessionTotal, ReplaceSessionTotal: true,
 		ToolResultImages: &prepared.imagePolicy, ArchiveProvenance: provenance,

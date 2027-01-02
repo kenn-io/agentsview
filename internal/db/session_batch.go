@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,11 +28,14 @@ type SessionBatchWrite struct {
 	ExternalParentSessionID *string
 	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
-	StagedToolKeys    map[string]string
-	ArchiveProvenance *ArchiveSessionProvenance
-	Session           Session
-	Messages          []Message
-	UsageEvents       []UsageEvent
+	StagedToolKeys         map[string]string
+	UsageTurnAliases       []UsageTurnAlias
+	UsageTurnDigests       map[string]string
+	GptmeTimestampEvidence GptmeTimestampEvidence
+	ArchiveProvenance      *ArchiveSessionProvenance
+	Session                Session
+	Messages               []Message
+	UsageEvents            []UsageEvent
 	// PlanUsage replaces the session's plan usage row; nil removes it.
 	PlanUsage *SessionPlanUsage
 	// CodexCloudAccount records the Codex cloud account key of an imported
@@ -114,7 +118,17 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time
 	if db.ArchiveContent().OmitsToolContent() {
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
-	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages, cutoff)
+	var digests map[string]string
+	write.Session, write.Messages, digests = db.sessionMessagesAndDigestsForStorage(write.Session, write.Messages, cutoff)
+	if len(digests) > 0 {
+		if write.UsageTurnDigests == nil {
+			write.UsageTurnDigests = digests
+		} else {
+			merged := maps.Clone(write.UsageTurnDigests)
+			maps.Copy(merged, digests)
+			write.UsageTurnDigests = merged
+		}
+	}
 	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
@@ -326,7 +340,8 @@ func (db *DB) WriteSessionBatchContext(
 		}
 
 		var sessionRecallRevocations RecallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.WriteSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		var reconciledCopies []string
+		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, &reconciledCopies)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -346,6 +361,7 @@ func (db *DB) WriteSessionBatchContext(
 			if copyID != "" {
 				writtenUsageIDs = append(writtenUsageIDs, copyID)
 			}
+			writtenUsageIDs = append(writtenUsageIDs, reconciledCopies...)
 		case errors.Is(err, ErrSessionExcluded),
 			errors.Is(err, ErrSessionTrashed),
 			errors.Is(err, ErrLongerCopyStored):
@@ -380,6 +396,10 @@ func (db *DB) WriteSessionBatchContext(
 }
 
 func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents) (int, string, error) {
+	return db.writeSessionBatchPreservingPinsTx(ctx, tx, queries, write, pending, nil)
+}
+
+func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents, reconciledCopies *[]string) (int, string, error) {
 	var count int
 	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -387,11 +407,11 @@ func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil)
+		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil, reconciledCopies)
 		return n, "", err
 	}
 	var prior sessionCopyData
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior)
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior, reconciledCopies)
 	if err != nil || len(prior.pins) == 0 {
 		return n, "", err
 	}
@@ -470,9 +490,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
 		var copyID string
+		var reconciledCopies []string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized, cutoff)
-			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations, &reconciledCopies)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -501,6 +522,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		if copyID != "" {
 			writtenUsageIDs = append(writtenUsageIDs, copyID)
 		}
+		writtenUsageIDs = append(writtenUsageIDs, reconciledCopies...)
 	}
 
 	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -672,8 +694,24 @@ func (db *DB) writeOneSessionBatchTx(
 	pendingRecallRevocations *RecallEvidenceRevocationEvents,
 	usageOnly bool,
 	prior *sessionCopyData,
+	reconciledCopies *[]string,
 ) (int, error) {
 	start := time.Now()
+	var (
+		priorFileHash     string
+		priorAgent        string
+		priorDataVersion  int
+		priorMessageCount int
+	)
+	if write.ReplaceMessages || write.ReplaceIfStale {
+		var fh sql.NullString
+		_ = tx.QueryRowContext(
+			ctx,
+			`SELECT file_hash, agent, data_version, message_count FROM sessions WHERE id = ?`,
+			write.Session.ID,
+		).Scan(&fh, &priorAgent, &priorDataVersion, &priorMessageCount)
+		priorFileHash = fh.String
+	}
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err
@@ -729,11 +767,53 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs)
+		var hasPins int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT EXISTS(SELECT 1 FROM pinned_messages WHERE session_id = ?)`,
+			write.Session.ID,
+		).Scan(&hasPins); err != nil {
+			return 0, fmt.Errorf("checking session pins: %w", err)
+		}
+		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs, hasPins != 0)
 		if useDiff {
 			needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, diffPlan)
 			if err != nil {
 				return 0, err
+			}
+			if !needsPinRemap && hasPins != 0 &&
+				priorAgent == string(parser.AgentGptme) &&
+				priorDataVersion > 0 && priorDataVersion < 262 &&
+				write.DataVersion >= 262 &&
+				(priorFileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != priorFileHash) {
+				// Pre-v262 gptme stored naive local timestamps as UTC; in a
+				// non-UTC timezone a replaced naive turn shifted by the local
+				// offset can produce the exact same UTC timestamp string as the
+				// stored v261 row. Route pinned upgrades with a changed source
+				// through full pin restoration so timestamp evidence can reject
+				// raw naive collisions.
+				needsPinRemap = true
+			}
+			if !needsPinRemap && usageOnly && write.KeepTrashedCopyOnlyOnPinLoss &&
+				(priorFileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != priorFileHash) {
+				// Usage-only storage clears message text, so a rewritten source
+				// without message IDs or timestamps can project to identical
+				// rows for an unrelated reply. Route through full pin identity
+				// restoration whenever a pinned row has no UUID, timestamp, or
+				// content and the source file hash changed (or is absent).
+				var hasIdentitilessPin int
+				if err := tx.QueryRowContext(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM pinned_messages p
+						JOIN messages m ON m.id = p.message_id
+						WHERE p.session_id = ?
+							AND COALESCE(m.source_uuid, '') = ''
+							AND COALESCE(m.timestamp, '') = ''
+							AND m.content = ''
+					)`, write.Session.ID).Scan(&hasIdentitilessPin); err != nil {
+					return 0, fmt.Errorf("checking usage-only identitiless pins: %w", err)
+				}
+				needsPinRemap = hasIdentitilessPin != 0
 			}
 			if needsPinRemap {
 				useDiff = false
@@ -889,9 +969,63 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 	}
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, write.Session.ID)
+	if err != nil {
+		return 0, err
+	}
+	if !isCopy && len(write.UsageTurnAliases) > 0 {
+		if err := SaveUsageTurnAliasesTx(ctx, tx, write.Session.ID, write.UsageTurnAliases); err != nil {
+			return 0, err
+		}
+	}
+	if !isCopy && len(write.UsageTurnDigests) > 0 {
+		if err := SaveUsageTurnDigestsTx(ctx, tx, write.Session.ID, write.UsageTurnDigests); err != nil {
+			return 0, err
+		}
+	}
+	var gptmeEvidence GptmeTimestampEvidence
+	if !isCopy && (write.Session.Agent == string(parser.AgentGptme) || priorAgent == string(parser.AgentGptme)) {
+		gptmeEvidence, err = SaveGptmeTimestampEvidenceTx(ctx, tx, write.Session.ID, write.GptmeTimestampEvidence)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if !isCopy && replaceMessages {
+		if err := deleteLiveEstimateProvenanceTx(ctx, tx, write.Session.ID); err != nil {
+			return 0, err
+		}
+	}
 	if replaceMessages {
-		if err := RestorePinsTx(
-			queries, write.Session.ID, pins,
+		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
+		sameMessageCount := priorMessageCount == write.Session.MessageCount
+		gptmeTZUpgrade := priorAgent == string(parser.AgentGptme) &&
+			priorDataVersion > 0 && priorDataVersion < 262 &&
+			write.DataVersion >= 262
+		var usageTurnAliases UsageTurnAliasGraph
+		if !isCopy {
+			usageTurnAliases, err = LoadUsageTurnAliasesTx(ctx, tx, write.Session.ID)
+			if err != nil {
+				return 0, err
+			}
+		}
+		archiveSalt := db.CachedArchiveSalt()
+		if archiveSalt == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, ArchiveMetadataArchiveSaltKey).Scan(&archiveSalt); err == nil && archiveSalt != "" {
+				db.SetCachedArchiveSalt(archiveSalt)
+			}
+		}
+		if err := restorePinsTx(
+			queries, write.Session.ID, pins, pinRestoreContext{
+				unchangedSource:      unchangedSource,
+				sameMessageCount:     sameMessageCount,
+				gptmeTimezoneUpgrade: gptmeTZUpgrade,
+				gptmeEvidence:        gptmeEvidence,
+				usageOnly:            usageOnly,
+				storedMsgs:           stored,
+				newMsgs:              write.Messages,
+				archiveSalt:          archiveSalt,
+				usageTurnAliases:     usageTurnAliases,
+			},
 		); err != nil {
 			return 0, err
 		}
@@ -925,6 +1059,15 @@ func (db *DB) writeOneSessionBatchTx(
 				"setting data_version for %s: %w",
 				write.Session.ID, err,
 			)
+		}
+	}
+	if !isCopy {
+		changedCopies, err := db.reconcileReplacedFamilyTx(ctx, tx, write.Session.ID)
+		if err != nil {
+			return 0, err
+		}
+		if reconciledCopies != nil && len(changedCopies) > 0 {
+			*reconciledCopies = append(*reconciledCopies, changedCopies...)
 		}
 	}
 

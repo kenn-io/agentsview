@@ -4,11 +4,13 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -582,15 +584,81 @@ func PlanSessionMessageDiff(
 // which decides whether the pin moves or goes to Trash with the previous
 // transcript.
 func planSessionMessageRewrite(
-	stored, incoming []Message,
+	stored, incoming []Message, checkUndatedPins bool,
 ) (messageDiffPlan, bool) {
 	plan, ok := planLeadingMessagesInPlace(stored, incoming)
+	if !ok {
+		return plan, false
+	}
 	for _, u := range plan.Updates {
 		if u.mayMovePin {
 			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, u.id)
 		}
 	}
-	return plan, ok
+	if checkUndatedPins {
+		markPrecedingContextChangesForUndatedPins(stored, incoming, &plan)
+	}
+	return plan, true
+}
+
+func appendConversationTurnForDiff(h *OrdinaryPrefixHasher, m Message) {
+	if m.Role != "user" && m.Role != "assistant" {
+		return
+	}
+	h.Append(m.Role, m.Content)
+}
+
+// markPrecedingContextChangesForUndatedPins marks any retained undated,
+// UUID-less stored row whose preceding user/assistant turn text changed in
+// incoming (for example, when a replacement prompt extends an earlier prompt
+// text). Reclassifying an unchanged row as system metadata does not change its
+// text and keeps the in-place diff. Routing pinned rows whose preceding text
+// changed through full pin restoration lets RestoreLegacyPinByRankTx decide
+// whether the pin still identifies the same turn.
+func markPrecedingContextChangesForUndatedPins(
+	stored, incoming []Message, plan *messageDiffPlan,
+) {
+	hasUndated := false
+	for _, old := range stored {
+		if !plan.deletes(old.Ordinal) && old.SourceUUID == "" && old.Timestamp == "" {
+			hasUndated = true
+			break
+		}
+	}
+	if !hasUndated {
+		return
+	}
+	storedOrd := stored
+	if !ordinalsAscend(storedOrd) {
+		storedOrd = slices.Clone(stored)
+		slices.SortFunc(storedOrd, func(a, b Message) int {
+			return cmp.Compare(a.Ordinal, b.Ordinal)
+		})
+	}
+	incomingOrd := incoming
+	if !ordinalsAscend(incomingOrd) {
+		incomingOrd = slices.Clone(incoming)
+		slices.SortFunc(incomingOrd, func(a, b Message) int {
+			return cmp.Compare(a.Ordinal, b.Ordinal)
+		})
+	}
+	storedPrefix := NewOrdinaryPrefixHasher()
+	incomingPrefix := NewOrdinaryPrefixHasher()
+	inIdx := 0
+	for _, old := range storedOrd {
+		if plan.deletes(old.Ordinal) {
+			break
+		}
+		for inIdx < len(incomingOrd) && incomingOrd[inIdx].Ordinal < old.Ordinal {
+			appendConversationTurnForDiff(&incomingPrefix, incomingOrd[inIdx])
+			inIdx++
+		}
+		if old.SourceUUID == "" && old.Timestamp == "" &&
+			storedPrefix.Digest() != incomingPrefix.Digest() {
+			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, old.ID)
+		}
+		appendConversationTurnForDiff(&storedPrefix, old)
+	}
 }
 
 func planLeadingMessagesInPlace(

@@ -299,3 +299,48 @@ func TestGptmeLocalTimestamps(t *testing.T) {
 		assert.Equal(t, "2026-12-02T04:00:00Z", msg.Timestamp.UTC().Format(time.RFC3339))
 	}
 }
+
+func TestGptmeProviderCountsNullAndNonObjectLinesAsMalformed(t *testing.T) {
+	t.Parallel()
+	logsDir := t.TempDir()
+	sessionDir := filepath.Join(logsDir, "2026-10-20-malformed-nonobject")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(sessionDir, "conversation.jsonl"),
+		[]byte(`{"role":"system","content":"injected","hide":true,"timestamp":"2026-10-20T09:59:59.000000"}
+{"role":"user","content":"hi","timestamp":"2026-10-20T10:00:00.000000"}
+
+{"role":"assistant","content":"","timestamp":"2026-10-20T10:00:00.500000"}
+{"role":"assistant","content":"hello","timestamp":"2026-10-20T10:00:01.000000"}
+null
+123
+[]
+{}
+{"content":"missing role"}
+{"role":123,"content":"non-string role"}
+{"role":"corrupt","content":"unknown role"}
+`),
+		0o600,
+	))
+
+	provider, ok := newTestProvider(parser.AgentGptme, parser.ProviderConfig{
+		Roots:   []string{logsDir},
+		Machine: "testmachine",
+	})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{
+		RawSessionID: "2026-10-20-malformed-nonobject",
+	})
+	require.NoError(t, err)
+	require.True(t, found)
+
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{
+		Source:  source,
+		Machine: "testmachine",
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Len(t, outcome.Results[0].Result.Messages, 2)
+	assert.Equal(t, 7, outcome.Results[0].Result.Session.MalformedLines,
+		"null, scalar, array, and invalid-role objects must increment MalformedLines while blank lines, hidden system rows, and empty content are ignored")
+}

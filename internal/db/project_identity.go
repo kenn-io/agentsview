@@ -208,6 +208,28 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	return persisted, nil
 }
 
+// SetCachedArchiveSalt records the archive's validated salt on this DB handle
+// so storage projections that lack a context can derive opaque turn keys.
+func (db *DB) SetCachedArchiveSalt(salt string) {
+	if db == nil {
+		return
+	}
+	if validated, err := ValidateArchiveSalt(salt); err == nil {
+		db.cachedArchiveSalt.Store(&validated)
+	}
+}
+
+// CachedArchiveSalt returns the last validated archive salt loaded on this handle.
+func (db *DB) CachedArchiveSalt() string {
+	if db == nil {
+		return ""
+	}
+	if p := db.cachedArchiveSalt.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
 func (db *DB) GetArchiveSalt(ctx context.Context) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -223,7 +245,11 @@ func (db *DB) GetArchiveSalt(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("reading archive salt: %w", err)
 	}
-	return ValidateArchiveSalt(salt)
+	validated, err := ValidateArchiveSalt(salt)
+	if err == nil {
+		db.SetCachedArchiveSalt(validated)
+	}
+	return validated, err
 }
 
 func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
@@ -248,7 +274,11 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 		ArchiveMetadataArchiveSaltKey,
 	).Scan(&salt)
 	if err == nil && strings.TrimSpace(salt) != "" {
-		return ValidateArchiveSalt(salt)
+		validated, err := ValidateArchiveSalt(salt)
+		if err == nil {
+			db.SetCachedArchiveSalt(validated)
+		}
+		return validated, err
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading archive salt: %w", err)
@@ -269,6 +299,7 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 	); err != nil {
 		return "", fmt.Errorf("creating archive salt: %w", err)
 	}
+	db.SetCachedArchiveSalt(salt)
 	return salt, nil
 }
 

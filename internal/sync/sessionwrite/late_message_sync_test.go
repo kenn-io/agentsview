@@ -62,7 +62,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
-			var archived []db.Message
+			var initialMsgs, archived []db.Message
 			for i, content := range []string{initial, complete, initial} {
 				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 				stamp := time.Unix(1700000000+int64(i), 0)
@@ -72,9 +72,23 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				require.NoError(t, err)
 				require.GreaterOrEqual(t, len(msgs), 2)
 				switch i {
+				case 0:
+					initialMsgs = msgs
 				case 1:
 					archived = msgs
 				case 2:
+					if tc.agent == parser.AgentDeepSeekTUI {
+						// CodeWhale's messages array is authoritative for the
+						// current branch, so reverting restores the initial
+						// transcript's message count, contents, and cleared tool result.
+						require.Len(t, msgs, len(initialMsgs))
+						for j := range initialMsgs {
+							require.Equal(t, initialMsgs[j].Role, msgs[j].Role)
+							require.Equal(t, initialMsgs[j].Content, msgs[j].Content)
+						}
+						require.Empty(t, msgs[1].ToolCalls[0].ResultContent)
+						continue
+					}
 					require.Equal(t, archived, msgs)
 				}
 				if tc.agent == parser.AgentGemini {

@@ -56,14 +56,42 @@ func parseDeepSeekTUISession(
 	endedAt := parser.ParseTimestamp(metadata.Get("updated_at").Str)
 
 	var (
-		messages     []parser.ParsedMessage
-		firstMessage string
-		ordinal      int
+		messages       []parser.ParsedMessage
+		firstMessage   string
+		ordinal        int
+		malformedLines int
 	)
-	root.Get("messages").ForEach(func(_, msg gjson.Result) bool {
-		roleStr := msg.Get("role").Str
+	messagesField := root.Get("messages")
+	if messagesField.Exists() && !messagesField.IsArray() {
+		malformedLines++
+	}
+	messagesField.ForEach(func(_, msg gjson.Result) bool {
+		if !msg.IsObject() {
+			malformedLines++
+			return true
+		}
+		roleField := msg.Get("role")
+		if !roleField.Exists() || roleField.Type != gjson.String {
+			malformedLines++
+			return true
+		}
+		roleStr := roleField.Str
 		role, ok := deepSeekTUIRole(roleStr)
 		if !ok {
+			if !isDeepSeekTUISkippedRole(roleStr) {
+				malformedLines++
+				return true
+			}
+			// Validate non-display role payloads before skipping so malformed
+			// blocks cannot silently replace an archived reply.
+			contentField := msg.Get("content")
+			if !contentField.Exists() || (contentField.Type != gjson.String && !contentField.IsArray()) {
+				malformedLines++
+				return true
+			}
+			if _, _, _, _, _, _, contentMalformed := extractDeepSeekTUIContent(contentField); contentMalformed {
+				malformedLines++
+			}
 			return true
 		}
 
@@ -86,7 +114,15 @@ func parseDeepSeekTUISession(
 			return true
 		}
 
-		content, thinking, hasThinking, hasToolUse, calls, results := extractDeepSeekTUIContent(msg.Get("content"))
+		contentField := msg.Get("content")
+		if !contentField.Exists() || (contentField.Type != gjson.String && !contentField.IsArray()) {
+			malformedLines++
+			return true
+		}
+		content, thinking, hasThinking, hasToolUse, calls, results, contentMalformed := extractDeepSeekTUIContent(contentField)
+		if contentMalformed {
+			malformedLines++
+		}
 		if strings.TrimSpace(content) == "" && len(calls) == 0 &&
 			len(results) == 0 {
 			return true
@@ -147,6 +183,7 @@ func parseDeepSeekTUISession(
 		EndedAt:          endedAt,
 		MessageCount:     len(messages),
 		UserMessageCount: userCount,
+		MalformedLines:   malformedLines,
 		File: parser.FileInfo{
 			Path:  path,
 			Size:  info.Size(),
@@ -194,21 +231,30 @@ func deepSeekTUIRole(role string) (parser.RoleType, bool) {
 	switch role {
 	case "user":
 		return parser.RoleUser, true
-	case "assistant":
+	case "assistant", "assistant_interrupted":
 		return parser.RoleAssistant, true
 	default:
 		return "", false
 	}
 }
 
+func isDeepSeekTUISkippedRole(role string) bool {
+	switch role {
+	case "system", "developer", "latest_reminder":
+		return true
+	default:
+		return false
+	}
+}
+
 func extractDeepSeekTUIContent(
 	content gjson.Result,
-) (string, string, bool, bool, []parser.ParsedToolCall, []parser.ParsedToolResult) {
+) (string, string, bool, bool, []parser.ParsedToolCall, []parser.ParsedToolResult, bool) {
 	if content.Type == gjson.String {
-		return content.Str, "", false, false, nil, nil
+		return content.Str, "", false, false, nil, nil, false
 	}
 	if !content.IsArray() {
-		return "", "", false, false, nil, nil
+		return "", "", false, false, nil, nil, true
 	}
 
 	var (
@@ -218,23 +264,71 @@ func extractDeepSeekTUIContent(
 		results       []parser.ParsedToolResult
 		hasThinking   bool
 		hasToolUse    bool
+		malformed     bool
 	)
 	content.ForEach(func(_, block gjson.Result) bool {
-		switch block.Get("type").Str {
+		if !block.IsObject() {
+			malformed = true
+			return true
+		}
+		typeField := block.Get("type")
+		if !typeField.Exists() || typeField.Type != gjson.String || typeField.Str == "" {
+			malformed = true
+			return true
+		}
+		switch typeField.Str {
 		case "text":
-			if text := block.Get("text").Str; text != "" {
-				parts = append(parts, text)
+			textField := block.Get("text")
+			if !textField.Exists() || textField.Type != gjson.String {
+				malformed = true
+				return true
+			}
+			if textField.Str != "" {
+				parts = append(parts, textField.Str)
 			}
 		case "thinking":
-			thinking := block.Get("thinking").Str
-			if thinking == "" {
-				thinking = block.Get("text").Str
+			thinkingField := block.Get("thinking")
+			if !thinkingField.Exists() || thinkingField.Type != gjson.String {
+				malformed = true
+				return true
 			}
+			thinking := thinkingField.Str
 			if thinking != "" {
 				hasThinking = true
 				thinkingParts = append(thinkingParts, thinking)
 				parts = append(parts,
 					"[Thinking]\n"+thinking+"\n[/Thinking]")
+			}
+		case "image_url":
+			imgField := block.Get("image_url")
+			urlField := imgField.Get("url")
+			if !imgField.IsObject() || !urlField.Exists() || urlField.Type != gjson.String || urlField.Str == "" {
+				malformed = true
+				return true
+			}
+			if detail := imgField.Get("detail"); detail.Exists() && detail.Type != gjson.Null && detail.Type != gjson.String {
+				malformed = true
+				return true
+			}
+		case "file":
+			fileID := block.Get("file_id")
+			if !fileID.Exists() || fileID.Type != gjson.String || fileID.Str == "" {
+				malformed = true
+				return true
+			}
+		case "web_search_call":
+			idField := block.Get("id")
+			statusField := block.Get("status")
+			if !idField.Exists() || idField.Type != gjson.String || idField.Str == "" ||
+				!statusField.Exists() || statusField.Type != gjson.String || statusField.Str == "" {
+				malformed = true
+				return true
+			}
+		case "server_tool_calls":
+			steps := block.Get("steps")
+			if !steps.Exists() || !steps.IsArray() {
+				malformed = true
+				return true
 			}
 		case "tool_use", "server_tool_use":
 			if call, ok := deepSeekTUIToolCall(block); ok {
@@ -242,59 +336,73 @@ func extractDeepSeekTUIContent(
 				call.Rendering = parser.FormatToolUse(block)
 				calls = append(calls, call)
 				parts = append(parts, call.Rendering)
+			} else {
+				malformed = true
 			}
-		case "tool_result", "tool_search_tool_result",
-			"code_execution_tool_result":
-			if result, ok := deepSeekTUIToolResult(block); ok {
+		case "tool_result":
+			if result, ok := deepSeekTUIToolResult(block, true); ok {
 				results = append(results, result)
+			} else {
+				malformed = true
 			}
+		case "tool_search_tool_result", "code_execution_tool_result",
+			"web_search_tool_result", "web_fetch_tool_result":
+			if result, ok := deepSeekTUIToolResult(block, false); ok {
+				results = append(results, result)
+			} else {
+				malformed = true
+			}
+		default:
+			malformed = true
 		}
 		return true
 	})
 
 	return strings.Join(parts, "\n"),
 		strings.Join(thinkingParts, "\n\n"),
-		hasThinking, hasToolUse, calls, results
+		hasThinking, hasToolUse, calls, results, malformed
 }
 
 func deepSeekTUIToolCall(block gjson.Result) (parser.ParsedToolCall, bool) {
-	name := block.Get("name").Str
-	if name == "" {
-		name = block.Get("tool_name").Str
-	}
-	if name == "" {
+	idField := block.Get("id")
+	if !idField.Exists() || idField.Type != gjson.String || idField.Str == "" {
 		return parser.ParsedToolCall{}, false
 	}
+	nameField := block.Get("name")
+	if !nameField.Exists() || nameField.Type != gjson.String || nameField.Str == "" {
+		return parser.ParsedToolCall{}, false
+	}
+	name := nameField.Str
 	input := block.Get("input")
-	if !input.Exists() {
-		input = block.Get("parameters")
+	if !input.Exists() || input.Type == gjson.Null {
+		return parser.ParsedToolCall{}, false
 	}
 	return parser.ParsedToolCall{
-		ToolUseID: block.Get("id").Str,
+		ToolUseID: idField.Str,
 		ToolName:  name,
 		Category:  parser.NormalizeToolCategory(name),
 		InputJSON: input.Raw,
 	}, true
 }
 
-func deepSeekTUIToolResult(block gjson.Result) (parser.ParsedToolResult, bool) {
-	toolUseID := block.Get("tool_use_id").Str
-	if toolUseID == "" {
-		toolUseID = block.Get("toolUseID").Str
-	}
-	if toolUseID == "" {
-		toolUseID = block.Get("id").Str
-	}
-	if toolUseID == "" {
+func deepSeekTUIToolResult(block gjson.Result, requireTextContent bool) (parser.ParsedToolResult, bool) {
+	idField := block.Get("tool_use_id")
+	if !idField.Exists() || idField.Type != gjson.String || idField.Str == "" {
 		return parser.ParsedToolResult{}, false
 	}
+	toolUseID := idField.Str
 
 	content := block.Get("content")
-	if !content.Exists() {
-		content = block.Get("result")
+	if !content.Exists() || content.Type == gjson.Null {
+		return parser.ParsedToolResult{}, false
 	}
-	if !content.Exists() {
-		content = block.Get("output")
+	if requireTextContent && content.Type != gjson.String {
+		if !content.IsObject() {
+			return parser.ParsedToolResult{}, false
+		}
+		if _, ok := deepSeekTUIObjectText(content); !ok {
+			return parser.ParsedToolResult{}, false
+		}
 	}
 	return parser.ParsedToolResult{
 		ToolUseID:     toolUseID,

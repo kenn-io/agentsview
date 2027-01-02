@@ -381,6 +381,7 @@ func (store *Project) CopyArchiveIdentityFrom(ctx context.Context, sourcePath st
 			return fmt.Errorf("verifying archive identity %s: value mismatch", key)
 		}
 	}
+	store.SetCachedArchiveSalt(metadata[db.ArchiveMetadataArchiveSaltKey].value)
 	return nil
 }
 

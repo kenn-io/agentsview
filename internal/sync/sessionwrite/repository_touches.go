@@ -52,6 +52,13 @@ func (w *Writer) finalizeObservedRowsWithObserver(ctx context.Context, candidate
 			return ingest.PreparedSession{}, err
 		}
 	}
+	if options.ArchiveContent.UsageOnly() && options.ArchiveSalt == "" {
+		if salt := w.DB.CachedArchiveSalt(); salt != "" {
+			options.ArchiveSalt = salt
+		} else if salt, err := w.DB.GetArchiveSalt(ctx); err == nil {
+			options.ArchiveSalt = salt
+		}
+	}
 	return ingest.FinalizeRows(ctx, candidate, options)
 }
 

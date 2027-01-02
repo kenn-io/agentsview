@@ -3860,12 +3860,15 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	n, err := deleteSessionsTx(ctx, tx, "id = ?", id)
+	n, reconciled, err := db.deleteSessionsTx(ctx, tx, "id = ?", id)
 	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if len(reconciled) > 0 {
+		db.NotifyUsageSessions(reconciled)
 	}
 	db.removeDeletedSessionAssets(ctx, n)
 	return nil
@@ -3886,31 +3889,31 @@ func (db *DB) removeDeletedSessionAssets(ctx context.Context, deleted int64) {
 // deleteSessionsTx preserves the scope of legacy trash before removing its
 // anchor. Its pages are deleted in this transaction, so none remain restorable
 // under a permanent thread exclusion.
-func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) (int64, error) {
+func (db *DB) deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) (int64, []string, error) {
 	aliasIDs, err := sessionAliasIDsTx(ctx, tx, where, args...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	ids, err := SessionIDsTx(ctx, tx, where, args...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := retainTrailerProjectsTx(ctx, tx, ids); err != nil {
-		return 0, fmt.Errorf("retaining deleted trailer projects: %w", err)
+		return 0, nil, fmt.Errorf("retaining deleted trailer projects: %w", err)
 	}
 	children, err := SessionIDsTx(ctx, tx, `id IN (
 		SELECT tc.subagent_session_id FROM tool_calls tc
 		WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+where+`)
 		AND tc.session_id IS NOT tc.subagent_session_id)`, args...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var threadScope bool
 	if err := tx.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM sessions WHERE ("+where+")"+
 			" AND deleted_at IS NOT NULL AND trash_includes_codex_pages = 1)", args...,
 	).Scan(&threadScope); err != nil {
-		return 0, fmt.Errorf("reading deleted session scope: %w", err)
+		return 0, nil, fmt.Errorf("reading deleted session scope: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO excluded_sessions (id, file_path, include_codex_pages)
@@ -3919,40 +3922,67 @@ func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any
 		 ON CONFLICT(id) DO UPDATE SET include_codex_pages =
 		 MAX(excluded_sessions.include_codex_pages, excluded.include_codex_pages)`, args...,
 	); err != nil {
-		return 0, fmt.Errorf("excluding sessions: %w", err)
+		return 0, nil, fmt.Errorf("excluding sessions: %w", err)
 	}
 	for _, aliasID := range aliasIDs {
 		if err := excludeSessionIDTx(ctx, tx, aliasID, sql.NullString{}); err != nil {
-			return 0, fmt.Errorf("excluding session alias %s: %w", aliasID, err)
+			return 0, nil, fmt.Errorf("excluding session alias %s: %w", aliasID, err)
+		}
+	}
+	affectedFamilies := make([]string, 0, len(ids))
+	for _, id := range ids {
+		isLegacyCopy, err := isReplacedSessionCopyTx(ctx, tx, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		liveID, hadProv, err := deleteReplacedCopyProvenanceTx(ctx, tx, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		if hadProv && liveID != "" {
+			affectedFamilies = append(affectedFamilies, liveID)
+		} else if isLegacyCopy {
+			if base, ok := replacedSessionBaseID(id); ok {
+				affectedFamilies = append(affectedFamilies, base)
+			}
+		} else {
+			affectedFamilies = append(affectedFamilies, id)
 		}
 	}
 	for _, id := range ids {
 		if err := deleteSessionMessagesTx(tx, id); err != nil {
-			return 0, fmt.Errorf("pre-deleting session %s messages: %w", id, err)
+			return 0, nil, fmt.Errorf("pre-deleting session %s messages: %w", id, err)
 		}
 	}
 	if err := deleteSessionAnnotationsTx(ctx, tx, where, args...); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE "+where, args...)
 	if err != nil {
-		return 0, fmt.Errorf("deleting sessions: %w", err)
+		return 0, nil, fmt.Errorf("deleting sessions: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if threadScope {
 		pages, err := purgeExcludedSessionsTx(ctx, tx, true)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		n += pages
 	}
 	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return n, nil
+	reconciled, err := db.reconcileReplacedFamiliesTx(ctx, tx, affectedFamilies)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := PruneOrphanedReconciliationMetadataTx(ctx, tx, affectedFamilies); err != nil {
+		return 0, nil, err
+	}
+	return n, reconciled, nil
 }
 
 func deleteSessionAnnotationsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
@@ -4071,13 +4101,16 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	if locked == 0 {
 		return 0, nil
 	}
-	n, err := deleteSessionsTx(ctx, tx, trashedSubagentTree, id)
+	n, reconciled, err := db.deleteSessionsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
 		return 0, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit delete-if-trashed: %w", err)
+	}
+	if len(reconciled) > 0 {
+		db.NotifyUsageSessions(reconciled)
 	}
 	db.removeDeletedSessionAssets(ctx, n)
 	return n, nil
@@ -4406,6 +4439,7 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 
 	deletedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	total := 0
+	var softDeletedIDs []string
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
 		end := min(i+batchSize, len(ids))
@@ -4418,22 +4452,35 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 		}
 		placeholders := strings.Repeat(",?", len(batch))[1:]
 
-		res, err := tx.ExecContext(ctx,
+		rows, err := tx.QueryContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = ?,
 			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL"),
+			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL")+`
+			 RETURNING id`,
 			args...,
 		)
 		if err != nil {
 			return 0, fmt.Errorf("soft-deleting batch: %w", err)
 		}
-		n, _ := res.RowsAffected()
-		total += int(n)
+		batchDeleted, err := ScanStrings(rows)
+		if err != nil {
+			return 0, fmt.Errorf("scanning soft-deleted batch: %w", err)
+		}
+		total += len(batchDeleted)
+		softDeletedIDs = append(softDeletedIDs, batchDeleted...)
+	}
+
+	reconciled, err := db.reconcileReplacedFamiliesTx(ctx, tx, softDeletedIDs)
+	if err != nil {
+		return 0, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing soft-delete tx: %w", err)
+	}
+	if len(reconciled) > 0 {
+		db.NotifyUsageSessions(reconciled)
 	}
 	return total, nil
 }
@@ -4461,16 +4508,34 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		return nil, err
 	}
 	staleVersion := max(CurrentDataVersion()-1, 0)
+	var usageChanged []string
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sessions
-			 SET deleted_at = NULL,
-				 data_version = `+RetryDataVersionSQL+`,
-				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id = ?`,
-			staleVersion, staleVersion, id,
-		); err != nil {
+		isCopy, err := isReplacedSessionCopyTx(ctx, tx, id)
+		if err != nil {
 			return nil, err
+		}
+		if isCopy {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sessions
+				 SET deleted_at = NULL,
+					 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				 WHERE id = ?`,
+				id,
+			); err != nil {
+				return nil, err
+			}
+			usageChanged = append(usageChanged, id)
+		} else {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sessions
+				 SET deleted_at = NULL,
+					 data_version = `+RetryDataVersionSQL+`,
+					 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				 WHERE id = ?`,
+				staleVersion, staleVersion, id,
+			); err != nil {
+				return nil, err
+			}
 		}
 		if err := invalidateRestoredArchiveSourceTx(ctx, tx, id); err != nil {
 			return nil, err
@@ -4513,8 +4578,16 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 			return nil, err
 		}
 	}
+	reconciled, err := db.reconcileReplacedFamiliesTx(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	usageChanged = append(usageChanged, reconciled...)
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if len(usageChanged) > 0 {
+		db.NotifyUsageSessions(usageChanged)
 	}
 	return ids, nil
 }
@@ -4574,13 +4647,16 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("locking trashed sessions: %w", err)
 	}
 
-	n, err := deleteSessionsTx(ctx, tx, "deleted_at IS NOT NULL")
+	n, reconciled, err := db.deleteSessionsTx(ctx, tx, "deleted_at IS NOT NULL")
 	if err != nil {
 		return 0, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit empty-trash: %w", err)
+	}
+	if len(reconciled) > 0 {
+		db.NotifyUsageSessions(reconciled)
 	}
 	db.removeDeletedSessionAssets(ctx, n)
 	return int(n), nil
@@ -4609,6 +4685,7 @@ func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	total := 0
+	var reconciled []string
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
 		end := min(i+batchSize, len(ids))
@@ -4620,15 +4697,19 @@ func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
 		}
 		placeholders := strings.Repeat(",?", len(batch))[1:]
 
-		n, err := deleteSessionsTx(ctx, tx, "id IN ("+placeholders+")", args...)
+		n, batchReconciled, err := db.deleteSessionsTx(ctx, tx, "id IN ("+placeholders+")", args...)
 		if err != nil {
 			return 0, err
 		}
 		total += int(n)
+		reconciled = append(reconciled, batchReconciled...)
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing transaction: %w", err)
+	}
+	if len(reconciled) > 0 {
+		db.NotifyUsageSessions(reconciled)
 	}
 	db.removeDeletedSessionAssets(ctx, int64(total))
 	return total, nil

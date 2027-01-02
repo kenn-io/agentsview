@@ -1665,13 +1665,12 @@ func (store *Rebuild) CopySessionMetadataFrom(
 		}
 	}
 
-	if err := store.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
+	if err := mergeRebuiltReconciliationMetadataTx(ctx, tx); err != nil {
 		return err
 	}
-	if db.OldDBHasTable(ctx, tx, "pinned_messages") {
-		if err := store.preserveRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
-			return err
-		}
+
+	if err := store.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
+		return err
 	}
 
 	if db.OldDBHasTable(ctx, tx, "cursor_usage_events") {
@@ -1748,6 +1747,10 @@ func (store *Rebuild) CopySessionMetadataFrom(
 				'worktree_mapping_publication_revision'
 			)
 			AND key NOT GLOB 'remote_import_data_version:*'
+			AND key NOT GLOB 'usage_turn_aliases:*'
+			AND key NOT GLOB 'usage_turn_digests:*'
+			AND key NOT GLOB 'gptme_ts_evidence:*'
+			AND key NOT GLOB 'live_estimate_prov:*'
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
 				created_at = excluded.created_at,
@@ -2237,6 +2240,15 @@ func (store *Rebuild) CopySessionMetadataFrom(
 		if err := reconcileRebuiltCheckoutRemotesTx(ctx, tx); err != nil {
 			return err
 		}
+	}
+	if err := db.RemapReplacedCopyProvenanceTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := store.ReconcileAllActiveReplacedFamiliesTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := db.PruneAllOrphanedReconciliationMetadataTx(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -3329,9 +3341,13 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 		ctx, tx, "messages", "source_uuid",
 	)
 	if hasSourceUUID {
+		usageTurnGlob := db.UsageTurnIdentityPrefix + "%"
 		// Visit saved pins before their source messages. With populated
 		// archive statistics, SQLite can otherwise check UUID uniqueness
 		// for every unpinned message, even when there are no pins.
+		// Exclude generated usage-turn identities so usage-only -> full
+		// rebuilds always enforce non-empty content checks in
+		// copyUnmatchedPolicyAndUnchangedPinsTx.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO main.pinned_messages
 				(session_id, message_id, ordinal, note, created_at)
@@ -3347,6 +3363,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 				AND new_m.source_uuid = old_m.source_uuid
 			WHERE old_m.source_uuid != ''
+			AND old_m.source_uuid NOT LIKE ?
 			AND (
 				SELECT COUNT(*) FROM main.messages x
 				WHERE x.session_id = new_m.session_id
@@ -3356,7 +3373,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				SELECT COUNT(*) FROM old_db.messages y
 				WHERE y.session_id = old_m.session_id
 				AND y.source_uuid = old_m.source_uuid
-			) = 1`); err != nil {
+			) = 1`, usageTurnGlob); err != nil {
 			return fmt.Errorf(
 				"copying pinned messages by source uuid: %w", err,
 			)
@@ -3373,6 +3390,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 	// uuid was unique the source_uuid pass already restored the
 	// same row and INSERT OR IGNORE dedupes.
 	if hasSourceUUID {
+		usageTurnGlob := db.UsageTurnIdentityPrefix + "%"
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO main.pinned_messages
 				(session_id, message_id, ordinal, note, created_at)
@@ -3390,6 +3408,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				AND new_m.role = old_m.role
 				AND new_m.content = old_m.content
 			WHERE old_m.source_uuid != ''
+			AND old_m.source_uuid NOT LIKE ?
 			AND (
 				SELECT COUNT(*) FROM old_db.messages y
 				WHERE y.session_id = old_m.session_id
@@ -3417,7 +3436,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				AND x2.role = old_m.role
 				AND x2.content = old_m.content
 				AND x2.ordinal <= new_m.ordinal
-			)`); err != nil {
+			)`, usageTurnGlob); err != nil {
 			return fmt.Errorf(
 				"copying duplicated-uuid pinned messages: %w", err,
 			)
@@ -3467,6 +3486,23 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 		}
 		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
 	}
+	hasFileHash := db.OldDBHasColumn(ctx, tx, "sessions", "file_hash")
+	hasDataVersion := db.OldDBHasColumn(ctx, tx, "sessions", "data_version")
+	hasMessageCount := db.OldDBHasColumn(ctx, tx, "sessions", "message_count")
+	hasCompactBoundary := db.OldDBHasColumn(ctx, tx, "messages", "is_compact_boundary")
+	excludeGptmeTZ := ""
+	if hasDataVersion {
+		excludeGptmeTZ = `
+		AND NOT (
+			old_s.agent = 'gptme'
+			AND old_s.data_version > 0 AND old_s.data_version < 262
+			AND new_s.data_version >= 262
+		)`
+	}
+	// Pass 1: exact timestamp matching for dated legacy pins (excluding all
+	// dated gptme v261->262 timezone upgrades, which are handled with verified
+	// local->UTC conversion below so shifted earlier replies never collide with
+	// old timestamps of later identical replies even when the source changed).
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3476,25 +3512,32 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 		FROM old_db.pinned_messages op
 		JOIN old_db.messages old_m
 			ON old_m.id = op.message_id
+		JOIN old_db.sessions old_s
+			ON old_s.id = old_m.session_id
 		LEFT JOIN _codex_page_metadata mapped
 			ON mapped.source_id = old_m.session_id
+		JOIN main.sessions new_s
+			ON new_s.id = COALESCE(mapped.target_id, old_m.session_id)
 		JOIN main.messages new_m
-			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
+			ON new_m.session_id = new_s.id
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
+			AND COALESCE(new_m.timestamp, '') = old_m.timestamp
 			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
-		WHERE 1=1`+legacyOnly+`
+		WHERE COALESCE(old_m.timestamp, '') != ''`+legacyOnly+excludeGptmeTZ+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
 			WHERE y.session_id = old_m.session_id
 			AND y.role = old_m.role
 			AND y.content = old_m.content
+			AND COALESCE(y.timestamp, '') = old_m.timestamp
 			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x
 			WHERE x.session_id = new_m.session_id
 			AND x.role = old_m.role
 			AND x.content = old_m.content
+			AND COALESCE(x.timestamp, '') = old_m.timestamp
 			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		)
 		AND (
@@ -3502,6 +3545,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			WHERE y2.session_id = old_m.session_id
 			AND y2.role = old_m.role
 			AND y2.content = old_m.content
+			AND COALESCE(y2.timestamp, '') = old_m.timestamp
 			AND y2.ordinal <= old_m.ordinal
 			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
 		) = (
@@ -3509,12 +3553,797 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			WHERE x2.session_id = new_m.session_id
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
+			AND COALESCE(x2.timestamp, '') = old_m.timestamp
 			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
-		return fmt.Errorf("copying pinned messages: %w", err)
+		return fmt.Errorf("copying dated legacy pinned messages: %w", err)
+	}
+	// Pass 2: linear-time O(N) prefix-digest matching for undated legacy pins,
+	// processed one session pair at a time so transcripts are released
+	// immediately and no quadratic SQL prefixes are built.
+	if err := copyUndatedLegacyRebuiltPinsTx(
+		ctx, tx, legacyOnly, hasIsSystem, hasSubtype,
+	); err != nil {
+		return err
+	}
+	if err := copyUnmatchedPolicyAndUnchangedPinsTx(
+		ctx, tx, store.DB, hasSourceUUID, hasFileHash, hasDataVersion, hasMessageCount, hasIsSystem, hasSubtype, hasCompactBoundary,
+	); err != nil {
+		return err
 	}
 	return store.TrashLostPinsOnResyncTx(ctx, tx, sourcePath)
+}
+
+func copyUndatedLegacyRebuiltPinsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	legacyOnly string,
+	hasIsSystem, hasSubtype bool,
+) error {
+	oldOrdinaryExpr := "1"
+	if hasSubtype {
+		oldOrdinaryExpr = "(old_m.is_system = 0 OR old_m.source_subtype = 'withdrawn')"
+	} else if hasIsSystem {
+		oldOrdinaryExpr = "(old_m.is_system = 0)"
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT
+			old_m.session_id, new_s.id,
+			old_m.ordinal, old_m.role, old_m.content, `+oldOrdinaryExpr+`,
+			op.note, op.created_at
+		FROM old_db.pinned_messages op
+		JOIN old_db.messages old_m
+			ON old_m.id = op.message_id
+		LEFT JOIN _codex_page_metadata mapped
+			ON mapped.source_id = old_m.session_id
+		JOIN main.sessions new_s
+			ON new_s.id = COALESCE(mapped.target_id, old_m.session_id)
+		WHERE COALESCE(old_m.timestamp, '') = '' AND old_m.content != ''`+legacyOnly+`
+		ORDER BY old_m.session_id, new_s.id, old_m.ordinal`)
+	if err != nil {
+		return fmt.Errorf("finding undated legacy rebuilt pins: %w", err)
+	}
+	defer rows.Close()
+	type undatedPin struct {
+		oldSessionID string
+		newSessionID string
+		ordinal      int
+		role         string
+		content      string
+		ordinary     bool
+		note         sql.NullString
+		createdAt    string
+	}
+	var pins []undatedPin
+	for rows.Next() {
+		var (
+			u      undatedPin
+			ordInt int
+		)
+		if err := rows.Scan(
+			&u.oldSessionID, &u.newSessionID,
+			&u.ordinal, &u.role, &u.content, &ordInt,
+			&u.note, &u.createdAt,
+		); err != nil {
+			return fmt.Errorf("scanning undated legacy rebuilt pin: %w", err)
+		}
+		u.ordinary = ordInt != 0
+		pins = append(pins, u)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(pins) == 0 {
+		return err
+	}
+
+	oldIsSysExpr := "0"
+	if hasIsSystem {
+		oldIsSysExpr = "is_system"
+	}
+	oldSubtypeExpr := "''"
+	if hasSubtype {
+		oldSubtypeExpr = "COALESCE(source_subtype, '')"
+	}
+
+	type msgRow struct {
+		id         int64
+		ordinal    int
+		role       string
+		content    string
+		sourceUUID string
+		ordinary   bool
+		prevDigest string
+		bypass     bool
+	}
+	loadOld := func(sessionID string) ([]msgRow, error) {
+		mRows, err := tx.QueryContext(ctx, `
+			SELECT ordinal, role, content, `+oldIsSysExpr+`, `+oldSubtypeExpr+`
+			FROM old_db.messages
+			WHERE session_id = ?
+			ORDER BY ordinal ASC`, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		defer mRows.Close()
+		var out []msgRow
+		prefix := db.NewOrdinaryPrefixHasher()
+		for mRows.Next() {
+			var (
+				m        msgRow
+				isSystem int
+				subtype  string
+			)
+			if err := mRows.Scan(&m.ordinal, &m.role, &m.content, &isSystem, &subtype); err != nil {
+				return nil, err
+			}
+			m.ordinary = isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
+			m.prevDigest = prefix.DigestHex()
+			if m.ordinary && (m.role == "user" || m.role == "assistant") {
+				prefix.Append(m.role, m.content)
+			}
+			out = append(out, m)
+		}
+		return out, errors.Join(mRows.Err(), mRows.Close())
+	}
+	loadNew := func(sessionID string) ([]msgRow, error) {
+		mRows, err := tx.QueryContext(ctx, `
+			SELECT id, ordinal, role, content, COALESCE(source_uuid, ''), is_system, COALESCE(source_subtype, '')
+			FROM main.messages
+			WHERE session_id = ?
+			ORDER BY ordinal ASC`, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		defer mRows.Close()
+		var out []msgRow
+		prefix := db.NewOrdinaryPrefixHasher()
+		seenIDEEnvelope := false
+		for mRows.Next() {
+			var (
+				m        msgRow
+				isSystem int
+				subtype  string
+			)
+			if err := mRows.Scan(&m.id, &m.ordinal, &m.role, &m.content, &m.sourceUUID, &isSystem, &subtype); err != nil {
+				return nil, err
+			}
+			m.ordinary = isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
+			m.prevDigest = prefix.DigestHex()
+			m.bypass = (m.sourceUUID != "" && !db.IsUsageTurnIdentity(m.sourceUUID)) || seenIDEEnvelope
+			if m.ordinary && (m.role == "user" || m.role == "assistant") {
+				prefix.Append(m.role, m.content)
+			}
+			if isSystem != 0 && (subtype == "ide_opened_file" || subtype == "ide_selection") {
+				seenIDEEnvelope = true
+			}
+			out = append(out, m)
+		}
+		return out, errors.Join(mRows.Err(), mRows.Close())
+	}
+
+	// Process one (oldSessionID, newSessionID) group at a time so transcripts
+	// are released as soon as each session finishes.
+	for i := 0; i < len(pins); {
+		oldSID, newSID := pins[i].oldSessionID, pins[i].newSessionID
+		j := i + 1
+		for j < len(pins) && pins[j].oldSessionID == oldSID && pins[j].newSessionID == newSID {
+			j++
+		}
+		group := pins[i:j]
+		i = j
+
+		oldMsgs, err := loadOld(oldSID)
+		if err != nil {
+			return fmt.Errorf("loading old messages for undated pins %s: %w", oldSID, err)
+		}
+		newMsgs, err := loadNew(newSID)
+		if err != nil {
+			return fmt.Errorf("loading rebuilt messages for undated pins %s: %w", newSID, err)
+		}
+		type strictKey struct {
+			ordinary   bool
+			role       string
+			content    string
+			prevDigest string
+		}
+		type bypassKey struct {
+			ordinary bool
+			role     string
+			content  string
+		}
+		type oldCountRank struct {
+			count int
+			rank  int
+		}
+		oldStrictCounts := make(map[strictKey]int, len(oldMsgs))
+		for _, m := range oldMsgs {
+			oldStrictCounts[strictKey{m.ordinary, m.role, m.content, m.prevDigest}]++
+		}
+		oldStrictSeen := make(map[strictKey]int, len(oldStrictCounts))
+		oldInfoByOrd := make(map[int]oldCountRank, len(oldMsgs))
+		oldPrevByOrd := make(map[int]string, len(oldMsgs))
+		for _, m := range oldMsgs {
+			k := strictKey{m.ordinary, m.role, m.content, m.prevDigest}
+			oldStrictSeen[k]++
+			oldInfoByOrd[m.ordinal] = oldCountRank{count: oldStrictCounts[k], rank: oldStrictSeen[k]}
+			oldPrevByOrd[m.ordinal] = m.prevDigest
+		}
+		newStrict := make(map[strictKey][]msgRow, len(newMsgs))
+		newBypass := make(map[bypassKey][]msgRow)
+		for _, m := range newMsgs {
+			k := strictKey{m.ordinary, m.role, m.content, m.prevDigest}
+			newStrict[k] = append(newStrict[k], m)
+			if m.bypass {
+				bk := bypassKey{m.ordinary, m.role, m.content}
+				newBypass[bk] = append(newBypass[bk], m)
+			}
+		}
+
+		for _, u := range group {
+			info, ok := oldInfoByOrd[u.ordinal]
+			if !ok || info.count == 0 || info.rank == 0 {
+				continue
+			}
+			prevDigest := oldPrevByOrd[u.ordinal]
+			var target *msgRow
+			strictMatches := newStrict[strictKey{u.ordinary, u.role, u.content, prevDigest}]
+			if len(strictMatches) == info.count && info.rank <= len(strictMatches) {
+				target = &strictMatches[info.rank-1]
+			} else {
+				bypassMatches := newBypass[bypassKey{u.ordinary, u.role, u.content}]
+				if len(bypassMatches) == info.count && info.rank <= len(bypassMatches) {
+					target = &bypassMatches[info.rank-1]
+				}
+			}
+			if target == nil {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO main.pinned_messages
+					(session_id, message_id, ordinal, note, created_at)
+				VALUES (?, ?, ?, ?, ?)`,
+				newSID, target.id, target.ordinal, u.note, u.createdAt,
+			); err != nil {
+				return fmt.Errorf("copying undated legacy pin for %s: %w", newSID, err)
+			}
+		}
+	}
+	return nil
+}
+
+func copyUnmatchedPolicyAndUnchangedPinsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	store *db.DB,
+	hasSourceUUID, hasFileHash, hasDataVersion, hasMessageCount, hasIsSystem, hasSubtype, hasCompactBoundary bool,
+) error {
+	oldSourceUUIDExpr := "''"
+	if hasSourceUUID {
+		oldSourceUUIDExpr = "COALESCE(old_m.source_uuid, '')"
+	}
+	oldFileHashExpr := "''"
+	if hasFileHash {
+		oldFileHashExpr = "COALESCE(old_s.file_hash, '')"
+	}
+	oldDataVersionExpr := "0"
+	if hasDataVersion {
+		oldDataVersionExpr = "COALESCE(old_s.data_version, 0)"
+	}
+	oldMessageCountExpr := "0"
+	if hasMessageCount {
+		oldMessageCountExpr = "COALESCE(old_s.message_count, 0)"
+	}
+	oldOrdinaryExpr := "1"
+	if hasSubtype {
+		oldOrdinaryExpr = "(old_m.is_system = 0 OR old_m.source_subtype = 'withdrawn')"
+	} else if hasIsSystem {
+		oldOrdinaryExpr = "(old_m.is_system = 0)"
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT
+			old_s.id, new_s.id, old_s.agent,
+			`+oldFileHashExpr+`, COALESCE(new_s.file_hash, ''),
+			`+oldDataVersionExpr+`, new_s.data_version,
+			`+oldMessageCountExpr+`, new_s.message_count,
+			old_m.ordinal, old_m.role, old_m.content,
+			COALESCE(old_m.timestamp, ''), `+oldSourceUUIDExpr+`,
+			`+oldOrdinaryExpr+`,
+			op.note, op.created_at
+		FROM old_db.pinned_messages op
+		JOIN old_db.messages old_m
+			ON old_m.id = op.message_id
+		JOIN old_db.sessions old_s
+			ON old_s.id = old_m.session_id
+		LEFT JOIN _codex_page_metadata mapped
+			ON mapped.source_id = old_m.session_id
+		JOIN main.sessions new_s
+			ON new_s.id = COALESCE(mapped.target_id, old_m.session_id)
+		WHERE (
+			SELECT COUNT(*) FROM main.pinned_messages existing
+			WHERE existing.session_id = new_s.id
+				AND existing.note IS op.note
+				AND existing.created_at = op.created_at
+		) < (
+			SELECT COUNT(*) FROM old_db.pinned_messages prior_p
+			JOIN old_db.messages prior_m ON prior_m.id = prior_p.message_id
+			WHERE prior_p.session_id = old_m.session_id
+				AND prior_p.note IS op.note
+				AND prior_p.created_at = op.created_at
+		)
+		ORDER BY old_s.id, new_s.id, old_m.ordinal`)
+	if err != nil {
+		return fmt.Errorf("finding unmatched rebuilt pins: %w", err)
+	}
+	defer rows.Close()
+	type unmatchedPin struct {
+		oldSessionID    string
+		newSessionID    string
+		oldAgent        string
+		oldFileHash     string
+		newFileHash     string
+		oldDataVersion  int
+		newDataVersion  int
+		oldMessageCount int
+		newMessageCount int
+		ordinal         int
+		role            string
+		content         string
+		timestamp       string
+		sourceUUID      string
+		ordinary        int
+		note            sql.NullString
+		createdAt       string
+	}
+	var salt string
+	if err := tx.QueryRowContext(
+		ctx, `SELECT value FROM archive_metadata WHERE key = ?`, db.ArchiveMetadataArchiveSaltKey,
+	).Scan(&salt); err != nil || salt == "" {
+		salt = store.CachedArchiveSalt()
+	}
+	targetUsageOnly := store.UsageOnlyStorage()
+
+	isEligible := func(u unmatchedPin) bool {
+		if db.IsUsageTurnIdentity(u.sourceUUID) {
+			return targetUsageOnly || salt != ""
+		}
+		if u.sourceUUID == "" && salt != "" && targetUsageOnly {
+			return true
+		}
+		if u.sourceUUID == "" && u.timestamp != "" &&
+			((targetUsageOnly && u.content != "") || (!targetUsageOnly && u.content == "")) {
+			return true
+		}
+		if u.oldAgent == string(parser.AgentGptme) &&
+			u.oldDataVersion > 0 && u.oldDataVersion < 262 &&
+			u.newDataVersion >= 262 && u.timestamp != "" {
+			return true
+		}
+		if u.oldFileHash != "" && u.oldFileHash == u.newFileHash &&
+			(!hasMessageCount || u.oldMessageCount == u.newMessageCount) {
+			return true
+		}
+		return false
+	}
+
+	var unmatched []unmatchedPin
+	for rows.Next() {
+		var u unmatchedPin
+		if err := rows.Scan(
+			&u.oldSessionID, &u.newSessionID, &u.oldAgent,
+			&u.oldFileHash, &u.newFileHash,
+			&u.oldDataVersion, &u.newDataVersion,
+			&u.oldMessageCount, &u.newMessageCount,
+			&u.ordinal, &u.role, &u.content,
+			&u.timestamp, &u.sourceUUID,
+			&u.ordinary,
+			&u.note, &u.createdAt,
+		); err != nil {
+			return fmt.Errorf("scanning unmatched rebuilt pin: %w", err)
+		}
+		if isEligible(u) {
+			unmatched = append(unmatched, u)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(unmatched) == 0 {
+		return err
+	}
+
+	loadNewMsgs := func(sessionID string) ([]db.Message, error) {
+		mRows, err := tx.QueryContext(ctx, `
+			SELECT id, ordinal, role, content, COALESCE(timestamp, ''), COALESCE(source_uuid, ''), is_system, COALESCE(source_subtype, ''), is_compact_boundary
+			FROM main.messages
+			WHERE session_id = ?
+			ORDER BY ordinal`, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		defer mRows.Close()
+		var msgs []db.Message
+		for mRows.Next() {
+			var (
+				m         db.Message
+				isSystem  int
+				isCompact int
+			)
+			m.SessionID = sessionID
+			if err := mRows.Scan(&m.ID, &m.Ordinal, &m.Role, &m.Content, &m.Timestamp, &m.SourceUUID, &isSystem, &m.SourceSubtype, &isCompact); err != nil {
+				return nil, err
+			}
+			m.IsSystem = isSystem != 0
+			m.IsCompactBoundary = isCompact != 0
+			msgs = append(msgs, m)
+		}
+		if err := errors.Join(mRows.Err(), mRows.Close()); err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(sessionID, "forge:") {
+			if err := db.AttachMessageToolCallIDsTx(ctx, tx, "main", sessionID, msgs); err != nil {
+				return nil, err
+			}
+		}
+		return msgs, nil
+	}
+
+	hasOldToolCalls := db.OldDBHasTable(ctx, tx, "tool_calls")
+	loadOldMsgs := func(oldSessionID, targetSessionID string) ([]db.Message, error) {
+		oldIsSysExpr := "0"
+		if hasIsSystem {
+			oldIsSysExpr = "is_system"
+		}
+		oldSubtypeExpr := "''"
+		if hasSubtype {
+			oldSubtypeExpr = "COALESCE(source_subtype, '')"
+		}
+		oldUUIDExpr := "''"
+		if hasSourceUUID {
+			oldUUIDExpr = "COALESCE(source_uuid, '')"
+		}
+		oldCompactExpr := "0"
+		if hasCompactBoundary {
+			oldCompactExpr = "is_compact_boundary"
+		}
+		mRows, err := tx.QueryContext(ctx, `
+			SELECT id, ordinal, role, content, COALESCE(timestamp, ''), `+oldUUIDExpr+`, `+oldIsSysExpr+`, `+oldSubtypeExpr+`, `+oldCompactExpr+`
+			FROM old_db.messages
+			WHERE session_id = ?
+			ORDER BY ordinal`, oldSessionID)
+		if err != nil {
+			return nil, err
+		}
+		defer mRows.Close()
+		var msgs []db.Message
+		for mRows.Next() {
+			var (
+				m         db.Message
+				isSystem  int
+				isCompact int
+			)
+			m.SessionID = targetSessionID
+			if err := mRows.Scan(&m.ID, &m.Ordinal, &m.Role, &m.Content, &m.Timestamp, &m.SourceUUID, &isSystem, &m.SourceSubtype, &isCompact); err != nil {
+				return nil, err
+			}
+			m.IsSystem = isSystem != 0
+			m.IsCompactBoundary = isCompact != 0
+			msgs = append(msgs, m)
+		}
+		if err := errors.Join(mRows.Err(), mRows.Close()); err != nil {
+			return nil, err
+		}
+		if hasOldToolCalls && strings.HasPrefix(targetSessionID, "forge:") {
+			if err := db.AttachMessageToolCallIDsTx(ctx, tx, "old_db", oldSessionID, msgs); err != nil {
+				return nil, err
+			}
+		}
+		return msgs, nil
+	}
+
+	insertPin := func(sessionID string, msgID int64, ordinal int, note sql.NullString, createdAt string) error {
+		_, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO main.pinned_messages
+				(session_id, message_id, ordinal, note, created_at)
+			VALUES (?, ?, ?, ?, ?)`,
+			sessionID, msgID, ordinal, note, createdAt,
+		)
+		return err
+	}
+
+	// Process one (oldSessionID, newSessionID) group at a time so each
+	// session's transcripts and derived identities are released immediately.
+	for i := 0; i < len(unmatched); {
+		oldSID, newSID := unmatched[i].oldSessionID, unmatched[i].newSessionID
+		j := i + 1
+		for j < len(unmatched) && unmatched[j].oldSessionID == oldSID && unmatched[j].newSessionID == newSID {
+			j++
+		}
+		group := unmatched[i:j]
+		i = j
+
+		newMsgs, err := loadNewMsgs(newSID)
+		if err != nil {
+			return fmt.Errorf("loading rebuilt messages for %s: %w", newSID, err)
+		}
+		type derivedKey struct {
+			uuid     string
+			role     string
+			ordinary int
+		}
+		type oldDerivedEntry struct {
+			uuid  string
+			count int
+			rank  int
+		}
+		msgOrdinary := func(m db.Message) int {
+			if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				return 1
+			}
+			return 0
+		}
+
+		newByOrd := make(map[int]*db.Message, len(newMsgs))
+		newUsageTurnByKey := make(map[derivedKey][]db.Message)
+		newHasUsageTurn := false
+		for k := range newMsgs {
+			m := &newMsgs[k]
+			newByOrd[m.Ordinal] = m
+			if db.IsUsageTurnIdentity(m.SourceUUID) {
+				newHasUsageTurn = true
+				dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(*m)}
+				newUsageTurnByKey[dk] = append(newUsageTurnByKey[dk], *m)
+			}
+		}
+
+		var (
+			newDerivedByKey      map[derivedKey][]db.Message
+			newDerivedByKeyReady bool
+			oldMsgs              []db.Message
+			oldMsgsReady         bool
+			oldUsageTurnByOrd    map[int]oldDerivedEntry
+			oldUsageTurnReady    bool
+			oldDerivedByOrd      map[int]oldDerivedEntry
+			oldDerivedByOrdReady bool
+		)
+		getNewDerivedByKey := func() map[derivedKey][]db.Message {
+			if !newDerivedByKeyReady {
+				newDerivedByKeyReady = true
+				if targetUsageOnly {
+					newDerivedByKey = newUsageTurnByKey
+				} else if salt != "" {
+					derived := db.PrepareUsageTurnIdentities(newMsgs, newSID, salt)
+					newDerivedByKey = make(map[derivedKey][]db.Message)
+					for k, dm := range derived {
+						if dm.SourceUUID == "" || newMsgs[k].Content == "" {
+							continue
+						}
+						dk := derivedKey{dm.SourceUUID, dm.Role, msgOrdinary(dm)}
+						newDerivedByKey[dk] = append(newDerivedByKey[dk], newMsgs[k])
+					}
+				}
+			}
+			return newDerivedByKey
+		}
+		getOldMsgs := func() ([]db.Message, error) {
+			if !oldMsgsReady {
+				var lerr error
+				oldMsgs, lerr = loadOldMsgs(oldSID, newSID)
+				if lerr != nil {
+					return nil, lerr
+				}
+				oldMsgsReady = true
+			}
+			return oldMsgs, nil
+		}
+		getOldUsageTurnByOrd := func() (map[int]oldDerivedEntry, error) {
+			if !oldUsageTurnReady {
+				om, lerr := getOldMsgs()
+				if lerr != nil {
+					return nil, lerr
+				}
+				counts := make(map[derivedKey]int)
+				for _, m := range om {
+					if !db.IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					counts[derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}]++
+				}
+				seen := make(map[derivedKey]int, len(counts))
+				oldUsageTurnByOrd = make(map[int]oldDerivedEntry, len(om))
+				for _, m := range om {
+					if !db.IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}
+					seen[dk]++
+					oldUsageTurnByOrd[m.Ordinal] = oldDerivedEntry{
+						uuid:  m.SourceUUID,
+						count: counts[dk],
+						rank:  seen[dk],
+					}
+				}
+				oldUsageTurnReady = true
+			}
+			return oldUsageTurnByOrd, nil
+		}
+		getOldDerivedByOrd := func() (map[int]oldDerivedEntry, error) {
+			if !oldDerivedByOrdReady {
+				om, lerr := getOldMsgs()
+				if lerr != nil {
+					return nil, lerr
+				}
+				if salt != "" {
+					od := db.PrepareUsageTurnIdentities(om, newSID, salt)
+					counts := make(map[derivedKey]int)
+					for _, m := range od {
+						if !db.IsUsageTurnIdentity(m.SourceUUID) {
+							continue
+						}
+						counts[derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}]++
+					}
+					seen := make(map[derivedKey]int, len(counts))
+					oldDerivedByOrd = make(map[int]oldDerivedEntry, len(od))
+					for _, m := range od {
+						if !db.IsUsageTurnIdentity(m.SourceUUID) {
+							continue
+						}
+						dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}
+						seen[dk]++
+						oldDerivedByOrd[m.Ordinal] = oldDerivedEntry{
+							uuid:  m.SourceUUID,
+							count: counts[dk],
+							rank:  seen[dk],
+						}
+					}
+				}
+				oldDerivedByOrdReady = true
+			}
+			return oldDerivedByOrd, nil
+		}
+
+		usageTurnAliases, err := db.LoadUsageTurnAliasesTx(ctx, tx, newSID)
+		if err != nil {
+			return fmt.Errorf("loading usage-turn aliases for %s: %w", newSID, err)
+		}
+
+		for _, u := range group {
+			isGptmeTZ := u.oldAgent == string(parser.AgentGptme) &&
+				u.oldDataVersion > 0 && u.oldDataVersion < 262 &&
+				u.newDataVersion >= 262 && u.timestamp != ""
+			unchanged := u.oldFileHash != "" && u.oldFileHash == u.newFileHash &&
+				(!hasMessageCount || u.oldMessageCount == u.newMessageCount)
+
+			// Branch 1a: usage-only -> full policy switch or usage-only ->
+			// usage-only rebuild where the prior pin carried a derived
+			// usage-turn identity. Never fall through to blind ordinal matching
+			// or blank historical stubs in full-text mode.
+			if db.IsUsageTurnIdentity(u.sourceUUID) {
+				if !targetUsageOnly && salt == "" {
+					continue
+				}
+				derivedByKey := getNewDerivedByKey()
+				var matches []db.Message
+				for _, candUUID := range usageTurnAliases.Equivalents(u.sourceUUID) {
+					if m := derivedByKey[derivedKey{candUUID, u.role, u.ordinary}]; len(m) > 0 {
+						matches = m
+						break
+					}
+				}
+				if len(matches) > 0 {
+					oldIdx, err := getOldUsageTurnByOrd()
+					if err != nil {
+						return fmt.Errorf("counting prior usage-turn identity for %s: %w", u.oldSessionID, err)
+					}
+					entry, ok := oldIdx[u.ordinal]
+					if ok && ((entry.count == 1 && len(matches) == 1) ||
+						(len(matches) == entry.count && entry.rank >= 1 && entry.rank <= len(matches))) {
+						target := matches[entry.rank-1]
+						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+							return fmt.Errorf("copying usage-turn pin for %s: %w", newSID, err)
+						}
+					}
+				}
+				continue
+			}
+
+			// Branch 1b: full -> usage-only policy switch for undated turns
+			// (independent of source-hash or message-count equality so appended
+			// turns and surviving post-compaction replies keep their live pins).
+			if u.sourceUUID == "" && newHasUsageTurn && salt != "" {
+				odIdx, err := getOldDerivedByOrd()
+				if err != nil {
+					return fmt.Errorf("deriving prior usage-turn identity for %s: %w", oldSID, err)
+				}
+				if entry, ok := odIdx[u.ordinal]; ok && db.IsUsageTurnIdentity(entry.uuid) {
+					var matches []db.Message
+					for _, candUUID := range usageTurnAliases.Equivalents(entry.uuid) {
+						if m := newUsageTurnByKey[derivedKey{candUUID, u.role, u.ordinary}]; len(m) > 0 {
+							matches = m
+							break
+						}
+					}
+					if len(matches) > 0 && ((entry.count == 1 && len(matches) == 1) || (len(matches) == entry.count && entry.rank >= 1 && entry.rank <= len(matches))) {
+						target := matches[entry.rank-1]
+						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+							return fmt.Errorf("copying full-to-usage-only pin for %s: %w", newSID, err)
+						}
+						continue
+					}
+				}
+			}
+
+			// Branch 1c: gptme v261->262 timezone upgrade (both unchanged and
+			// changed sources, including simultaneous policy switches). Never
+			// fall through to blind ordinal matching if the source changed.
+			if isGptmeTZ {
+				if unchanged {
+					if m, ok := newByOrd[u.ordinal]; ok && m.Role == u.role && msgOrdinary(*m) == u.ordinary &&
+						(m.Content == u.content || m.Content == "" || u.content == "") &&
+						(targetUsageOnly || m.Content != "") {
+						if err := insertPin(newSID, m.ID, m.Ordinal, u.note, u.createdAt); err != nil {
+							return fmt.Errorf("copying unchanged gptme timezone pin for %s: %w", newSID, err)
+						}
+						continue
+					}
+				}
+				om, err := getOldMsgs()
+				if err != nil {
+					return fmt.Errorf("loading old gptme messages for %s: %w", oldSID, err)
+				}
+				gptmeEvidence, err := db.LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, newSID)
+				if err != nil {
+					return fmt.Errorf("loading gptme timestamp evidence for %s: %w", newSID, err)
+				}
+				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicyWithEvidence(
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly, gptmeEvidence, salt,
+				); ok {
+					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+						return fmt.Errorf("copying changed gptme timezone pin for %s: %w", newSID, err)
+					}
+				}
+				continue
+			}
+
+			// Branch 1d: dated UUID-less policy switch (full <-> usage-only)
+			// when the source changed (e.g., turns appended).
+			if u.sourceUUID == "" && u.timestamp != "" &&
+				((targetUsageOnly && u.content != "") || (!targetUsageOnly && u.content == "")) {
+				om, err := getOldMsgs()
+				if err != nil {
+					return fmt.Errorf("loading old dated messages for %s: %w", oldSID, err)
+				}
+				if target, ok := db.MatchDatedPolicySwitchPin(
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly,
+				); ok {
+					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+						return fmt.Errorf("copying dated policy-switch pin for %s: %w", newSID, err)
+					}
+					continue
+				}
+			}
+
+			// Branch 2: unchanged source file hash with preserved message count
+			// (for non-usage-turn pins whose representation changed across a
+			// policy switch).
+			if !unchanged {
+				continue
+			}
+			target, ok := newByOrd[u.ordinal]
+			if !ok || target.Role != u.role || msgOrdinary(*target) != u.ordinary {
+				continue
+			}
+			if target.Content == "" && (!targetUsageOnly || (u.content != "" && db.IsUsageTurnIdentity(target.SourceUUID))) {
+				continue
+			}
+			if target.Content != u.content && target.Content != "" && u.content != "" {
+				continue
+			}
+			if u.timestamp != "" && target.Timestamp != u.timestamp {
+				continue
+			}
+			if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+				return fmt.Errorf("copying unchanged-source pin for %s: %w", newSID, err)
+			}
+		}
+	}
+	return nil
 }
 
 func copyPinnedMessagesForIDs(
@@ -3695,6 +4524,107 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// mergeRebuiltReconciliationMetadataTx merges usage-turn aliases, usage-turn
+// content digests, and gptme timestamp evidence from old_db into main before
+// pin restoration and replaced-copy reconciliation run, so rebuilt compactions
+// and timestamp observations combine monotonically with historical metadata.
+func mergeRebuiltReconciliationMetadataTx(ctx context.Context, tx *sql.Tx) error {
+	if !db.OldDBHasTable(ctx, tx, "archive_metadata") {
+		return nil
+	}
+	type metaRow struct {
+		key       string
+		value     string
+		createdAt string
+		updatedAt string
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT key, value, created_at, updated_at
+		FROM old_db.archive_metadata
+		WHERE key GLOB 'usage_turn_aliases:*'
+		   OR key GLOB 'usage_turn_digests:*'
+		   OR key GLOB 'gptme_ts_evidence:*'`)
+	if err != nil {
+		return fmt.Errorf("reading old reconciliation metadata: %w", err)
+	}
+	defer rows.Close()
+	var oldRows []metaRow
+	for rows.Next() {
+		var r metaRow
+		if err := rows.Scan(&r.key, &r.value, &r.createdAt, &r.updatedAt); err != nil {
+			return fmt.Errorf("scanning old reconciliation metadata: %w", err)
+		}
+		oldRows = append(oldRows, r)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating old reconciliation metadata: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing old reconciliation metadata: %w", err)
+	}
+	for _, r := range oldRows {
+		liveID := ""
+		switch {
+		case strings.HasPrefix(r.key, db.UsageTurnAliasesMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.UsageTurnAliasesMetadataPrefix)
+		case strings.HasPrefix(r.key, db.UsageTurnDigestsMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.UsageTurnDigestsMetadataPrefix)
+		case strings.HasPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix)
+		}
+		if liveID != "" {
+			hasFamily, err := db.HasSessionFamilyTx(ctx, tx, liveID)
+			if err != nil {
+				return err
+			}
+			if !hasFamily {
+				continue
+			}
+		}
+		var curVal string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM main.archive_metadata WHERE key = ?`, r.key).Scan(&curVal)
+		if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO main.archive_metadata (key, value, created_at, updated_at)
+				VALUES (?, ?, ?, ?)`,
+				r.key, r.value, r.createdAt, r.updatedAt,
+			); err != nil {
+				return fmt.Errorf("copying reconciliation metadata %s: %w", r.key, err)
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("reading current reconciliation metadata %s: %w", r.key, err)
+		}
+		var merged string
+		switch {
+		case strings.HasPrefix(r.key, db.UsageTurnAliasesMetadataPrefix):
+			merged, err = db.MergeUsageTurnAliasesJSON(r.value, curVal)
+		case strings.HasPrefix(r.key, db.UsageTurnDigestsMetadataPrefix):
+			merged, err = db.MergeUsageTurnDigestsJSON(r.value, curVal)
+		case strings.HasPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix):
+			// Fresh parse-time evidence from the current rebuild replaces
+			// historical live observations so overwritten naive revisions do
+			// not taint later explicit revisions.
+			continue
+		default:
+			merged = curVal
+		}
+		if err != nil {
+			return fmt.Errorf("merging reconciliation metadata %s: %w", r.key, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE main.archive_metadata
+			SET value = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE key = ?`,
+			merged, r.key,
+		); err != nil {
+			return fmt.Errorf("updating merged reconciliation metadata %s: %w", r.key, err)
+		}
+	}
+	return nil
+}
+
 // sourceRootKeepsArchivedCwdSQL keeps a rebuilt git root the source proved
 // over an archived unverified row that only recorded a cwd at or inside that
 // root and had no remote evidence.
@@ -3710,39 +4640,3 @@ const sourceRootKeepsArchivedCwdSQL = `
 	AND NOT excluded.path_exact
 	AND trim(session_project_identity_snapshots.root_path) != ''
 	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`
-
-// Preserve only Claude Code sessions present on both sides, unless the live row or one
-// Trash copy made since old_db still holds the pins. Older copies are carried over separately.
-func (store *Rebuild) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
-	rows, err := tx.QueryContext(ctx, `
-		WITH prior AS (
-			SELECT p.session_id, p.note, p.created_at,
-				COUNT(*) OVER (PARTITION BY s.id, p.note, p.created_at) AS expected
-			FROM old_db.pinned_messages p
-			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
-			JOIN main.sessions s ON s.id = p.session_id
-			WHERE s.deleted_at IS NULL AND s.agent = 'claude'
-		)
-		SELECT DISTINCT session_id FROM prior WHERE NOT EXISTS (
-			SELECT 1 FROM main.pinned_messages n WHERE n.note IS prior.note AND n.created_at = prior.created_at AND (n.session_id = prior.session_id OR
-			instr(n.session_id, prior.session_id || ':replaced:') = 1 AND n.session_id NOT IN (SELECT id FROM old_db.sessions)) GROUP BY n.session_id HAVING COUNT(*) >= prior.expected)`)
-	if err != nil {
-		return err
-	}
-	ids, err := db.ScanStrings(rows)
-	if err != nil || len(ids) == 0 {
-		return err
-	}
-	source, err := db.OpenReadOnly(ctx, path)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	var pending db.RecallEvidenceRevocationEvents
-	for _, id := range ids {
-		if _, err := store.CopyPriorSessionTx(ctx, tx, source, id, &pending); err != nil {
-			return fmt.Errorf("preserving pins for %s: %w", id, err)
-		}
-	}
-	return nil
-}

@@ -37,14 +37,16 @@ func (p *gptmeProvider) parseSession(
 	sessionID := "gptme:" + sessionName
 
 	var (
-		messages     []parser.ParsedMessage
-		events       []parser.ParsedUsageEvent
-		startedAt    time.Time
-		endedAt      time.Time
-		ordinal      int
-		userCount    int
-		firstMsg     string
-		currentModel string
+		messages       []parser.ParsedMessage
+		events         []parser.ParsedUsageEvent
+		tsObs          []parser.GptmeTimestampObservation
+		startedAt      time.Time
+		endedAt        time.Time
+		ordinal        int
+		userCount      int
+		malformedLines int
+		firstMsg       string
+		currentModel   string
 	)
 
 	for {
@@ -52,12 +54,27 @@ func (p *gptmeProvider) parseSession(
 		if !ok {
 			break
 		}
-		if !gjson.Valid(line) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !gjson.Valid(line) || !gjson.Parse(line).IsObject() {
+			malformedLines++
 			continue
 		}
 
-		role := gjson.Get(line, "role").Str
-		ts := parser.ParseHermesTimestamp(strings.Replace(gjson.Get(line, "timestamp").Str, " ", "T", 1))
+		roleField := gjson.Get(line, "role")
+		if roleField.Type != gjson.String {
+			malformedLines++
+			continue
+		}
+		role := roleField.Str
+		if role != "user" && role != "assistant" && role != "system" {
+			malformedLines++
+			continue
+		}
+		rawTS := gjson.Get(line, "timestamp").Str
+		ts := parser.ParseHermesTimestamp(strings.Replace(rawTS, " ", "T", 1))
+		obsUTC, obsPre262UTC, obsExplicit, obsOK := classifyGptmeTimestamp(rawTS)
 		if !ts.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = ts
@@ -74,7 +91,12 @@ func (p *gptmeProvider) parseSession(
 
 		switch role {
 		case "user":
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}
@@ -90,11 +112,25 @@ func (p *gptmeProvider) parseSession(
 				Timestamp:     ts,
 				ContentLength: len(content),
 			})
+			if obsOK {
+				tsObs = append(tsObs, parser.GptmeTimestampObservation{
+					Role:       parser.RoleUser,
+					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
+					Content:    content,
+					IsExplicit: obsExplicit,
+				})
+			}
 			ordinal++
 			userCount++
 
 		case "assistant":
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}
@@ -115,6 +151,15 @@ func (p *gptmeProvider) parseSession(
 				events = append(events, ev)
 			}
 			messages = append(messages, pm)
+			if obsOK {
+				tsObs = append(tsObs, parser.GptmeTimestampObservation{
+					Role:       parser.RoleAssistant,
+					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
+					Content:    content,
+					IsExplicit: obsExplicit,
+				})
+			}
 			ordinal++
 
 		case "system":
@@ -122,7 +167,12 @@ func (p *gptmeProvider) parseSession(
 			if gjson.Get(line, "pinned").Bool() || gjson.Get(line, "hide").Bool() || gjson.Get(line, "ui_only").Bool() {
 				continue
 			}
-			content := strings.TrimSpace(gjson.Get(line, "content").Str)
+			contentField := gjson.Get(line, "content")
+			if !contentField.Exists() || contentField.Type != gjson.String {
+				malformedLines++
+				continue
+			}
+			content := strings.TrimSpace(contentField.Str)
 			if content == "" {
 				continue
 			}
@@ -135,6 +185,15 @@ func (p *gptmeProvider) parseSession(
 				Timestamp:     ts,
 				ContentLength: len(content),
 			})
+			if obsOK {
+				tsObs = append(tsObs, parser.GptmeTimestampObservation{
+					Role:       parser.RoleAssistant,
+					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
+					Content:    content,
+					IsExplicit: obsExplicit,
+				})
+			}
 			ordinal++
 		}
 	}
@@ -153,16 +212,17 @@ func (p *gptmeProvider) parseSession(
 	}
 
 	sess := &parser.ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
-		ID:               sessionID,
-		Project:          project,
-		Machine:          machine,
-		Agent:            parser.AgentGptme,
-		FirstMessage:     firstMsg,
-		StartedAt:        startedAt,
-		EndedAt:          endedAt,
-		MessageCount:     len(messages),
-		UserMessageCount: userCount,
+		MalformedLines:             lr.SkippedLines() + malformedLines,
+		GptmeTimestampObservations: tsObs,
+		ID:                         sessionID,
+		Project:                    project,
+		Machine:                    machine,
+		Agent:                      parser.AgentGptme,
+		FirstMessage:               firstMsg,
+		StartedAt:                  startedAt,
+		EndedAt:                    endedAt,
+		MessageCount:               len(messages),
+		UserMessageCount:           userCount,
 		File: parser.FileInfo{
 			Path:  path,
 			Size:  info.Size(),
@@ -173,6 +233,25 @@ func (p *gptmeProvider) parseSession(
 	parser.AccumulateMessageTokenUsage(sess, messages)
 
 	return sess, messages, events, nil
+}
+
+func classifyGptmeTimestamp(rawTS string) (utcTS, pre262UTC string, isExplicit, ok bool) {
+	if rawTS == "" {
+		return "", "", false, false
+	}
+	s := strings.Replace(rawTS, " ", "T", 1)
+	if t, err := time.ParseInLocation("2006-01-02T15:04:05.999999", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
+		pre := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		return t.UTC().Format(time.RFC3339Nano), pre.Format(time.RFC3339Nano), false, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC().Format(time.RFC3339Nano), "", true, true
+	}
+	if t, err := time.ParseInLocation("2006-01-02T15:04:05", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
+		pre := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		return t.UTC().Format(time.RFC3339Nano), pre.Format(time.RFC3339Nano), false, true
+	}
+	return "", "", false, false
 }
 
 // gptmeExactCostEvent builds a ParsedUsageEvent when the assistant message

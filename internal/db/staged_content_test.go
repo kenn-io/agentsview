@@ -5,12 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
@@ -487,4 +493,469 @@ func (f *failInsertStagedResults) InsertEventsTx(
 	context.Context, *sql.Tx, string, map[string]db.StagedToolCallPosition,
 ) error {
 	return errors.New("injected staged failure")
+}
+
+func TestWriteSessionBatchStagedPreservesLostPinsInTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-pins.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-rewind"
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	seedWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:                   sessionID,
+			Agent:                "codex",
+			Project:              "project",
+			Machine:              "local",
+			MessageCount:         2,
+			UserMessageCount:     1,
+			TotalOutputTokens:    300,
+			HasTotalOutputTokens: true,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+				ContentLength: len("first prompt"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+			{
+				SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "pinned staged reply",
+				ContentLength: len("pinned staged reply"), Timestamp: "2026-10-05T10:01:00Z",
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+				}},
+			},
+		},
+		UsageEvents: []db.UsageEvent{
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+				InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-05T10:00:00Z",
+			},
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+				InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-05T10:01:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep staged note"
+	_, err = ann.PinMessage(ctx, sessionID, stored[1].ID, &note)
+	require.NoError(t, err)
+
+	// Rewind drops the pinned reply via staged publish.
+	rewoundStaged := coretest.NewScratchStagedResults(t)
+	rewoundWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:                   sessionID,
+			Agent:                "codex",
+			Project:              "project",
+			Machine:              "local",
+			MessageCount:         1,
+			UserMessageCount:     1,
+			TotalOutputTokens:    100,
+			HasTotalOutputTokens: true,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+				ContentLength: len("first prompt"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+		},
+		UsageEvents: []db.UsageEvent{
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+				InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-05T10:00:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, rewoundWrite, rewoundStaged, map[string]bool{}, nil))
+
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1, "losing a pin during staged replace must preserve the prior session in Trash")
+	copyID := trashed[0]
+	assert.True(t, strings.HasPrefix(copyID, sessionID+":replaced:"), copyID)
+
+	copyPins, err := ann.ListPinnedMessages(ctx, copyID, "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	assert.Equal(t, 1, copyPins[0].Ordinal)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
+
+	// While trashed, the copy keeps its full history (excluded from usage);
+	// restoring it deduplicates the shared turn-1 against the live session and
+	// keeps only turn-2 on the restored copy.
+	restored, err := database.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), restored)
+	copyEvents, err := usagedb.New(database).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 1)
+	assert.Equal(t, "turn-2", copyEvents[0].DedupKey)
+
+	// Re-publishing the exact same live transcript with updated usage events
+	// takes the unchanged-content metadata shortcut and must still reconcile
+	// restored copies while preserving live message IDs and transcript revision.
+	beforeLiveMsgs, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, beforeLiveMsgs, 1)
+	var beforeRev int64
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT transcript_revision FROM sessions WHERE id = ?`, sessionID).Scan(&beforeRev))
+
+	unchangedUsageWrite := rewoundWrite
+	unchangedUsageWrite.Session.TotalOutputTokens = 300
+	unchangedUsageWrite.UsageEvents = append(slices.Clone(rewoundWrite.UsageEvents), db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+		InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-05T10:01:00Z",
+	})
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, unchangedUsageWrite, coretest.NewScratchStagedResults(t), map[string]bool{}, nil))
+
+	afterLiveMsgs, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, afterLiveMsgs, 1)
+	assert.Equal(t, beforeLiveMsgs[0].ID, afterLiveMsgs[0].ID)
+	var afterRev int64
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT transcript_revision FROM sessions WHERE id = ?`, sessionID).Scan(&afterRev))
+	assert.Equal(t, beforeRev, afterRev)
+
+	copyEvents, err = usagedb.New(database).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "unchanged-content staged usage update must reconcile restored copies")
+}
+
+func TestWriteSessionBatchStagedPreservesPinDroppedByImagePromptDuplicate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-image-pins.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-image-dup"
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	seedWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:               sessionID,
+			Agent:            "codex",
+			Project:          "project",
+			Machine:          "local",
+			MessageCount:     2,
+			UserMessageCount: 1,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "check this error",
+				ContentLength: len("check this error"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+			{
+				SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "reply 1",
+				ContentLength: len("reply 1"), Timestamp: "2026-10-05T10:01:00Z",
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+				}},
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep prompt pin"
+	_, err = ann.PinMessage(ctx, sessionID, stored[0].ID, &note)
+	require.NoError(t, err)
+
+	// Append an image-bearing prompt with the same stripped text. RestoreLegacyPinByRankTx
+	// compares prompts with leading image lines removed, so the group size grows from 1 to 2
+	// and the pin cannot be restored on the live session; staged replace must keep a Trash copy.
+	imagePrompt := parser.PrependUserImageLines("check this error", parser.ImageUnavailable)
+	nextStaged := coretest.NewScratchStagedResults(t)
+	nextStaged.AddEvent(t, "call_1", "output 1")
+	nextWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:               sessionID,
+			Agent:            "codex",
+			Project:          "project",
+			Machine:          "local",
+			MessageCount:     3,
+			UserMessageCount: 2,
+		},
+		Messages: []db.Message{
+			seedWrite.Messages[0],
+			seedWrite.Messages[1],
+			{
+				SessionID: sessionID, Ordinal: 2, Role: "user", Content: imagePrompt,
+				ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:00:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, nextWrite, nextStaged, map[string]bool{}, nil))
+
+	livePins, err := ann.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	assert.Empty(t, livePins, "ambiguous prompt group drops the pin on the live session")
+
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1, "dropping a prompt pin due to an image-bearing duplicate must preserve the prior session in Trash")
+	copyPins, err := ann.ListPinnedMessages(ctx, trashed[0], "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	assert.Equal(t, 0, copyPins[0].Ordinal)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
+}
+
+func TestWriteSessionBatchStagedUndatedPromptWithDatedImageDuplicatePreservesPin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		prependShift   bool
+		duplicateUUID  string
+		wantLivePin    bool
+		wantTrashedPin bool
+	}{
+		{name: "dated image duplicate without UUID keeps live pin", wantLivePin: true},
+		{name: "dated image duplicate with native UUID keeps live pin", duplicateUUID: "native-u2", wantLivePin: true},
+		{name: "shifted context with two native UUID duplicates creates trash copy", prependShift: true, duplicateUUID: "native-u2", wantTrashedPin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := coretest.Open(t)
+			const sessionID = "codex-staged-undated-image-prompt"
+
+			seedStaged := coretest.NewScratchStagedResults(t)
+			seedStaged.AddEvent(t, "call_1", "output 1")
+			seedWrite := db.SessionBatchWrite{
+				Session: db.Session{
+					ID:               sessionID,
+					Agent:            "codex",
+					Project:          "project",
+					Machine:          "local",
+					MessageCount:     2,
+					UserMessageCount: 1,
+				},
+				Messages: []db.Message{
+					{
+						SessionID: sessionID, Ordinal: 0, Role: "user", Content: "check this error",
+						ContentLength: len("check this error"),
+					},
+					{
+						SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "reply 1",
+						ContentLength: len("reply 1"), Timestamp: "2026-10-05T10:01:00Z",
+						HasToolUse: true,
+						ToolCalls: []db.ToolCall{{
+							ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+						}},
+					},
+				},
+				ReplaceMessages:              true,
+				KeepTrashedCopyOnlyOnPinLoss: true,
+			}
+			require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+			stored, err := database.GetAllMessages(ctx, sessionID)
+			require.NoError(t, err)
+			require.Len(t, stored, 2)
+			ann := annotationdb.New(database)
+			note := "keep undated prompt pin"
+			_, err = ann.PinMessage(ctx, sessionID, stored[0].ID, &note)
+			require.NoError(t, err)
+
+			imagePrompt := parser.PrependUserImageLines("check this error", parser.ImageUnavailable)
+			nextStaged := coretest.NewScratchStagedResults(t)
+			nextStaged.AddEvent(t, "call_1", "output 1")
+			var nextMsgs []db.Message
+			if tc.prependShift {
+				orig := seedWrite.Messages[0]
+				orig.Ordinal = 1
+				orig.SourceUUID = "native-u1"
+				reply := seedWrite.Messages[1]
+				reply.Ordinal = 2
+				nextMsgs = []db.Message{
+					{
+						SessionID: sessionID, Ordinal: 0, Role: "user", Content: "prepended context",
+						ContentLength: len("prepended context"), Timestamp: "2026-10-05T10:00:00Z",
+					},
+					orig,
+					reply,
+					{
+						SessionID: sessionID, Ordinal: 3, Role: "user", Content: imagePrompt,
+						ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+						SourceUUID: tc.duplicateUUID,
+					},
+				}
+			} else {
+				nextMsgs = []db.Message{
+					seedWrite.Messages[0],
+					seedWrite.Messages[1],
+					{
+						SessionID: sessionID, Ordinal: 2, Role: "user", Content: imagePrompt,
+						ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+						SourceUUID: tc.duplicateUUID,
+					},
+				}
+			}
+			nextWrite := db.SessionBatchWrite{
+				Session: db.Session{
+					ID:               sessionID,
+					Agent:            "codex",
+					Project:          "project",
+					Machine:          "local",
+					MessageCount:     len(nextMsgs),
+					UserMessageCount: 2,
+				},
+				Messages:                     nextMsgs,
+				ReplaceMessages:              true,
+				KeepTrashedCopyOnlyOnPinLoss: true,
+			}
+			require.NoError(t, database.WriteSessionBatchStaged(ctx, nextWrite, nextStaged, map[string]bool{}, nil))
+
+			livePins, err := ann.ListPinnedMessages(ctx, sessionID, "")
+			require.NoError(t, err)
+			trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+			if tc.wantLivePin {
+				require.Len(t, livePins, 1)
+				assert.Equal(t, 0, livePins[0].Ordinal)
+				assert.Empty(t, trashed)
+			} else {
+				assert.Empty(t, livePins)
+				require.Len(t, trashed, 1, "ambiguous undated prompt replacement must preserve a Trash copy")
+				copyPins, err := ann.ListPinnedMessages(ctx, trashed[0], "")
+				require.NoError(t, err)
+				require.Len(t, copyPins, 1)
+				assert.Equal(t, 0, copyPins[0].Ordinal)
+				require.NotNil(t, copyPins[0].Note)
+				assert.Equal(t, note, *copyPins[0].Note)
+			}
+		})
+	}
+}
+
+func TestWriteSessionBatchStagedReconcilesRestoredCopyOnReinstatementAndRewind(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-reconcile.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-reconcile"
+	turn1Ev := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+		InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-06T10:00:00Z",
+	}
+	turn2Ev := db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+		InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-06T10:01:00Z",
+	}
+	fullMsgs := []db.Message{
+		{
+			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+			ContentLength: len("first prompt"), Timestamp: "2026-10-06T10:00:00Z",
+		},
+		{
+			SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "pinned staged reply",
+			ContentLength: len("pinned staged reply"), Timestamp: "2026-10-06T10:01:00Z",
+			HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+			}},
+		},
+	}
+	buildWrite := func(msgs []db.Message, evs []db.UsageEvent, out int) db.SessionBatchWrite {
+		return db.SessionBatchWrite{
+			Session: db.Session{
+				ID:                   sessionID,
+				Agent:                "codex",
+				Project:              "project",
+				Machine:              "local",
+				MessageCount:         len(msgs),
+				UserMessageCount:     1,
+				TotalOutputTokens:    out,
+				HasTotalOutputTokens: out > 0,
+			},
+			Messages:                     msgs,
+			UsageEvents:                  evs,
+			ReplaceMessages:              true,
+			KeepTrashedCopyOnlyOnPinLoss: true,
+		}
+	}
+
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, buildWrite(fullMsgs, []db.UsageEvent{turn1Ev, turn2Ev}, 300), seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep staged reply"
+	_, err = ann.PinMessage(ctx, sessionID, stored[1].ID, &note)
+	require.NoError(t, err)
+
+	// Rewind turn 2 -> Trash copy keeps turn-1 and turn-2.
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs[:1], []db.UsageEvent{turn1Ev}, 100),
+		coretest.NewScratchStagedResults(t), map[string]bool{}, nil,
+	))
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1)
+	copyID := trashed[0]
+
+	// Restore copy -> turn-1 is stripped, turn-2 stays on copy (total = 300).
+	_, err = database.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+
+	usage := usagedb.New(database)
+	filter := usagedb.UsageFilter{From: "2026-10-06", To: "2026-10-06", Timezone: "UTC"}
+	daily, err := usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
+
+	// Reinstate turn-2 on live via staged write (no pins lost on live!).
+	// Restored copy must reconcile and strip turn-2 so total stays 300.
+	reinstateStaged := coretest.NewScratchStagedResults(t)
+	reinstateStaged.AddEvent(t, "call_1", "output 1")
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs, []db.UsageEvent{turn1Ev, turn2Ev}, 300),
+		reinstateStaged, map[string]bool{}, nil,
+	))
+	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "reinstating turn-2 via staged write must strip shared usage from the restored copy")
+	daily, err = usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
+
+	// Rewind both turns off live via staged write -> restored copy must
+	// re-hydrate turn-1 and turn-2 so total remains 300.
+	require.NoError(t, database.WriteSessionBatchStaged(
+		ctx, buildWrite(fullMsgs[:1], nil, 0),
+		coretest.NewScratchStagedResults(t), map[string]bool{}, nil,
+	))
+	copyEvents, err = usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 2, "removing shared turns from live must re-hydrate them on the restored copy")
+	daily, err = usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
 }

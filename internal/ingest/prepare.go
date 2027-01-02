@@ -15,6 +15,7 @@ type ContentOptions struct {
 	BlockedResultCategories map[string]bool
 	ToolResultImages        config.ToolResultImages
 	ArchiveContent          config.ArchiveContent
+	ArchiveSalt             string
 }
 
 // Candidate is normalized parser output before caller-owned identity,
@@ -35,11 +36,12 @@ type PreparedSession struct {
 	PlanUsage *db.SessionPlanUsage
 	// SessionTotal is the usage total the agent recorded for the whole
 	// session; nil when the parser reported none.
-	SessionTotal *db.SessionUsageTotal
-	Signals      db.SessionSignalUpdate
-	Findings     []db.SecretFinding
-	Friction     db.SessionFrictionUpdate
-	Validation   db.ValidationStats
+	SessionTotal     *db.SessionUsageTotal
+	UsageTurnDigests map[string]string
+	Signals          db.SessionSignalUpdate
+	Findings         []db.SecretFinding
+	Friction         db.SessionFrictionUpdate
+	Validation       db.ValidationStats
 }
 
 // PrepareCandidate converts and pairs parser output before caller-owned
@@ -160,6 +162,13 @@ func finalize(
 	validation = addValidationStats(validation, usageValidation)
 	session.RecordParserRelationship()
 	session.RelationshipType = db.SessionRelationship(session)
+	var usageTurnDigests map[string]string
+	if options.ArchiveContent.UsageOnly() && options.ArchiveSalt != "" {
+		messages = db.PrepareUsageTurnIdentities(messages, session.ID, options.ArchiveSalt)
+		if session.Agent == string(parser.AgentForge) {
+			usageTurnDigests = db.CollectUsageTurnDigests(messages, session.ID, options.ArchiveSalt)
+		}
+	}
 	session, messages = db.ProjectSessionForStoragePolicy(
 		session, messages, options.ArchiveContent,
 	)
@@ -177,8 +186,9 @@ func finalize(
 			candidate.Parsed.Session.PlanUsage,
 			candidate.Parsed.Session.CaptureCoverage,
 		),
-		SessionTotal: ConvertSessionTotal(candidate.Parsed.Session.SessionTotal),
-		Signals:      signalUpdate, Findings: findings, Validation: validation,
+		SessionTotal:     ConvertSessionTotal(candidate.Parsed.Session.SessionTotal),
+		UsageTurnDigests: usageTurnDigests,
+		Signals:          signalUpdate, Findings: findings, Validation: validation,
 	}, ctx.Err()
 }
 

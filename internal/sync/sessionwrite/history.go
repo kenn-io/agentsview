@@ -241,6 +241,12 @@ func (w *Writer) reconcileProviderHistoryContext(
 		BlockedResultCategories: w.BlockedResultCategories,
 		ToolResultImages:        w.ToolResultImages,
 		ArchiveContent:          w.DB.ArchiveContent(),
+		ArchiveSalt:             w.DB.CachedArchiveSalt(),
+	}
+	if options.ArchiveSalt == "" {
+		if salt, err := w.DB.GetArchiveSalt(ctx); err == nil {
+			options.ArchiveSalt = salt
+		}
 	}
 	var prior *ingest.PriorSession
 	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||
@@ -252,12 +258,41 @@ func (w *Writer) reconcileProviderHistoryContext(
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
+			var usageTurnDigests map[string]string
+			if agent == parser.AgentForge {
+				if reader, ok := store.(interface {
+					LoadUsageTurnDigests(context.Context, string) (map[string]string, error)
+				}); ok {
+					usageTurnDigests, err = reader.LoadUsageTurnDigests(ctx, candidate.Session.ID)
+					if err != nil {
+						return ingest.HistoryResult{}, err
+					}
+				}
+			}
 			prior = &ingest.PriorSession{
-				Session: *stored,
+				Session:          *stored,
+				UsageTurnDigests: usageTurnDigests,
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},
 			}
+		}
+	}
+	if (agent == parser.AgentGptme || agent == parser.AgentDeepSeekTUI) &&
+		candidate.Parsed.Session.MalformedLines > 0 {
+		var stored *db.Session
+		if prior != nil {
+			s := prior.Session
+			stored = &s
+		} else {
+			var err error
+			stored, err = w.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+		}
+		if stored != nil && stored.MessageCount > 0 {
+			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 		}
 	}
 	if ingest.RestoresPersistedToolResults(

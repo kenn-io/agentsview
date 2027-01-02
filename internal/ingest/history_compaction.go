@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/deepseektui"
@@ -46,7 +49,25 @@ func reconcileCompactedArchive(
 		return result, ctx.Err()
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
+	var turnAliases []db.UsageTurnAlias
+	storedDigests := prior.UsageTurnDigests
 	if usageOnly {
+		// Derive usage-turn identities and prompt-aware turn digests from the
+		// full archived transcript (including prompts) before stripping prompts
+		// so switching from full to usage-only assigns the exact same keys and
+		// distinguishes unrelated replies that share text and token counts.
+		if options.ArchiveSalt != "" {
+			turnAliases = append(turnAliases, db.ComputeCompactedArchiveTurnAliases(archived, candidate.Session.ID, options.ArchiveSalt)...)
+			archived = db.PrepareUsageTurnIdentities(archived, candidate.Session.ID, options.ArchiveSalt)
+			if computed := db.CollectUsageTurnDigests(archived, candidate.Session.ID, options.ArchiveSalt); len(computed) > 0 {
+				mergedDigests := maps.Clone(storedDigests)
+				if mergedDigests == nil {
+					mergedDigests = make(map[string]string, len(computed))
+				}
+				maps.Copy(mergedDigests, computed)
+				storedDigests = mergedDigests
+			}
+		}
 		// A usage archive holds replies and summaries. Leave out the prompts of
 		// an earlier full archive.
 		archived = slices.DeleteFunc(slices.Clone(archived), func(m db.Message) bool {
@@ -61,26 +82,110 @@ func reconcileCompactedArchive(
 	var frozen, live []db.Message
 	start := last
 	if history.knows(last) {
-		frozen, live = archived[:history.lastMark], fresh[last:]
+		frozen = archived[:history.lastMark]
+		live = slices.Clone(fresh[last:])
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
-		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
-		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
+		stored := compactionKeys(candidate.Session, archived, options, copiesInFront, storedDigests, true)
+		source := compactionKeys(candidate.Session, fresh, options, copiesInFront, nil, false)
 		kept, keptKeys := fresh[last+1:], source[last+1:]
 		if usageOnly {
-			kept = slices.DeleteFunc(slices.Clone(kept), func(m db.Message) bool { return m.Role != "assistant" })
-			keptKeys = compactionKeys(candidate.Session, kept, options, copiesInFront)
+			// Filter kept messages and keys in lockstep from fresh/source so
+			// each assistant key retains the prompt-aware content digest
+			// computed before prompts are omitted.
+			keptAsst := make([]db.Message, 0, len(kept))
+			keptAsstKeys := make([]string, 0, len(keptKeys))
+			for i, m := range kept {
+				if m.Role == "assistant" {
+					keptAsst = append(keptAsst, m)
+					keptAsstKeys = append(keptAsstKeys, keptKeys[i])
+				}
+			}
+			kept, keptKeys = keptAsst, keptAsstKeys
 		}
 		segment := history.lastMark + 1
 		frozen = archived
 		if copiesInFront {
 			start = unsyncedCopies(stored, segment, source[:last])
+			live = fresh[start:]
 		} else {
 			start = min(last, history.firstNew(stored, source))
-			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
+			rep := repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)
+			matchByUsageDigest := false
+			if rep == 0 && !usageOnly && len(storedDigests) > 0 && options.ArchiveSalt != "" &&
+				!slices.ContainsFunc(archived[segment:], func(m db.Message) bool {
+					return m.Content != "" || len(m.ToolCalls) > 0
+				}) {
+				// Switching from a usage-only archive to full storage on the
+				// same sync/rebuild as a new compaction: verify retained
+				// assistant turns via the archived salted prompt+reply digests
+				// so surviving pins and usage stay on the live full-text turn.
+				usageOpts := options
+				usageOpts.ArchiveContent = config.ArchiveContentUsage
+				storedUsage := compactionKeys(candidate.Session, archived, usageOpts, false, storedDigests, true)
+				sourceUsage := compactionKeys(candidate.Session, fresh, usageOpts, false, nil, false)
+				keptAsst := make([]db.Message, 0, len(fresh)-last-1)
+				keptAsstKeys := make([]string, 0, len(fresh)-last-1)
+				for i := last + 1; i < len(fresh); i++ {
+					if fresh[i].Role == "assistant" {
+						keptAsst = append(keptAsst, fresh[i])
+						keptAsstKeys = append(keptAsstKeys, sourceUsage[i])
+					}
+				}
+				rep = repeatedRun(archived[segment:], keptAsst, storedUsage[segment:], keptAsstKeys)
+				matchByUsageDigest = rep > 0
+			}
+			if matchByUsageDigest {
+				// Preserve the archived blank stub rows in frozen (so switching
+				// from usage-only to full storage keeps existing transcript
+				// layout intact; credit prevents double-counting) while
+				// emitting aliases onto the live full-text replies and clearing
+				// the matched blank stubs' synthetic UUIDs so surviving pins
+				// attach to the live full-text replies instead of blank stubs.
+				frozen = slices.Clone(archived)
+			} else {
+				frozen = archived[:len(archived)-rep]
+			}
+			live = slices.Clone(fresh[start:])
+			if rep > 0 && options.ArchiveSalt != "" {
+				// Record pre-compaction -> post-compaction usage-turn aliases
+				// instead of overwriting SourceUUID, so retained turns keep
+				// their canonical post-compaction identity (matching full-text
+				// rebuilds and catching later text edits with equal tokens)
+				// while still linking pre-compaction pins and Trash copies.
+				archivedWithIDs := archived
+				if !usageOnly && !matchByUsageDigest {
+					archivedWithIDs = db.PrepareUsageTurnIdentities(archived, candidate.Session.ID, options.ArchiveSalt)
+				}
+				liveDerived := db.PrepareUsageTurnIdentities(live, candidate.Session.ID, options.ArchiveSalt)
+				if len(archivedWithIDs) >= rep && len(liveDerived) > 0 {
+					droppedStart := len(archivedWithIDs) - rep
+					dropped := archivedWithIDs[droppedStart:]
+					retainedStart := last + 1 - start
+					di := 0
+					for li := retainedStart; li < len(live) && li < len(liveDerived) && di < len(dropped); li++ {
+						if (usageOnly || matchByUsageDigest) && live[li].Role != "assistant" {
+							continue
+						}
+						oldKey := dropped[di].SourceUUID
+						newKey := liveDerived[li].SourceUUID
+						if db.IsUsageTurnIdentity(oldKey) && db.IsUsageTurnIdentity(newKey) && oldKey != newKey {
+							turnAliases = append(turnAliases, db.UsageTurnAlias{From: oldKey, To: newKey})
+						}
+						if matchByUsageDigest && droppedStart+di < len(frozen) {
+							frozen[droppedStart+di].SourceUUID = ""
+							frozen[droppedStart+di].TokenUsage = nil
+							frozen[droppedStart+di].OutputTokens = 0
+							frozen[droppedStart+di].HasOutputTokens = false
+							frozen[droppedStart+di].ContextTokens = 0
+							frozen[droppedStart+di].HasContextTokens = false
+						}
+						di++
+					}
+				}
+			}
 		}
-		live = fresh[start:]
 	}
 
 	merged := make([]db.Message, 0, len(frozen)+len(live)+1)
@@ -89,8 +194,15 @@ func reconcileCompactedArchive(
 		restoreCopiedToolCalls(merged, fresh[:start])
 		merged = fillMissingToolResults(merged, fresh[:last])
 	} else if !usageOnly {
+		oldStart := start
 		merged, start = history.restoreText(merged, fresh, start)
-		live = fresh[start:]
+		if start != oldStart {
+			if start > oldStart && start-oldStart <= len(live) {
+				live = live[start-oldStart:]
+			} else {
+				live = slices.Clone(fresh[start:])
+			}
+		}
 	}
 	credit := history.credit(merged, fresh[:start])
 	for _, m := range live {
@@ -132,7 +244,7 @@ func reconcileCompactedArchive(
 		session.PeakContextTokens = max(session.PeakContextTokens, reported.PeakContextTokens)
 		session.HasPeakContextTokens = session.HasPeakContextTokens || reported.HasPeakContextTokens
 	}
-	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true, UsageTurnAliases: turnAliases}, ctx.Err()
 }
 
 func isCompactBoundary(m db.Message) bool { return m.IsCompactBoundary }
@@ -284,9 +396,14 @@ func (h *compactionHistory) firstNew(stored, source []string) int {
 
 // compactionKeys identifies each message by its role, text and tool calls. The
 // reasoning counts for CodeWhale only, because Forge copies the last removed
-// reasoning into the first reply it keeps. A usage archive has no text, so there
-// the model and tokens count.
-func compactionKeys(session db.Session, messages []db.Message, options ContentOptions, reasoning bool) []string {
+// reasoning into the first reply it keeps. A usage archive has no text, so
+// there the model, tokens, and (when an archive salt is present) a salted
+// content digest count so unrelated replies with identical token counts never
+// collapse onto each other across a new compaction summary.
+func compactionKeys(
+	session db.Session, messages []db.Message, options ContentOptions,
+	reasoning bool, turnDigests map[string]string, isArchived bool,
+) []string {
 	usageOnly := options.ArchiveContent.UsageOnly()
 	if !usageOnly {
 		_, messages = db.ProjectSessionForStoragePolicy(session, messages, options.ArchiveContent)
@@ -303,11 +420,40 @@ func compactionKeys(session db.Session, messages []db.Message, options ContentOp
 			text = fmt.Sprintf("%s %d %d %d", db.SanitizeUTF8(m.Model), usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens)
 		}
 		key.WriteString(m.Role + "\x00" + strings.TrimSpace(text))
+		if usageOnly && m.Timestamp != "" {
+			ts := m.Timestamp
+			if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				ts = parsed.UTC().Format(time.RFC3339Nano)
+			}
+			key.WriteString("\x00ts:" + ts)
+		}
+		if usageOnly && options.ArchiveSalt != "" && m.Role == "assistant" {
+			var digest string
+			if isArchived {
+				if m.SourceUUID != "" {
+					digest = turnDigests[m.SourceUUID]
+				}
+				if digest == "" {
+					digest = db.UsageTurnContentDigestAt(session.ID, messages, i, options.ArchiveSalt)
+				}
+			} else {
+				digest = db.UsageTurnContentDigestAt(session.ID, messages, i, options.ArchiveSalt)
+			}
+			if digest != "" {
+				key.WriteString("\x00d:" + digest)
+			} else if isArchived {
+				key.WriteString("\x00unverified-archived")
+			} else {
+				key.WriteString("\x00unverified-fresh")
+			}
+		}
 		if reasoning && m.HasThinking {
 			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
 		}
-		for _, call := range m.ToolCalls {
-			key.WriteString("\x00" + call.ToolUseID)
+		if !usageOnly {
+			for _, call := range m.ToolCalls {
+				key.WriteString("\x00" + call.ToolUseID)
+			}
 		}
 		keys[i] = key.String()
 	}

@@ -124,6 +124,7 @@ func (w *Writer) writeStagedFullParse(
 		cp, blobs = nil, nil
 	}
 	write.Checkpoint, write.CheckpointBlobs = cp, blobs
+	write.KeepTrashedCopyOnlyOnPinLoss = true
 	if err := w.DB.WriteSessionBatchStaged(ctx, *write, pw.Staged, w.BlockedResultCategories, closure); err != nil {
 		return err
 	}
@@ -334,17 +335,20 @@ func (w *Writer) writeBatchWithResolver(
 			prepNanos:  prepNanos,
 			scanNanos:  scanNanos,
 			write: db.SessionBatchWrite{
-				CodexForkState:      prepared.codexForkState,
-				StagedToolKeys:      prepared.stagedToolKeys,
-				ArchiveProvenance:   provenance,
-				Session:             s,
-				Messages:            msgs,
-				UsageEvents:         prepared.UsageEvents,
-				PlanUsage:           prepared.PlanUsage,
-				SessionTotal:        prepared.SessionTotal,
-				ReplaceSessionTotal: true,
-				ToolResultImages:    &prepared.imagePolicy,
-				ResultsFiltered:     true,
+				CodexForkState:         prepared.codexForkState,
+				StagedToolKeys:         prepared.stagedToolKeys,
+				UsageTurnAliases:       prepared.usageTurnAliases,
+				UsageTurnDigests:       prepared.UsageTurnDigests,
+				GptmeTimestampEvidence: prepared.gptmeEvidence,
+				ArchiveProvenance:      provenance,
+				Session:                s,
+				Messages:               msgs,
+				UsageEvents:            prepared.UsageEvents,
+				PlanUsage:              prepared.PlanUsage,
+				SessionTotal:           prepared.SessionTotal,
+				ReplaceSessionTotal:    true,
+				ToolResultImages:       &prepared.imagePolicy,
+				ResultsFiltered:        true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
 				),
@@ -356,7 +360,7 @@ func (w *Writer) writeBatchWithResolver(
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
 				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
-				KeepTrashedCopyOnlyOnPinLoss: pw.OrdinalDrift || pw.Sess.Agent == parser.AgentClaude,
+				KeepTrashedCopyOnlyOnPinLoss: true,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,
