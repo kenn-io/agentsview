@@ -5,11 +5,18 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 )
 
 // LogResult aggregates author-filtered counts from `git log --numstat` output.
@@ -38,19 +45,72 @@ func AggregateLog(
 	return AggregateCommits(commits, make(map[string]struct{})), err
 }
 
+// Each checkout can always make progress. Only extra workers share this budget.
+var extraLogWorkers = semaphore.NewWeighted(int64(runtime.GOMAXPROCS(0) - 1))
+
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
+	out, err := runLog(ctx, repo, nil, "--format=%H", "--branches",
+		"--since="+since, "--until="+until,
+		"--fixed-strings", "--author=<"+authorEmail+">")
+	if err != nil {
+		return nil, err
+	}
+	commits := make(map[string]LogResult)
+	// No batches for an empty list: Git would default to HEAD.
+	const batchSize = 200
+	ids := strings.Fields(string(out))
+	batches := make(chan []string, (len(ids)+batchSize-1)/batchSize)
+	for batch := range slices.Chunk(ids, batchSize) {
+		batches <- batch
+	}
+	close(batches)
+
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	var mu sync.Mutex
+	var worker func() error
+	extraWorker := func() error {
+		defer extraLogWorkers.Release(1)
+		return worker()
+	}
+	worker = func() error {
+		for batch := range batches {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(batches) > 0 && extraLogWorkers.TryAcquire(1) && !group.TryGo(extraWorker) {
+				extraLogWorkers.Release(1)
+			}
+			counts, err := countBatch(ctx, repo, batch)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			maps.Copy(commits, counts)
+			mu.Unlock()
+		}
+		return nil
+	}
+	group.Go(worker)
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	return commits, nil
+}
+
+func countBatch(ctx context.Context, repo string, ids []string) (map[string]LogResult, error) {
+	input := strings.NewReader(strings.Join(ids, "\n") + "\n")
+	out, err := runLog(ctx, repo, input, "--format=%H", "--no-walk=unsorted", "--stdin", "--numstat")
+	if err != nil {
+		return nil, err
+	}
+	return parseCommitNumstat(out), nil
+}
+
+func runLog(ctx context.Context, repo string, input io.Reader, args ...string) ([]byte, error) {
 	runner := gitcmd.New()
 	runner.NullGlobalConfig = false
-	out, stderr, err := runner.Run(
-		ctx, repo, nil,
-		"log",
-		"--branches",
-		"--numstat",
-		"--format=%H",
-		"--since="+since,
-		"--until="+until,
-		"--fixed-strings", "--author=<"+authorEmail+">",
-	)
+	out, stderr, err := runner.Run(ctx, repo, input, append([]string{"log", "--no-show-signature"}, args...)...)
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
 		if msg == "" {
@@ -60,7 +120,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 			"git log in %s: %w: %s", repo, err, msg,
 		)
 	}
-	return parseCommitNumstat(out), nil
+	return out, nil
 }
 
 // parseNumstat walks `git log --numstat --format=%H` output and aggregates
