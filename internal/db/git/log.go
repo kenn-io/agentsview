@@ -3,11 +3,16 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -39,18 +44,58 @@ func AggregateLog(
 }
 
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
+	out, err := runLog(ctx, repo, nil, "--format=%H", "--branches",
+		"--since="+since, "--until="+until,
+		"--fixed-strings", "--author=<"+authorEmail+">")
+	if err != nil {
+		return nil, err
+	}
+	commits := make(map[string]LogResult)
+	// No batches for an empty list: Git would default to HEAD.
+	batches := slices.Collect(slices.Chunk(strings.Fields(string(out)), 200))
+	var mu sync.Mutex
+	var firstErr error
+	ForEachCheckout(len(batches), func(i int) {
+		mu.Lock()
+		failed := firstErr != nil
+		mu.Unlock()
+		if failed {
+			return
+		}
+		counts, err := countBatch(ctx, repo, batches[i])
+		mu.Lock()
+		defer mu.Unlock()
+		firstErr = cmp.Or(firstErr, err)
+		maps.Copy(commits, counts)
+	})
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return commits, nil
+}
+
+// Share the limit across repositories and concurrent reports.
+var countSlots = make(chan struct{}, 8)
+
+func countBatch(ctx context.Context, repo string, ids []string) (map[string]LogResult, error) {
+	select {
+	case countSlots <- struct{}{}:
+		defer func() { <-countSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	input := strings.NewReader(strings.Join(ids, "\n") + "\n")
+	out, err := runLog(ctx, repo, input, "--format=%H", "--no-walk=unsorted", "--stdin", "--numstat")
+	if err != nil {
+		return nil, err
+	}
+	return parseCommitNumstat(out), nil
+}
+
+func runLog(ctx context.Context, repo string, input io.Reader, args ...string) ([]byte, error) {
 	runner := gitcmd.New()
 	runner.NullGlobalConfig = false
-	out, stderr, err := runner.Run(
-		ctx, repo, nil,
-		"log",
-		"--branches",
-		"--numstat",
-		"--format=%H",
-		"--since="+since,
-		"--until="+until,
-		"--fixed-strings", "--author=<"+authorEmail+">",
-	)
+	out, stderr, err := runner.Run(ctx, repo, input, append([]string{"log", "--no-show-signature"}, args...)...)
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
 		if msg == "" {
@@ -60,7 +105,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 			"git log in %s: %w: %s", repo, err, msg,
 		)
 	}
-	return parseCommitNumstat(out), nil
+	return out, nil
 }
 
 // parseNumstat walks `git log --numstat --format=%H` output and aggregates

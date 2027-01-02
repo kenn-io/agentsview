@@ -319,3 +319,21 @@ func TestCacheKey_DeterministicAndSensitiveToEachField(t *testing.T) {
 		})
 	}
 }
+
+func TestLogCommitsCachedUsesCurrentAttributesForNewWindow(t *testing.T) {
+	skipIfNoGit(t)
+	repo := initRepo(t)
+	cache := newTestCache(newCacheDB(t))
+	const email = "test@example.com"
+	load := func(since string) LogResult {
+		t.Helper()
+		commits, err := LogCommitsCached(t.Context(), cache, repo, email, since, "2099-01-01T00:00:00Z", testCacheTTL)
+		require.NoError(t, err)
+		return AggregateCommits(commits, make(map[string]struct{}))
+	}
+	writeFile(t, repo, "image.dat", []byte("one\ntwo\n"))
+	commitAs(t, repo, email, "Test User", "image")
+	require.Equal(t, 2, load("2000-01-01T00:00:00Z").LOCAdded)
+	writeFile(t, repo, ".gitattributes", []byte("*.dat -diff\n"))
+	assert.Zero(t, load("1970-01-01T00:00:00Z").LOCAdded)
+}

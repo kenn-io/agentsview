@@ -1,11 +1,14 @@
 package git
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,14 +95,21 @@ func TestAggregateLog_CountsCommitsLOCAndFiles(t *testing.T) {
 	writeFile(t, repo, "b.txt", []byte("b1\nb2\nb3\nb4\nb5\n"))
 	commitAs(t, repo, email, "Test User", "c2: edit a.txt, add b.txt")
 
-	// Commit 3: add a binary file (null byte triggers git's
+	gitRun(t, repo, nil, "checkout", "-b", "rename")
+	gitRun(t, repo, nil, "mv", "b.txt", "renamed.txt")
+	commitAs(t, repo, email, "Test User", "rename b.txt")
+	gitRun(t, repo, nil, "checkout", "main")
+
+	// On main, add a binary file (null byte triggers git's
 	// binary detection, so numstat emits "-\t-\t...").
 	writeFile(t, repo, "binary.dat", []byte{0x00, 0x01, 0x02, 0x03, 0xff})
-	commitAs(t, repo, email, "Test User", "c3: add binary")
+	commitAs(t, repo, email, "Test User", "add binary")
+
+	gitRun(t, repo, []string{"GIT_AUTHOR_EMAIL=" + email}, "merge", "--no-edit", "rename")
 
 	// The dot in the author email must match literally.
 	writeFile(t, repo, "a.txt", []byte("a1\na2-changed\na3\na4\na5\nfrom-other\n"))
-	commitAs(t, repo, "12345+dev@usersXnoreply.github.com", "Other User", "c4: other author")
+	commitAs(t, repo, "12345+dev@usersXnoreply.github.com", "Other User", "other author")
 
 	// Use a wide window — all commits are "now".
 	got, err := AggregateLog(
@@ -109,18 +119,12 @@ func TestAggregateLog_CountsCommitsLOCAndFiles(t *testing.T) {
 	)
 	require.NoError(t, err, "AggregateLog")
 
-	// Expected totals across the three commits. Values
-	// reflect git's diff for each commit; verified manually via
-	// `git log --numstat --format=%H` against an identical fixture.
-	//   c1 a.txt      +3 -0
-	//   c2 a.txt      +3 -1  (line 2 replaced + two trailing lines added)
-	//   c2 b.txt      +5 -0
-	//   c3 binary.dat  0  0  (binary: LOC skipped, file still counted)
+	// The rename counts one file and no lines. The merge counts only as a commit.
 	want := LogResult{
-		Commits:      3,
+		Commits:      5,
 		LOCAdded:     11,
 		LOCRemoved:   1,
-		FilesChanged: 4,
+		FilesChanged: 5,
 	}
 	assert.Equal(t, want, got, "AggregateLog")
 }
@@ -352,4 +356,77 @@ func TestAggregateLog_LocalBranches(t *testing.T) {
 	gitRun(t, repo, nil, "update-ref", "refs/remotes/origin/topic", "HEAD")
 	gitRun(t, repo, nil, "checkout", "--orphan", "unborn")
 	check(2)
+}
+
+func TestAggregateLogCombinesBatches(t *testing.T) {
+	skipIfNoGit(t)
+	repo := initRepo(t)
+	const email = "test@example.com"
+	writeFile(t, repo, "base", []byte("first\n"))
+	commitAs(t, repo, email, "Test User", "base")
+
+	// Add 200 empty commits without starting a process for each.
+	var input strings.Builder
+	now := time.Now()
+	for i := range 200 {
+		fmt.Fprintf(&input, "commit refs/heads/main\ncommitter Test User <test@example.com> %d +0000\ndata 1\nx\n", now.Unix())
+		if i == 0 {
+			input.WriteString("from refs/heads/main^0\n")
+		}
+		input.WriteString("\n")
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", repo, "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(input.String())
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+
+	// Only the last batch needs the original file's contents.
+	hash, err := exec.CommandContext(t.Context(), "git", "-C", repo, "rev-parse", "HEAD:base").Output()
+	require.NoError(t, err)
+	id := strings.TrimSpace(string(hash))
+	blob := filepath.Join(repo, ".git", "objects", id[:2], id[2:])
+	away := filepath.Join(repo, "away")
+	require.NoError(t, os.Rename(blob, away))
+	load := func() (LogResult, error) {
+		return AggregateLog(t.Context(), repo, email, "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+	}
+	got, err := load()
+	require.Error(t, err)
+	assert.Zero(t, got)
+	require.NoError(t, os.Rename(away, blob))
+	got, err = load()
+	require.NoError(t, err)
+	assert.Equal(t, LogResult{Commits: 201, LOCAdded: 1, FilesChanged: 1}, got)
+}
+
+func TestAggregateLogSignedCommit(t *testing.T) {
+	repo := signedRepo(t)
+	got, err := AggregateLog(t.Context(), repo, "test@example.com", "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Commits)
+}
+
+func TestAggregateLogStopsAfterBatchFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script to count Git invocations")
+	}
+	skipIfNoGit(t)
+	repo := t.TempDir()
+	// Nine batches, one more than can start before the first error.
+	const script = `#!/bin/sh
+case "$*" in
+	*--numstat*)
+		echo started >> calls
+		echo "cannot read blob" >&2
+		exit 128;;
+	*) awk 'BEGIN { for (i = 1; i <= 1800; i++) printf "%040d\n", i }';;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", repo+":"+os.Getenv("PATH"))
+	_, err := AggregateLog(t.Context(), repo, "test@example.com", "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+	require.ErrorContains(t, err, "cannot read blob")
+	calls, err := os.ReadFile(filepath.Join(repo, "calls"))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, strings.Count(string(calls), "started"), 8)
 }

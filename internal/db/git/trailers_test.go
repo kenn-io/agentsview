@@ -22,7 +22,8 @@ func TestCommitTrailersOutputEncoding(t *testing.T) {
 	assert.Equal(t, "Fix café", commits[0].Subject)
 }
 
-func TestCommitTrailersShowSignature(t *testing.T) {
+func signedRepo(t *testing.T) string {
+	t.Helper()
 	skipIfNoGit(t)
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
@@ -34,6 +35,11 @@ func TestCommitTrailersShowSignature(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 	gitRun(t, repo, nil, "-c", "gpg.format=ssh", "-c", "user.signingkey="+key, "commit", "-S", "--allow-empty", "-qm", "Signed change\n\nAgent-Session: codex:signed")
 	gitRun(t, repo, nil, "config", "log.showSignature", "true")
+	return repo
+}
+
+func TestCommitTrailersShowSignature(t *testing.T) {
+	repo := signedRepo(t)
 	commits, err := ScanCommitTrailers(t.Context(), repo)
 	require.NoError(t, err)
 	require.Len(t, commits, 1)
