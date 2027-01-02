@@ -1281,10 +1281,37 @@ func CheckDataVersionCompat(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
-// writeMetadata upserts sync_metadata rows. ReplacingMergeTree keyed on
-// key plus final=1 makes the latest push_version win on read.
+// writeMetadata upserts sync_metadata rows using a strictly monotonic version
+// above any existing FINAL row for those keys so clock rollbacks never let
+// older versions be silently shadowed by ReplacingMergeTree FINAL.
 func writeMetadata(ctx context.Context, conn *sql.DB, values map[string]string) error {
-	return writeMetadataVersion(ctx, conn, values, newPushVersion())
+	_, err := writeMetadataMonotonic(ctx, conn, values, 0)
+	return err
+}
+
+func writeMetadataMonotonic(
+	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64,
+) (uint64, error) {
+	if len(values) == 0 {
+		return minVersion, nil
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	placeholders, args := inArgs(keys)
+	var maxExisting uint64
+	if err := conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key IN ("+placeholders+")",
+		args...,
+	).Scan(&maxExisting); err != nil {
+		return 0, fmt.Errorf("reading clickhouse metadata version: %w", err)
+	}
+	ver := max(newPushVersion(), minVersion, maxExisting+1)
+	if err := writeMetadataVersion(ctx, conn, values, ver); err != nil {
+		return 0, err
+	}
+	return ver, nil
 }
 
 func writeMetadataVersion(

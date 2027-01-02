@@ -191,26 +191,35 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	}
 	// Mark curation reconciliation as incomplete before inserting any stars or
 	// pins so an interruption followed by reverting the local change still
-	// forces cleanup on the next watch or periodic push.
-	var storedVer uint64
-	if err := s.conn.QueryRowContext(ctx,
-		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key = ?", key,
-	).Scan(&storedVer); err != nil {
-		return fmt.Errorf("reading clickhouse curation fingerprint version: %w", err)
-	}
-	pendingVersion := max(version, storedVer+1)
-	if err := writeMetadataVersion(ctx, s.conn, map[string]string{key: ""}, pendingVersion); err != nil {
-		return err
-	}
-	written, err := s.replaceCuration(ctx, snap, version)
+	// forces cleanup on the next watch or periodic push. Advance the curation
+	// write/cleanup version strictly past both the metadata marker and any
+	// existing mirror star/pin versions so clock rollbacks never leave stale
+	// stars or pins behind after an unstar or pin edit.
+	pendingVersion, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version)
 	if err != nil {
 		return err
 	}
-	doneVersion := max(newPushVersion(), pendingVersion+1)
-	return writeMetadataVersion(ctx, s.conn, map[string]string{
+	var maxStarVer, maxPinVer uint64
+	if err := s.conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM starred_sessions FINAL",
+	).Scan(&maxStarVer); err != nil {
+		return fmt.Errorf("reading clickhouse starred_sessions version: %w", err)
+	}
+	if err := s.conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM pinned_messages FINAL",
+	).Scan(&maxPinVer); err != nil {
+		return fmt.Errorf("reading clickhouse pinned_messages version: %w", err)
+	}
+	curationVersion := max(newPushVersion(), pendingVersion+1, maxStarVer+1, maxPinVer+1)
+	written, err := s.replaceCuration(ctx, snap, curationVersion)
+	if err != nil {
+		return err
+	}
+	_, err = writeMetadataMonotonic(ctx, s.conn, map[string]string{
 		key:      written,
 		localKey: localFP,
-	}, doneVersion)
+	}, curationVersion+1)
+	return err
 }
 
 func (s *Sync) replaceCuration(

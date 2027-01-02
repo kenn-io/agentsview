@@ -638,7 +638,7 @@ func (b *vectorBatch) add(sessionID, aggHash string, docs []storage.VectorPushDo
 				docKey: doc.DocKey, chunkIndex: int64(chunk.ChunkIndex),
 				sessionID: sessionID, embedding: chunk.Embedding,
 			})
-			b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: chunk.ChunkIndex})
+			b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: chunk.ChunkIndex, sessionID: sessionID})
 			b.bytes += len(doc.DocKey) + len(sessionID) + 4*len(chunk.Embedding)
 		}
 	}
@@ -655,6 +655,31 @@ func (b *vectorBatch) reset() {
 	b.docRows, b.chunkRows = nil, nil
 	b.keys = nil
 	b.bytes = 0
+}
+
+// filter retains only sessions present in keep and returns any dropped IDs.
+func (b *vectorBatch) filter(keep map[string]bool) []string {
+	var dropped []string
+	keptSessions := b.sessions[:0]
+	keptHashes := b.stateHashes[:0]
+	for i, id := range b.sessions {
+		if keep[id] {
+			keptSessions = append(keptSessions, id)
+			keptHashes = append(keptHashes, b.stateHashes[i])
+		} else {
+			dropped = append(dropped, id)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	b.sessions = keptSessions
+	b.stateHashes = keptHashes
+	b.compare = slices.DeleteFunc(b.compare, func(id string) bool { return !keep[id] })
+	b.docRows = slices.DeleteFunc(b.docRows, func(r vectorDocRow) bool { return !keep[r.sessionID] })
+	b.chunkRows = slices.DeleteFunc(b.chunkRows, func(r vectorChunkRow) bool { return !keep[r.sessionID] })
+	b.keys = slices.DeleteFunc(b.keys, func(k vectorFlushKey) bool { return !keep[k.sessionID] })
+	return dropped
 }
 
 // dropMirroredVectorRows removes from b every document and chunk row of its
@@ -739,7 +764,49 @@ func readVectorIdentities[T comparable](
 // state rows land, so an interrupted flush leaves every batch session's state
 // row behind and the next push repeats those sessions instead of trusting
 // half-written ones.
+func (s *Sync) retractVectorRowsAtVersion(ctx context.Context, sessionIDs []string, version uint64) error {
+	for batch := range idBatches(uniqueIDs(sessionIDs)) {
+		placeholders, idArgs := inArgs(batch)
+		args := slices.Concat([]any{version}, idArgs)
+		for _, table := range []string{"vector_chunks", "vector_documents"} {
+			if _, err := s.conn.ExecContext(ctx,
+				"DELETE FROM "+table+" WHERE push_version = ? AND session_id IN ("+placeholders+")",
+				args...); err != nil {
+				return fmt.Errorf("retracting conflicted clickhouse %s rows: %w", table, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Sync) deleteOwnVectorPushState(ctx context.Context, fingerprint string, sessionIDs []string) error {
+	for batch := range idBatches(uniqueIDs(sessionIDs)) {
+		placeholders, idArgs := inArgs(batch)
+		args := slices.Concat([]any{s.archiveID, fingerprint}, idArgs)
+		if _, err := s.conn.ExecContext(ctx,
+			"DELETE FROM vector_push_state WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN ("+placeholders+")",
+			args...); err != nil {
+			return fmt.Errorf("deleting stale clickhouse vector push state: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
+	// Re-check effective ownership right before touching the mirror: ownership
+	// can transfer during SessionDocs export before the batch flushes.
+	owned, err := s.archiveResidentSessionIDs(ctx, b.sessions)
+	if err != nil {
+		return err
+	}
+	if lost := b.filter(owned); len(lost) > 0 {
+		if err := s.deleteOwnVectorPushState(ctx, b.fingerprint, lost); err != nil {
+			return err
+		}
+	}
+	if b.empty() {
+		return nil
+	}
 	if err := s.dropMirroredVectorRows(ctx, b); err != nil {
 		return err
 	}
@@ -760,6 +827,24 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 	}
 	if err := insertRows(ctx, s.conn, "vector_chunks", chunkRows); err != nil {
 		return err
+	}
+	// Verify ownership immediately after inserting and before deleting older
+	// rows so a concurrent ownership transfer never loses its chunks or has
+	// its documents overwritten by this archive's stale batch.
+	stillOwned, err := s.archiveResidentSessionIDs(ctx, b.sessions)
+	if err != nil {
+		return err
+	}
+	if lost := b.filter(stillOwned); len(lost) > 0 {
+		if err := s.retractVectorRowsAtVersion(ctx, lost, version); err != nil {
+			return err
+		}
+		if err := s.deleteOwnVectorPushState(ctx, b.fingerprint, lost); err != nil {
+			return err
+		}
+	}
+	if b.empty() {
+		return nil
 	}
 	// Older rows these sessions no longer hold are now stale: this
 	// generation's chunks whose key is not in b.keys, every
@@ -784,7 +869,13 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 	if err != nil {
 		return err
 	}
-	keys, params := withVectorFlushParams(b, version)
+	keys, params := withVectorFlushParams(b, version, s.archiveID)
+	ownershipGuard := foreignOwnershipGuardClause(
+		"session_id",
+		"{vector_flush_sessions:Array(String)}",
+		"{vector_flush_claim_keys:Array(String)}",
+		"{vector_flush_archive:String}",
+	)
 	slices.SortFunc(b.keys, compareVectorFlushKeys)
 	for _, r := range vectorFlushRanges(b.keys, limit) {
 		docRange, chunkRange, paramCtx := r.withParams(ctx, params)
@@ -794,7 +885,7 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 			  AND push_version < {vector_flush_version:UInt64} AND (
 				(session_id, doc_key) NOT IN (`+vectorFlushedDocsSQL+`)
 				OR (generation_fingerprint = {vector_flush_fingerprint:String}
-				    AND (doc_key, chunk_index) NOT IN (`+vectorFlushedChunksSQL+`)))`); err != nil {
+				    AND (doc_key, chunk_index) NOT IN (`+vectorFlushedChunksSQL+`)))`+ownershipGuard); err != nil {
 			return fmt.Errorf("deleting stale clickhouse vector chunks for %d session(s): %w", len(b.sessions), err)
 		}
 		if _, err := s.conn.ExecContext(paramCtx, `
@@ -802,7 +893,7 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 			WHERE session_id IN {vector_flush_sessions:Array(String)} AND `+keys+` AND `+docRange+`
 			  AND push_version < {vector_flush_version:UInt64}
 			  AND doc_key NOT IN (SELECT tupleElement(k, 2) FROM (SELECT arrayJoin(
-				{vector_flushed_docs:Array(Tuple(String, String))}) AS k))`); err != nil {
+				{vector_flushed_docs:Array(Tuple(String, String))}) AS k))`+ownershipGuard); err != nil {
 			return fmt.Errorf("deleting stale clickhouse vector documents for %d session(s): %w", len(b.sessions), err)
 		}
 	}
@@ -810,6 +901,21 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 		if err := s.hooks.beforeVectorState(b.sessions); err != nil {
 			return err
 		}
+	}
+	postOwned, err := s.archiveResidentSessionIDs(ctx, b.sessions)
+	if err != nil {
+		return err
+	}
+	if lost := b.filter(postOwned); len(lost) > 0 {
+		if err := s.retractVectorRowsAtVersion(ctx, lost, version); err != nil {
+			return err
+		}
+		if err := s.deleteOwnVectorPushState(ctx, b.fingerprint, lost); err != nil {
+			return err
+		}
+	}
+	if b.empty() {
+		return nil
 	}
 	stateRows := make([][]any, len(b.sessions))
 	for i, sessionID := range b.sessions {
@@ -835,9 +941,11 @@ const (
 // mutation sees them. A parameter is not query text, so its size does not count
 // against max_query_size. The driver skips positional binding when a statement
 // has parameters, so every value the flush DELETEs use travels here.
-func withVectorFlushParams(b *vectorBatch, version uint64) (string, chdriver.Parameters) {
+func withVectorFlushParams(b *vectorBatch, version uint64, archiveID string) (string, chdriver.Parameters) {
 	keys, params := vectorKeyCondition(b.sessions)
 	params["vector_flush_sessions"] = chStringArrayLiteral(b.sessions)
+	params["vector_flush_claim_keys"] = chStringArrayLiteral(claimKeys(b.sessions))
+	params["vector_flush_archive"] = chParamString(archiveID)
 	params["vector_flush_fingerprint"] = chParamString(b.fingerprint)
 	params["vector_flush_version"] = strconv.FormatUint(version, 10)
 	return keys, params

@@ -2483,7 +2483,7 @@ func TestGuardedOperationsRespectDefaultMaxQuerySizeWith500CodexIDs(t *testing.T
 	}
 
 	v1 := newPushVersion()
-	claimed, err := s.claimSessions(ctx, candidates, v1)
+	claimed, err := s.claimSessions(ctx, candidates, nil, v1)
 	require.NoError(t, err, "claiming 500 Codex session IDs must stay within ClickHouse's 256 KiB default max_query_size")
 	require.Len(t, claimed, n)
 
@@ -2601,7 +2601,7 @@ func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *te
 
 	// Direct claimSessions with an older version must return a retryable error
 	// rather than treating the suppressed claim as a foreign conflict.
-	_, err = s.claimSessions(ctx, []db.Session{{ID: fixtureAlphaID, Machine: fixtureMachine}}, futureVer-10)
+	_, err = s.claimSessions(ctx, []db.Session{{ID: fixtureAlphaID, Machine: fixtureMachine}}, nil, futureVer-10)
 	require.Error(t, err)
 
 	// End-to-end Push must count an error (not SkippedConflicts) and hold back
@@ -2628,7 +2628,7 @@ func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *te
 		sessionClaimKey(fixtureBetaID), futureVer)
 	require.NoError(t, err)
 
-	claimed, err := s.claimSessions(ctx, []db.Session{{ID: fixtureBetaID, Machine: fixtureMachine}}, futureVer-10)
+	claimed, err := s.claimSessions(ctx, []db.Session{{ID: fixtureBetaID, Machine: fixtureMachine}}, nil, futureVer-10)
 	require.NoError(t, err)
 	assert.False(t, claimed[fixtureBetaID])
 }
@@ -3056,13 +3056,16 @@ func TestClockRollbackSafety(t *testing.T) {
 			"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, ?, ?)",
 			sessionClaimKey(fixtureAlphaID), encodeSessionClaim(s.archiveID, fixtureMachine), olderClaimVer)
 		require.NoError(t, err)
-		// Reset future session/snapshot to current-clock-safe version so recovery can publish.
+		// Restore original current-format session/snapshot rows (removing only
+		// the future versions) and run a fingerprint-aware full recovery push
+		// (Full: true, RewriteUnchanged: false) so recovery must trigger from
+		// the active own claim rather than a forced rewrite.
 		_, err = conn.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? AND push_version = ?", fixtureAlphaID, futureVer)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(ctx, "DELETE FROM "+usageSessionSnapshotTable+" WHERE id = ? AND push_version = ?", fixtureAlphaID, futureVer)
 		require.NoError(t, err)
 
-		_, err = s.Push(ctx, true, nil)
+		_, err = s.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, initialMsgs, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
 			"any active own claim must force transcript reconstruction even when claimVersion <= sessionVersion")
@@ -3153,28 +3156,200 @@ func TestInterruptedCurationRevertStillCleansUpMirror(t *testing.T) {
 
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID))
+	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID))
 
-	// Star locally, then interrupt the incremental push right after inserting
-	// the star row (before curation metadata is marked complete).
-	_, err = local.StarSession(ctx, fixtureAlphaID)
+	// Star an initially unstarred session locally, then interrupt the incremental
+	// push right after inserting the star row (before curation metadata is marked complete).
+	starred, err := local.StarSession(ctx, fixtureBetaID)
 	require.NoError(t, err)
+	require.True(t, starred)
 	injected := errors.New("interrupted after curation insert")
 	s.hooks = &pushHooks{
 		afterCurationInsert: func() error { return injected },
 	}
 	_, err = s.Push(ctx, false, nil)
 	require.ErrorIs(t, err, injected)
-	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID))
+	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID))
 
 	// Revert the star locally so local curation matches the pre-star snapshot.
-	require.NoError(t, local.UnstarSession(ctx, fixtureAlphaID))
+	require.NoError(t, local.UnstarSession(ctx, fixtureBetaID))
 	s.hooks = nil
 
 	// Even a watch push (SkipIfUnchanged: true) must notice the incomplete
 	// curation marker and remove the orphaned mirror star.
 	_, err = s.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
-	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID),
 		"watch push must retry unfinished curation reconciliation and remove orphaned star after local revert")
+}
+
+func TestClickHousePushEdgeCasesFromReview(t *testing.T) {
+	t.Parallel()
+
+	t.Run("interrupted deletion under clock rollback retains recovery marker", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		s := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := s.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
+		require.NoError(t, err)
+
+		initialMsgs := chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID)
+		require.Greater(t, initialMsgs, 0)
+
+		// Simulate an earlier full push that completed with an advanced clock.
+		futureVer := uint64(time.Now().Add(time.Hour).UnixNano())
+		require.NoError(t, writeMetadataVersion(ctx, conn, map[string]string{
+			s.archiveKey(fullPushRunKeyBase): "",
+		}, futureVer))
+
+		// Narrow scope to exclude fixtureAlphaID's project and interrupt deletion
+		// after messages are removed (simulating rolled-back clock vs futureVer).
+		narrowed := newTestSync(t, local, target, storage.PusherOptions{
+			Projects: []string{"beta"},
+		})
+		injected := errors.New("interrupted during deletion")
+		narrowed.hooks = &pushHooks{
+			beforeDeleteSessionRows: func(ids []string) error { return injected },
+		}
+		_, err = narrowed.Push(ctx, false, nil)
+		require.ErrorIs(t, err, injected)
+		assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+
+		// Restore original scope; the monotonic full-push run marker must survive
+		// futureVer and force recovery of fixtureAlphaID's messages.
+		restored := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err = restored.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, initialMsgs, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+			"restoring filter after interrupted deletion under clock rollback must reconstruct messages")
+	})
+
+	t.Run("concurrent same-archive deletion before snapshot insert never publishes empty transcript", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		s := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		appendMessage(t, local, fixtureAlphaID, "appended message", "2026-01-12T00:00:00.000Z")
+		deletedOnce := false
+		s.hooks = &pushHooks{
+			beforeSnapshotInsert: func(batch []db.Session) error {
+				if deletedOnce {
+					return nil
+				}
+				deletedOnce = true
+				// Another pusher sharing the archive ID excludes and deletes the session.
+				deleter := newTestSync(t, local, target, storage.PusherOptions{
+					Projects: []string{"beta"},
+				})
+				_, derr := deleter.Push(ctx, false, nil)
+				return derr
+			},
+		}
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		sessCount := chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID)
+		msgCount := chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID)
+		if sessCount > 0 {
+			assert.Equal(t, 3, msgCount, "published session must never have missing messages after concurrent same-archive deletion")
+		} else {
+			assert.Zero(t, msgCount)
+		}
+	})
+
+	t.Run("clock rollback unstar removes advanced-clock mirror star", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		s := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Star beta and simulate it having been pushed with an advanced clock.
+		starred, err := local.StarSession(ctx, fixtureBetaID)
+		require.NoError(t, err)
+		require.True(t, starred)
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		futureVer := uint64(time.Now().Add(time.Hour).UnixNano())
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO starred_sessions (session_id, created_at, push_version) VALUES (?, now64(6), ?)",
+			fixtureBetaID, futureVer)
+		require.NoError(t, err)
+
+		// Roll back clock (normal now < futureVer) and unstar locally.
+		require.NoError(t, local.UnstarSession(ctx, fixtureBetaID))
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID),
+			"unstar under clock rollback must remove advanced-clock star row")
+	})
+
+	t.Run("equal-version retry succeeds after failure between snapshot and session insert", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		s := newTestSync(t, local, target, storage.PusherOptions{})
+		failedOnce := false
+		s.hooks = &pushHooks{
+			afterSnapshotInsert: func(batch []db.Session) error {
+				if !failedOnce {
+					failedOnce = true
+					return errors.New("transient failure after snapshot insert")
+				}
+				return nil
+			},
+		}
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, res.Errors, "individual same-version retry must succeed after partial failure between snapshot and session insert")
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+
+	t.Run("interrupted dependent pin insert followed by local unpin cleans up mirror pin", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		s := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Pin message 0 on fixtureBetaID and modify its content so dependent pins
+		// are inserted during insertDependents, then fail before session publication.
+		msgs, err := local.GetMessages(ctx, fixtureBetaID, 0, 10, true)
+		require.NoError(t, err)
+		require.NotEmpty(t, msgs)
+		note := "temp pin"
+		_, err = local.PinMessage(ctx, fixtureBetaID, msgs[0].ID, &note)
+		require.NoError(t, err)
+		appendMessage(t, local, fixtureBetaID, "trigger dependent write", "2026-01-12T00:00:00.000Z")
+
+		injected := errors.New("interrupted before session rows")
+		s.hooks = &pushHooks{
+			beforeSessionRows: func(batch []db.Session) error { return injected },
+		}
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.Errors)
+		assert.Equal(t, 1, chtest.Count(t, conn, "pinned_messages", "session_id = ?", fixtureBetaID))
+
+		// Locally unpin and push without hooks; durable incomplete curation marker
+		// written before dependent pin insert must force cleanup.
+		require.NoError(t, local.UnpinMessage(ctx, fixtureBetaID, msgs[0].ID))
+		s.hooks = nil
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, chtest.Count(t, conn, "pinned_messages", "session_id = ?", fixtureBetaID),
+			"interrupted dependent pin insert followed by local unpin must be cleaned up on next push")
+	})
 }

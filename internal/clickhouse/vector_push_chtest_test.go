@@ -1215,3 +1215,159 @@ func TestVectorPushRespectsEffectiveForeignOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorPushSequentialHandoffAndMidExportOwnershipTransfer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sequential ownership transfer after exclusion with vectors disabled replaces other archive vectors", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		localA, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		sourceA := newFixtureVectorSource()
+		syncA := newTestSync(t, localA, target, storage.PusherOptions{VectorSource: sourceA})
+
+		// 1. Archive A publishes alpha with A's vectors.
+		_, err := syncA.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID))
+
+		// 2. Archive A excludes alpha with vectors disabled.
+		syncANoVec := newTestSync(t, localA, target, storage.PusherOptions{
+			Projects: []string{"beta"},
+		})
+		_, err = syncANoVec.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, chtest.Count(t, conn, "vector_push_state",
+			"source_archive_id = ? AND session_id = ?", syncA.archiveID, fixtureAlphaID),
+			"excluding a session with vectors disabled must drop this archive's vector_push_state")
+
+		// 3. Archive B publishes different content and vectors for alpha, then deletes alpha
+		// (simulating B's vector text surviving in ClickHouse if B's deletion left docs behind).
+		localB := seedFixtureArchive(t)
+		_, err = localB.RawWriter().ExecContext(ctx,
+			`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+			"archive-b-sequential", db.ArchiveMetadataArchiveIDKey)
+		require.NoError(t, err)
+		sourceB := newFixtureVectorSource()
+		sourceB.hashes[fixtureAlphaID] = "hash-b"
+		sourceB.docs[fixtureAlphaID] = []storage.VectorPushDoc{{
+			DocKey:      fixtureDocKey(fixtureAlphaID, "b-doc-0"),
+			SessionID:   fixtureAlphaID,
+			SourceUUID:  "b-doc-0",
+			Ordinal:     0,
+			OrdinalEnd:  0,
+			Content:     "archive B exclusive vector text",
+			ContentHash: "bh0",
+			Chunks:      []storage.VectorPushChunk{{ChunkIndex: 0, Embedding: vecBeta0}},
+		}}
+		syncB, err := New(ctx, target, localB, "machine-b", storage.PusherOptions{
+			Projects:     []string{"alpha"},
+			VectorSource: sourceB,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syncB.Close() })
+		require.NotEqual(t, syncA.archiveID, syncB.archiveID)
+		_, err = syncB.Push(ctx, false, nil)
+		require.NoError(t, err)
+		syncBExclude, err := New(ctx, target, localB, "machine-b", storage.PusherOptions{
+			Projects: []string{"beta"},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syncBExclude.Close() })
+		_, err = syncBExclude.Push(ctx, false, nil)
+		require.NoError(t, err)
+		// Re-inject a leftover B vector document to ensure A actively replaces it.
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO vector_documents (doc_key, session_id, source_uuid, ordinal, ordinal_end, subordinate, offsets, content, content_hash, push_version) VALUES (?, ?, 'b-doc-0', 0, 0, 0, '[]', 'archive B exclusive vector text', 'bh0', 1)",
+			fixtureDocKey(fixtureAlphaID, "b-doc-0"), fixtureAlphaID)
+		require.NoError(t, err)
+
+		// 4. Archive A restores its scope with vectors enabled; A must upload its
+		// vectors and purge B's leftover vector document rather than skipping via stale hash.
+		_, err = syncA.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, chtest.Count(t, conn, "vector_documents",
+			"session_id = ? AND content = ?", fixtureAlphaID, "archive B exclusive vector text"),
+			"restoring scope after sequential ownership handoff must replace foreign vector documents")
+		assert.Equal(t, 2, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID))
+		assert.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID))
+	})
+
+	t.Run("ownership transfer during SessionDocs prevents overwriting or deleting winner vectors", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		localA, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+		sourceA := newFixtureVectorSource()
+		syncA := newTestSync(t, localA, target, storage.PusherOptions{VectorSource: sourceA})
+
+		// Initial push by A.
+		_, err := syncA.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Prepare Archive B with different vectors for fixtureAlphaID.
+		localB := seedFixtureArchive(t)
+		_, err = localB.RawWriter().ExecContext(ctx,
+			`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+			"archive-b-winner", db.ArchiveMetadataArchiveIDKey)
+		require.NoError(t, err)
+		sourceB := newFixtureVectorSource()
+		sourceB.hashes[fixtureAlphaID] = "hash-b-winner"
+		sourceB.docs[fixtureAlphaID] = []storage.VectorPushDoc{{
+			DocKey:      fixtureDocKey(fixtureAlphaID, "winner-doc-0"),
+			SessionID:   fixtureAlphaID,
+			SourceUUID:  "winner-doc-0",
+			Ordinal:     0,
+			OrdinalEnd:  0,
+			Content:     "winner B vector text",
+			ContentHash: "wb0",
+			Chunks:      []storage.VectorPushChunk{{ChunkIndex: 0, Embedding: vecBeta0}},
+		}}
+		syncB, err := New(ctx, target, localB, "machine-b", storage.PusherOptions{
+			Projects:     []string{"alpha"},
+			VectorSource: sourceB,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syncB.Close() })
+		require.NotEqual(t, syncA.archiveID, syncB.archiveID)
+
+		// Trigger A's vector push, and transfer ownership of fixtureAlphaID to B
+		// (including B's vectors) inside A's SessionDocs callback before A flushes.
+		sourceA.hashes[fixtureAlphaID] = "alpha-v2-stale"
+		transferred := false
+		var resB storage.PushResult
+		syncAExclude := newTestSync(t, localA, target, storage.PusherOptions{
+			Projects: []string{"beta"},
+		})
+		sourceA.onSessionDocs = func(sessionID string) error {
+			if sessionID != fixtureAlphaID || transferred {
+				return nil
+			}
+			transferred = true
+			if _, exclErr := syncAExclude.Push(ctx, false, nil); exclErr != nil {
+				return exclErr
+			}
+			var pushErr error
+			resB, pushErr = syncB.Push(ctx, false, nil)
+			return pushErr
+		}
+		_, err = syncA.PushWithOptions(ctx, storage.PushOptions{FullVectors: true}, nil)
+		require.NoError(t, err)
+		require.True(t, transferred)
+		require.GreaterOrEqual(t, resB.SessionsPushed, 1, "winner B must claim and push fixtureAlphaID")
+		require.GreaterOrEqual(t, resB.Vectors.SessionsPushed, 1, "winner B must publish its vectors")
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID),
+			"winner B must own fixtureAlphaID in sessions")
+
+		// Winner B's vector document and chunk must remain intact, untouched by A.
+		assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents",
+			"session_id = ? AND content = ?", fixtureAlphaID, "winner B vector text"),
+			"stale vector flush after mid-SessionDocs ownership transfer must not overwrite or delete winner's documents")
+		assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID),
+			"winner B's chunk must survive A's stale vector flush")
+		assert.Zero(t, chtest.Count(t, conn, "vector_push_state",
+			"source_archive_id = ? AND session_id = ?", syncA.archiveID, fixtureAlphaID),
+			"former owner must not record vector_push_state after losing ownership during export")
+	})
+}

@@ -104,6 +104,9 @@ type pushHooks struct {
 	// beforeSnapshotInsert runs immediately before usage snapshot and session
 	// row insertion, after pre-publication ownership checks have passed.
 	beforeSnapshotInsert func(batch []db.Session) error
+	// afterSnapshotInsert runs after usage_session_snapshots insertion and
+	// before sessions insertion.
+	afterSnapshotInsert func(batch []db.Session) error
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error
