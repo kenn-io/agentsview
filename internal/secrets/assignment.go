@@ -174,7 +174,6 @@ func findAssignments(text string) []span {
 					return validAssignmentValue(name, v, quoted)
 				})
 				if handled {
-					pos = extEnd
 					continue
 				}
 				if validAssignmentValue(name, text[start:extEnd], quoted) {
@@ -294,7 +293,6 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 					return highEntropyValue(v) && !isNonSecretPathOrURL(v)
 				})
 				if handled {
-					pos = extEnd
 					continue
 				}
 				extValue := text[start:extEnd]
@@ -444,21 +442,10 @@ func isPathWord(part string) bool {
 		return true
 	}
 	hasUpper := false
-	transitions := 0
-	prevDigit := false
 	for i := range len(part) {
 		c := part[i]
 		switch {
-		case c >= 'a' && c <= 'z':
-			if i > 0 && prevDigit {
-				transitions++
-			}
-			prevDigit = false
-		case c >= '0' && c <= '9':
-			if i > 0 && !prevDigit {
-				transitions++
-			}
-			prevDigit = true
+		case (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
 		case c >= 'A' && c <= 'Z':
 			hasUpper = true
 		default:
@@ -466,7 +453,7 @@ func isPathWord(part string) bool {
 		}
 	}
 	if !hasUpper {
-		return len(part) <= maxVariableWordLen && transitions <= 3
+		return true
 	}
 	return isCamelOrAcronymIdentifier(part)
 }

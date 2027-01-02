@@ -418,6 +418,8 @@ func TestRedactKeepsNonSecretFlagsPathsAndStructuredValues(t *testing.T) {
 		"deploy push --token config/production/login_token_v2.json",
 		"deploy push --token config/Production/login_token_v2.json",
 		"deploy push --token config/k8s/login_token_v2.json",
+		"deploy push --token config/k8s/serviceaccountkey.json",
+		"deploy push --token config/gcp/test-project-9a3f17ee812e.json",
 		"deploy push --token config/Production/GCPServiceAccount.json",
 		"deploy push --commit " + id,
 		"TOKEN_URL=https://auth.example.com/oauth2/token/callback",
@@ -596,15 +598,36 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 	t.Run("colon_after_vendor_secret_emits_no_duplicate_findings", func(t *testing.T) {
 		t.Parallel()
 		awsKey := "AKIA3GB6TZJ9SPX2Y7NR"
-		for _, prefix := range []string{"API_TOKEN=", "deploy --token "} {
-			input := prefix + key + "." + awsKey + ":" + secondKey
-			want := prefix + maskOf(key) + ".AKIA…Y7NR:" + maskOf(secondKey)
-			assert.Equal(t, want, Redact(input))
-			got := Scan(input)
-			require.Len(t, got, 3, input)
-			assert.Equal(t, key, input[got[0].Start:got[0].End])
-			assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
-			assert.Equal(t, secondKey, input[got[2].Start:got[2].End])
+		for _, tc := range []struct {
+			name, before, sep, after string
+		}{
+			{"env_colon", "API_TOKEN=", ":", ""},
+			{"env_colon_space", "API_TOKEN=", ": ", ""},
+			{"env_colon_password", "API_TOKEN=", ":password=", ""},
+			{"cli_colon", "deploy --token ", ":", ""},
+			{"json_colon_space", `{"api_token":"`, ": ", `"}`},
+			{"json_colon_password", `{"api_token":"`, ":password=", `"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				input := tc.before + key + "." + awsKey + tc.sep + secondKey + tc.after
+				want := tc.before + maskOf(key) + ".AKIA…Y7NR" + tc.sep + maskOf(secondKey) + tc.after
+				assert.Equal(t, want, Redact(input))
+				assert.NotContains(t, Redact(input), secondKey)
+				got := Scan(input)
+				require.Len(t, got, 3, input)
+				assert.Equal(t, key, input[got[0].Start:got[0].End])
+				assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
+				assert.Equal(t, secondKey, input[got[2].Start:got[2].End])
+				if strings.HasPrefix(tc.before, "{") {
+					assert.Equal(t, want, RedactJSON(input))
+					gotJSON := ScanField("tool_input", input, Scan)
+					require.Len(t, gotJSON, 3, input)
+					assert.Equal(t, key, input[gotJSON[0].Start:gotJSON[0].End])
+					assert.Equal(t, awsKey, input[gotJSON[1].Start:gotJSON[1].End])
+					assert.Equal(t, secondKey, input[gotJSON[2].Start:gotJSON[2].End])
+				}
+			})
 		}
 	})
 
