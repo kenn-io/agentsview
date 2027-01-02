@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -354,4 +355,41 @@ func TestStartServerWithOptionalCaddyWaitsForBasePathBackend(t *testing.T) {
 	defer shutdownCancel()
 	require.NoError(t, srv.Shutdown(shutdownCtx))
 	require.ErrorIs(t, <-runtime.ServeErrCh, http.ErrServerClosed)
+}
+
+func TestServerShutdownDrainsScheduledSync(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		save time.Duration
+		want time.Duration
+	}{
+		{"progress saved", 3 * time.Second, 3 * time.Second},
+		{"shared deadline", 8 * time.Second, ServeDrainTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				served := make(chan error)
+				rt := &ServeRuntime{ServeErrCh: served}
+				hosts := []config.RemoteHost{{Host: "scheduled", Interval: time.Minute}, {Host: "manual"}}
+				rt.StartScheduledSync(ctx, hosts, func(ctx context.Context, host config.RemoteHost) {
+					assert.Equal(t, "scheduled", host.Host)
+					<-ctx.Done()
+					time.Sleep(tc.save)
+				})
+				synctest.Wait()
+				go func() {
+					time.Sleep(2 * time.Second)
+					served <- http.ErrServerClosed
+				}()
+				start := time.Now()
+				stop()
+				require.NoError(t, WaitForServerRuntime(ctx, &server.Server{}, rt))
+				assert.Equal(t, tc.want, time.Since(start))
+				<-rt.syncDone // Let a pull that outlasted the deadline finish inside the bubble.
+			})
+		})
+	}
 }
