@@ -135,6 +135,5 @@ func prewarmFilters(today time.Time, timezone, earliest string) []db.AnalyticsFi
 		}
 		filters = append(filters, f)
 	}
-	slices.SortFunc(filters, func(a, b db.AnalyticsFilter) int { return strings.Compare(a.From, b.From) })
 	return filters
 }
