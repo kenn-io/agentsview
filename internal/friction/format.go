@@ -216,14 +216,16 @@ type markdownRedactedText struct {
 	rawSanitized      string
 	maskedInner       string
 	redactedSanitized string
+	legacyPartial     string
 	replacement       string
 	truncated         bool
 }
 
 type markdownSubjectInfo struct {
-	rawInner    string
-	maskedInner string
-	maskedSpan  string
+	rawInner      string
+	maskedInner   string
+	legacyPartial string
+	maskedSpan    string
 }
 
 type markdownSubjectKey struct {
@@ -250,16 +252,9 @@ type markdownSignalEntry struct {
 	replacement   string
 }
 
-type markdownMaskedEntry struct {
-	entry        markdownSignalEntry
-	rawSanitized string
-	ambiguous    bool
-}
-
 type markdownRedactionIndex struct {
 	exact            map[markdownSignalKey][]markdownSignalEntry
 	redacted         map[markdownSignalKey][]markdownSignalEntry
-	masked           map[markdownSignalKey]markdownMaskedEntry
 	subjectMeta      map[markdownSubjectKey]markdownSubjectMeta
 	hasSecretSubject map[Kind]bool
 }
@@ -300,9 +295,10 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 		if !hasSubj {
 			rawInner, maskedInner := maskDisplaySubject(rawSubject)
 			subjInfo = markdownSubjectInfo{
-				rawInner:    rawInner,
-				maskedInner: maskedInner,
-				maskedSpan:  wrapCodeSpan(maskedInner),
+				rawInner:      rawInner,
+				maskedInner:   maskedInner,
+				legacyPartial: legacyPartialMask(rawInner, maskedInner),
+				maskedSpan:    wrapCodeSpan(maskedInner),
 			}
 			subjectCache[rawSubject] = subjInfo
 		}
@@ -317,6 +313,7 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 				rawSanitized:      rawSanitized,
 				maskedInner:       maskedInner,
 				redactedSanitized: redactedSanitized,
+				legacyPartial:     legacyPartialMask(rawSanitized, redactedSanitized),
 				replacement:       wrapCodeSpan(maskedInner),
 				truncated:         truncated,
 			}
@@ -326,7 +323,6 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 			idx = &markdownRedactionIndex{
 				exact:            make(map[markdownSignalKey][]markdownSignalEntry, len(signals)),
 				redacted:         make(map[markdownSignalKey][]markdownSignalEntry, len(signals)),
-				masked:           make(map[markdownSignalKey]markdownMaskedEntry),
 				subjectMeta:      make(map[markdownSubjectKey]markdownSubjectMeta),
 				hasSecretSubject: make(map[Kind]bool),
 			}
@@ -343,6 +339,9 @@ func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
 			idx.hasSecretSubject[kind] = true
 			indexMarkdownSignal(idx, kind, subjInfo.rawInner, info, entry)
 		}
+		if subjInfo.legacyPartial != "" {
+			indexMarkdownSignal(idx, kind, subjInfo.legacyPartial, info, entry)
+		}
 	}
 	return idx
 }
@@ -356,21 +355,8 @@ func indexMarkdownSignal(
 ) {
 	appendMarkdownSignalEntry(idx.exact, markdownSignalKey{kind: kind, subject: subjInner, text: info.rawSanitized}, entry)
 	appendMarkdownSignalEntry(idx.redacted, markdownSignalKey{kind: kind, subject: subjInner, text: info.redactedSanitized}, entry)
-	if info.maskedInner != info.rawSanitized && strings.Contains(info.maskedInner, "…") {
-		mk := markdownSignalKey{kind: kind, subject: subjInner, text: info.maskedInner}
-		prev, exists := idx.masked[mk]
-		if !exists {
-			idx.masked[mk] = markdownMaskedEntry{entry: entry, rawSanitized: info.rawSanitized}
-		} else {
-			if prev.rawSanitized != info.rawSanitized {
-				prev.ambiguous = true
-			}
-			if betterMarkdownEntry(entry, prev.entry) {
-				prev.entry = entry
-				prev.rawSanitized = info.rawSanitized
-			}
-			idx.masked[mk] = prev
-		}
+	if info.legacyPartial != "" {
+		appendMarkdownSignalEntry(idx.redacted, markdownSignalKey{kind: kind, subject: subjInner, text: info.legacyPartial}, entry)
 	}
 	subjKey := markdownSubjectKey{kind: kind, subject: subjInner}
 	meta, exists := idx.subjectMeta[subjKey]
@@ -447,13 +433,6 @@ func redactMarkdownLineFromSnapshot(
 		subjLookup = secrets.Redact(b.subjInner)
 		subjKey = markdownSubjectKey{kind: b.kind, subject: subjLookup}
 		meta, hasSubject = idx.subjectMeta[subjKey]
-		if !hasSubject {
-			if collapsed, okCollapsed := collapseOverlongEllipsisTokens(subjLookup); okCollapsed {
-				subjLookup = collapsed
-				subjKey = markdownSubjectKey{kind: b.kind, subject: subjLookup}
-				meta, hasSubject = idx.subjectMeta[subjKey]
-			}
-		}
 	}
 	if !hasSubject {
 		return "", "", false, false
@@ -475,15 +454,6 @@ func redactMarkdownLineFromSnapshot(
 		); okRedacted && (!found || betterMarkdownEntry(cand, best)) {
 			best, found = cand, true
 		}
-		if !found {
-			if collapsed, okCollapsed := collapseOverlongEllipsisTokens(oldRedacted); okCollapsed {
-				if me, okMasked := idx.masked[markdownSignalKey{kind: b.kind, subject: subjLookup, text: collapsed}]; okMasked &&
-					(b.oldInner != me.entry.maskedInner || b.subjCode != me.entry.maskedSubject) &&
-					(me.ambiguous || partialEllipsisMatchesRaw(oldRedacted, me.rawSanitized)) {
-					best, found = me.entry, true
-				}
-			}
-		}
 	}
 	if !found {
 		return "", oldRedacted, hasOldRedacted, false
@@ -494,111 +464,51 @@ func redactMarkdownLineFromSnapshot(
 	return line[:b.spanStart] + best.replacement + b.suffix, oldRedacted, hasOldRedacted, true
 }
 
-// collapseOverlongEllipsisTokens normalizes legacy partially-masked compound
-// tokens such as "token=…ZLwt.<unmasked-suffix>" (more than four contiguous
-// token runes following "…") to "…<last4>" so they match the full v12 masked
-// display string in O(1). Bare ellipses ("web-1  | …", "exit status …") and
-// already-masked four-rune tails ("AKIA…3R2Q") are left untouched.
-func collapseOverlongEllipsisTokens(s string) (string, bool) {
-	if !strings.Contains(s, "…") {
-		return "", false
+// legacyPartialMask derives the exact historical v11 partial mask for a
+// sanitized signal containing a compound credential spanning '.' or ':' (for
+// example "token=R7kwLpzO1mtz3XqjN80vZLwt.<secret>" -> "token=…ZLwt.<secret>").
+// Older rules stopped before '.' or ':', leaving later segments unmasked and
+// prefixed with '…' so plain secrets.Redact skips them on read. Returns ""
+// when no distinct partial mask applies.
+func legacyPartialMask(rawSanitized, redactedSanitized string) string {
+	if rawSanitized == redactedSanitized || !strings.ContainsAny(rawSanitized, ".:") {
+		return ""
 	}
-	const ellipsis = "…"
+	matches := secrets.Scan(rawSanitized)
 	var b strings.Builder
+	prevEnd := 0
 	changed := false
-	for i := 0; i < len(s); {
-		rel := strings.Index(s[i:], ellipsis)
-		if rel < 0 {
-			if changed {
-				b.WriteString(s[i:])
-			}
-			break
-		}
-		ellStart := i + rel
-		tailStart := ellStart + len(ellipsis)
-		tailEnd := tailStart
-		runes := 0
-		for tailEnd < len(s) {
-			r, size := utf8.DecodeRuneInString(s[tailEnd:])
-			if !isEllipsisTokenRune(r) {
-				break
-			}
-			tailEnd += size
-			runes++
-		}
-		if runes > 4 {
-			if !changed {
-				b.Grow(len(s))
-				b.WriteString(s[:ellStart])
-				changed = true
-			} else {
-				b.WriteString(s[i:ellStart])
-			}
-			b.WriteString(ellipsis)
-			b.WriteString(lastNRunes(s[tailStart:tailEnd], 4))
-		} else if changed {
-			b.WriteString(s[i:tailEnd])
-		}
-		i = tailEnd
-	}
-	if !changed {
-		return "", false
-	}
-	return b.String(), true
-}
-
-func isEllipsisTokenRune(r rune) bool {
-	if unicode.IsSpace(r) {
-		return false
-	}
-	switch r {
-	case '"', '\'', '`', ',', ';', '(', ')', '[', ']', '{', '}':
-		return false
-	default:
-		return true
-	}
-}
-
-func lastNRunes(s string, n int) string {
-	idx := len(s)
-	for range n {
-		_, size := utf8.DecodeLastRuneInString(s[:idx])
-		if size == 0 {
-			break
-		}
-		idx -= size
-	}
-	return s[idx:]
-}
-
-func partialEllipsisMatchesRaw(oldRedacted, rawSanitized string) bool {
-	parts := strings.Split(oldRedacted, "…")
-	if len(parts) < 2 {
-		return false
-	}
-	if !strings.HasPrefix(rawSanitized, parts[0]) || !strings.HasSuffix(rawSanitized, parts[len(parts)-1]) {
-		return false
-	}
-	pos := len(parts[0])
-	limit := len(rawSanitized) - len(parts[len(parts)-1])
-	if pos >= limit {
-		return false
-	}
-	for _, part := range parts[1 : len(parts)-1] {
-		if part == "" {
-			pos++
-			if pos > limit {
-				return false
-			}
+	for _, m := range matches {
+		if m.Start < prevEnd || m.End > len(rawSanitized) {
 			continue
 		}
-		rel := strings.Index(rawSanitized[pos+1:limit], part)
-		if rel < 0 {
-			return false
+		val := rawSanitized[m.Start:m.End]
+		sepIdx := strings.IndexAny(val, ".:")
+		if sepIdx <= 0 {
+			continue
 		}
-		pos = pos + 1 + rel + len(part)
+		head := rawSanitized[prevEnd : m.Start+sepIdx]
+		redactedHead := secrets.Redact(head)
+		if redactedHead == head {
+			continue
+		}
+		if !changed {
+			b.Grow(len(rawSanitized))
+			changed = true
+		}
+		b.WriteString(redactedHead)
+		b.WriteString(rawSanitized[m.Start+sepIdx : m.End])
+		prevEnd = m.End
 	}
-	return pos < limit
+	if !changed {
+		return ""
+	}
+	b.WriteString(rawSanitized[prevEnd:])
+	partial := secrets.Redact(b.String())
+	if partial == rawSanitized || partial == redactedSanitized {
+		return ""
+	}
+	return partial
 }
 
 // lookupMarkdownSignalEntry returns the first entry for key whose masked output

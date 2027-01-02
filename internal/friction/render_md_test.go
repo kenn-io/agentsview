@@ -234,14 +234,25 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 
 	// Regression 7: v11 diagnostic with a dotted token whose first segment was
 	// masked by v11 (leaving the second segment unmasked) is fully masked in
-	// both message and source label.
+	// both message and source label, without overwriting unrelated literal
+	// ellipsis text (e.g. "token=…formatter") that happens to share the last
+	// four runes even when multiple snapshot signals collide on "token=…tter".
 	dottedRaw := "token=R7kwLpzO1mtz3XqjN80vZLwt." + synthPass
-	dottedMD := "## Diagnostics\n\n- `token=…ZLwt." + synthPass + "`: `token=…ZLwt." + synthPass + "` x1\n"
+	dottedRaw2 := "token=M2pxQ9nW4kvy7BcdK51wTNrs." + synthPass
+	dottedMD := "## Diagnostics\n\n" +
+		"- `token=…ZLwt." + synthPass + "`: `token=…ZLwt." + synthPass + "` x1\n" +
+		"- `worker`: `token=…formatter` x1\n" +
+		"- `token=…formatter`: `plain message` x1\n"
 	dottedGot := RedactMarkdownWithSignals(dottedMD, []Signal{
 		{Kind: KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: SubjectDiagnostic, Label: dottedRaw, Text: dottedRaw},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: dottedRaw},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:3", SubjectKind: SubjectDiagnostic, Label: "worker", Text: dottedRaw2},
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:4", SubjectKind: SubjectDiagnostic, Label: dottedRaw, Text: "plain message"},
 	})
 	assert.NotContains(t, dottedGot, synthPass)
 	assert.Contains(t, dottedGot, "- `token=…tter`: `token=…tter` x1\n")
+	assert.Contains(t, dottedGot, "- `worker`: `token=…formatter` x1\n")
+	assert.Contains(t, dottedGot, "- `token=…formatter`: `plain message` x1\n")
 
 	// Regression 8: backtick-bounded flag secret is masked even with an empty
 	// snapshot or an unrelated snapshot signal.
