@@ -1164,9 +1164,8 @@ func (u omnigentTokenUsage) event(sessionID, model string) parser.ParsedUsageEve
 }
 
 func validateOmnigentUsageModelKeys(raw []byte) error {
-	dec := jsontext.NewDecoder(
+	dec := jsonutil.NewDecoder(
 		bytes.NewReader(raw),
-		jsontext.AllowInvalidUTF8(true),
 		jsontext.AllowDuplicateNames(true),
 	)
 	if dec.PeekKind() != '{' {
@@ -1221,13 +1220,13 @@ func omnigentUsageEvents(
 ) ([]parser.ParsedUsageEvent, error) {
 	text, err := decodeOmnigentCompressed(raw)
 	if err != nil || strings.TrimSpace(text) == "" {
-		return nil, nil
+		return nil, nil //nolint:nilerr // Malformed usage blobs fail soft so catalog pricing applies.
 	}
 	if err := validateOmnigentUsageModelKeys([]byte(text)); err != nil {
 		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 			return nil, fmt.Errorf("decoding omnigent session_usage: %w", err)
 		}
-		return nil, nil
+		return nil, nil //nolint:nilerr // Syntactically invalid usage blobs fail soft.
 	}
 	var usage struct {
 		omnigentTokenUsage

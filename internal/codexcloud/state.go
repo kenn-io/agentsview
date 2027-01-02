@@ -331,7 +331,12 @@ func (s *Store) loadRebuiltList(key AccountKey, id, suffix string, match func(Th
 		return nil, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
 	var ids []string
-	decodeErr := json.Unmarshal(data, &ids)
+	var decodeErr error
+	if !jsontext.Value(data).IsValid() {
+		decodeErr = jsonutil.ErrInvalidStrictString
+	} else {
+		decodeErr = jsonutil.Unmarshal(data, &ids)
+	}
 	if decodeErr == nil {
 		return ids, nil
 	}
@@ -452,7 +457,12 @@ func loadFound[T any](s *Store, path string, v *T) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
-	decodeErr := json.Unmarshal(data, v)
+	var decodeErr error
+	if !jsontext.Value(data).IsValid() {
+		decodeErr = jsonutil.ErrInvalidStrictString
+	} else {
+		decodeErr = jsonutil.Unmarshal(data, v)
+	}
 	if decodeErr == nil {
 		return true, nil
 	}
