@@ -2246,6 +2246,9 @@ func (store *Rebuild) CopySessionMetadataFrom(
 	if _, err := store.ReconcileAllActiveReplacedFamiliesTx(ctx, tx); err != nil {
 		return err
 	}
+	if err := db.PruneAllOrphanedReconciliationMetadataTx(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -4542,6 +4545,24 @@ func mergeRebuiltReconciliationMetadataTx(ctx context.Context, tx *sql.Tx) error
 		return fmt.Errorf("closing old reconciliation metadata: %w", err)
 	}
 	for _, r := range oldRows {
+		liveID := ""
+		switch {
+		case strings.HasPrefix(r.key, db.UsageTurnAliasesMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.UsageTurnAliasesMetadataPrefix)
+		case strings.HasPrefix(r.key, db.UsageTurnDigestsMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.UsageTurnDigestsMetadataPrefix)
+		case strings.HasPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix):
+			liveID = strings.TrimPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix)
+		}
+		if liveID != "" {
+			hasFamily, err := db.HasSessionFamilyTx(ctx, tx, liveID)
+			if err != nil {
+				return err
+			}
+			if !hasFamily {
+				continue
+			}
+		}
 		var curVal string
 		err := tx.QueryRowContext(ctx, `SELECT value FROM main.archive_metadata WHERE key = ?`, r.key).Scan(&curVal)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -4564,7 +4585,10 @@ func mergeRebuiltReconciliationMetadataTx(ctx context.Context, tx *sql.Tx) error
 		case strings.HasPrefix(r.key, db.UsageTurnDigestsMetadataPrefix):
 			merged, err = db.MergeUsageTurnDigestsJSON(r.value, curVal)
 		case strings.HasPrefix(r.key, db.GptmeTimestampEvidenceMetadataPrefix):
-			merged, err = db.MergeGptmeTimestampEvidenceJSON(r.value, curVal)
+			// Fresh parse-time evidence from the current rebuild replaces
+			// historical live observations so overwritten naive revisions do
+			// not taint later explicit revisions.
+			continue
 		default:
 			merged = curVal
 		}

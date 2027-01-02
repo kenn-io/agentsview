@@ -160,12 +160,13 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 }
 
 type sessionCopyData struct {
-	loaded   bool
-	messages []Message
-	events   []UsageEvent
-	plan     *SessionPlanUsage
-	parent   SessionExternalParent
-	pins     []savedPin
+	loaded        bool
+	messages      []Message
+	events        []UsageEvent
+	plan          *SessionPlanUsage
+	parent        SessionExternalParent
+	pins          []savedPin
+	gptmeEvidence GptmeTimestampEvidence
 }
 
 // read loads copy metadata only for replacements that may need a Trash copy.
@@ -187,6 +188,9 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 		return nil, err
 	}
 	if prior.parent, err = loadSessionExternalParent(ctx, tx, id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if prior.gptmeEvidence, err = LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, id); err != nil {
 		return nil, err
 	}
 	prior.loaded = true
@@ -231,15 +235,109 @@ type replacedCopyProvenance struct {
 	HasPeakContextTokens bool                       `json:"has_peak_context_tokens,omitempty"`
 	Messages             []replacedCopyMessageUsage `json:"messages,omitempty"`
 	Events               []replacedCopyUsageEvent   `json:"events,omitempty"`
+	PlanUsage            *SessionPlanUsage          `json:"plan_usage,omitempty"`
+	GptmeEvidence        string                     `json:"gptme_evidence,omitempty"`
 }
 
-func buildReplacedCopyProvenance(liveID string, sess Session, msgs []Message, events []UsageEvent) replacedCopyProvenance {
+func cloneSessionPlanUsage(p *SessionPlanUsage) *SessionPlanUsage {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	if p.WeeklyPercent != nil {
+		v := *p.WeeklyPercent
+		cp.WeeklyPercent = &v
+	}
+	if p.FiveHourPercent != nil {
+		v := *p.FiveHourPercent
+		cp.FiveHourPercent = &v
+	}
+	if p.Credits != nil {
+		v := *p.Credits
+		cp.Credits = &v
+	}
+	if len(p.Groups) > 0 {
+		cp.Groups = make([]SessionPlanUsageGroup, len(p.Groups))
+		for i, g := range p.Groups {
+			if g.WeeklyPercent != nil {
+				v := *g.WeeklyPercent
+				g.WeeklyPercent = &v
+			}
+			if g.FiveHourPercent != nil {
+				v := *g.FiveHourPercent
+				g.FiveHourPercent = &v
+			}
+			if g.Credits != nil {
+				v := *g.Credits
+				g.Credits = &v
+			}
+			cp.Groups[i] = g
+		}
+	} else {
+		cp.Groups = nil
+	}
+	return &cp
+}
+
+func ptrEqual[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sessionPlanUsageEqual(a, b *SessionPlanUsage) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.HasPlanUsage != b.HasPlanUsage ||
+		a.DataAsOf != b.DataAsOf ||
+		a.DataStatus != b.DataStatus ||
+		a.UsageSource != b.UsageSource ||
+		!ptrEqual(a.WeeklyPercent, b.WeeklyPercent) ||
+		!ptrEqual(a.FiveHourPercent, b.FiveHourPercent) ||
+		!ptrEqual(a.Credits, b.Credits) ||
+		a.Final != b.Final ||
+		a.OutcomeKind != b.OutcomeKind ||
+		a.OutcomeAt != b.OutcomeAt ||
+		a.CountedUnder != b.CountedUnder ||
+		a.HasCoverage != b.HasCoverage ||
+		a.LastCaptureAt != b.LastCaptureAt ||
+		a.UncapturedTurns != b.UncapturedTurns ||
+		len(a.Groups) != len(b.Groups) {
+		return false
+	}
+	for i := range a.Groups {
+		ga, gb := a.Groups[i], b.Groups[i]
+		if ga.Model != gb.Model ||
+			ga.ReasoningEffort != gb.ReasoningEffort ||
+			ga.Speed != gb.Speed ||
+			ga.ProductExperience != gb.ProductExperience ||
+			!ptrEqual(ga.WeeklyPercent, gb.WeeklyPercent) ||
+			!ptrEqual(ga.FiveHourPercent, gb.FiveHourPercent) ||
+			!ptrEqual(ga.Credits, gb.Credits) {
+			return false
+		}
+	}
+	return true
+}
+
+func buildReplacedCopyProvenance(
+	liveID string, sess Session, msgs []Message, events []UsageEvent,
+	plan *SessionPlanUsage, gptmeEv GptmeTimestampEvidence,
+) replacedCopyProvenance {
 	prov := replacedCopyProvenance{
 		LiveSessionID:        liveID,
 		TotalOutputTokens:    sess.TotalOutputTokens,
 		HasTotalOutputTokens: sess.HasTotalOutputTokens,
 		PeakContextTokens:    sess.PeakContextTokens,
 		HasPeakContextTokens: sess.HasPeakContextTokens,
+		PlanUsage:            cloneSessionPlanUsage(plan),
+	}
+	if sess.Agent == string(parser.AgentGptme) && sess.DataVersion >= 262 && gptmeEv.Known {
+		if encoded, err := encodeGptmeTimestampEvidenceJSON(gptmeEv); err == nil {
+			prov.GptmeEvidence = encoded
+		}
 	}
 	for _, m := range msgs {
 		if !hasMessageUsage(m) {
@@ -452,7 +550,7 @@ func computeUndatedTurnIdentities(liveID, archiveSalt string, msgs []Message) []
 		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
 			continue
 		}
-		if m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
+		if needsUsageTurnIdentity(liveID, m) {
 			primary := UsageTurnIdentityKeyFromPrefix(liveID, prefix.Digest(), m.Role, m.Content, archiveSalt)
 			alt := ""
 			if sawCompact {
@@ -678,11 +776,125 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 	if err := copySessionPinsTx(ctx, tx, prior.pins, copyID, db.UsageOnlyStorage()); err != nil {
 		return "", err
 	}
-	prov := buildReplacedCopyProvenance(liveID, copyWrite.Session, copyWrite.Messages, copyEvents)
+	prov := buildReplacedCopyProvenance(liveID, copyWrite.Session, copyWrite.Messages, copyEvents, prior.plan, prior.gptmeEvidence)
 	if err := saveReplacedCopyProvenanceTx(ctx, tx, copyID, prov); err != nil {
 		return "", err
 	}
 	return copyID, nil
+}
+
+// HasSessionFamilyTx reports whether any session (active or trashed) still
+// exists in sessions for liveID itself or any replaced copy belonging to liveID.
+func HasSessionFamilyTx(ctx context.Context, tx *sql.Tx, liveID string) (bool, error) {
+	if liveID == "" {
+		return false, nil
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)`, liveID,
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("checking live session %s: %w", liveID, err)
+	}
+	if exists != 0 {
+		return true, nil
+	}
+	idxPrefix := replacedLiveIndexPrefix + liveID + "\x00"
+	idxUpper := replacedLiveIndexPrefix + liveID + "\x01"
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM archive_metadata am
+			JOIN sessions s ON s.id = am.value
+			WHERE am.key >= ? AND am.key < ?
+		)`, idxPrefix, idxUpper,
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("checking indexed copies for %s: %w", liveID, err)
+	}
+	if exists != 0 {
+		return true, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM sessions
+		WHERE id > ? AND id < ?
+			AND COALESCE(file_path, '') = ''`,
+		liveID+replacedSessionMarker, liveID+":replaced;",
+	)
+	if err != nil {
+		return false, fmt.Errorf("checking legacy copies for %s: %w", liveID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return false, fmt.Errorf("scanning legacy copy for %s: %w", liveID, err)
+		}
+		if base, ok := replacedSessionBaseID(id); ok && base == liveID {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// PruneOrphanedReconciliationMetadataTx removes reconciliation metadata
+// (usage_turn_aliases, usage_turn_digests, gptme_ts_evidence) for each liveID
+// in liveIDs that no longer has any live session or active/trashed replaced copy.
+func PruneOrphanedReconciliationMetadataTx(ctx context.Context, tx *sql.Tx, liveIDs []string) error {
+	seen := make(map[string]bool, len(liveIDs))
+	for _, liveID := range liveIDs {
+		if liveID == "" || seen[liveID] {
+			continue
+		}
+		seen[liveID] = true
+		hasFamily, err := HasSessionFamilyTx(ctx, tx, liveID)
+		if err != nil {
+			return err
+		}
+		if hasFamily {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM archive_metadata WHERE key IN (?, ?, ?)`,
+			UsageTurnAliasesMetadataPrefix+liveID,
+			UsageTurnDigestsMetadataPrefix+liveID,
+			GptmeTimestampEvidenceMetadataPrefix+liveID,
+		); err != nil {
+			return fmt.Errorf("pruning reconciliation metadata for %s: %w", liveID, err)
+		}
+	}
+	return nil
+}
+
+// PruneAllOrphanedReconciliationMetadataTx scans reconciliation metadata keys
+// in archive_metadata and removes entries whose session family no longer exists.
+func PruneAllOrphanedReconciliationMetadataTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT key FROM archive_metadata
+		WHERE (key >= ? AND key < ?)
+			OR (key >= ? AND key < ?)
+			OR (key >= ? AND key < ?)`,
+		UsageTurnAliasesMetadataPrefix, "usage_turn_aliases;",
+		UsageTurnDigestsMetadataPrefix, "usage_turn_digests;",
+		GptmeTimestampEvidenceMetadataPrefix, "gptme_ts_evidence;",
+	)
+	if err != nil {
+		return fmt.Errorf("listing reconciliation metadata keys: %w", err)
+	}
+	keys, err := ScanStrings(rows)
+	if err != nil {
+		return fmt.Errorf("scanning reconciliation metadata keys: %w", err)
+	}
+	var liveIDs []string
+	for _, key := range keys {
+		switch {
+		case strings.HasPrefix(key, UsageTurnAliasesMetadataPrefix):
+			liveIDs = append(liveIDs, strings.TrimPrefix(key, UsageTurnAliasesMetadataPrefix))
+		case strings.HasPrefix(key, UsageTurnDigestsMetadataPrefix):
+			liveIDs = append(liveIDs, strings.TrimPrefix(key, UsageTurnDigestsMetadataPrefix))
+		case strings.HasPrefix(key, GptmeTimestampEvidenceMetadataPrefix):
+			liveIDs = append(liveIDs, strings.TrimPrefix(key, GptmeTimestampEvidenceMetadataPrefix))
+		}
+	}
+	return PruneOrphanedReconciliationMetadataTx(ctx, tx, liveIDs)
 }
 
 func messageUsageEqual(a, b Message) bool {
@@ -770,6 +982,12 @@ func (db *DB) resolveReplacedFamilyLiveIDTx(ctx context.Context, tx *sql.Tx, mem
 		}
 	}
 	return memberID, nil
+}
+
+// ReconcileReplacedFamiliesTx resolves each changed memberID to its live
+// session family and reconciles every active replaced copy in each family.
+func (db *DB) ReconcileReplacedFamiliesTx(ctx context.Context, tx *sql.Tx, memberIDs []string) ([]string, error) {
+	return db.reconcileReplacedFamiliesTx(ctx, tx, memberIDs)
 }
 
 // reconcileReplacedFamiliesTx resolves each changed memberID to its live
@@ -930,23 +1148,33 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		archiveSalt = scope.ArchiveSalt
 	}
 
-	// Pool active higher-priority turns by dataVersion so reconciliation across
-	// K restored copies scales linearly in the unique billed turns rather than
-	// re-indexing K full sibling transcripts per copy.
+	// Pool active higher-priority turns by (dataVersion, gptmeEvidence) so
+	// reconciliation across K restored copies scales linearly in the unique
+	// billed turns while keeping distinct v262+ gptme parse-time evidence
+	// snapshots isolated.
+	type reconcilePoolKey struct {
+		dataVersion   int
+		gptmeEvidence string
+	}
 	type reconcilePool struct {
-		dataVersion int
-		msgs        []Message
-		msgSynth    []undatedTurnIDs
-		events      []UsageEvent
-		nextOrd     int
+		dataVersion   int
+		gptmeEvidence GptmeTimestampEvidence
+		msgs          []Message
+		msgSynth      []undatedTurnIDs
+		events        []UsageEvent
+		nextOrd       int
 	}
 	var pools []*reconcilePool
-	poolByDV := make(map[int]*reconcilePool)
-	addToPool := func(dv int, msgs []Message, synth []undatedTurnIDs, events []UsageEvent) {
-		pool := poolByDV[dv]
+	poolByKey := make(map[reconcilePoolKey]*reconcilePool)
+	addToPool := func(
+		dv int, gptmeEv GptmeTimestampEvidence, gptmeEvKey string,
+		msgs []Message, synth []undatedTurnIDs, events []UsageEvent,
+	) {
+		pk := reconcilePoolKey{dataVersion: dv, gptmeEvidence: gptmeEvKey}
+		pool := poolByKey[pk]
 		if pool == nil {
-			pool = &reconcilePool{dataVersion: dv}
-			poolByDV[dv] = pool
+			pool = &reconcilePool{dataVersion: dv, gptmeEvidence: gptmeEv}
+			poolByKey[pk] = pool
 			pools = append(pools, pool)
 		}
 		eventOrds := make(map[int]bool, len(events))
@@ -982,6 +1210,28 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 	var liveAgent string
 	var liveDV int
 	var liveEvents []UsageEvent
+	var livePlan *SessionPlanUsage
+	var liveGptmeEvidence GptmeTimestampEvidence
+	var liveGptmeEvidenceRaw string
+	loadedPersistedGptmeEvidence := false
+	loadPersistedGptmeEvidence := func() (GptmeTimestampEvidence, string, error) {
+		if !loadedPersistedGptmeEvidence {
+			loadedPersistedGptmeEvidence = true
+			ev, err := LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveID)
+			if err != nil {
+				return GptmeTimestampEvidence{}, "", err
+			}
+			liveGptmeEvidence = ev
+			if ev.Known {
+				raw, err := encodeGptmeTimestampEvidenceJSON(ev)
+				if err != nil {
+					return GptmeTimestampEvidence{}, "", err
+				}
+				liveGptmeEvidenceRaw = raw
+			}
+		}
+		return liveGptmeEvidence, liveGptmeEvidenceRaw, nil
+	}
 	hasActiveLive := false
 	err = tx.QueryRowContext(ctx, `
 		SELECT agent, data_version
@@ -1001,23 +1251,38 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		if err != nil {
 			return nil, fmt.Errorf("reading live usage events %s: %w", liveID, err)
 		}
+		livePlan, err = SessionPlanUsageWithQuerier(ctx, tx, liveID)
+		if err != nil {
+			return nil, fmt.Errorf("reading live plan usage %s: %w", liveID, err)
+		}
+		var poolGptmeEv GptmeTimestampEvidence
+		var poolGptmeRaw string
+		if liveAgent == string(parser.AgentGptme) && liveDV >= 262 {
+			poolGptmeEv, poolGptmeRaw, err = loadPersistedGptmeEvidence()
+			if err != nil {
+				return nil, err
+			}
+		}
 		liveSynth := computeUndatedTurnIdentities(liveID, archiveSalt, liveMsgs)
-		addToPool(liveDV, liveMsgs, liveSynth, liveEvents)
+		addToPool(liveDV, poolGptmeEv, poolGptmeRaw, liveMsgs, liveSynth, liveEvents)
 	}
 
 	type activeCopy struct {
-		id              string
-		sess            Session
-		curMsgs         []Message
-		curEvents       []UsageEvent
-		origMsgs        []Message
-		origSynth       []undatedTurnIDs
-		origEvents      []UsageEvent
-		origSess        Session
-		hasProviderCost bool
+		id                   string
+		sess                 Session
+		curMsgs              []Message
+		curEvents            []UsageEvent
+		curPlan              *SessionPlanUsage
+		origMsgs             []Message
+		origSynth            []undatedTurnIDs
+		origEvents           []UsageEvent
+		origPlan             *SessionPlanUsage
+		origSess             Session
+		origGptmeEvidence    GptmeTimestampEvidence
+		origGptmeEvidenceRaw string
+		hasProviderCost      bool
 	}
 	copies := make([]activeCopy, 0, len(copyIDs))
-	hasGptme := liveAgent == string(parser.AgentGptme)
 	for _, copyID := range copyIDs {
 		var copySess Session
 		err := tx.QueryRowContext(ctx, `
@@ -1044,12 +1309,28 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		if err != nil {
 			return nil, fmt.Errorf("reading usage events for copy %s: %w", copyID, err)
 		}
+		curPlan, err := SessionPlanUsageWithQuerier(ctx, tx, copyID)
+		if err != nil {
+			return nil, fmt.Errorf("reading plan usage for copy %s: %w", copyID, err)
+		}
 		prov, hasProv, err := loadReplacedCopyProvenanceTx(ctx, tx, copyID)
 		if err != nil {
 			return nil, err
 		}
 		if !hasProv {
-			prov = buildReplacedCopyProvenance(liveID, copySess, curMsgs, curEvents)
+			var legacyGptmeEv GptmeTimestampEvidence
+			if copySess.Agent == string(parser.AgentGptme) && copySess.DataVersion >= 262 {
+				legacyGptmeEv, _, err = loadPersistedGptmeEvidence()
+				if err != nil {
+					return nil, err
+				}
+			}
+			prov = buildReplacedCopyProvenance(liveID, copySess, curMsgs, curEvents, curPlan, legacyGptmeEv)
+			if err := saveReplacedCopyProvenanceTx(ctx, tx, copyID, prov); err != nil {
+				return nil, err
+			}
+		} else if prov.PlanUsage == nil && curPlan != nil {
+			prov.PlanUsage = cloneSessionPlanUsage(curPlan)
 			if err := saveReplacedCopyProvenanceTx(ctx, tx, copyID, prov); err != nil {
 				return nil, err
 			}
@@ -1058,6 +1339,20 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		origMsgs := applyReplacedCopyProvenanceMessages(curMsgs, prov)
 		origSynth := computeUndatedTurnIdentities(liveID, archiveSalt, origMsgs)
 		origEvents := prov.usageEvents(copyID)
+		origPlan := cloneSessionPlanUsage(prov.PlanUsage)
+		var origGptmeEv GptmeTimestampEvidence
+		origGptmeRaw := prov.GptmeEvidence
+		if origGptmeRaw != "" {
+			origGptmeEv, err = decodeGptmeTimestampEvidenceJSON(origGptmeRaw)
+			if err != nil {
+				return nil, fmt.Errorf("decoding gptme timestamp evidence for copy %s: %w", copyID, err)
+			}
+		} else if copySess.Agent == string(parser.AgentGptme) && copySess.DataVersion >= 262 {
+			origGptmeEv, origGptmeRaw, err = loadPersistedGptmeEvidence()
+			if err != nil {
+				return nil, err
+			}
+		}
 		origSess := copySess
 		origSess.TotalOutputTokens = prov.TotalOutputTokens
 		origSess.HasTotalOutputTokens = prov.HasTotalOutputTokens
@@ -1070,19 +1365,20 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 				break
 			}
 		}
-		if copySess.Agent == string(parser.AgentGptme) {
-			hasGptme = true
-		}
 		copies = append(copies, activeCopy{
-			id:              copyID,
-			sess:            copySess,
-			curMsgs:         curMsgs,
-			curEvents:       curEvents,
-			origMsgs:        origMsgs,
-			origSynth:       origSynth,
-			origEvents:      origEvents,
-			origSess:        origSess,
-			hasProviderCost: hasProviderCost,
+			id:                   copyID,
+			sess:                 copySess,
+			curMsgs:              curMsgs,
+			curEvents:            curEvents,
+			curPlan:              curPlan,
+			origMsgs:             origMsgs,
+			origSynth:            origSynth,
+			origEvents:           origEvents,
+			origPlan:             origPlan,
+			origSess:             origSess,
+			origGptmeEvidence:    origGptmeEv,
+			origGptmeEvidenceRaw: origGptmeRaw,
+			hasProviderCost:      hasProviderCost,
 		})
 	}
 	if len(copies) == 0 {
@@ -1105,13 +1401,6 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 		return cmp.Compare(b.id, a.id)
 	})
 
-	var gptmeEvidence GptmeTimestampEvidence
-	if hasGptme {
-		gptmeEvidence, err = LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveID)
-		if err != nil {
-			return nil, err
-		}
-	}
 	usageTurnAliases, err := LoadUsageTurnAliasesTx(ctx, tx, liveID)
 	if err != nil {
 		return nil, err
@@ -1134,6 +1423,7 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 	}
 
 	omitContent := db.UsageOnlyStorage()
+	higherPriorityHasPlan := hasActiveLive && livePlan != nil
 	var changed []string
 	for ci := range copies {
 		cp := &copies[ci]
@@ -1160,11 +1450,19 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 			}
 		}
 		for _, pool := range pools {
+			var migEvidence GptmeTimestampEvidence
+			if copySess.Agent == string(parser.AgentGptme) {
+				if copySess.DataVersion < 262 && pool.dataVersion >= 262 {
+					migEvidence = pool.gptmeEvidence
+				} else if copySess.DataVersion >= 262 && pool.dataVersion < 262 {
+					migEvidence = cp.origGptmeEvidence
+				}
+			}
 			mig := usageMigrationContext{
 				agent:            copySess.Agent,
 				priorDataVersion: copySess.DataVersion,
 				liveDataVersion:  pool.dataVersion,
-				gptmeEvidence:    gptmeEvidence,
+				gptmeEvidence:    migEvidence,
 				archiveSalt:      archiveSalt,
 				usageTurnAliases: usageTurnAliases,
 			}
@@ -1183,6 +1481,14 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 				anyEventDropped = true
 			}
 		}
+
+		var desiredPlan *SessionPlanUsage
+		if cp.origPlan != nil && !higherPriorityHasPlan {
+			if len(desiredEvents) > 0 || len(origEvents) == 0 || cp.origPlan.UncapturedTurns > 0 {
+				desiredPlan = cp.origPlan
+			}
+		}
+		planChanged := !sessionPlanUsageEqual(cp.curPlan, desiredPlan)
 
 		var desiredOut int
 		var desiredHasOut bool
@@ -1254,7 +1560,14 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 				return nil, fmt.Errorf("reconciling usage events for %s: %w", copyID, err)
 			}
 		}
-		if msgChanged || eventsChanged || totalsChanged {
+		if planChanged {
+			if err := ReplaceSessionPlanUsageTx(
+				ContextTransaction{Ctx: ctx, Tx: tx}, copyID, desiredPlan, true,
+			); err != nil {
+				return nil, fmt.Errorf("reconciling plan usage for %s: %w", copyID, err)
+			}
+		}
+		if msgChanged || eventsChanged || totalsChanged || planChanged {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE sessions
 				SET total_output_tokens = ?,
@@ -1273,7 +1586,8 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 			changed = append(changed, copyID)
 		}
 
-		addToPool(copySess.DataVersion, desiredMsgs, origSynth, desiredEvents)
+		higherPriorityHasPlan = higherPriorityHasPlan || desiredPlan != nil
+		addToPool(copySess.DataVersion, cp.origGptmeEvidence, cp.origGptmeEvidenceRaw, desiredMsgs, origSynth, desiredEvents)
 	}
 	return changed, nil
 }
@@ -1522,11 +1836,9 @@ func (m usageMigrationContext) isGptmeTimezoneUpgrade() bool {
 func (m usageMigrationContext) matchesGptmeTimezone(role, priorTS, liveTS, priorContent, liveContent string) bool {
 	switch m.gptmeTimezoneDirection() {
 	case 1:
-		return m.gptmeEvidence.AllowsConvertedTo(role, liveTS, liveContent, m.archiveSalt) &&
-			gptmePre262MatchesLiveTimestamp(priorTS, liveTS)
+		return m.gptmeEvidence.MatchesConvertedPair(role, priorTS, liveTS, liveContent, m.archiveSalt)
 	case -1:
-		return m.gptmeEvidence.AllowsConvertedTo(role, priorTS, priorContent, m.archiveSalt) &&
-			gptmePre262MatchesLiveTimestamp(liveTS, priorTS)
+		return m.gptmeEvidence.MatchesConvertedPair(role, liveTS, priorTS, priorContent, m.archiveSalt)
 	default:
 		return false
 	}
@@ -1691,14 +2003,6 @@ func (a hermesTokenTuple) total() int {
 	return a.in + a.out + a.cacheCreate + a.cacheRead + a.reasoning
 }
 
-func (a hermesTokenTuple) ge(b hermesTokenTuple) bool {
-	return a.in >= b.in && a.out >= b.out && a.cacheCreate >= b.cacheCreate && a.cacheRead >= b.cacheRead && a.reasoning >= b.reasoning
-}
-
-func (a hermesTokenTuple) gt(b hermesTokenTuple) bool {
-	return a.ge(b) && (a.in > b.in || a.out > b.out || a.cacheCreate > b.cacheCreate || a.cacheRead > b.cacheRead || a.reasoning > b.reasoning)
-}
-
 type hermesPrimaryProfile struct {
 	isLive            bool
 	rank              int
@@ -1741,11 +2045,11 @@ func hermesPrimaryWinner(agent string, members []hermesFamilyMember) (hermesPrim
 	var best hermesPrimaryProfile
 	found := false
 	better := func(a, b hermesPrimaryProfile) bool {
-		if a.totalTokens != b.totalTokens {
-			return a.totalTokens > b.totalTokens
-		}
 		if a.isLive != b.isLive {
 			return a.isLive
+		}
+		if a.totalTokens != b.totalTokens {
+			return a.totalTokens > b.totalTokens
 		}
 		if a.hasLedger != b.hasLedger {
 			return a.hasLedger
@@ -1781,11 +2085,13 @@ func hermesAuxEventDominatedByMember(
 		if strings.TrimPrefix(o.DedupKey, "legacy:") != evKey {
 			continue
 		}
-		oTok := hermesTokensOf(o)
-		if !oTok.ge(evTok) {
-			continue
+		if other.isLive {
+			// Active live is authoritative for this exact background route key,
+			// even if its cumulative total was corrected downward.
+			return true
 		}
-		if other.isLive || oTok.gt(evTok) || other.rank < selfRank {
+		oTok := hermesTokensOf(o)
+		if oTok.total() > evTok.total() || (oTok.total() == evTok.total() && other.rank < selfRank) {
 			return true
 		}
 	}
@@ -1883,14 +2189,27 @@ func isGrokMigratedKeyPair(priorKey, liveKey string) bool {
 	return isGrokTurnNumberKey(pTurn) != isGrokTurnNumberKey(lTurn)
 }
 
+func isForgeSummaryUsageEvent(agent string, ev UsageEvent) bool {
+	return agent == string(parser.AgentForge) &&
+		ev.Source == "session" &&
+		strings.HasPrefix(strings.TrimPrefix(ev.DedupKey, "legacy:"), "forge:summary:")
+}
+
 func makeUsageEventValueKey(ev UsageEvent, mig usageMigrationContext, includeTimestamp bool) usageEventValueKey {
 	ts := ""
 	if includeTimestamp {
 		ts = ev.OccurredAt
 	}
+	model := mig.normalizeModel(ev.Model)
+	if isForgeSummaryUsageEvent(mig.agent, ev) {
+		// Forge derives a compaction summary event's model from the adjacent
+		// assistant reply, so switching that reply's model changes ev.Model on
+		// the same unchanged forge:summary:<N> event.
+		model = ""
+	}
 	k := usageEventValueKey{
 		source:        ev.Source,
-		model:         mig.normalizeModel(ev.Model),
+		model:         model,
 		providerID:    ev.ProviderID,
 		input:         ev.InputTokens,
 		output:        ev.OutputTokens,

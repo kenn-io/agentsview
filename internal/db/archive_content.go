@@ -125,14 +125,39 @@ func UsageTurnIdentityKeyFromPrefix(sessionID string, prefixDigest [sha256.Size]
 	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, mac.Sum(nil))
 }
 
-// UsageTurnContentDigest returns a keyed HMAC-SHA256 digest of a message's
-// non-thinking text and tool-call IDs so usage-only compaction can verify
-// whether a post-compaction reply matches an archived reply without storing
-// message text.
-func UsageTurnContentDigest(sessionID string, m Message, salt string) string {
-	if salt == "" {
+func needsUsageTurnIdentity(sid string, m Message) bool {
+	if m.Role != "assistant" || m.SourceUUID != "" || m.Content == "" {
+		return false
+	}
+	return m.Timestamp == "" || strings.HasPrefix(sid, "forge:")
+}
+
+func precedingUserPrompts(messages []Message, idx int) []string {
+	var rev []string
+	for i := idx - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.IsCompactBoundary || m.Role == "assistant" {
+			break
+		}
+		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || m.Role != "user" {
+			continue
+		}
+		rev = append(rev, strings.TrimSpace(SanitizeUTF8(m.Content)))
+	}
+	slices.Reverse(rev)
+	return rev
+}
+
+// UsageTurnContentDigestAt returns a keyed HMAC-SHA256 digest of a message's
+// preceding user prompts, non-thinking text, and tool-call IDs so usage-only
+// compaction verifies whether a post-compaction reply belongs to the same turn
+// as an archived reply without storing message text.
+func UsageTurnContentDigestAt(sessionID string, messages []Message, idx int, salt string) string {
+	if salt == "" || idx < 0 || idx >= len(messages) {
 		return ""
 	}
+	m := messages[idx]
 	text := SanitizeUTF8(m.Content)
 	if m.HasThinking {
 		text = strings.TrimPrefix(text, "[Thinking]\n"+SanitizeUTF8(m.ThinkingText)+"\n[/Thinking]")
@@ -141,18 +166,29 @@ func UsageTurnContentDigest(sessionID string, m Message, salt string) string {
 	if text == "" && len(m.ToolCalls) == 0 {
 		return ""
 	}
+	prompts := precedingUserPrompts(messages, idx)
 	mac := hmac.New(sha256.New, []byte(salt))
-	mac.Write([]byte("usage-turn-content-v1\x00"))
+	mac.Write([]byte("usage-turn-content-v2\x00"))
 	mac.Write([]byte(sessionID))
 	mac.Write([]byte{0})
 	mac.Write([]byte(m.Role))
-	mac.Write([]byte{0})
+	for _, p := range prompts {
+		mac.Write([]byte("\x00u:"))
+		mac.Write([]byte(p))
+	}
+	mac.Write([]byte("\x00r:"))
 	mac.Write([]byte(text))
 	for _, call := range m.ToolCalls {
 		mac.Write([]byte{0})
 		mac.Write([]byte(call.ToolUseID))
 	}
 	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+// UsageTurnContentDigest returns a keyed HMAC-SHA256 digest of a single
+// message's non-thinking text and tool-call IDs.
+func UsageTurnContentDigest(sessionID string, m Message, salt string) string {
+	return UsageTurnContentDigestAt(sessionID, []Message{m}, 0, salt)
 }
 
 // CollectUsageTurnDigests computes usage-turn content digests for assistant
@@ -162,11 +198,11 @@ func CollectUsageTurnDigests(messages []Message, sessionID, salt string) map[str
 		return nil
 	}
 	var digests map[string]string
-	for _, m := range messages {
+	for i, m := range messages {
 		if !IsUsageTurnIdentity(m.SourceUUID) || m.Role != "assistant" {
 			continue
 		}
-		d := UsageTurnContentDigest(cmp.Or(sessionID, m.SessionID), m, salt)
+		d := UsageTurnContentDigestAt(cmp.Or(sessionID, m.SessionID), messages, i, salt)
 		if d == "" {
 			continue
 		}
@@ -179,7 +215,8 @@ func CollectUsageTurnDigests(messages []Message, sessionID, salt string) map[str
 }
 
 // PrepareUsageTurnIdentities returns messages with opaque archive-scoped turn
-// identities assigned to undated, UUID-less ordinary assistant messages before
+// identities assigned to UUID-less ordinary assistant messages (undated for all
+// agents, and dated for Forge where compaction can repeat timestamps) before
 // usage-only projection clears text.
 func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Message {
 	if salt == "" || len(messages) == 0 {
@@ -188,7 +225,7 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 	needsAny := false
 	for _, m := range messages {
 		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
-		if ordinary && m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
+		if ordinary && needsUsageTurnIdentity(cmp.Or(sessionID, m.SessionID), m) {
 			needsAny = true
 			break
 		}
@@ -213,8 +250,8 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
 			continue
 		}
-		if m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
-			sid := cmp.Or(sessionID, m.SessionID)
+		sid := cmp.Or(sessionID, m.SessionID)
+		if needsUsageTurnIdentity(sid, *m) {
 			m.SourceUUID = UsageTurnIdentityKeyFromPrefix(sid, prefix.Digest(), m.Role, m.Content, salt)
 		}
 		prefix.Append(m.Role, m.Content)

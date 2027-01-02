@@ -3979,6 +3979,9 @@ func (db *DB) deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, ar
 	if err != nil {
 		return 0, nil, err
 	}
+	if err := PruneOrphanedReconciliationMetadataTx(ctx, tx, affectedFamilies); err != nil {
+		return 0, nil, err
+	}
 	return n, reconciled, nil
 }
 

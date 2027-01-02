@@ -259,7 +259,7 @@ func (w *Writer) reconcileProviderHistoryContext(
 		}
 		if stored != nil {
 			var usageTurnDigests map[string]string
-			if agent == parser.AgentForge && options.ArchiveContent.UsageOnly() {
+			if agent == parser.AgentForge {
 				if reader, ok := store.(interface {
 					LoadUsageTurnDigests(context.Context, string) (map[string]string, error)
 				}); ok {

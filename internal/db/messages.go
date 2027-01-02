@@ -1939,6 +1939,26 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	lockWait = time.Since(t)
 	defer db.Mu.Unlock()
 
+	var priorPinSrc *Session
+	if from := update.ReplaceFromOrdinal; from != nil {
+		var hasTailPin int
+		if err := db.Reader().QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM pinned_messages WHERE session_id = ? AND ordinal >= ?)`,
+			sessionID, *from,
+		).Scan(&hasTailPin); err != nil {
+			return false, fmt.Errorf("checking pinned messages in replaced tail for %s: %w", sessionID, err)
+		}
+		if hasTailPin != 0 {
+			src, err := db.GetArtifactExportSession(ctx, sessionID)
+			if err != nil {
+				return false, fmt.Errorf("reading session %s before incremental replace: %w", sessionID, err)
+			}
+			if src != nil && src.DeletedAt == nil {
+				priorPinSrc = src
+			}
+		}
+	}
+
 	// Keep image publication and the commit under the same lock as expiry.
 	rawMessages, _ := db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	msgs = db.messagesForStorage(ctx, rawMessages)
@@ -1956,6 +1976,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 
 	var replaced *messageRangeTotals
+	var priorPinCopy sessionCopyData
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if len(update.PRLinks) != 0 {
 		if err := appendStructuredPRLinksTx(tx, sessionID, update.PRLinks); err != nil {
@@ -1963,6 +1984,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if from := update.ReplaceFromOrdinal; from != nil {
+		if priorPinSrc != nil {
+			if _, err := priorPinCopy.read(ctx, tx, sessionID); err != nil {
+				return false, err
+			}
+			priorPinCopy.pins, err = savePinsTx(tx, sessionID, nil)
+			if err != nil {
+				return false, err
+			}
+			priorPinCopy.pins = slices.DeleteFunc(priorPinCopy.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+		}
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
 		}
@@ -2112,6 +2143,27 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 	}
+	var lostPinCopyID string
+	if priorPinSrc != nil && len(priorPinCopy.pins) > 0 {
+		var restored int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`,
+			sessionID,
+		).Scan(&restored); err != nil {
+			return false, fmt.Errorf("counting restored incremental pins for %s: %w", sessionID, err)
+		}
+		if restored < len(priorPinCopy.pins) {
+			lostPinCopyID, err = db.writeTrashedSessionCopyTx(
+				ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, *priorPinSrc, priorPinCopy, &pendingRecallRevocations,
+			)
+			if err != nil {
+				return false, err
+			}
+			if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{sessionID, lostPinCopyID}); err != nil {
+				return false, err
+			}
+		}
+	}
 	var reconciledCopies []string
 	isCopy, err := isReplacedSessionCopyTx(ctx, tx, sessionID)
 	if err != nil {
@@ -2128,6 +2180,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	pendingRecallRevocations.Flush()
 	usageChanged := append([]string{sessionID}, reconciledCopies...)
+	if lostPinCopyID != "" {
+		usageChanged = append(usageChanged, lostPinCopyID)
+	}
 	db.NotifyUsageSessions(usageChanged)
 	return signalsMaintained, nil
 }
@@ -3650,8 +3705,8 @@ func ComputeCompactedArchiveTurnAliases(messages []Message, sessionID, salt stri
 		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
 			continue
 		}
-		if sawCompact && m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
-			sid := cmp.Or(sessionID, m.SessionID)
+		sid := cmp.Or(sessionID, m.SessionID)
+		if sawCompact && needsUsageTurnIdentity(sid, m) {
 			postKey := UsageTurnIdentityKeyFromPrefix(sid, prefix.Digest(), m.Role, m.Content, salt)
 			preKey := UsageTurnIdentityKeyFromPrefix(sid, continuous.Digest(), m.Role, m.Content, salt)
 			if IsUsageTurnIdentity(preKey) && IsUsageTurnIdentity(postKey) && preKey != postKey {
@@ -3666,14 +3721,18 @@ func ComputeCompactedArchiveTurnAliases(messages []Message, sessionID, salt stri
 
 // GptmeTimestampEvidence classifies canonical UTC timestamps observed while
 // parsing a gptme conversation.jsonl file by message role (and optionally by
-// salted message digest) so naive local wall-clock timestamps never leak onto
-// explicitly offset messages with different roles or content.
+// salted message digest) together with exact parse-time pre-v262 -> v262 UTC
+// conversion pairs so restoration does not depend on the current process
+// timezone and naive local wall-clock timestamps never leak onto explicitly
+// offset messages.
 type GptmeTimestampEvidence struct {
-	Known        bool
-	NaiveRole    map[string]bool
-	ExplicitRole map[string]bool
-	NaiveMsg     map[string]bool
-	ExplicitMsg  map[string]bool
+	Known         bool
+	NaiveRole     map[string]bool
+	ExplicitRole  map[string]bool
+	NaiveMsg      map[string]bool
+	ExplicitMsg   map[string]bool
+	NaivePairs    map[string]bool
+	NaiveMsgPairs map[string]bool
 }
 
 func gptmeEvidenceRoleKey(role, canonUTC string) string {
@@ -3692,6 +3751,29 @@ func gptmeEvidenceMsgKey(role, canonUTC, content, salt string) string {
 	mac.Write([]byte{0})
 	mac.Write([]byte(SanitizeUTF8(content)))
 	return fmt.Sprintf("%s\x00%s\x00%x", role, canonUTC, mac.Sum(nil)[:16])
+}
+
+func gptmeEvidencePairKey(role, pre262UTC, v262UTC string) string {
+	if role == "" || pre262UTC == "" || v262UTC == "" {
+		return ""
+	}
+	return role + "\x00" + pre262UTC + "\x00" + v262UTC
+}
+
+func gptmeEvidenceMsgPairKey(role, pre262UTC, v262UTC, content, salt string) string {
+	if role == "" || pre262UTC == "" || v262UTC == "" || content == "" || salt == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write([]byte("gptme-ts-pair-v1\x00"))
+	mac.Write([]byte(role))
+	mac.Write([]byte{0})
+	mac.Write([]byte(pre262UTC))
+	mac.Write([]byte{0})
+	mac.Write([]byte(v262UTC))
+	mac.Write([]byte{0})
+	mac.Write([]byte(SanitizeUTF8(content)))
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%x", role, pre262UTC, v262UTC, mac.Sum(nil)[:16])
 }
 
 // BuildGptmeTimestampEvidence converts parse-time gptme timestamp observations
@@ -3732,6 +3814,20 @@ func BuildGptmeTimestampEvidence(obs []parser.GptmeTimestampObservation, salt st
 				}
 				ev.NaiveMsg[mk] = true
 			}
+			if pre := canonicalTimestampKey(o.Pre262UTC); pre != "" {
+				if pk := gptmeEvidencePairKey(role, pre, canon); pk != "" {
+					if ev.NaivePairs == nil {
+						ev.NaivePairs = make(map[string]bool)
+					}
+					ev.NaivePairs[pk] = true
+				}
+				if mpk := gptmeEvidenceMsgPairKey(role, pre, canon, o.Content, salt); mpk != "" {
+					if ev.NaiveMsgPairs == nil {
+						ev.NaiveMsgPairs = make(map[string]bool)
+					}
+					ev.NaiveMsgPairs[mpk] = true
+				}
+			}
 		}
 	}
 	return ev
@@ -3744,11 +3840,13 @@ func (e GptmeTimestampEvidence) Merge(other GptmeTimestampEvidence) GptmeTimesta
 	}
 	if !e.Known {
 		return GptmeTimestampEvidence{
-			Known:        true,
-			NaiveRole:    maps.Clone(other.NaiveRole),
-			ExplicitRole: maps.Clone(other.ExplicitRole),
-			NaiveMsg:     maps.Clone(other.NaiveMsg),
-			ExplicitMsg:  maps.Clone(other.ExplicitMsg),
+			Known:         true,
+			NaiveRole:     maps.Clone(other.NaiveRole),
+			ExplicitRole:  maps.Clone(other.ExplicitRole),
+			NaiveMsg:      maps.Clone(other.NaiveMsg),
+			ExplicitMsg:   maps.Clone(other.ExplicitMsg),
+			NaivePairs:    maps.Clone(other.NaivePairs),
+			NaiveMsgPairs: maps.Clone(other.NaiveMsgPairs),
 		}
 	}
 	mergeMap := func(dst, src map[string]bool) map[string]bool {
@@ -3765,19 +3863,23 @@ func (e GptmeTimestampEvidence) Merge(other GptmeTimestampEvidence) GptmeTimesta
 		return out
 	}
 	return GptmeTimestampEvidence{
-		Known:        true,
-		NaiveRole:    mergeMap(e.NaiveRole, other.NaiveRole),
-		ExplicitRole: mergeMap(e.ExplicitRole, other.ExplicitRole),
-		NaiveMsg:     mergeMap(e.NaiveMsg, other.NaiveMsg),
-		ExplicitMsg:  mergeMap(e.ExplicitMsg, other.ExplicitMsg),
+		Known:         true,
+		NaiveRole:     mergeMap(e.NaiveRole, other.NaiveRole),
+		ExplicitRole:  mergeMap(e.ExplicitRole, other.ExplicitRole),
+		NaiveMsg:      mergeMap(e.NaiveMsg, other.NaiveMsg),
+		ExplicitMsg:   mergeMap(e.ExplicitMsg, other.ExplicitMsg),
+		NaivePairs:    mergeMap(e.NaivePairs, other.NaivePairs),
+		NaiveMsgPairs: mergeMap(e.NaiveMsgPairs, other.NaiveMsgPairs),
 	}
 }
 
 type persistedGptmeTimestampEvidence struct {
-	NaiveRole    []string `json:"naive_role,omitempty"`
-	ExplicitRole []string `json:"explicit_role,omitempty"`
-	NaiveMsg     []string `json:"naive_msg,omitempty"`
-	ExplicitMsg  []string `json:"explicit_msg,omitempty"`
+	NaiveRole     []string `json:"naive_role,omitempty"`
+	ExplicitRole  []string `json:"explicit_role,omitempty"`
+	NaiveMsg      []string `json:"naive_msg,omitempty"`
+	ExplicitMsg   []string `json:"explicit_msg,omitempty"`
+	NaivePairs    []string `json:"naive_pairs,omitempty"`
+	NaiveMsgPairs []string `json:"naive_msg_pairs,omitempty"`
 }
 
 func decodeGptmeTimestampEvidenceJSON(raw string) (GptmeTimestampEvidence, error) {
@@ -3800,15 +3902,19 @@ func decodeGptmeTimestampEvidenceJSON(raw string) (GptmeTimestampEvidence, error
 		}
 		return m
 	}
-	if len(doc.NaiveRole) == 0 && len(doc.ExplicitRole) == 0 && len(doc.NaiveMsg) == 0 && len(doc.ExplicitMsg) == 0 {
+	if len(doc.NaiveRole) == 0 && len(doc.ExplicitRole) == 0 &&
+		len(doc.NaiveMsg) == 0 && len(doc.ExplicitMsg) == 0 &&
+		len(doc.NaivePairs) == 0 && len(doc.NaiveMsgPairs) == 0 {
 		return GptmeTimestampEvidence{}, nil
 	}
 	return GptmeTimestampEvidence{
-		Known:        true,
-		NaiveRole:    toMap(doc.NaiveRole),
-		ExplicitRole: toMap(doc.ExplicitRole),
-		NaiveMsg:     toMap(doc.NaiveMsg),
-		ExplicitMsg:  toMap(doc.ExplicitMsg),
+		Known:         true,
+		NaiveRole:     toMap(doc.NaiveRole),
+		ExplicitRole:  toMap(doc.ExplicitRole),
+		NaiveMsg:      toMap(doc.NaiveMsg),
+		ExplicitMsg:   toMap(doc.ExplicitMsg),
+		NaivePairs:    toMap(doc.NaivePairs),
+		NaiveMsgPairs: toMap(doc.NaiveMsgPairs),
 	}, nil
 }
 
@@ -3825,10 +3931,12 @@ func encodeGptmeTimestampEvidenceJSON(e GptmeTimestampEvidence) (string, error) 
 		return out
 	}
 	doc := persistedGptmeTimestampEvidence{
-		NaiveRole:    toSlice(e.NaiveRole),
-		ExplicitRole: toSlice(e.ExplicitRole),
-		NaiveMsg:     toSlice(e.NaiveMsg),
-		ExplicitMsg:  toSlice(e.ExplicitMsg),
+		NaiveRole:     toSlice(e.NaiveRole),
+		ExplicitRole:  toSlice(e.ExplicitRole),
+		NaiveMsg:      toSlice(e.NaiveMsg),
+		ExplicitMsg:   toSlice(e.ExplicitMsg),
+		NaivePairs:    toSlice(e.NaivePairs),
+		NaiveMsgPairs: toSlice(e.NaiveMsgPairs),
 	}
 	encoded, err := json.Marshal(doc, json.Deterministic(true))
 	if err != nil {
@@ -3872,25 +3980,19 @@ func LoadPersistedGptmeTimestampEvidenceTx(ctx context.Context, tx *sql.Tx, live
 	return ev, nil
 }
 
-// SaveGptmeTimestampEvidenceTx merges observed gptme timestamp evidence into
-// archive_metadata for liveSessionID and returns the combined evidence.
+// SaveGptmeTimestampEvidenceTx records the current live gptme session's
+// parse-time timestamp evidence in archive_metadata. When observed.Known is
+// true it replaces the live session's previous evidence so overwritten naive
+// revisions never taint later explicit revisions; when observed.Known is false
+// it preserves and returns the existing persisted evidence.
 func SaveGptmeTimestampEvidenceTx(ctx context.Context, tx *sql.Tx, liveSessionID string, observed GptmeTimestampEvidence) (GptmeTimestampEvidence, error) {
-	persisted, err := LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveSessionID)
-	if err != nil {
-		return GptmeTimestampEvidence{}, err
+	if liveSessionID == "" {
+		return observed, nil
 	}
-	merged := persisted.Merge(observed)
-	if !merged.Known || liveSessionID == "" {
-		return merged, nil
+	if !observed.Known {
+		return LoadPersistedGptmeTimestampEvidenceTx(ctx, tx, liveSessionID)
 	}
-	if persisted.Known &&
-		len(merged.NaiveRole) == len(persisted.NaiveRole) &&
-		len(merged.ExplicitRole) == len(persisted.ExplicitRole) &&
-		len(merged.NaiveMsg) == len(persisted.NaiveMsg) &&
-		len(merged.ExplicitMsg) == len(persisted.ExplicitMsg) {
-		return merged, nil
-	}
-	encoded, err := encodeGptmeTimestampEvidenceJSON(merged)
+	encoded, err := encodeGptmeTimestampEvidenceJSON(observed)
 	if err != nil {
 		return GptmeTimestampEvidence{}, fmt.Errorf("marshaling gptme timestamp evidence for %s: %w", liveSessionID, err)
 	}
@@ -3904,7 +4006,7 @@ func SaveGptmeTimestampEvidenceTx(ctx context.Context, tx *sql.Tx, liveSessionID
 	); err != nil {
 		return GptmeTimestampEvidence{}, fmt.Errorf("saving gptme timestamp evidence for %s: %w", liveSessionID, err)
 	}
-	return merged, nil
+	return observed, nil
 }
 
 // Classify reports whether evidence observed a naive local timestamp and/or an
@@ -3938,11 +4040,44 @@ func (e GptmeTimestampEvidence) AllowsConvertedTo(role, v262TS, content, salt st
 	return hasNaive
 }
 
+// MatchesConvertedPair reports whether priorTS (pre-v262 wall-clock rendered as
+// UTC) converts to v262TS according to the parse-time timezone evidence. When
+// parse-time conversion pairs are persisted, it does not depend on the current
+// process time.Local.
+func (e GptmeTimestampEvidence) MatchesConvertedPair(role, priorTS, v262TS, content, salt string) bool {
+	if priorTS == "" || v262TS == "" || canonicalTimestampKey(priorTS) == canonicalTimestampKey(v262TS) {
+		return false
+	}
+	if !e.Known {
+		return gptmePre262MatchesLiveTimestamp(priorTS, v262TS)
+	}
+	if !e.AllowsConvertedTo(role, v262TS, content, salt) {
+		return false
+	}
+	canonPrior := canonicalTimestampKey(priorTS)
+	canonV262 := canonicalTimestampKey(v262TS)
+	if len(e.NaivePairs) > 0 || len(e.NaiveMsgPairs) > 0 {
+		if mpk := gptmeEvidenceMsgPairKey(role, canonPrior, canonV262, content, salt); mpk != "" {
+			if e.NaiveMsgPairs[mpk] {
+				return true
+			}
+			// If message-scoped evidence exists for this message at v262TS,
+			// require a message-scoped pair match rather than falling back to
+			// another message's role-level pair.
+			if mk := gptmeEvidenceMsgKey(role, canonV262, content, salt); mk != "" && (e.NaiveMsg[mk] || e.ExplicitMsg[mk]) {
+				return false
+			}
+		}
+		return e.NaivePairs[gptmeEvidencePairKey(role, canonPrior, canonV262)]
+	}
+	return gptmePre262MatchesLiveTimestamp(priorTS, v262TS)
+}
+
 // AllowsRawMatch reports whether a pre-v262 timestamp may match a v262+
-// timestamp by raw UTC equality. When time.Local has a non-zero offset at
-// v262TS and evidence proves the v262+ message originated only from a naive
-// local timestamp, v261 would have stored a different UTC value, so raw
-// equality is a timezone-offset collision (e.g., UTC+4 naive 10:00 vs 14:00).
+// timestamp by raw UTC equality. When the parse-time offset was non-zero and
+// evidence proves the v262+ message originated only from a naive local
+// timestamp, v261 would have stored a different UTC value, so raw equality is a
+// timezone-offset collision (e.g., UTC+4 naive 10:00 vs 14:00).
 func (e GptmeTimestampEvidence) AllowsRawMatch(role, v262TS, content, salt string) bool {
 	if !e.Known || v262TS == "" {
 		return true
@@ -3950,6 +4085,18 @@ func (e GptmeTimestampEvidence) AllowsRawMatch(role, v262TS, content, salt strin
 	hasNaive, hasExplicit := e.Classify(role, v262TS, content, salt)
 	if !hasNaive || hasExplicit {
 		return true
+	}
+	canon := canonicalTimestampKey(v262TS)
+	if len(e.NaivePairs) > 0 || len(e.NaiveMsgPairs) > 0 {
+		if mpk := gptmeEvidenceMsgPairKey(role, canon, canon, content, salt); mpk != "" {
+			if e.NaiveMsgPairs[mpk] {
+				return true
+			}
+			if mk := gptmeEvidenceMsgKey(role, canon, content, salt); mk != "" && e.NaiveMsg[mk] {
+				return false
+			}
+		}
+		return e.NaivePairs[gptmeEvidencePairKey(role, canon, canon)]
 	}
 	return !gptmeHasNonZeroLocalOffset(v262TS)
 }
@@ -4230,8 +4377,48 @@ func matchGptmeTimezoneUpgradePin(
 			return nil
 		}
 		return filterAvail(ck, func(m Message) bool {
-			return evidence.AllowsConvertedTo(m.Role, ck, m.Content, archiveSalt)
+			return evidence.MatchesConvertedPair(m.Role, k, ck, m.Content, archiveSalt)
 		})
+	}
+
+	buildPrevPromptMap := func(msgs []Message) map[int]string {
+		out := make(map[int]string, len(msgs))
+		lastPrompt := ""
+		for _, m := range msgs {
+			if m.Role == "user" && ordinaryMessage(m) {
+				lastPrompt = strings.TrimSpace(SanitizeUTF8(m.Content))
+			} else {
+				out[m.Ordinal] = lastPrompt
+			}
+		}
+		return out
+	}
+	var oldPrevPrompt, newPrevPrompt map[int]string
+	if !ignoreContent {
+		oldPrevPrompt = buildPrevPromptMap(oldMsgs)
+		newPrevPrompt = buildPrevPromptMap(newMsgs)
+	}
+	bucketPromptsMatch := func(oldOrds []int, cand []Message) bool {
+		if len(oldOrds) == 0 || len(oldOrds) != len(cand) {
+			return false
+		}
+		for i, ord := range oldOrds {
+			if oldPrevPrompt[ord] != newPrevPrompt[cand[i].Ordinal] {
+				return false
+			}
+		}
+		return true
+	}
+	bucketOrdinalsMatch := func(oldOrds []int, cand []Message) bool {
+		if len(oldOrds) == 0 || len(oldOrds) != len(cand) {
+			return false
+		}
+		for i, ord := range oldOrds {
+			if ord != cand[i].Ordinal {
+				return false
+			}
+		}
+		return true
 	}
 
 	resolved := make(map[string][]Message, len(oldKeys))
@@ -4309,11 +4496,11 @@ func matchGptmeTimezoneUpgradePin(
 		}
 	}
 
-	// Phase 2.5: when source evidence proves the converted target came from a
-	// naive local timestamp and no explicit-offset message of this role exists
-	// at the raw UTC instant, prefer the verified conversion over an appended
-	// naive reply whose converted UTC happens to equal the old raw key (e.g.,
-	// UTC+4 10:00:01 -> 06:00:01Z plus appended 14:00:01 -> 10:00:01Z).
+	// Phase 2.5: when both a verified naive-converted candidate and a raw
+	// candidate exist, disambiguate using preceding prompt context (in full
+	// mode) or preserved ordinal (in usage-only mode), and prefer verified
+	// conversions when no explicit-offset message of this role exists at the
+	// raw UTC instant.
 	if evidence.Known {
 		for {
 			progressed := false
@@ -4325,13 +4512,43 @@ func matchGptmeTimezoneUpgradePin(
 				if ck == "" {
 					continue
 				}
+				oldOrds := oldBuckets[k]
+				oldN := len(oldOrds)
+				cAvail := convAvail(k)
+				if len(cAvail) == 0 {
+					continue
+				}
+				rAvail := rawAvail(k)
+				if len(rAvail) > 0 && len(cAvail) == oldN {
+					var convMatchesCtx, rawMatchesCtx bool
+					if !ignoreContent {
+						convMatchesCtx = bucketPromptsMatch(oldOrds, cAvail)
+						rawMatchesCtx = bucketPromptsMatch(oldOrds, rAvail)
+					} else {
+						convMatchesCtx = bucketOrdinalsMatch(oldOrds, cAvail)
+						rawMatchesCtx = bucketOrdinalsMatch(oldOrds, rAvail)
+					}
+					if convMatchesCtx && !rawMatchesCtx {
+						resolved[k] = cAvail
+						consumeFromSlot(ck, cAvail)
+						done[k] = true
+						progressed = true
+						continue
+					}
+					if rawMatchesCtx && !convMatchesCtx {
+						resolved[k] = rAvail
+						consumeFromSlot(k, rAvail)
+						done[k] = true
+						progressed = true
+						continue
+					}
+				}
 				avail := filterAvail(ck, func(m Message) bool {
 					return evidence.PrefersConverted(m.Role, k, ck, m.Content, archiveSalt)
 				})
 				if len(avail) == 0 {
 					continue
 				}
-				oldN := len(oldBuckets[k])
 				if len(avail) == oldN {
 					resolved[k] = avail
 					consumeFromSlot(ck, avail)

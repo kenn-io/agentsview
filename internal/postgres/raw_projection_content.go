@@ -306,7 +306,8 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||
 				(v.Type() == reflect.TypeFor[db.Session]() && f.Name == "GroupKey" && v.Field(i).IsZero()) ||
 				(v.Type() == reflect.TypeFor[ingest.PreparedSession]() &&
-					(f.Name == "PlanUsage" || f.Name == "SessionTotal") && v.Field(i).IsZero()) {
+					(f.Name == "UsageTurnDigests" ||
+						((f.Name == "PlanUsage" || f.Name == "SessionTotal") && v.Field(i).IsZero()))) {
 				continue
 			}
 			// Preserve the original revision and pin key for messages without skills.

@@ -1796,10 +1796,12 @@ type CodexMessageOrigin struct {
 }
 
 // GptmeTimestampObservation records whether one emitted gptme message line
-// carried a naive local wall-clock timestamp or an explicit timezone offset.
+// carried a naive local wall-clock timestamp or an explicit timezone offset,
+// along with the exact pre-v262 UTC wall-clock rendering when naive.
 type GptmeTimestampObservation struct {
 	Role       RoleType
 	UTC        string
+	Pre262UTC  string
 	Content    string
 	IsExplicit bool
 }

@@ -74,7 +74,7 @@ func (p *gptmeProvider) parseSession(
 		}
 		rawTS := gjson.Get(line, "timestamp").Str
 		ts := parser.ParseHermesTimestamp(strings.Replace(rawTS, " ", "T", 1))
-		obsUTC, obsExplicit, obsOK := classifyGptmeTimestamp(rawTS)
+		obsUTC, obsPre262UTC, obsExplicit, obsOK := classifyGptmeTimestamp(rawTS)
 		if !ts.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = ts
@@ -116,6 +116,7 @@ func (p *gptmeProvider) parseSession(
 				tsObs = append(tsObs, parser.GptmeTimestampObservation{
 					Role:       parser.RoleUser,
 					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
 					Content:    content,
 					IsExplicit: obsExplicit,
 				})
@@ -154,6 +155,7 @@ func (p *gptmeProvider) parseSession(
 				tsObs = append(tsObs, parser.GptmeTimestampObservation{
 					Role:       parser.RoleAssistant,
 					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
 					Content:    content,
 					IsExplicit: obsExplicit,
 				})
@@ -187,6 +189,7 @@ func (p *gptmeProvider) parseSession(
 				tsObs = append(tsObs, parser.GptmeTimestampObservation{
 					Role:       parser.RoleAssistant,
 					UTC:        obsUTC,
+					Pre262UTC:  obsPre262UTC,
 					Content:    content,
 					IsExplicit: obsExplicit,
 				})
@@ -232,21 +235,23 @@ func (p *gptmeProvider) parseSession(
 	return sess, messages, events, nil
 }
 
-func classifyGptmeTimestamp(rawTS string) (utcTS string, isExplicit, ok bool) {
+func classifyGptmeTimestamp(rawTS string) (utcTS, pre262UTC string, isExplicit, ok bool) {
 	if rawTS == "" {
-		return "", false, false
+		return "", "", false, false
 	}
 	s := strings.Replace(rawTS, " ", "T", 1)
 	if t, err := time.ParseInLocation("2006-01-02T15:04:05.999999", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
-		return t.UTC().Format(time.RFC3339Nano), false, true
+		pre := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		return t.UTC().Format(time.RFC3339Nano), pre.Format(time.RFC3339Nano), false, true
 	}
 	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t.UTC().Format(time.RFC3339Nano), true, true
+		return t.UTC().Format(time.RFC3339Nano), "", true, true
 	}
 	if t, err := time.ParseInLocation("2006-01-02T15:04:05", s, time.Local); err == nil { //nolint:forbidigo // gptme v262 parses naive wall-clock timestamps in time.Local.
-		return t.UTC().Format(time.RFC3339Nano), false, true
+		pre := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		return t.UTC().Format(time.RFC3339Nano), pre.Format(time.RFC3339Nano), false, true
 	}
-	return "", false, false
+	return "", "", false, false
 }
 
 // gptmeExactCostEvent builds a ParsedUsageEvent when the assistant message

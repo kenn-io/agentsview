@@ -645,3 +645,48 @@ func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, large+" done", msgs[1].Content)
 }
+
+func TestClaudeIncrementalSplitPreservesPinAndNoteAcrossSplitSyncs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+
+	shape := claudeSplitShapes["cumulative_text"]
+	path := filepath.Join(dir, "proj", "split-pin.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(
+		path,
+		[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
+		0o600,
+	))
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
+	counter.full.Store(0)
+
+	msgs := syncenv.FetchMessages(t, env.DB, "split-pin")
+	require.Len(t, msgs, 2)
+	note := "keep partial reply note"
+	_, err := env.DB.PinMessage(ctx, "split-pin", msgs[1].ID, &note)
+	require.NoError(t, err)
+
+	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
+	require.NoError(t, env.Engine.SyncPathsContext(ctx, []string{path}))
+	assert.Zero(t, counter.full.Load(), "split continuation must stay incremental")
+
+	livePins, err := env.DB.ListPinnedMessages(ctx, "split-pin", "")
+	require.NoError(t, err)
+	if len(livePins) == 1 {
+		require.NotNil(t, livePins[0].Note)
+		assert.Equal(t, note, *livePins[0].Note)
+		return
+	}
+
+	trashed, err := env.DB.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1, "when incremental tail replacement changes a pinned reply's source UUID, a Trash copy must preserve the pin")
+	copyPins, err := env.DB.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
+}

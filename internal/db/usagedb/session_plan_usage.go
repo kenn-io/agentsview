@@ -29,7 +29,17 @@ func (store *Usage) ReplaceSessionPlanUsage(
 	if err := db.ReplaceSessionPlanUsageTx(tx, sessionID, p, true); err != nil {
 		return err
 	}
-	return tx.Commit()
+	reconciled, err := store.ReconcileReplacedFamiliesTx(ctx, tx, []string{sessionID})
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(reconciled) > 0 {
+		store.NotifyUsageSessions(reconciled)
+	}
+	return nil
 }
 
 // GetSessionPlanUsage returns one session's plan usage row, or nil when
