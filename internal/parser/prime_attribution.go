@@ -345,7 +345,6 @@ func MatchPrimeChildAttributions(
 					for _, mi := range eligible {
 						msgMatched[ci][mi] = true
 					}
-					remaining = PrimeTokenUsage{}
 					break
 				}
 			}

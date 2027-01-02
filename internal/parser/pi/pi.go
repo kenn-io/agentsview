@@ -138,11 +138,9 @@ func parsePiLikeSessionContext(
 		primeAttrEntries []parser.PrimeAttributionEntry
 	)
 	assistantByID = make(map[string]int)
-	if agent == parser.AgentPrimeAgent {
-		primeBaseUsage = make(map[string]parser.PrimeTokenUsage)
-		primeCurrUsage = make(map[string]parser.PrimeTokenUsage)
-		primeAttrTargets = make(map[string]struct{})
-	}
+	primeBaseUsage = make(map[string]parser.PrimeTokenUsage)
+	primeCurrUsage = make(map[string]parser.PrimeTokenUsage)
+	primeAttrTargets = make(map[string]struct{})
 	// Pi emits metadata rows that stay in the tree, so bridge them to the
 	// nearest visible ancestor before assigning SourceParentUUID.
 	visibleAncestorByID := map[string]string{}
