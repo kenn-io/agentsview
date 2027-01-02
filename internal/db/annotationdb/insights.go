@@ -429,7 +429,19 @@ func (store *Annotation) isFrictionReviewInsightStaleReadOnly(ctx context.Contex
 		}
 		liveCount += n
 	}
-	return liveCount < len(allIDs), nil
+	if liveCount < len(allIDs) {
+		return true, nil
+	}
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(string) bool { return true })
+	if len(digestSigs) == 0 {
+		return false, nil
+	}
+	currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+	if err != nil {
+		return false, fmt.Errorf("checking friction signal freshness for insight %s: %w", insight.DateFrom, err)
+	}
+	return len(friction.StaleSignalSessionIDs(digestSigs, currentSigs)) > 0, nil
 }
 
 // CopyInsightsFrom copies all insights from the database at

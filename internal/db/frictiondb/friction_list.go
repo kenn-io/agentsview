@@ -588,7 +588,14 @@ func (store *Friction) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (bo
 		)`).Scan(&dirty); err != nil {
 		return false, fmt.Errorf("checking dirty friction patterns: %w", err)
 	}
-	return dirty, nil
+	if dirty {
+		return true, nil
+	}
+	staleSignals, err := db.StaleSQLiteDigestSignalSessionIDs(ctx, store.Reader(), nil)
+	if err != nil {
+		return false, err
+	}
+	return len(staleSignals) > 0, nil
 }
 
 func (store *Friction) listFrictionPatternsReadOnly(
@@ -696,7 +703,25 @@ func (store *Friction) listFrictionPatternsReadOnly(
 	if err != nil {
 		return nil, "", fmt.Errorf("checking live sessions for read-only patterns: %w", err)
 	}
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	for _, snap := range snapshots {
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return liveSessions[sid]
+		})
+	}
+	if len(digestSigs) > 0 {
+		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+		if err != nil {
+			return nil, "", fmt.Errorf("checking friction signal freshness for read-only patterns: %w", err)
+		}
+		for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
+			delete(liveSessions, staleID)
+		}
+	}
 	paged, nextCursor := FilterRecomputedPatterns(candidates, snapshots, liveSessions, f, offset, limit)
+	if err := store.attachPatternSources(ctx, paged); err != nil {
+		return nil, "", err
+	}
 	return paged, nextCursor, nil
 }
 

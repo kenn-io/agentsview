@@ -2168,3 +2168,203 @@ func TestPGReviewWriterWithoutFindingsSelectCannotFileDeletedText(t *testing.T) 
 	require.ErrorIs(t, err, filing.ErrPatternNotFound)
 	assert.Empty(t, ks2.RequestsMatching(http.MethodPost, "/issues"))
 }
+
+func TestPGTrashRestoreMaskedFindingPreservesPausedFingerprint(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_masked_restore"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+	store.DetectFrictionAvailability(ctx)
+	require.True(t, store.FrictionAvailable())
+
+	// Synthetic AWS access key (non-placeholder) triggers masking on digest
+	// save while preserving the unmasked fingerprint in StoredFingerprint.
+	const errText = "denied for AKIA9X8W7V6U5T4S3R2Q"
+	unmaskedSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-mask-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: errText, Evidence: errText, Ordinal: new(1),
+	}
+	origFP := unmaskedSig.Fingerprint()
+
+	for _, item := range []struct{ sid, date string }{
+		{"s-mask-1", "2026-09-14"},
+		{"s-mask-2", "2026-09-15"},
+	} {
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, 1, $4, 'h')`,
+			item.sid, item.date+"T10:00:00Z", item.date+"T11:00:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		finding := db.FrictionFinding{
+			SessionID: item.sid, Kind: string(friction.KindError), Detector: "error",
+			MessageOrdinal: new(1), ToolName: "Bash", Text: errText, Evidence: errText,
+			Title: unmaskedSig.Title(), Fingerprint: origFP, Seq: 0, RulesVersion: friction.RulesVersion,
+		}
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+			VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9, $10, 0, $11)`,
+			finding.SessionID, finding.Kind, finding.Detector, *finding.MessageOrdinal,
+			finding.ToolName, finding.Text, finding.Evidence, finding.Title, finding.Fingerprint,
+			item.date+"T10:05:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		sig := finding.ToDigestSignal(friction.Dims{Agent: "claude", Machine: "m1"}, friction.SubjectSession)
+		require.Equal(t, origFP, sig.Fingerprint())
+		require.NotEmpty(t, sig.StoredFingerprint)
+		snap := friction.StoredSnapshot{
+			Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			SessionsScanned: 1, Signals: []friction.Signal{sig},
+			Counted: []friction.PatternSubject{{Fingerprint: origFP, SubjectID: item.sid}},
+		}
+		snapJSON, err := friction.EncodeStoredSnapshot(snap)
+		require.NoError(t, err)
+		require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+			Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+			SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+			Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-" + item.date, RunID: "run-" + item.date,
+		}, []frictiondb.FrictionDigestSubject{
+			{SubjectID: item.sid, Date: item.date, SubjectKind: friction.SubjectSession},
+		}, []frictiondb.FrictionPatternUpdate{{
+			Fingerprint: origFP, Kind: "error", Title: sig.Title(),
+			Date: item.date, SubjectID: item.sid, Ordinal: sig.Ordinal, Occurrences: 1,
+		}}))
+	}
+
+	require.NoError(t, store.SaveFrictionFilingState(ctx, frictiondb.FrictionFilingState{
+		Fingerprint: origFP, State: frictiondb.FrictionFilingPaused,
+		UpdatedAt: time.Date(2026, 9, 16, 8, 0, 0, 0, time.UTC),
+	}))
+
+	_, err = store.SoftDeleteSessions(ctx, []string{"s-mask-2"})
+	require.NoError(t, err)
+	restored, err := store.RestoreSession(ctx, "s-mask-2")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), restored)
+
+	patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1, "restoring a masked finding must preserve its stored fingerprint")
+	assert.Equal(t, origFP, patterns[0].Fingerprint)
+	assert.Equal(t, 2, patterns[0].SessionCount)
+	require.NotNil(t, patterns[0].Filing)
+	assert.Equal(t, frictiondb.FrictionFilingPaused, patterns[0].Filing.State)
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	rep, err := filer.Reconcile(ctx, filing.Policy{
+		Kinds: friction.FileableKinds, Since: "2026-09-14", MinSessions: 2,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, rep)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+}
+
+func TestPGReconcileConcurrentRebuildPreservesFreshDigest(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_reconcile_race"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+	store.DetectFrictionAvailability(ctx)
+	require.True(t, store.FrictionAvailable())
+
+	oldSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-race-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "old stale error", Ordinal: new(1),
+	}
+	newSig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "s-race-1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "fresh rebuilt error", Ordinal: new(2),
+	}
+	oldFP := oldSig.Fingerprint()
+	newFP := newSig.Fingerprint()
+
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_count, friction_rules_version, friction_hash)
+		VALUES ('s-race-1', 'proj', 'm1', 'claude', '2026-09-14T10:00:00Z', '2026-09-14T11:00:00Z', 1, $1, 'h-new')`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+	// Current finding is newSig, while rev 1 digest still holds oldSig.
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, tool_name, label, text, evidence, title, fingerprint, occurred_at, seq, rules_version)
+		VALUES ('s-race-1', 'error', 'error', 2, 'Bash', '', 'fresh rebuilt error', '', $1, $2, '2026-09-14T10:05:00Z', 0, $3)`,
+		newSig.Title(), newFP, friction.RulesVersion)
+	require.NoError(t, err)
+
+	rev1Snap := friction.StoredSnapshot{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{oldSig},
+		Counted: []friction.PatternSubject{{Fingerprint: oldFP, SubjectID: "s-race-1"}},
+	}
+	rev1JSON, err := friction.EncodeStoredSnapshot(rev1Snap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: rev1JSON, SummaryJSON: friction.RenderSummaryJSON(rev1Snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(rev1Snap.DigestSnapshot), MarkdownSHA256: "sha-r1", RunID: "run-r1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "s-race-1", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: oldFP, Kind: "error", Title: oldSig.Title(),
+		Date: "2026-09-14", SubjectID: "s-race-1", Ordinal: oldSig.Ordinal, Occurrences: 1,
+	}}))
+
+	// Interleave a complete fresh rebuild at revision 2 between the pre-lock
+	// stale scan and the locked reconciliation transaction.
+	interleaved := false
+	err = reconcilePGFrictionOnDBWithHook(ctx, store.pg, store.beginTx, nil, true, func() {
+		interleaved = true
+		rev2Snap := friction.StoredSnapshot{
+			Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			SessionsScanned: 1, Signals: []friction.Signal{newSig},
+			Counted: []friction.PatternSubject{{Fingerprint: newFP, SubjectID: "s-race-1"}},
+		}
+		rev2JSON, encErr := friction.EncodeStoredSnapshot(rev2Snap)
+		require.NoError(t, encErr)
+		require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+			Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 2, SessionsScanned: 1,
+			SnapshotJSON: rev2JSON, SummaryJSON: friction.RenderSummaryJSON(rev2Snap.DigestSnapshot),
+			Markdown: friction.RenderMarkdown(rev2Snap.DigestSnapshot), MarkdownSHA256: "sha-r2", RunID: "run-r2",
+		}, []frictiondb.FrictionDigestSubject{
+			{SubjectID: "s-race-1", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+		}, []frictiondb.FrictionPatternUpdate{{
+			Fingerprint: newFP, Kind: "error", Title: newSig.Title(),
+			Date: "2026-09-14", SubjectID: "s-race-1", Ordinal: newSig.Ordinal, Occurrences: 1,
+		}}))
+	})
+	require.NoError(t, err)
+	require.True(t, interleaved)
+
+	// Revalidation under the write lock must preserve rev 2's fresh digest and
+	// pattern rather than erasing s-race-1 into an empty rev 3 digest.
+	got, err := store.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 2, got.Revision)
+	assert.Equal(t, 1, got.SessionsScanned)
+	assert.Contains(t, string(got.SnapshotJSON), "fresh rebuilt error")
+
+	freshPats, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{newFP}})
+	require.NoError(t, err)
+	require.Len(t, freshPats, 1)
+	assert.Equal(t, 1, freshPats[0].SessionCount)
+}

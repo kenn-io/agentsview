@@ -2040,6 +2040,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		); err != nil {
 			return false, err
 		}
+		if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+			return false, err
+		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
 	} else {
 		// The append total includes each new message in full. Discount only
@@ -2373,6 +2376,11 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		if transcriptChanged {
 			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
+			}
+			if !useDiff || plan.mutatesStoredMessages() {
+				if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+					return err
+				}
 			}
 		}
 		err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
@@ -2759,6 +2767,15 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 		return err
+	}
+	if signals.Friction != nil {
+		if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, signals.Friction.Findings); err != nil {
+			return err
+		}
+	} else if transcriptChanged && (!useDiff || plan.mutatesStoredMessages()) {
+		if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
 	}
 	// ReplaceSecretFindingsTx is the sole writer of secret_leak_count/
 	// secrets_rules_version (updateSessionSignalsTx leaves them untouched), so

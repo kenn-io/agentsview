@@ -126,7 +126,7 @@ func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 		occurred := time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC)
 		require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: []db.FrictionFinding{{
 			SessionID: id, Kind: "deferral", Detector: "deferral", MessageOrdinal: new(0),
-			Label: "next session", Title: "[friction/deferral] " + id + ": next session",
+			Label: "next session", Text: "t", Title: "[friction/deferral] " + id + ": next session",
 			Fingerprint: "fl1:" + id, OccurredAt: &occurred, Seq: 0, RulesVersion: friction.RulesVersion,
 		}}, RulesVersion: friction.RulesVersion, Hash: "h-" + id}}))
 	}
@@ -143,6 +143,7 @@ func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 
 	store, err := NewStore(t.Context(), pgURL, schema, true)
 	require.NoError(t, err)
+	store.DetectFrictionAvailability(ctx)
 	t.Cleanup(func() { _ = store.Close() })
 	return local, store
 }

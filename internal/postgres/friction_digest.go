@@ -1044,6 +1044,17 @@ func reconcilePGFrictionOnDB(
 	seatPatterns []friction.SeatPattern,
 	requireUnconditionalGrants bool,
 ) error {
+	return reconcilePGFrictionOnDBWithHook(ctx, pg, beginTx, seatPatterns, requireUnconditionalGrants, nil)
+}
+
+func reconcilePGFrictionOnDBWithHook(
+	ctx context.Context,
+	pg hostedQuerier,
+	beginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+	seatPatterns []friction.SeatPattern,
+	requireUnconditionalGrants bool,
+	afterPreScan func(),
+) error {
 	if requireUnconditionalGrants {
 		// Verify full cleanup privileges unconditionally at startup — even when no
 		// orphan or trashed sessions exist yet — so a role lacking filing-state or
@@ -1068,106 +1079,13 @@ func reconcilePGFrictionOnDB(
 			return nil
 		}
 	}
-	rows, err := pg.QueryContext(ctx, `
-		SELECT subject_id, BOOL_OR(is_orphan) AS is_orphan FROM (
-			SELECT ds.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
-			FROM friction_digest_sessions ds
-			LEFT JOIN sessions s ON s.id = ds.subject_id
-			WHERE ds.subject_kind = 'session'
-			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
-			UNION ALL
-			SELECT p.last_subject_id AS subject_id, (s.id IS NULL) AS is_orphan
-			FROM friction_patterns p
-			LEFT JOIN sessions s ON s.id = p.last_subject_id
-			WHERE (s.id IS NULL OR s.deleted_at IS NOT NULL)
-			  AND NOT EXISTS (
-				SELECT 1 FROM friction_digest_sessions ds
-				WHERE ds.subject_id = p.last_subject_id
-				  AND ds.subject_kind = 'diagnostic'
-			  )
-			UNION ALL
-			SELECT sk.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
-			FROM friction_digest_skipped_sessions sk
-			LEFT JOIN sessions s ON s.id = sk.subject_id
-			WHERE s.id IS NULL OR s.deleted_at IS NOT NULL
-		) t
-		GROUP BY subject_id
-		ORDER BY subject_id`)
-	if err != nil {
-		return fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
-	}
-	defer rows.Close()
-	orphanSet := map[string]bool{}
-	trashedSet := map[string]bool{}
-	for rows.Next() {
-		var (
-			id       string
-			isOrphan bool
-		)
-		if err := rows.Scan(&id, &isOrphan); err != nil {
-			return fmt.Errorf("scanning orphan/trashed friction session: %w", err)
-		}
-		if isOrphan {
-			orphanSet[id] = true
-		} else {
-			trashedSet[id] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
-	}
-
-	var staleInsightIDs []int64
 	var hasInsights bool
 	if err := pg.QueryRowContext(ctx, `SELECT to_regclass('insights') IS NOT NULL`).Scan(&hasInsights); err != nil {
 		return fmt.Errorf("checking insights table for startup cleanup: %w", err)
 	}
-	if hasInsights {
-		insRows, err := pg.QueryContext(ctx, `
-			SELECT i.id, COALESCE(i.provenance_json, ''), d.revision
-			FROM insights i
-			LEFT JOIN friction_digests d ON d.date = i.date_from
-			WHERE i.type = 'llm_canned' AND i.kind = 'friction_review'
-			  AND i.date_from <> '' AND i.date_from = i.date_to`)
-		if err != nil {
-			if requireUnconditionalGrants || !isInsufficientPrivilege(err) {
-				return fmt.Errorf("finding stale friction review insights: %w", err)
-			}
-		} else {
-			defer insRows.Close()
-			for insRows.Next() {
-				var (
-					id   int64
-					prov string
-					dRev sql.NullInt64
-				)
-				if err := insRows.Scan(&id, &prov, &dRev); err != nil {
-					return fmt.Errorf("scanning stale friction review insight: %w", err)
-				}
-				if !dRev.Valid {
-					staleInsightIDs = append(staleInsightIDs, id)
-					continue
-				}
-				if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != int(dRev.Int64) {
-					staleInsightIDs = append(staleInsightIDs, id)
-				}
-			}
-			if err := insRows.Err(); err != nil {
-				return fmt.Errorf("finding stale friction review insights: %w", err)
-			}
-		}
-	}
-
-	orphans := slices.Sorted(maps.Keys(orphanSet))
-	trashed := slices.Sorted(maps.Keys(trashedSet))
-	exclude := make(map[string]bool, len(orphans)+len(trashed))
-	for _, id := range orphans {
-		exclude[id] = true
-	}
-	for _, id := range trashed {
-		exclude[id] = true
-	}
-	staleSignals, err := stalePGDigestSignalSessionIDs(ctx, pg, exclude)
+	orphans, trashed, staleSignals, staleInsightIDs, err := findPGFrictionReconcileWork(
+		ctx, pg, hasInsights, requireUnconditionalGrants,
+	)
 	if err != nil {
 		return err
 	}
@@ -1180,11 +1098,31 @@ func reconcilePGFrictionOnDB(
 			return nil
 		}
 	}
+	if afterPreScan != nil {
+		afterPreScan()
+	}
 	tx, err := beginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning startup friction reconcile tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	var isCockroach bool
+	if err := tx.QueryRowContext(ctx, `SELECT version() LIKE 'CockroachDB%'`).Scan(&isCockroach); err != nil {
+		return fmt.Errorf("checking database engine for friction reconciliation: %w", err)
+	}
+	if !isCockroach {
+		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
+			return err
+		}
+	}
+	// Revalidate all targets under the friction write lock so a concurrent
+	// digest rebuild committed after the pre-lock scan is never erased.
+	orphans, trashed, staleSignals, staleInsightIDs, err = findPGFrictionReconcileWork(
+		ctx, tx, hasInsights, requireUnconditionalGrants,
+	)
+	if err != nil {
+		return err
+	}
 	if len(orphans) > 0 {
 		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, orphans, true, seatPatterns); err != nil {
 			return err
@@ -1203,15 +1141,6 @@ func reconcilePGFrictionOnDB(
 	if len(staleInsightIDs) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM insights WHERE id = ANY($1)`, staleInsightIDs); err != nil {
 			return fmt.Errorf("deleting stale startup friction review insights: %w", err)
-		}
-	}
-	var isCockroach bool
-	if err := tx.QueryRowContext(ctx, `SELECT version() LIKE 'CockroachDB%'`).Scan(&isCockroach); err != nil {
-		return fmt.Errorf("checking database engine for friction drift repair: %w", err)
-	}
-	if !isCockroach {
-		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
-			return err
 		}
 	}
 	toDelete, toUpsert, snapshots, err := driftedPGFrictionPatterns(ctx, tx)
@@ -1241,6 +1170,116 @@ func reconcilePGFrictionOnDB(
 		return fmt.Errorf("committing startup friction reconcile tx: %w", err)
 	}
 	return nil
+}
+
+func findPGFrictionReconcileWork(
+	ctx context.Context, q pgSessionQueryer, hasInsights, requireUnconditionalGrants bool,
+) (orphans, trashed, staleSignals []string, staleInsightIDs []int64, err error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT subject_id, BOOL_OR(is_orphan) AS is_orphan FROM (
+			SELECT ds.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
+			FROM friction_digest_sessions ds
+			LEFT JOIN sessions s ON s.id = ds.subject_id
+			WHERE ds.subject_kind = 'session'
+			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
+			UNION ALL
+			SELECT p.last_subject_id AS subject_id, (s.id IS NULL) AS is_orphan
+			FROM friction_patterns p
+			LEFT JOIN sessions s ON s.id = p.last_subject_id
+			WHERE (s.id IS NULL OR s.deleted_at IS NOT NULL)
+			  AND NOT EXISTS (
+				SELECT 1 FROM friction_digest_sessions ds
+				WHERE ds.subject_id = p.last_subject_id
+				  AND ds.subject_kind = 'diagnostic'
+			  )
+			UNION ALL
+			SELECT sk.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
+			FROM friction_digest_skipped_sessions sk
+			LEFT JOIN sessions s ON s.id = sk.subject_id
+			WHERE s.id IS NULL OR s.deleted_at IS NOT NULL
+		) t
+		GROUP BY subject_id
+		ORDER BY subject_id`)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
+	}
+	defer rows.Close()
+	orphanSet := map[string]bool{}
+	trashedSet := map[string]bool{}
+	for rows.Next() {
+		var (
+			id       string
+			isOrphan bool
+		)
+		if err := rows.Scan(&id, &isOrphan); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("scanning orphan/trashed friction session: %w", err)
+		}
+		if isOrphan {
+			orphanSet[id] = true
+		} else {
+			trashedSet[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("closing orphan/trashed friction sessions: %w", err)
+	}
+
+	if hasInsights {
+		insRows, err := q.QueryContext(ctx, `
+			SELECT i.id, COALESCE(i.provenance_json, ''), d.revision
+			FROM insights i
+			LEFT JOIN friction_digests d ON d.date = i.date_from
+			WHERE i.type = 'llm_canned' AND i.kind = 'friction_review'
+			  AND i.date_from <> '' AND i.date_from = i.date_to`)
+		if err != nil {
+			if requireUnconditionalGrants || !isInsufficientPrivilege(err) {
+				return nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
+			}
+		} else {
+			defer insRows.Close()
+			for insRows.Next() {
+				var (
+					id   int64
+					prov string
+					dRev sql.NullInt64
+				)
+				if err := insRows.Scan(&id, &prov, &dRev); err != nil {
+					return nil, nil, nil, nil, fmt.Errorf("scanning stale friction review insight: %w", err)
+				}
+				if !dRev.Valid {
+					staleInsightIDs = append(staleInsightIDs, id)
+					continue
+				}
+				if rev, ok := friction.DigestRevisionFromProvenance(prov); !ok || rev != int(dRev.Int64) {
+					staleInsightIDs = append(staleInsightIDs, id)
+				}
+			}
+			if err := insRows.Err(); err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
+			}
+			if err := insRows.Close(); err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("closing stale friction review insights: %w", err)
+			}
+		}
+	}
+
+	orphans = slices.Sorted(maps.Keys(orphanSet))
+	trashed = slices.Sorted(maps.Keys(trashedSet))
+	exclude := make(map[string]bool, len(orphans)+len(trashed))
+	for _, id := range orphans {
+		exclude[id] = true
+	}
+	for _, id := range trashed {
+		exclude[id] = true
+	}
+	staleSignals, err = stalePGDigestSignalSessionIDs(ctx, q, exclude)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return orphans, trashed, staleSignals, staleInsightIDs, nil
 }
 
 func driftedPGFrictionPatterns(
@@ -1918,9 +1957,10 @@ func (s *pgFrictionReconcileStore) LoadRestoredSignals(
 ) ([]friction.Signal, error) {
 	rows, err := s.tx.QueryContext(ctx, `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
-		       tool_name, label, text, evidence, occurred_at, seq
+		       tool_name, label, text, evidence, title, fingerprint, occurred_at, seq
 		FROM friction_findings
-		WHERE session_id = ANY($1)`, ids)
+		WHERE session_id = ANY($1)
+		ORDER BY session_id, seq, id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("loading restored friction findings: %w", err)
 	}
@@ -1928,42 +1968,32 @@ func (s *pgFrictionReconcileStore) LoadRestoredSignals(
 	out := []friction.Signal{}
 	for rows.Next() {
 		var (
-			sessionID, kind, detector, toolName, label, text, evidence string
-			ord, call                                                  sql.NullInt64
-			occurred                                                   sql.NullTime
-			seq                                                        int
+			f        db.FrictionFinding
+			ord, cal sql.NullInt64
+			occurred sql.NullTime
 		)
-		if err := rows.Scan(&sessionID, &kind, &detector, &ord, &call,
-			&toolName, &label, &text, &evidence, &occurred, &seq); err != nil {
+		if err := rows.Scan(&f.SessionID, &f.Kind, &f.Detector, &ord, &cal,
+			&f.ToolName, &f.Label, &f.Text, &f.Evidence, &f.Title, &f.Fingerprint,
+			&occurred, &f.Seq); err != nil {
 			return nil, err
 		}
-		m := members[sessionID]
-		sig := friction.Signal{
-			Kind:        friction.Kind(kind),
-			SubjectID:   sessionID,
-			SubjectKind: friction.SubjectSession,
-			Dims: friction.Dims{
-				Seat:    friction.SeatFromPath(m.FilePath, s.seatPatterns),
-				Agent:   m.Agent,
-				Machine: m.Machine,
-			},
-			Detector: detector,
-			Text:     text,
-			ToolName: toolName,
-			Label:    label,
-			Evidence: evidence,
-			Seq:      seq,
-		}
 		if ord.Valid {
-			sig.Ordinal = new(int(ord.Int64))
+			f.MessageOrdinal = new(int(ord.Int64))
 		}
-		if call.Valid {
-			sig.CallIndex = new(int(call.Int64))
+		if cal.Valid {
+			f.CallIndex = new(int(cal.Int64))
 		}
 		if occurred.Valid {
-			sig.OccurredAt = occurred.Time.UTC()
+			t := occurred.Time.UTC()
+			f.OccurredAt = &t
 		}
-		out = append(out, sig)
+		m := members[f.SessionID]
+		dims := friction.Dims{
+			Seat:    friction.SeatFromPath(m.FilePath, s.seatPatterns),
+			Agent:   m.Agent,
+			Machine: m.Machine,
+		}
+		out = append(out, f.ToDigestSignal(dims, friction.SubjectSession))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

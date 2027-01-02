@@ -65,7 +65,9 @@ func signalFromTestFinding(f db.FrictionFinding) friction.Signal {
 		Dims:        friction.Dims{Agent: "claude", Machine: "machine-a"},
 		Detector:    f.Detector,
 		ToolName:    f.ToolName,
+		Label:       f.Label,
 		Text:        f.Text,
+		Evidence:    f.Evidence,
 		Ordinal:     f.MessageOrdinal,
 		Seq:         f.Seq,
 	}

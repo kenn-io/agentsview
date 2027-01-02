@@ -247,6 +247,12 @@ func (p messageDiffPlan) deletes(ordinal int) bool {
 	return p.replaceFrom != nil && ordinal >= *p.replaceFrom
 }
 
+// mutatesStoredMessages reports whether the plan modifies or deletes any
+// previously stored message row (as opposed to a pure append).
+func (p messageDiffPlan) mutatesStoredMessages() bool {
+	return len(p.Updates) > 0 || p.replaceFrom != nil
+}
+
 // firstWrittenOrdinal returns the lowest ordinal the plan updates, deletes,
 // or inserts. ok is false when the plan writes nothing.
 func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {

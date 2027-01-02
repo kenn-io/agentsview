@@ -932,8 +932,21 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := updateSessionSignalsTx(queries, write.Session.ID, write.Signals); err != nil {
 			return 0, err
 		}
+		if write.Signals.Friction != nil {
+			if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, write.Session.ID, write.Signals.Friction.Findings); err != nil {
+				return 0, err
+			}
+		} else if sessionExists && replaceMessages && transcriptChanged && (!useDiff || diffPlan.mutatesStoredMessages()) {
+			if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+				return 0, err
+			}
+		}
 		if err := ReplaceSecretFindingsTx(queries, write.Session.ID, write.Findings,
 			write.Signals.SecretLeakCount, write.Signals.SecretsRulesVersion); err != nil {
+			return 0, err
+		}
+	} else if sessionExists && replaceMessages && transcriptChanged && (!useDiff || diffPlan.mutatesStoredMessages()) {
+		if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
 			return 0, err
 		}
 	}

@@ -504,6 +504,21 @@ func (store *Friction) sanitizeDigestForReadOnly(ctx context.Context, d *Frictio
 	if err != nil {
 		return fmt.Errorf("checking live friction sessions for %s: %w", d.Date, err)
 	}
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(id string) bool {
+		return liveMembers[id] || extraLive[id]
+	})
+	if len(digestSigs) > 0 {
+		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+		if err != nil {
+			return fmt.Errorf("checking friction digest signal freshness for %s: %w", d.Date, err)
+		}
+		for _, staleID := range friction.StaleSignalSessionIDs(digestSigs, currentSigs) {
+			delete(liveMembers, staleID)
+			delete(extraLive, staleID)
+			hasDirtyMember = true
+		}
+	}
 	rebuilt, dirty := friction.SanitizeSnapshotForReadOnly(
 		snap, liveMembers, hasDirtyMember,
 		func(id string) bool { return liveMembers[id] || extraLive[id] },
@@ -762,6 +777,10 @@ func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) er
 		  AND cur_s.friction_rules_version = ''
 		  AND old_s.friction_rules_version <> ''
 		  AND cur_s.transcript_revision = old_s.transcript_revision
+		  AND cur_s.parent_session_id IS old_s.parent_session_id
+		  AND cur_s.relationship_type = old_s.relationship_type
+		  AND cur_s.agent = old_s.agent
+		  AND cur_s.context_pressure_max IS old_s.context_pressure_max
 		  AND NOT EXISTS (
 			SELECT 1 FROM main.friction_findings existing
 			WHERE existing.session_id = f.session_id
@@ -790,6 +809,10 @@ func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) er
 			  AND old_s.deleted_at IS NULL
 			  AND old_s.friction_rules_version <> ''
 			  AND old_s.transcript_revision = main.sessions.transcript_revision
+			  AND old_s.parent_session_id IS main.sessions.parent_session_id
+			  AND old_s.relationship_type = main.sessions.relationship_type
+			  AND old_s.agent = main.sessions.agent
+			  AND old_s.context_pressure_max IS main.sessions.context_pressure_max
 		  )`); err != nil {
 		return fmt.Errorf("copying unchanged session friction metadata: %w", err)
 	}
