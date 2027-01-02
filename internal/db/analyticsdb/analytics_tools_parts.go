@@ -63,6 +63,18 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		part := parts[id]
 		if info.fingerprint == "" || info.fingerprint != part.Fingerprint || part.Group > f.From {
 			missing = append(missing, id)
+			// A changed session may have moved out of the requested window.
+			// Don't include its old rows if it isn't selected for a recount.
+			if info.fingerprint != part.Fingerprint {
+				delete(parts, id)
+			}
+		}
+	}
+	if !cold && len(missing) > 0 && (f.From != "" || f.To != "") {
+		window, args := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", false)
+		missing, err = store.windowSessionIDs(ctx, missing, window, args)
+		if err != nil {
+			return ToolsAnalyticsResponse{}, true, err
 		}
 	}
 	if len(missing) > 0 {
@@ -82,23 +94,14 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 			}
 			maps.Copy(sessions, stamped)
 		}
-		// Stamp before testing dates: a concurrent edit must invalidate even
-		// an empty part. Check only dates here, since membership can change.
+		slices.Sort(missing)
+		if toolsPartsReadObserver != nil {
+			toolsPartsReadObserver(missing)
+		}
+		// Count selected sessions past To so a later end date can reuse them.
 		count := f
 		count.To = ""
-		ids := missing
-		if !cold && count.From != "" {
-			window, args := count.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", false)
-			ids, err = store.windowSessionIDs(ctx, missing, window, args)
-			if err != nil {
-				return ToolsAnalyticsResponse{}, true, err
-			}
-		}
-		slices.Sort(ids)
-		if len(ids) > 0 && toolsPartsReadObserver != nil {
-			toolsPartsReadObserver(ids)
-		}
-		rows, err := store.toolRowsFor(ctx, count, sessions, ids)
+		rows, err := store.toolRowsFor(ctx, count, sessions, missing)
 		if err != nil {
 			return ToolsAnalyticsResponse{}, true, err
 		}

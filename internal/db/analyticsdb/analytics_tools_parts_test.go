@@ -387,7 +387,7 @@ func TestToolsPartsShareDatesAndProjects(t *testing.T) {
 	require.Equal(t, 4, checkToolsRead(t, d, f, "a", "b").TotalCalls)
 }
 
-func TestToolsPartsRememberSessionsOutsideWindow(t *testing.T) {
+func TestToolsPartsReadOnlySessionsInWindow(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	for id, ts := range map[string]string{"old": "2023-01-01T12:00:00Z", "current": "2025-03-10T12:00:00Z", "later": "2025-06-01T12:00:00Z"} {
@@ -397,15 +397,20 @@ func TestToolsPartsRememberSessionsOutsideWindow(t *testing.T) {
 		coretest.InsertMessages(t, d.DB, msg)
 	}
 	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", To: "2025-03-31"}
-	checkToolsRead(t, d, f, "current")
-	require.Equal(t, 1, checkToolsRead(t, d, f, "later").TotalCalls)
-	toolsPartsAfterSessionsObserver = func() { assert.Fail(t, "rechecked an unchanged session") }
-	t.Cleanup(func() { toolsPartsAfterSessionsObserver = nil })
+	require.Equal(t, 1, checkToolsRead(t, d, f, "current").TotalCalls)
+	require.Equal(t, 1, checkToolsRead(t, d, f).TotalCalls)
 	f.To = "2025-06-30"
+	require.Equal(t, 2, checkToolsRead(t, d, f, "later").TotalCalls)
 	require.Equal(t, 2, checkToolsRead(t, d, f).TotalCalls)
-	toolsPartsAfterSessionsObserver = nil
 	f.From = "2023-01-01"
 	require.Equal(t, 3, checkToolsRead(t, d, f, "current", "later", "old").TotalCalls)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at='2025-08-01T12:00:00Z' WHERE id='later';
+		UPDATE messages SET timestamp='2025-08-01T12:00:00Z' WHERE session_id='later'`)
+	require.NoError(t, err)
+	f.From = ""
+	require.Equal(t, 2, checkToolsRead(t, d, f, "current", "old").TotalCalls)
+	f.To = "2025-08-31"
+	require.Equal(t, 3, checkToolsRead(t, d, f, "later").TotalCalls)
 }
 
 func TestToolsPartsOverlappingFillsKeepWiderRange(t *testing.T) {
