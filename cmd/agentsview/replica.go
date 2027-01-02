@@ -668,7 +668,7 @@ func prepareReplicaServeImpl(
 	}
 
 	cli.ApplyClassifierConfig(appCfg)
-	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
+	ctx, stop := serverShutdownContext(ctx)
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
 		stop()

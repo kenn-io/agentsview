@@ -41,10 +41,8 @@ func (m *Process) Pid() int {
 }
 
 // caddyGuard ties the managed Caddy child to the server's lifetime. On Windows
-// it holds a job-object handle whose closure -- when the server exits for any
-// reason, including the uncatchable kill `serve stop` issues there -- tears
-// down Caddy with it. On other platforms it is a no-op: `serve stop` shuts the
-// server down with SIGTERM, so the server's own cleanup stops Caddy.
+// closing the job handle stops Caddy even if the server is force-killed.
+// Other platforms rely on the server's own cleanup.
 type caddyGuard interface{ Close() error }
 
 type noopCaddyGuard struct{}
@@ -361,8 +359,7 @@ func Start(
 		onStarted(cmd.Process.Pid)
 	}
 
-	// Bind Caddy's lifetime to this server process so it cannot outlive a
-	// `serve stop` that kills the server without a graceful shutdown (Windows).
+	// Keep Caddy from outliving a forced shutdown on Windows.
 	// Best-effort: a failure leaves the prior behavior, so log and continue.
 	guard, gErr := newCaddyGuard(cmd)
 	if gErr != nil {

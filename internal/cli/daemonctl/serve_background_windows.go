@@ -4,6 +4,7 @@ package daemonctl
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -70,12 +71,16 @@ func NotifyStop(ctx context.Context) (context.Context, func()) {
 // Older servers and managed Caddy have no stop event. Kill them immediately.
 func terminateProcess(proc *os.Process) error {
 	event, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, stopEventName(proc.Pid))
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return proc.Kill()
+	}
 	if err == nil {
 		err = windows.SetEvent(event)
 		_ = windows.CloseHandle(event)
-		if err == nil {
-			return nil
-		}
 	}
-	return proc.Kill()
+	if err != nil {
+		// Let the caller wait and recheck process identity before forcing exit.
+		log.Printf("signalling server stop event: %v", err)
+	}
+	return nil
 }
