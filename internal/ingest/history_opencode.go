@@ -872,7 +872,7 @@ func reconcileOpenCodeCutoverRescue(
 		if rescueMatchingIDsOnly {
 			rescuedTotal = len(netNewPriorIdx)
 			for _, idx := range netNewPriorIdx {
-				if openCodeIsUserPrompt(projPrior[idx]) {
+				if idx >= 0 && idx < len(projPrior) && openCodeIsUserPrompt(projPrior[idx]) {
 					rescuedUsers++
 				}
 			}
