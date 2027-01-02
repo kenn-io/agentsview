@@ -312,3 +312,50 @@ func TestWriteVisualStudioCopilotConversationJSONLRejectsDuplicateSpanIdentityFi
 		})
 	}
 }
+
+func TestWriteVisualStudioCopilotConversationJSONLMatchesLastConversationIDAttribute(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	convA := "11111111-1111-4111-8111-111111111111"
+	convB := "22222222-2222-4222-8222-222222222222"
+	tracePath := filepath.Join(dir, "multi_attr_VSGitHubCopilot_traces.jsonl")
+
+	spanA := `{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convA + `"}},` +
+		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A-only\"}]}]"}},` +
+		`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Reply A\"}]}]"}}` +
+		`]}`
+	// Span carries gen_ai.conversation.id A followed by B, prompt "B-only",
+	// and reply containing a lone surrogate. Archive parsing assigns this span
+	// exclusively to B (last attribute wins), so exporting A must omit it.
+	spanB := `{"traceId":"t2","spanId":"s2","name":"chat gpt-5.5","startTimeUnixNano":"1781293620000000000","endTimeUnixNano":"1781293630000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convA + `"}},` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convB + `"}},` +
+		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B-only\"}]}]"}},` +
+		`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Reply \ud83d\"}]}]"}}` +
+		`]}`
+	// Span carrying A followed by a damaged conversation ID must be excluded
+	// from A as well.
+	spanDamaged := `{"traceId":"t3","spanId":"s3","name":"chat gpt-5.5","startTimeUnixNano":"1781293640000000000","endTimeUnixNano":"1781293650000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convA + `"}},` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-\ud83d"}},` +
+		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Damaged-only\"}]}]"}}` +
+		`]}`
+	line := `{"resourceSpans":[{"scopeSpans":[{"spans":[` + spanA + `,` + spanB + `,` + spanDamaged + `]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(line), 0o644))
+
+	var bufA bytes.Buffer
+	require.NoError(t, WriteVisualStudioCopilotConversationJSONL(&bufA, tracePath, convA))
+	assert.Contains(t, bufA.String(), "A-only")
+	assert.NotContains(t, bufA.String(), "B-only")
+	assert.NotContains(t, bufA.String(), "Damaged-only")
+
+	var bufB bytes.Buffer
+	require.NoError(t, WriteVisualStudioCopilotConversationJSONL(&bufB, tracePath, convB))
+	assert.Contains(t, bufB.String(), "B-only")
+	assert.NotContains(t, bufB.String(), "A-only")
+	assert.NotContains(t, bufB.String(), "Damaged-only")
+}

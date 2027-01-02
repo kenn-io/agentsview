@@ -783,23 +783,22 @@ func visualStudioCopilotFilterScopeSpan(
 }
 
 // visualStudioCopilotSpanConversationID extracts a span's gen_ai.conversation.id
-// attribute, returning "" when the span carries no conversation id. An id-less
-// span never matches a requested conversation, so it is dropped from exports.
+// attribute using the same last-attribute-wins rule as trace parsing, returning
+// "" when the span carries no conversation id or any damaged conversation id.
+// An id-less or damaged span never matches a requested conversation, so it is
+// dropped from exports.
 func visualStudioCopilotSpanConversationID(span jsontext.Value) string {
-	var s struct {
-		Attributes []vsCopilotTraceAttr `json:"attributes"`
-	}
+	var s vsCopilotSpan
 	if err := jsonutil.Unmarshal(span, &s); err != nil {
 		return ""
 	}
-	for _, attr := range s.Attributes {
-		if attr.Key == "gen_ai.conversation.id" {
-			return parser.CanonicalVisualStudioCopilotConversationID(
-				attr.Value.StringValue,
-			)
-		}
+	if s.conversationIDError() != nil {
+		return ""
 	}
-	return ""
+	attrs := vsCopilotTraceAttrs(s.Attributes)
+	return parser.CanonicalVisualStudioCopilotConversationID(
+		attrs["gen_ai.conversation.id"],
+	)
 }
 
 func readVisualStudioCopilotConversationTraceSpans(

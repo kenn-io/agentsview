@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -172,4 +173,66 @@ func TestRejectsGenuineDuplicateKeysWhileDeduplicatingCollidingDamagedKeys(t *te
 	}
 	err := Unmarshal([]byte(`{"meta":{"\ud83d":1,"\ud83e":2},"id":"bad-\ud83d"}`), &badDst)
 	require.ErrorIs(t, err, ErrInvalidStrictString)
+}
+
+type strictKeyMap map[string]int
+
+func (m *strictKeyMap) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if tok.Kind() != '{' {
+		return errors.New("expected object")
+	}
+	out := make(map[string]int)
+	for dec.PeekKind() != '}' {
+		var key StrictString
+		if err := key.UnmarshalJSONFrom(dec); err != nil {
+			return err
+		}
+		var val int
+		if err := UnmarshalDecode(dec, &val); err != nil {
+			return err
+		}
+		out[string(key)] = val
+	}
+	_, err = dec.ReadToken()
+	*m = out
+	return err
+}
+
+func TestUnmarshalStrictKeyCollisionOrderIndependent(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "damaged_then_replacement",
+			raw:  `{"mapping":{"n-\ud83d":1,"n-\ufffd":2}}`,
+		},
+		{
+			name: "replacement_then_damaged",
+			raw:  `{"mapping":{"n-\ufffd":2,"n-\ud83d":1}}`,
+		},
+		{
+			name: "earlier_non_strict_collision_then_damaged_first",
+			raw:  `{"meta":{"k\ud83a":1,"k\ud83b":2},"mapping":{"n-\ud83d":1,"n-\ufffd":2}}`,
+		},
+		{
+			name: "earlier_non_strict_collision_then_replacement_first",
+			raw:  `{"meta":{"k\ud83a":1,"k\ud83b":2},"mapping":{"n-\ufffd":2,"n-\ud83d":1}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var dst struct {
+				Mapping strictKeyMap `json:"mapping"`
+			}
+			err := Unmarshal([]byte(tc.raw), &dst)
+			require.ErrorIs(t, err, ErrInvalidStrictString)
+		})
+	}
 }

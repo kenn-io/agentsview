@@ -251,7 +251,11 @@ func copyDedupedRawJSONValue(dec *jsontext.Decoder, out *bytes.Buffer) (bool, er
 			rawVal := bytes.Clone(valBuf.Bytes())
 			if pos, exists := index[foldedKey]; exists {
 				collided = true
-				members[pos] = member{rawKey: rawKey, rawVal: rawVal}
+				keptKey := rawKey
+				if !members[pos].rawKey.IsValid() {
+					keptKey = members[pos].rawKey
+				}
+				members[pos] = member{rawKey: keptKey, rawVal: rawVal}
 			} else {
 				index[foldedKey] = len(members)
 				members = append(members, member{rawKey: rawKey, rawVal: rawVal})
@@ -457,8 +461,8 @@ func Unmarshal(in []byte, out any, opts ...json.Options) error {
 		all = append(all, opts...)
 		err = json.Unmarshal(in, out, json.JoinOptions(all...))
 	}
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, ErrInvalidStrictString) {
+		return err
 	}
 	deduped, ok := dedupDamagedObjectKeys(in)
 	if !ok {

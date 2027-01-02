@@ -127,6 +127,27 @@ type chatGPTContent struct {
 	URL         string           `json:"url"`
 }
 
+func (c *chatGPTContent) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type wire chatGPTContent
+	var w wire
+	if err := jsonutil.UnmarshalDecode(dec, &w); err != nil {
+		return err
+	}
+	for _, raw := range w.Parts {
+		if raw.Kind() != '{' {
+			continue
+		}
+		var part struct {
+			AssetPointer jsonutil.StrictString `json:"asset_pointer"`
+		}
+		if err := jsonutil.Unmarshal(raw, &part); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return err
+		}
+	}
+	*c = chatGPTContent(w)
+	return nil
+}
+
 type chatGPTThought struct {
 	Content string `json:"content"`
 }
@@ -667,9 +688,9 @@ func assembleTextParts(
 
 		// Try as an object with content_type field.
 		var obj struct {
-			ContentType  string `json:"content_type"`
-			AssetPointer string `json:"asset_pointer"`
-			Text         string `json:"text"`
+			ContentType  string                `json:"content_type"`
+			AssetPointer jsonutil.StrictString `json:"asset_pointer"`
+			Text         string                `json:"text"`
 		}
 		if err := jsonutil.Unmarshal(raw, &obj); err != nil {
 			continue
@@ -680,7 +701,7 @@ func assembleTextParts(
 			addText(obj.Text)
 		case "image_asset_pointer":
 			flush()
-			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
+			image := resolveImageAsset(string(obj.AssetPointer), assets, userMessage)
 			before = append(before, image)
 			out = append(out, image)
 		}
