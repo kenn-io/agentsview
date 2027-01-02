@@ -284,3 +284,86 @@ func TestReopenWhenKataNotReady(t *testing.T) {
 		})
 	}
 }
+
+type hookGetIssueKata struct {
+	filing.Kata
+	onGet func()
+}
+
+func (k *hookGetIssueKata) GetIssue(ctx context.Context, ref string) (kata.Issue, error) {
+	if k.onGet != nil {
+		k.onGet()
+	}
+	return k.Kata.GetIssue(ctx, ref)
+}
+
+func TestReopenSkipsWhenPostCloseSessionTrashedDuringGetIssue(t *testing.T) {
+	s := katatest.New(t)
+	sig := toolError("go: cannot find main module", "claude:s1")
+	f, d := newFiler(t, s, katatest.DefaultProjectName, sig)
+	closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	seedRecurrenceSignal(t, d, "2026-09-16", "claude:s2", new(closed.Add(time.Hour)), sig)
+
+	is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+	_, err := f.Link(t.Context(), sig.Fingerprint(), is.UID)
+	require.NoError(t, err)
+
+	trashed := false
+	f.Kata = &hookGetIssueKata{
+		Kata: f.Kata,
+		onGet: func() {
+			if !trashed {
+				trashed = true
+				_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s2"})
+				require.NoError(t, err)
+			}
+		},
+	}
+
+	n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	got := mustIssue(t, s, is.UID)
+	assert.Equal(t, "closed", got.Status)
+	assert.Empty(t, got.Comments)
+}
+
+func TestReopenPostsOlderLiveOccurrenceDateWhenNewestTrashed(t *testing.T) {
+	s := katatest.New(t)
+	sig := toolError("go: cannot find main module", "claude:s1")
+	f, d := newFiler(t, s, katatest.DefaultProjectName, sig)
+	closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	oldAt := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	newAt := time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)
+	seedRecurrenceSignal(t, d, "2026-09-16", "claude:s2", &oldAt, sig)
+	seedRecurrenceSignal(t, d, "2026-09-17", "claude:s3", &newAt, sig)
+
+	is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+	_, err := f.Link(t.Context(), sig.Fingerprint(), is.UID)
+	require.NoError(t, err)
+
+	// Trash the newest post-close occurrence during GetIssue while an older
+	// post-close occurrence on 2026-09-16 remains live.
+	trashed := false
+	f.Kata = &hookGetIssueKata{
+		Kata: f.Kata,
+		onGet: func() {
+			if !trashed {
+				trashed = true
+				_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s3"})
+				require.NoError(t, err)
+			}
+		},
+	}
+	f.EvaluatedOccurrences = make(map[string]time.Time)
+
+	n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", time.UTC)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	got := mustIssue(t, s, is.UID)
+	assert.Equal(t, "open", got.Status)
+	require.Len(t, got.Comments, 1)
+	assert.Equal(t, "This pattern recurred on 2026-09-16.", got.Comments[0],
+		"reopen comment must report the remaining live occurrence date, not the trashed occurrence date")
+	assert.Equal(t, oldAt, f.EvaluatedOccurrences[is.UID])
+}

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -649,32 +650,226 @@ func TestPGExcludedSessionIDsQueryUsesBoundedArrayParameters(t *testing.T) {
 }
 
 func TestDeletePGExcludedSessionRowsUsesSingleArrayParameter(t *testing.T) {
-	execer := &capturePGExec{}
+	t.Run("deletes sessions then clears commit_links in separate statements", func(t *testing.T) {
+		var gotQueries []string
+		var gotArgs [][]any
+		queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			var rowArgs []any
+			for _, a := range args {
+				rowArgs = append(rowArgs, a.Value)
+			}
+			gotArgs = append(gotArgs, rowArgs)
+			if strings.Contains(query, "DELETE FROM sessions") {
+				return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"sess-001"}}}, nil
+			}
+			return &staticDriverRows{}, nil
+		})
 
-	require.NoError(t, deletePGExcludedSessionRows(
-		t.Context(), execer,
-		[]string{"sess-001", "sess-002", "sess-003"},
-	))
+		deleted, err := deletePGExcludedSessionRows(
+			t.Context(), queryer,
+			[]string{"sess-001", "sess-002", "sess-003"},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sess-001"}, deleted)
+		require.Len(t, gotQueries, 2)
+		assert.NotContains(t, gotQueries[0], "WITH", "CockroachDB rejects columnless data-modifying CTEs")
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions WHERE id = ANY($1) RETURNING id")
+		assert.Equal(t, []any{[]string{"sess-001", "sess-002", "sess-003"}}, gotArgs[0])
+		assert.Contains(t, gotQueries[1], "DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)")
+		assert.Equal(t, []any{[]string{"sess-001"}}, gotArgs[1])
+	})
 
-	assert.Contains(t, execer.query, "DELETE FROM sessions")
-	assert.Contains(t, execer.query, "id = ANY($1)")
-	require.Len(t, execer.args, 1)
-	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"},
-		execer.args[0],
-	)
+	t.Run("skips commit_links delete when no sessions deleted", func(t *testing.T) {
+		var gotQueries []string
+		queryer := openScriptedPGDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			return &staticDriverRows{cols: []string{"id"}}, nil
+		})
+
+		deleted, err := deletePGExcludedSessionRows(t.Context(), queryer, []string{"sess-001"})
+		require.NoError(t, err)
+		assert.Empty(t, deleted)
+		require.Len(t, gotQueries, 1)
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions")
+	})
+
+	t.Run("scoped excluded delete also uses two statements for CockroachDB compatibility", func(t *testing.T) {
+		var gotQueries []string
+		var gotArgs [][]any
+		queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			var rowArgs []any
+			for _, a := range args {
+				rowArgs = append(rowArgs, a.Value)
+			}
+			gotArgs = append(gotArgs, rowArgs)
+			if strings.Contains(query, "DELETE FROM sessions") {
+				return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"codex:page-1"}}}, nil
+			}
+			return &staticDriverRows{}, nil
+		})
+
+		deleted, err := deletePGScopedExcludedSessionRows(t.Context(), queryer, []string{"codex:page-1"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"codex:page-1"}, deleted)
+		require.Len(t, gotQueries, 2)
+		assert.NotContains(t, gotQueries[0], "WITH")
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions")
+		assert.Contains(t, gotQueries[1], "DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)")
+		assert.Equal(t, []any{[]string{"codex:page-1"}}, gotArgs[1])
+	})
 }
 
-type capturePGExec struct {
-	query string
-	args  []any
+func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteTrash(t *testing.T) {
+	var reconciledIDs []string
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL"):
+			// Locally live page inherited remote parent trash during writePGSession.
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"codex:page-1"}}}, nil
+		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
+			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
+			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL") && strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"h", "s"}, rows: [][]driver.Value{{true, true}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		case strings.Contains(query, "WHERE s.friction_rules_version = ''"):
+			return &staticDriverRows{cols: []string{"id", "ag", "m", "p", "rt", "cp", "mc"}}, nil
+		case strings.Contains(query, "pg_advisory_xact_lock"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+			if len(args) > 0 {
+				if ids, ok := args[0].Value.([]string); ok {
+					reconciledIDs = append(reconciledIDs, ids...)
+				}
+			}
+			return &staticDriverRows{cols: []string{"sid", "date"}}, nil
+		case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts", "has"}}, nil
+		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
+		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	tx, err := pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	// Session was locally live (DeletedAt == nil) and previously live in PG (priorTrashed empty),
+	// yet became trashed in PG after inheriting its parent's remote trash scope.
+	err = reconcilePushedSessionTrashTogglesTx(t.Context(), tx, map[string]bool{}, []db.Session{
+		{ID: "codex:page-1", DeletedAt: nil},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"codex:page-1"}, reconciledIDs)
 }
 
-func (c *capturePGExec) ExecContext(
-	_ context.Context, query string, args ...any,
-) (sql.Result, error) {
-	c.query = query
-	c.args = args
-	return driver.RowsAffected(0), nil
+func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) {
+	seatPatterns, err := friction.CompileSeatPatterns([]string{"/work/{seat}/"})
+	require.NoError(t, err)
+
+	oldSnap, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 0,
+	})
+	require.NoError(t, err)
+
+	var updatedSnap string
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL"):
+			// Session was previously trashed, now live in PG (restored).
+			return &staticDriverRows{cols: []string{"id"}}, nil
+		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
+			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "to_regclass('insights') IS NOT NULL") && !strings.Contains(query, "friction_digests"):
+			return &staticDriverRows{cols: []string{"h", "s", "d"}, rows: [][]driver.Value{{true, true, true}}}, nil
+		case strings.Contains(query, "to_regclass('friction_findings') IS NOT NULL") && strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"h", "s"}, rows: [][]driver.Value{{true, true}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		case strings.Contains(query, "WHERE s.friction_rules_version = ''"):
+			return &staticDriverRows{cols: []string{"id", "ag", "m", "p", "rt", "cp", "mc"}}, nil
+		case strings.Contains(query, "pg_advisory_xact_lock"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
+			return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"s-seat", "2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts", "has"}}, nil
+		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
+		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
+			return &staticDriverRows{cols: []string{"date"}}, nil
+		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
+		case strings.Contains(query, "FROM friction_digests") && strings.Contains(query, "FOR UPDATE"):
+			return &staticDriverRows{
+				cols: []string{"snap", "rev"},
+				rows: [][]driver.Value{{string(oldSnap), int64(1)}},
+			}, nil
+		case strings.Contains(query, "to_regclass('sync_metadata')"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "SELECT key, value FROM sync_metadata"):
+			return &staticDriverRows{cols: []string{"k", "v"}}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds"):
+			return &staticDriverRows{
+				cols: []string{"id", "m", "fp", "ag", "sub"},
+				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false}},
+			}, nil
+		case strings.Contains(query, "FROM friction_findings"):
+			return &staticDriverRows{
+				cols: []string{"id", "sid", "kind", "det", "ord", "ci", "tn", "lbl", "txt", "ev", "title", "fp", "occ", "seq"},
+				rows: [][]driver.Value{{
+					int64(1), "s-seat", "correction", "correction", int64(1), nil, "", "", "fix seat label", "",
+					"[friction/correction] s-seat: fix seat label", "",
+					nil, int64(0),
+				}},
+			}, nil
+		case strings.Contains(query, "UPDATE friction_digests"):
+			if len(args) > 1 {
+				if s, ok := args[1].Value.(string); ok {
+					updatedSnap = s
+				}
+			}
+			return &staticDriverRows{cols: []string{"ok"}}, nil
+		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "FROM friction_digests"):
+			return &staticDriverRows{cols: []string{"d", "s"}, rows: [][]driver.Value{{"2026-09-15", updatedSnap}}}, nil
+		case strings.Contains(query, "SELECT id FROM sessions WHERE deleted_at IS NULL"):
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"s-seat"}}}, nil
+		case strings.Contains(query, "SELECT fingerprint, first_seen_date, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "first", "last"}}, nil
+		case strings.Contains(query, "DELETE FROM friction_patterns") ||
+			strings.Contains(query, "INSERT INTO friction_patterns") ||
+			strings.Contains(query, "DELETE FROM friction_filing_state") ||
+			strings.Contains(query, "DELETE FROM friction_digest_skipped_sessions") ||
+			strings.Contains(query, "INSERT INTO friction_digest_skipped_sessions") ||
+			strings.Contains(query, "DELETE FROM insights"):
+			return &staticDriverRows{cols: []string{"ok"}}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	tx, err := pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	err = reconcilePushedSessionTrashTogglesTx(t.Context(), tx, map[string]bool{"s-seat": true}, []db.Session{
+		{ID: "s-seat", DeletedAt: nil},
+	}, seatPatterns)
+	require.NoError(t, err)
+	require.NotEmpty(t, updatedSnap)
+	rebuilt, err := friction.DecodeStoredSnapshot([]byte(updatedSnap))
+	require.NoError(t, err)
+	require.Len(t, rebuilt.Signals, 1)
+	assert.Equal(t, "alpha", rebuilt.Signals[0].Dims.Seat, "PG push restore must preserve configured seat_patterns")
 }
 
 func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
@@ -1057,6 +1252,9 @@ func (c *pushSessionProbeConn) ExecContext(
 		strings.Contains(normalized, "id = any($1)"):
 		c.state.deletedExcluded = true
 		return driver.RowsAffected(1), nil
+	case strings.Contains(normalized, "delete from commit_links") &&
+		strings.Contains(normalized, "session_id = any($1)"):
+		return driver.RowsAffected(1), nil
 	case strings.Contains(normalized, "delete from session_aliases"):
 		if c.state.aliases != nil && len(args) > 0 {
 			if sessionID, ok := args[0].Value.(string); ok {
@@ -1129,6 +1327,22 @@ func (c *pushSessionProbeConn) QueryContext(
 			values: [][]driver.Value{
 				{excluded},
 			},
+		}, nil
+	case strings.Contains(normalized, "to_regclass('friction_digests') is not null"):
+		return &pushSessionProbeRows{
+			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
+			values:  [][]driver.Value{{false, false, false}},
+		}, nil
+	case strings.Contains(normalized, "delete from sessions") &&
+		strings.Contains(normalized, "id = any($1)"):
+		c.state.deletedExcluded = true
+		var values [][]driver.Value
+		for _, id := range namedValueStrings(args) {
+			values = append(values, []driver.Value{id})
+		}
+		return &pushSessionProbeRows{
+			columns: []string{"id"},
+			values:  values,
 		}, nil
 	default:
 		return nil, errors.New("unexpected push-session probe query")

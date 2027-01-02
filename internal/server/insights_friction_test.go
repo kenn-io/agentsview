@@ -250,10 +250,12 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 	}
 
 	// A finding stored after the digest was built is not part of that digest.
-	late := frictionTestSignals()[:1]
-	late[0].Text = "a later failure"
+	base := frictionTestSignals()
+	extra := base[0]
+	extra.Text = "a later failure"
+	extra.Seq = 10
 	require.NoError(t, replaceTestSessionFriction(t.Context(), te.db, "fr-1",
-		frictionTestFindings("fr-1", late), "hash-fr-1-late"))
+		frictionTestFindings("fr-1", append(base, extra)), "hash-fr-1-late"))
 
 	// Backfilling an earlier day moves a pattern's first-seen date without
 	// changing this digest's revision.
@@ -367,4 +369,30 @@ func TestGenerateFrictionReviewInsight_Validation(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int32(0), calls.Load(), "rejected requests never reach the model")
+}
+
+func TestGenerateFrictionReviewInsight_RejectsCommitWhenSessionTrashedInFlight(t *testing.T) {
+	t.Parallel()
+	var te *testEnv
+	te = setupWithServerOpts(t, []server.Option{
+		server.WithGenerateFunc(func(ctx context.Context, _ string, _ string) (insight.Result, error) {
+			_, err := te.db.SoftDeleteSessions(ctx, []string{"fr-1"})
+			require.NoError(t, err)
+			return insight.Result{Agent: "claude", Model: "test-model", Content: frictionReviewEnvelope}, nil
+		}),
+	})
+	seedFrictionReviewDigest(t, te)
+
+	w := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
+	assertStatus(t, w, http.StatusOK)
+
+	events := parseSSE(w.Body.String())
+	require.NotEmpty(t, events)
+	last := events[len(events)-1]
+	assert.Equal(t, "error", last.Event, w.Body.String())
+	assert.Contains(t, last.Data, "friction digest changed")
+
+	rows, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{Type: insight.CannedType})
+	require.NoError(t, err)
+	assert.Empty(t, rows, "stale friction_review summary must not be committed")
 }

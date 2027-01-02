@@ -1586,6 +1586,18 @@ CREATE TABLE IF NOT EXISTS friction_digest_sessions (
 CREATE INDEX IF NOT EXISTS idx_friction_digest_sessions_date
     ON friction_digest_sessions(date);
 
+-- Over-budget sessions skipped by a digest, indexed by subject_id so Trash,
+-- Delete, and startup reconciliation find affected digests without scanning
+-- friction_digests.snapshot_json.
+CREATE TABLE IF NOT EXISTS friction_digest_skipped_sessions (
+    subject_id TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    PRIMARY KEY (subject_id, date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_friction_digest_skipped_sessions_date
+    ON friction_digest_skipped_sessions(date);
+
 -- Local recurrence per fingerprint across digests.
 CREATE TABLE IF NOT EXISTS friction_patterns (
     fingerprint      TEXT PRIMARY KEY,
@@ -1601,6 +1613,8 @@ CREATE TABLE IF NOT EXISTS friction_patterns (
 
 CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_seen
     ON friction_patterns(last_seen_date);
+CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_subject
+    ON friction_patterns(last_subject_id);
 
 -- The Kata issue filed or linked for a Friction Log pattern. Kata owns the
 -- issue's state; this keeps only enough to find and show it, and survives a

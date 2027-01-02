@@ -1,6 +1,7 @@
 package frictiondb
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,6 +11,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -190,6 +192,7 @@ func (store *Friction) FrictionSubjectsForDate(
 			continue
 		}
 		s.SubjectKind = friction.SubjectSession
+		s.SessionVersion = "live"
 		s.IsSubAgent = sub != 0
 		s.Machine = machine
 		if label := labels[machine]; label != "" {
@@ -269,6 +272,42 @@ func (store *Friction) SaveFrictionDigest(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Verify session subjects loaded by FrictionSubjectsForDate (including
+	// skipped sessions recorded in snapshot_json) are still live (neither
+	// trashed nor deleted concurrently) before writing the digest.
+	checkedIDs := map[string]bool{}
+	for _, s := range subjects {
+		if s.SubjectKind != friction.SubjectSession || s.SessionVersion == "" {
+			continue
+		}
+		checkedIDs[s.SubjectID] = true
+		var ok int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL`, s.SubjectID).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrFrictionSubjectsChanged
+		}
+		if err != nil {
+			return fmt.Errorf("checking friction session liveness %s: %w", s.SubjectID, err)
+		}
+	}
+	skippedIDs, err := friction.SkippedSessionIDs(d.SnapshotJSON)
+	if err != nil {
+		return fmt.Errorf("checking skipped friction sessions for %s: %w", d.Date, err)
+	}
+	for _, id := range skippedIDs {
+		if checkedIDs[id] {
+			continue
+		}
+		var ok int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL`, id).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrFrictionSubjectsChanged
+		}
+		if err != nil {
+			return fmt.Errorf("checking skipped friction session liveness %s: %w", id, err)
+		}
+	}
+
 	builtAt := d.BuiltAt.UTC().Format(time.RFC3339Nano)
 	var res sql.Result
 	if d.Revision <= 1 {
@@ -299,6 +338,24 @@ func (store *Friction) SaveFrictionDigest(
 		return fmt.Errorf("writing friction digest %s: %w", d.Date, err)
 	} else if n == 0 {
 		return ErrFrictionDigestConflict
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_skipped_sessions
+		WHERE date = ?
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.id = friction_digest_skipped_sessions.subject_id
+		        AND s.deleted_at IS NOT NULL
+		  )`, d.Date,
+	); err != nil {
+		return fmt.Errorf("clearing skipped friction sessions for %s: %w", d.Date, err)
+	}
+	for _, sid := range skippedIDs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO friction_digest_skipped_sessions (subject_id, date)
+			VALUES (?, ?)`, sid, d.Date); err != nil {
+			return fmt.Errorf("recording skipped friction session %s: %w", sid, err)
+		}
 	}
 	for _, s := range subjects {
 		res, err := tx.ExecContext(ctx, `
@@ -374,7 +431,148 @@ func (store *Friction) GetFrictionDigest(ctx context.Context, date string) (*Fri
 	}
 	d.BuiltAt = ts.UTC()
 	d.SnapshotJSON, d.SummaryJSON, d.Markdown = []byte(snapshot), []byte(summary), []byte(md)
+	if store.ReadOnly() {
+		if err := store.sanitizeDigestForReadOnly(ctx, &d); err != nil {
+			return nil, err
+		}
+	}
 	return &d, nil
+}
+
+// sanitizeDigestForReadOnly strips pre-upgrade trashed or permanently deleted
+// sessions from a stored digest in memory when SQLite was opened read-only and
+// could not run startup reconciliation.
+func (store *Friction) sanitizeDigestForReadOnly(ctx context.Context, d *FrictionDigest) error {
+	raw := strings.TrimSpace(string(d.SnapshotJSON))
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	if err != nil {
+		return fmt.Errorf("decoding friction snapshot for %s: %w", d.Date, err)
+	}
+	rows, err := store.Reader().QueryContext(ctx, `
+		SELECT ds.subject_id,
+		       (s.id IS NOT NULL AND s.deleted_at IS NULL) AS live,
+		       COALESCE(s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent', 0) AS is_subagent
+		FROM friction_digest_sessions ds
+		LEFT JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.date = ? AND ds.subject_kind = 'session'`, d.Date)
+	if err != nil {
+		return fmt.Errorf("checking live friction digest members for %s: %w", d.Date, err)
+	}
+	defer rows.Close()
+	liveMembers := map[string]bool{}
+	subAgent := map[string]bool{}
+	hasDirtyMember := false
+	for rows.Next() {
+		var (
+			id            string
+			live, isSubAg bool
+		)
+		if err := rows.Scan(&id, &live, &isSubAg); err != nil {
+			return err
+		}
+		if live {
+			liveMembers[id] = true
+			subAgent[id] = isSubAg
+		} else {
+			hasDirtyMember = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+
+	extraCheck := map[string]bool{}
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession && sig.SubjectID != "" {
+			if !liveMembers[sig.SubjectID] {
+				extraCheck[sig.SubjectID] = true
+			}
+		}
+	}
+	for _, id := range snap.SessionsSkipped {
+		if id != "" && !liveMembers[id] {
+			extraCheck[id] = true
+		}
+	}
+	extraLive, err := store.liveSessionIDsReadOnly(ctx, slices.Sorted(maps.Keys(extraCheck)))
+	if err != nil {
+		return fmt.Errorf("checking live friction sessions for %s: %w", d.Date, err)
+	}
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(id string) bool {
+		return liveMembers[id] || extraLive[id]
+	})
+	var staleAllowed map[string]map[friction.FindingSignature]int
+	if len(digestSigs) > 0 {
+		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)), store.ArchiveContent())
+		if err != nil {
+			return fmt.Errorf("checking friction digest signal freshness for %s: %w", d.Date, err)
+		}
+		if staleIDs := friction.StaleSignalSessionIDs(digestSigs, currentSigs); len(staleIDs) > 0 {
+			staleAllowed = make(map[string]map[friction.FindingSignature]int, len(staleIDs))
+			for _, staleID := range staleIDs {
+				staleAllowed[staleID] = currentSigs[staleID]
+			}
+		}
+	}
+	rebuilt, dirty := friction.SanitizeSnapshotForReadOnly(
+		snap, liveMembers, hasDirtyMember,
+		func(id string) bool { return liveMembers[id] || extraLive[id] },
+		func(id string) bool { return subAgent[id] },
+		staleAllowed,
+	)
+	if !dirty {
+		return nil
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(rebuilt)
+	if err != nil {
+		return err
+	}
+	md := friction.RenderMarkdown(rebuilt.DigestSnapshot)
+	summary := friction.RenderSummaryJSON(rebuilt.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	d.SessionsScanned = rebuilt.SessionsScanned
+	d.SnapshotJSON = snapJSON
+	d.SummaryJSON = summary
+	d.Markdown = md
+	d.MarkdownSHA256 = hex.EncodeToString(sum[:])
+	return nil
+}
+
+func (store *Friction) liveSessionIDsReadOnly(ctx context.Context, ids []string) (map[string]bool, error) {
+	live := make(map[string]bool, len(ids))
+	for chunk := range slices.Chunk(ids, db.MaxSQLVars) {
+		if err := func() error {
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			rows, err := store.Reader().QueryContext(ctx,
+				`SELECT id FROM sessions WHERE deleted_at IS NULL AND id IN (`+ph+`)`, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				live[id] = true
+			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, err
+		}
+	}
+	return live, nil
 }
 
 // LatestFrictionDigestDate returns the newest digest date, or "".
@@ -479,10 +677,13 @@ func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath str
 		{"diagnostic_events", "id, source, message, occurred_at, accepted_at"},
 		{"friction_digests", "date, timezone, rules_version, built_at, revision, sessions_scanned, snapshot_json, summary_json, markdown, markdown_sha256, run_id"},
 		{"friction_digest_sessions", "subject_id, date, subject_kind"},
+		{"friction_digest_skipped_sessions", "subject_id, date"},
 		{"friction_patterns", "fingerprint, kind, title, first_seen_date, last_seen_date, occurrence_count, session_count, last_subject_id, last_ordinal"},
 		{"friction_issue_links", "fingerprint, kata_instance_uid, kata_project_uid, issue_uid, qualified_id, web_url, source, linked_at"},
 		{"friction_filing_state", "fingerprint, state, attempts, first_failed_at, next_attempt_at, last_error, updated_at"},
 	}
+	copiedDigests := false
+	copiedSkipped := false
 	for _, c := range copies {
 		var present int
 		if err := conn.QueryRowContext(ctx,
@@ -498,8 +699,141 @@ func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath str
 		); err != nil {
 			return fmt.Errorf("copying %s: %w", c.table, err)
 		}
+		switch c.table {
+		case "friction_digests":
+			copiedDigests = true
+		case "friction_digest_skipped_sessions":
+			copiedSkipped = true
+		}
+	}
+	if copiedDigests && !copiedSkipped {
+		if err := db.BackfillFrictionDigestSkippedOnConn(ctx, conn); err != nil {
+			return err
+		}
+	}
+	if err := copyUnchangedFrictionFindingsOnConn(ctx, conn); err != nil {
+		return err
 	}
 	return nil
+}
+
+// copyUnchangedFrictionFindingsOnConn preserves friction_findings and session
+// friction summary columns across a full resync for sessions whose transcript
+// did not change (matching transcript_revision established by
+// CopySessionMetadataFrom). Sessions whose transcript changed on disk keep an
+// empty rules version and zero findings so post-copy reconciliation scrubs any
+// stale digest signals from the previous transcript.
+func copyUnchangedFrictionFindingsOnConn(ctx context.Context, conn *sql.Conn) error {
+	var hasFindings int
+	if err := conn.QueryRowContext(ctx,
+		`SELECT count(*) FROM old_db.sqlite_master WHERE type = 'table' AND name = 'friction_findings'`,
+	).Scan(&hasFindings); err != nil {
+		return fmt.Errorf("probing source friction_findings: %w", err)
+	}
+	if hasFindings == 0 {
+		return nil
+	}
+	hasCol := func(table, col string) (bool, error) {
+		var n int
+		err := conn.QueryRowContext(ctx,
+			`SELECT count(*) FROM old_db.pragma_table_info(?) WHERE name = ?`,
+			table, col,
+		).Scan(&n)
+		return n > 0, err
+	}
+	for _, col := range []string{"transcript_revision", "friction_count", "friction_rules_version", "friction_hash"} {
+		ok, err := hasCol("sessions", col)
+		if err != nil {
+			return fmt.Errorf("probing source sessions.%s: %w", col, err)
+		}
+		if !ok {
+			return nil
+		}
+	}
+	hasErrGroupKey, err := hasCol("friction_findings", "error_group_key")
+	if err != nil {
+		return fmt.Errorf("probing source friction_findings.error_group_key: %w", err)
+	}
+	errGroupExpr := "NULL"
+	if hasErrGroupKey {
+		errGroupExpr = "f.error_group_key"
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning friction findings copy tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO main.friction_findings (
+			session_id, kind, detector, message_ordinal, call_index,
+			tool_name, label, text, evidence, title, fingerprint,
+			error_group_key, occurred_at, seq, rules_version, created_at
+		)
+		SELECT f.session_id, f.kind, f.detector, f.message_ordinal, f.call_index,
+			f.tool_name, f.label, f.text, f.evidence, f.title, f.fingerprint,
+			`+errGroupExpr+`, f.occurred_at, f.seq, f.rules_version, f.created_at
+		FROM old_db.friction_findings f
+		JOIN old_db.sessions old_s ON old_s.id = f.session_id
+		JOIN main.sessions cur_s ON cur_s.id = f.session_id
+		WHERE cur_s.deleted_at IS NULL
+		  AND old_s.deleted_at IS NULL
+		  AND cur_s.friction_rules_version = ''
+		  AND cur_s.transcript_revision = old_s.transcript_revision
+		  AND cur_s.parent_session_id IS old_s.parent_session_id
+		  AND cur_s.relationship_type = old_s.relationship_type
+		  AND cur_s.agent = old_s.agent
+		  AND cur_s.context_pressure_max IS old_s.context_pressure_max
+		  AND NOT EXISTS (
+			SELECT 1 FROM main.friction_findings existing
+			WHERE existing.session_id = f.session_id
+		  )`); err != nil {
+		return fmt.Errorf("copying unchanged friction_findings: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE main.sessions
+		SET friction_count = (
+				SELECT count(*) FROM main.friction_findings f
+				WHERE f.session_id = main.sessions.id
+			)
+		WHERE main.sessions.deleted_at IS NULL
+		  AND main.sessions.friction_rules_version = ''
+		  AND main.sessions.friction_count = 0
+		  AND EXISTS (
+			SELECT 1 FROM main.friction_findings f
+			WHERE f.session_id = main.sessions.id
+		  )`); err != nil {
+		return fmt.Errorf("updating copied unbackfilled friction counts: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE main.sessions
+		SET friction_count = (
+				SELECT old_s.friction_count FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			),
+			friction_rules_version = (
+				SELECT old_s.friction_rules_version FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			),
+			friction_hash = (
+				SELECT old_s.friction_hash FROM old_db.sessions old_s
+				WHERE old_s.id = main.sessions.id
+			)
+		WHERE main.sessions.deleted_at IS NULL
+		  AND main.sessions.friction_rules_version = ''
+		  AND EXISTS (
+			SELECT 1 FROM old_db.sessions old_s
+			WHERE old_s.id = main.sessions.id
+			  AND old_s.deleted_at IS NULL
+			  AND old_s.friction_rules_version <> ''
+			  AND old_s.transcript_revision = main.sessions.transcript_revision
+			  AND old_s.parent_session_id IS main.sessions.parent_session_id
+			  AND old_s.relationship_type = main.sessions.relationship_type
+			  AND old_s.agent = main.sessions.agent
+			  AND old_s.context_pressure_max IS main.sessions.context_pressure_max
+		  )`); err != nil {
+		return fmt.Errorf("copying unchanged session friction metadata: %w", err)
+	}
+	return tx.Commit()
 }
 
 // FrictionDigestDates lists stored dates without loading their snapshots.

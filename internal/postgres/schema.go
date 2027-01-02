@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	tokenCoverageRepairMetadataKey        = "token_coverage_repair_v1"
-	sourceCurationBackfillMetadataKey     = "source_curation_baseline_backfill_v1"
-	codexThreadScopeMetadataKey           = "codex_thread_scope_v1"
-	dialogueDedupeMetadataKey             = "dialogue_dedupe_v1"
-	projectIdentityRemoteScrubMetadataKey = "git_remote_credentials_scrub_v1"
-	tokenCoverageBackfillBatchSize        = 1000
+	tokenCoverageRepairMetadataKey           = "token_coverage_repair_v1"
+	sourceCurationBackfillMetadataKey        = "source_curation_baseline_backfill_v1"
+	codexThreadScopeMetadataKey              = "codex_thread_scope_v1"
+	dialogueDedupeMetadataKey                = "dialogue_dedupe_v1"
+	projectIdentityRemoteScrubMetadataKey    = "git_remote_credentials_scrub_v1"
+	frictionDigestSkippedBackfillMetadataKey = "friction_digest_skipped_backfill_v1"
+	tokenCoverageBackfillBatchSize           = 1000
 )
 
 type columnMigration struct {
@@ -712,6 +713,15 @@ CREATE TABLE IF NOT EXISTS friction_digest_sessions (
 CREATE INDEX IF NOT EXISTS idx_friction_digest_sessions_date
     ON friction_digest_sessions (date);
 
+CREATE TABLE IF NOT EXISTS friction_digest_skipped_sessions (
+    subject_id TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    PRIMARY KEY (subject_id, date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_friction_digest_skipped_sessions_date
+    ON friction_digest_skipped_sessions (date);
+
 CREATE TABLE IF NOT EXISTS friction_patterns (
     fingerprint      TEXT PRIMARY KEY,
     kind             TEXT NOT NULL,
@@ -726,6 +736,8 @@ CREATE TABLE IF NOT EXISTS friction_patterns (
 
 CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_seen
     ON friction_patterns (last_seen_date);
+CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_subject
+    ON friction_patterns (last_subject_id);
 
 CREATE TABLE IF NOT EXISTS friction_issue_links (
     fingerprint       TEXT PRIMARY KEY,
@@ -1242,6 +1254,9 @@ func ensureSchemaPG(
 	}
 	if _, err := db.ExecContext(ctx, frictionReviewDDL); err != nil {
 		return false, fmt.Errorf("creating pg friction review tables: %w", err)
+	}
+	if err := backfillFrictionDigestSkippedPG(ctx, db); err != nil {
+		return false, err
 	}
 	if err := ensureRawIngestSchemaPG(ctx, db); err != nil {
 		return false, err
@@ -2902,6 +2917,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 		!pgHasTable(ctx, db, "diagnostic_events") ||
 		!pgHasTable(ctx, db, "friction_digests") ||
 		!pgHasTable(ctx, db, "friction_digest_sessions") ||
+		!pgHasTable(ctx, db, "friction_digest_skipped_sessions") ||
 		!pgHasTable(ctx, db, "friction_patterns") ||
 		!pgHasTable(ctx, db, "friction_issue_links") ||
 		!pgHasTable(ctx, db, "friction_filing_state") ||
@@ -2948,10 +2964,19 @@ func checkDataVersionCompat(ctx context.Context, pg hostedQuerier) error {
 	return nil
 }
 
+// errInsufficientFrictionPrivileges marks a privilege pre-check failure during
+// friction reconciliation so startup fallback recognizes it alongside SQLSTATE
+// 42501 / 25006 errors.
+var errInsufficientFrictionPrivileges = errors.New("insufficient privileges on friction tables")
+
 // IsReadOnlyError returns true when the error indicates a PG
 // read-only or insufficient-privilege condition (SQLSTATE 25006
-// or 42501). Uses pgconn.PgError for reliable SQLSTATE matching.
+// or 42501), or a privilege pre-check failure on friction tables.
+// Uses pgconn.PgError for reliable SQLSTATE matching.
 func IsReadOnlyError(err error) bool {
+	if errors.Is(err, errInsufficientFrictionPrivileges) {
+		return true
+	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pgErr.Code == "25006" || pgErr.Code == "42501"
 	}

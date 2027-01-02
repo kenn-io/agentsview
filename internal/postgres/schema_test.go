@@ -618,6 +618,7 @@ func setPushSchemaProbeCurrent(state *schemaProbeState) {
 		"friction_findings":                               true,
 		"friction_digests":                                true,
 		"friction_digest_sessions":                        true,
+		"friction_digest_skipped_sessions":                true,
 		"friction_patterns":                               true,
 		"friction_issue_links":                            true,
 		"friction_filing_state":                           true,

@@ -155,7 +155,7 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 		if s.SubjectKind == friction.SubjectDiagnostic {
 			continue
 		}
-		k := patternSubject{s.Fingerprint(), s.SubjectID}
+		k := patternSubject{Fingerprint: s.Fingerprint(), SubjectID: s.SubjectID}
 		if best := latest[k.Fingerprint]; !s.OccurredAt.Before(best.OccurredAt) {
 			latest[k.Fingerprint] = s
 		}
@@ -192,9 +192,9 @@ func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[pattern
 	if prior == nil {
 		return counted, nil
 	}
-	pairs := slices.Clone(prior.counted)
+	pairs := slices.Clone(prior.Counted)
 	for _, s := range prior.Signals {
-		pairs = append(pairs, patternSubject{s.Fingerprint(), s.SubjectID})
+		pairs = append(pairs, patternSubject{Fingerprint: s.Fingerprint(), SubjectID: s.SubjectID})
 	}
 	fingerprints := make([]string, len(pairs))
 	for i, pair := range pairs {
@@ -416,7 +416,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	updates := patternUpdates(date, signals, counted)
-	snap.counted = slices.SortedFunc(maps.Keys(counted), func(a, b patternSubject) int {
+	snap.Counted = slices.SortedFunc(maps.Keys(counted), func(a, b patternSubject) int {
 		if a.Fingerprint != b.Fingerprint {
 			return strings.Compare(a.Fingerprint, b.Fingerprint)
 		}

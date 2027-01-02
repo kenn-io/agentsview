@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 func legacyPublicVariant(id string) string {
@@ -108,7 +109,7 @@ func (h *HostedStore) legacyWriteOnce(ctx context.Context, alias, id string, wri
 	return n, nil
 }
 
-func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value any) (int64, error) {
+func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value any, seatPatterns []friction.SeatPattern) (int64, error) {
 	var result sql.Result
 	var err error
 	switch field {
@@ -123,9 +124,26 @@ func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value a
 	case "trashed":
 		if value.(bool) {
 			result, err = tx.ExecContext(ctx, `UPDATE sessions SET deleted_at=NOW(),deletion_cause=NULL,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL`, id)
-		} else {
-			return restorePGSessionTx(ctx, tx, id)
+			if err != nil {
+				return 0, err
+			}
+			n, err := result.RowsAffected()
+			if err != nil || n == 0 {
+				return n, err
+			}
+			if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{id}, false); err != nil {
+				return 0, err
+			}
+			return n, nil
 		}
+		n, err := restorePGSessionTx(ctx, tx, id)
+		if err != nil || n == 0 {
+			return n, err
+		}
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, []string{id}, false, seatPatterns); err != nil {
+			return 0, err
+		}
+		return n, nil
 	default:
 		return 0, fmt.Errorf("unsupported legacy curation field %q", field)
 	}
@@ -156,6 +174,9 @@ func deleteLegacyTrashedTx(ctx context.Context, tx *sql.Tx, id string) (int64, e
 // Legacy alias cleanup must never reach a raw row, even if an adopted archive
 // has an alias spelling that later collides with a physical projection identity.
 func deleteLegacyExcludedSessionRows(ctx context.Context, tx *sql.Tx, ids []string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE provenance_kind='legacy' AND id=ANY($1)`, ids)
-	return err
+	deleted, err := queryStrings(ctx, tx, `DELETE FROM sessions WHERE provenance_kind='legacy' AND id=ANY($1) RETURNING id`, ids)
+	if err != nil {
+		return err
+	}
+	return reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true)
 }

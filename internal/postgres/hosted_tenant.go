@@ -113,6 +113,17 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 			return fmt.Errorf("creating hosted application schema: %w", err)
 		}
 	}
+	if err = backfillFrictionDigestSkippedTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `
+		INSERT INTO sync_metadata (key, value)
+		VALUES ($1, '1')
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+		frictionDigestSkippedBackfillMetadataKey,
+	); err != nil {
+		return fmt.Errorf("storing friction skipped backfill metadata: %w", err)
+	}
 	if err = ensureRawProjectionJobColumns(ctx, tx); err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/worktree"
@@ -362,7 +363,8 @@ type DB struct {
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
-	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
+	configuredWorktrees  atomic.Pointer[configuredWorktreeMappings]
+	frictionSeatPatterns atomic.Pointer[[]friction.SeatPattern]
 	// Rebuilds reserve attached IDs before their session rows are restored.
 	ArchiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
 	MessageFTSRepairPending    atomic.Bool
@@ -1384,6 +1386,11 @@ func open(
 	if err := d.prepareToolIndexLocked(ctx, progress, options.deferToolIndex); err != nil {
 		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
 	}
+	if !d.ReadOnly() {
+		if err := d.reconcileOrphanAndTrashedFrictionSessions(ctx); err != nil {
+			return closeOnError(fmt.Errorf("reconciling friction sessions: %w", err))
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
@@ -1953,6 +1960,7 @@ var readOnlyRequiredTables = []string{
 	"secret_findings",
 	"friction_digests",
 	"friction_digest_sessions",
+	"friction_digest_skipped_sessions",
 	"friction_patterns",
 	"friction_issue_links",
 	"friction_filing_state",
@@ -3616,6 +3624,10 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("backfill_friction_digest_skipped")
+	if err := backfillFrictionDigestSkippedLocked(ctx, w); err != nil {
+		return err
+	}
 	if deferWork {
 		// Required by INDEXED BY and OpenReadOnly; secondary indexes and
 		// widenings run in RunDeferredMaintenance after HTTP readiness.
@@ -3882,6 +3894,10 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db.Mu.setStep("backfill_friction_digest_skipped")
+	if err := backfillFrictionDigestSkippedLocked(ctx, w); err != nil {
 		return err
 	}
 	if deferWork {

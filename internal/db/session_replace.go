@@ -102,6 +102,12 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		}
 	}
 
+	if write.Signals.Friction == nil {
+		if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, id); err != nil {
+			return "", err
+		}
+	}
+
 	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{id, copyID}); err != nil {
 		return "", err
 	}
@@ -236,6 +242,7 @@ func sessionCopyWrite(src Session, copyID string, msgs []Message) SessionBatchWr
 	sess.ID = copyID
 	sess.FilePath, sess.FileSize, sess.FileMtime = nil, nil, nil
 	sess.FileInode, sess.FileDevice, sess.FileHash = nil, nil, nil
+	sess.FrictionCount, sess.FrictionHash, sess.FrictionRulesVersion = 0, "", ""
 	rows := make([]Message, len(msgs))
 	for i, m := range msgs {
 		m.ID, m.SessionID = 0, copyID

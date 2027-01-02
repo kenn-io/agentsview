@@ -126,7 +126,7 @@ func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 		occurred := time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC)
 		require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: []db.FrictionFinding{{
 			SessionID: id, Kind: "deferral", Detector: "deferral", MessageOrdinal: new(0),
-			Label: "next session", Title: "[friction/deferral] " + id + ": next session",
+			Label: "next session", Text: "t", Title: "[friction/deferral] " + id + ": next session",
 			Fingerprint: "fl1:" + id, OccurredAt: &occurred, Seq: 0, RulesVersion: friction.RulesVersion,
 		}}, RulesVersion: friction.RulesVersion, Hash: "h-" + id}}))
 	}
@@ -143,6 +143,7 @@ func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 
 	store, err := NewStore(t.Context(), pgURL, schema, true)
 	require.NoError(t, err)
+	store.DetectFrictionAvailability(ctx)
 	t.Cleanup(func() { _ = store.Close() })
 	return local, store
 }
@@ -179,14 +180,25 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "2026-09-15", earliest)
 
+			sigA := friction.Signal{
+				Kind: friction.KindDeferral, SubjectID: "a", SubjectKind: friction.SubjectSession,
+				Detector: "deferral", Label: "next session", Text: "t", Ordinal: new(0),
+			}
+			fpA := sigA.Fingerprint()
+			snap1, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
+				SessionsScanned: 2, Signals: []friction.Signal{sigA},
+				Counted: []friction.PatternSubject{{Fingerprint: fpA, SubjectID: "a"}},
+			})
+			require.NoError(t, err)
 			d := frictiondb.FrictionDigest{
 				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
 				BuiltAt: time.Date(2026, 9, 22, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
-				SnapshotJSON: []byte(`{"date":"2026-09-15"}`), SummaryJSON: []byte("{}\n"),
+				SnapshotJSON: snap1, SummaryJSON: []byte("{}\n"),
 				Markdown: []byte("md\n"), MarkdownSHA256: "abc", RunID: "run-1",
 			}
 			pats := []frictiondb.FrictionPatternUpdate{
-				{Fingerprint: "fl1:a", Kind: "deferral", Title: "t", Date: "2026-09-15", SubjectID: "a", Ordinal: new(0), Occurrences: 1},
+				{Fingerprint: fpA, Kind: "deferral", Title: sigA.Title(), Date: "2026-09-15", SubjectID: "a", Ordinal: new(0), Occurrences: 1},
 			}
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
 				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, pats))
@@ -227,7 +239,21 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, missing)
 
+			if name == "sqlite" {
+				_, err = local.Writer().ExecContext(ctx, `UPDATE friction_findings SET message_ordinal = 11 WHERE session_id = 'a'`)
+			} else {
+				_, err = pgStore.pg.ExecContext(ctx, `UPDATE friction_findings SET message_ordinal = 11 WHERE session_id = 'a'`)
+			}
+			require.NoError(t, err)
+			sigA.Ordinal = new(11)
+			snap3, err := friction.EncodeStoredSnapshot(friction.StoredSnapshot{
+				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
+				SessionsScanned: 2, Signals: []friction.Signal{sigA},
+				Counted: []friction.PatternSubject{{Fingerprint: fpA, SubjectID: "a"}},
+			})
+			require.NoError(t, err)
 			d.Revision = 3
+			d.SnapshotJSON = snap3
 			pats[0].Occurrences, pats[0].Ordinal = 0, new(11)
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
 				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: d.Date, SubjectKind: friction.SubjectSession}}, pats))

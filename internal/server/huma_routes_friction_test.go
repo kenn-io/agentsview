@@ -83,6 +83,11 @@ func frictionTestSnapshot(date string) review.Snapshot {
 func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
 	snap := frictionTestSnapshot(date)
+	for _, skippedID := range snap.SessionsSkipped {
+		if existing, err := d.GetSessionFull(t.Context(), skippedID); err == nil && existing == nil {
+			dbtest.SeedSession(t, d, skippedID, "proj")
+		}
+	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
@@ -224,13 +229,13 @@ func TestFrictionDigestRoutes(t *testing.T) {
 
 func TestFrictionListRoutes(t *testing.T) {
 	te := setup(t)
-	seedFrictionDigest(t, te.db, "2026-09-14")
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{ID: "claude:s1", Project: "p", Machine: "m", Agent: "claude", MessageCount: 1}))
 	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s1", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "h", Findings: []db.FrictionFinding{
 		{SessionID: "claude:s1", Kind: "error", Detector: "error", ToolName: "Bash", Title: "t1", Fingerprint: "fl1:x", Seq: 0, RulesVersion: friction.RulesVersion},
 		{SessionID: "claude:s1", Kind: "workaround", Detector: "workaround", Label: "for now", Title: "t2", Fingerprint: "fl1:y", Seq: 1, RulesVersion: friction.RulesVersion},
 		{SessionID: "claude:s1", Kind: "frustration", Detector: "frustration", Text: "why is this still broken", Title: "t3", Fingerprint: "fl1:z", Seq: 2, RulesVersion: friction.RulesVersion},
 	}}}))
+	seedFrictionDigest(t, te.db, "2026-09-14")
 
 	tests := []struct {
 		name   string

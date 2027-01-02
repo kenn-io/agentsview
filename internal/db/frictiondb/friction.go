@@ -93,6 +93,9 @@ func (store *Friction) ReplaceSessionFrictionAtRevision(
 	if err := db.ReplaceSessionFrictionTx(tx, expected.ID, u); err != nil {
 		return false, err
 	}
+	if err := db.ReconcileStaleDigestSignalsForSessionTx(ctx, tx, expected.ID, u.Findings); err != nil {
+		return false, err
+	}
 	return true, tx.Commit()
 }
 
@@ -101,9 +104,22 @@ func (store *Friction) ReplaceSessionFrictionAtRevision(
 func (store *Friction) SessionFrictionFindings(
 	ctx context.Context, sessionID string,
 ) ([]db.FrictionFinding, error) {
+	var staleSet map[int64]bool
+	if store.ReadOnly() {
+		staleIDs, _, staleErr := db.StaleUnverifiedSQLiteFindings(ctx, store.Reader(), store.ArchiveContent(), sessionID)
+		if staleErr != nil {
+			return nil, staleErr
+		}
+		if len(staleIDs) > 0 {
+			staleSet = make(map[int64]bool, len(staleIDs))
+			for _, id := range staleIDs {
+				staleSet[id] = true
+			}
+		}
+	}
 	out := make([]db.FrictionFinding, 0)
 	rows, err := store.Reader().QueryContext(ctx, `
-		SELECT session_id, kind, detector, message_ordinal, call_index,
+		SELECT id, session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
 		       occurred_at, seq, rules_version, error_group_key
 		FROM friction_findings
@@ -114,14 +130,20 @@ func (store *Friction) SessionFrictionFindings(
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var f db.FrictionFinding
-		var occurred sql.NullString
+		var (
+			rowID    int64
+			f        db.FrictionFinding
+			occurred sql.NullString
+		)
 		if err := rows.Scan(
-			&f.SessionID, &f.Kind, &f.Detector, &f.MessageOrdinal,
+			&rowID, &f.SessionID, &f.Kind, &f.Detector, &f.MessageOrdinal,
 			&f.CallIndex, &f.ToolName, &f.Label, &f.Text, &f.Evidence,
 			&f.Title, &f.Fingerprint, &occurred, &f.Seq, &f.RulesVersion, &f.ErrorGroupKey,
 		); err != nil {
 			return nil, fmt.Errorf("scanning friction finding: %w", err)
+		}
+		if staleSet[rowID] {
+			continue
 		}
 		if occurred.Valid && occurred.String != "" {
 			t, err := time.Parse(time.RFC3339Nano, occurred.String)

@@ -271,6 +271,9 @@ func (db *DB) UpdateSessionSignals(ctx context.Context,
 			u.ToolObservations = []ToolObservation{}
 		}
 		err = updateSessionSignalsTx(tx, sessionID, u)
+		if err == nil && u.Friction != nil {
+			err = ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, u.Friction.Findings)
+		}
 	}
 	if err != nil {
 		return err

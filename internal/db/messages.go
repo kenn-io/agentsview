@@ -2000,12 +2000,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		transcriptChanged = transcriptChanged || changed
 	}
 	insertedResultEvents := make(map[ToolCallPosition][]ToolResultEvent)
+	var mutatedToolOrdinals []int
 	for _, link := range update.SubagentLinks {
 		changed, err := db.applyToolCallSubagentLinkTx(ctx,
 			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(), insertedResultEvents,
 		)
 		if err != nil {
 			return false, err
+		}
+		if changed {
+			mutatedToolOrdinals = append(mutatedToolOrdinals, 0)
 		}
 		transcriptChanged = transcriptChanged || changed
 	}
@@ -2016,6 +2020,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		)
 		if err != nil {
 			return false, err
+		}
+		if changed {
+			mutatedToolOrdinals = append(mutatedToolOrdinals, resultUpdate.Position.MessageOrdinal)
 		}
 		transcriptChanged = transcriptChanged || changed
 		if len(inserted) > 0 {
@@ -2040,8 +2047,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		); err != nil {
 			return false, err
 		}
+		if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutatedToolOrdinals, update.ReplaceFromOrdinal, false); err != nil {
+			return false, err
+		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
 	} else {
+		if len(mutatedToolOrdinals) > 0 {
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutatedToolOrdinals, nil, false); err != nil {
+				return false, err
+			}
+		}
 		// The append total includes each new message in full. Discount only
 		// snapshots in this append, using the same rule as suffix replacement.
 		for i := range msgs {
@@ -2296,6 +2311,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			return err
 		}
 	}
+	pinRemapFallback := false
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2303,6 +2319,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 		if needsPinRemap {
 			useDiff = false
+			pinRemapFallback = true
 		}
 	}
 	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
@@ -2373,6 +2390,16 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		if transcriptChanged {
 			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
+			}
+			if !useDiff && !pinRemapFallback {
+				if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+					return err
+				}
+			} else if plan.mutatesStoredMessages() {
+				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
+				if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
+					return err
+				}
 			}
 		}
 		err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
@@ -2683,6 +2710,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
+	pinRemapFallback := false
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2690,6 +2718,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 		if needsPinRemap {
 			useDiff = false
+			pinRemapFallback = true
 		}
 	}
 	if signals.ToolObservations != nil {
@@ -2759,6 +2788,22 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 		return err
+	}
+	if signals.Friction != nil {
+		if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, signals.Friction.Findings); err != nil {
+			return err
+		}
+	} else if transcriptChanged {
+		if !useDiff && !pinRemapFallback {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+				return err
+			}
+		} else if plan.mutatesStoredMessages() {
+			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
+				return err
+			}
+		}
 	}
 	// ReplaceSecretFindingsTx is the sole writer of secret_leak_count/
 	// secrets_rules_version (updateSessionSignalsTx leaves them untouched), so

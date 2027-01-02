@@ -323,11 +323,13 @@ func buildPGInsightFilter(
 	return strings.Join(preds, " AND ")
 }
 
-// InsertInsight stores a dashboard insight in PG.
+// InsertInsight stores a dashboard insight in PG. For friction_review insights
+// carrying a digest revision in provenance_json, revision verification and
+// insertion run in one transaction coordinated with friction digest updates so
+// a concurrent trash, restore, or permanent deletion cannot leave a stale
+// summary committed.
 func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight) (int64, error) {
-	var id int64
-	err := s.pg.QueryRowContext(ctx,
-		`INSERT INTO insights (
+	const insertSQL = `INSERT INTO insights (
 			type, date_from, date_to, project,
 			agent, model, prompt, content,
 			kind, schema_version, template_id,
@@ -339,14 +341,52 @@ func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight)
 			$9, $10, $11,
 			$12, $13, $14,
 			$15, $16, $17
-		) RETURNING id`,
+		) RETURNING id`
+	args := []any{
 		insight.Type, insight.DateFrom, insight.DateTo, insight.Project,
 		insight.Agent, insight.Model, insight.Prompt, insight.Content,
 		insight.Kind, insight.SchemaVersion, insight.TemplateID,
 		insight.TemplateVersion, insight.AggregateHash, insight.CacheKey,
 		insight.CacheStatus, insight.ProvenanceJSON, insight.StructuredJSON,
-	).Scan(&id)
-	if err != nil {
+	}
+	if insight.Type == "llm_canned" && insight.Kind == "friction_review" &&
+		insight.DateFrom != "" && insight.DateFrom == insight.DateTo {
+		wantRev, hasRev := annotationdb.FrictionDigestRevisionFromProvenance(insight.ProvenanceJSON)
+		if hasRev || !s.cockroach {
+			tx, err := s.beginTx(ctx, nil)
+			if err != nil {
+				return 0, mapPGWriteError("beginning friction insight tx", err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if !s.cockroach {
+				if err := lockPGFrictionInsightDateTx(ctx, tx, insight.DateFrom); err != nil {
+					return 0, mapPGWriteError("locking friction insight date", err)
+				}
+			}
+			if hasRev {
+				var currentRev int
+				err := tx.QueryRowContext(ctx,
+					`SELECT revision FROM friction_digests WHERE date = $1`, insight.DateFrom,
+				).Scan(&currentRev)
+				if errors.Is(err, sql.ErrNoRows) || (err == nil && currentRev != wantRev) {
+					return 0, annotationdb.ErrStaleFrictionInsight
+				}
+				if err != nil {
+					return 0, mapPGWriteError("verifying friction digest revision", err)
+				}
+			}
+			var id int64
+			if err := tx.QueryRowContext(ctx, insertSQL, args...).Scan(&id); err != nil {
+				return 0, mapPGWriteError("inserting insight", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return 0, mapPGWriteError("committing friction insight", err)
+			}
+			return id, nil
+		}
+	}
+	var id int64
+	if err := s.pg.QueryRowContext(ctx, insertSQL, args...).Scan(&id); err != nil {
 		return 0, mapPGWriteError("inserting insight", err)
 	}
 	return id, nil
@@ -396,7 +436,26 @@ func (s *Store) ListInsights(
 		}
 		insights = append(insights, row)
 	}
-	return insights, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(insights) > 0 {
+		filtered := insights[:0]
+		for _, row := range insights {
+			stale, err := s.isFrictionReviewInsightStale(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			if !stale {
+				filtered = append(filtered, row)
+			}
+		}
+		insights = filtered
+	}
+	return insights, nil
 }
 
 // GetInsight returns a single insight by ID.
@@ -420,6 +479,13 @@ func (s *Store) GetInsight(
 	}
 	if err != nil {
 		return nil, fmt.Errorf("getting insight %d: %w", id, err)
+	}
+	stale, err := s.isFrictionReviewInsightStale(ctx, insight)
+	if err != nil {
+		return nil, err
+	}
+	if stale {
+		return nil, nil
 	}
 	return &insight, nil
 }
@@ -450,6 +516,13 @@ func (s *Store) GetCachedInsight(
 	}
 	if err != nil {
 		return nil, fmt.Errorf("getting cached insight: %w", err)
+	}
+	stale, err := s.isFrictionReviewInsightStale(ctx, insight)
+	if err != nil {
+		return nil, err
+	}
+	if stale {
+		return nil, nil
 	}
 	return &insight, nil
 }
@@ -497,18 +570,32 @@ func (s *Store) SoftDeleteSessions(ctx context.Context, ids []string) (int, erro
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	res, err := s.pg.ExecContext(ctx,
+	return retryPGCuration(ctx, func() (int, error) { return s.softDeleteSessions(ctx, ids) })
+}
+
+func (s *Store) softDeleteSessions(ctx context.Context, ids []string) (int, error) {
+	tx, err := s.beginTx(ctx, nil)
+	if err != nil {
+		return 0, mapPGWriteError("begin soft-delete tx", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	trashed, err := queryStrings(ctx, tx,
 		`UPDATE sessions s SET deleted_at = date_trunc('milliseconds', NOW()),
 		 deletion_cause = NULL, updated_at = NOW()
-		 WHERE s.deleted_at IS NULL AND `+pgSubagentTree("s.id = ANY($1) AND s.deleted_at IS NULL"), ids)
+		 WHERE s.deleted_at IS NULL AND `+pgSubagentTree("s.id = ANY($1) AND s.deleted_at IS NULL")+`
+		 RETURNING s.id`, ids)
 	if err != nil {
 		return 0, mapPGWriteError("soft deleting sessions", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting soft deleted sessions: %w", err)
+	if len(trashed) > 0 {
+		if err := reconcilePGFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
+			return 0, mapPGWriteError("reconciling friction for trashed sessions", err)
+		}
 	}
-	return int(n), nil
+	if err := tx.Commit(); err != nil {
+		return 0, mapPGWriteError("commit soft-delete tx", err)
+	}
+	return len(trashed), nil
 }
 
 // RestoreSession restores a trashed session and invalidates source freshness
@@ -527,13 +614,24 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 	if err != nil {
 		return 0, mapPGWriteError("locking trashed sessions", err)
 	}
-	var n int64
+	var (
+		n        int64
+		restored []string
+	)
 	for _, member := range ids {
 		count, err := restorePGSessionTx(ctx, tx, member)
 		if err != nil {
 			return 0, mapPGWriteError("restoring session "+member, err)
 		}
+		if count > 0 {
+			restored = append(restored, member)
+		}
 		n += count
+	}
+	if len(restored) > 0 {
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, restored, false, s.frictionSeatPatternsSlice()); err != nil {
+			return 0, mapPGWriteError("reconciling friction for restored sessions", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, mapPGWriteError("committing restore transaction", err)
@@ -830,19 +928,19 @@ func deletePGTrashedSessionRows(
 			return 0, err
 		}
 	}
-	res, err := tx.ExecContext(ctx,
+	deleted, err := queryStrings(ctx, tx,
 		`DELETE FROM sessions
-		 WHERE id = ANY($1)`,
+		 WHERE id = ANY($1)
+		 RETURNING id`,
 		ids,
 	)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true); err != nil {
 		return 0, err
 	}
-	return n, nil
+	return int64(len(deleted)), nil
 }
 
 func deletePGExcludedTrashedSessionRows(ctx context.Context, tx *sql.Tx, ids []string) error {
@@ -854,8 +952,15 @@ func deletePGExcludedTrashedSessionRows(ctx context.Context, tx *sql.Tx, ids []s
 		return err
 	}
 	if hasCommitLinks {
-		return deletePGExcludedSessionRows(ctx, tx, ids)
+		deleted, err := deletePGExcludedSessionRows(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		return reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true)
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ANY($1)`, ids)
-	return err
+	deleted, err := queryStrings(ctx, tx, `DELETE FROM sessions WHERE id = ANY($1) RETURNING id`, ids)
+	if err != nil {
+		return err
+	}
+	return reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true)
 }

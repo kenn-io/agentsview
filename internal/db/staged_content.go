@@ -352,6 +352,11 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		if err := updateSessionSignalsTx(tx, sessionID, *signals); err != nil {
 			return err
 		}
+		if signals.Friction != nil {
+			if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, signals.Friction.Findings); err != nil {
+				return err
+			}
+		}
 		if err := ReplaceSecretFindingsTx(
 			tx, sessionID, findings,
 			signals.SecretLeakCount, signals.SecretsRulesVersion,
@@ -573,6 +578,15 @@ func (db *DB) replaceSessionContentStaged(
 		if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 			return err
 		}
+		if signals.Friction != nil {
+			if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, signals.Friction.Findings); err != nil {
+				return err
+			}
+		} else {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+				return err
+			}
+		}
 		if err := ReplaceSecretFindingsTx(tx, sessionID, findings,
 			signals.SecretLeakCount, signals.SecretsRulesVersion); err != nil {
 			return err
@@ -581,6 +595,9 @@ func (db *DB) replaceSessionContentStaged(
 		// Changed content cannot retain findings or signal freshness from the
 		// previous transcript, even when this import skips recomputation.
 		if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
+			return err
+		}
+		if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 		if err := InvalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {

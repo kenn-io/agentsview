@@ -22,7 +22,26 @@ type workTracker interface {
 	BeginWork() (func(), bool)
 }
 
+func configureFrictionSeatPatterns(cfg config.Config, store any) error {
+	if store == nil || len(cfg.Friction.SeatPatterns) == 0 {
+		return nil
+	}
+	setter, ok := store.(interface{ SetFrictionSeatPatterns([]friction.SeatPattern) })
+	if !ok {
+		return nil
+	}
+	patterns, err := friction.CompileSeatPatterns(cfg.Friction.SeatPatterns)
+	if err != nil {
+		return err
+	}
+	setter.SetFrictionSeatPatterns(patterns)
+	return nil
+}
+
 func newFrictionRunner(cfg config.Config, store frictionRunnerStore, now func() time.Time) (*review.Runner, error) {
+	if err := configureFrictionSeatPatterns(cfg, store); err != nil {
+		return nil, err
+	}
 	if !cfg.Friction.Enabled || store == nil {
 		return nil, nil
 	}

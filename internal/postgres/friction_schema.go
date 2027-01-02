@@ -35,6 +35,7 @@ var hostedFrictionTables = []HostedTable{
 	{Name: "friction_findings", Key: []string{"id"}, ForeignKeys: sessionHostedFK()},
 	{Name: "friction_digests", Key: []string{"date"}},
 	{Name: "friction_digest_sessions", Key: []string{"subject_id"}},
+	{Name: "friction_digest_skipped_sessions", Key: []string{"subject_id", "date"}},
 	{Name: "friction_patterns", Key: []string{"fingerprint"}},
 	{Name: "friction_issue_links", Key: []string{"fingerprint"}},
 	{Name: "friction_filing_state", Key: []string{"fingerprint"}},
@@ -44,6 +45,8 @@ var hostedFrictionTables = []HostedTable{
 // ordinary indexes before the hosted catalog is checked.
 func installHostedFrictionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenant string) error {
 	missing := make([]HostedTable, 0, len(hostedFrictionTables))
+	hadDigests := true
+	missingSkipped := false
 	for _, table := range hostedFrictionTables {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL`, schema, table.Name).Scan(&exists); err != nil {
@@ -51,6 +54,12 @@ func installHostedFrictionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenan
 		}
 		if !exists {
 			missing = append(missing, table)
+			switch table.Name {
+			case "friction_digests":
+				hadDigests = false
+			case "friction_digest_skipped_sessions":
+				missingSkipped = true
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, frictionDDL); err != nil {
@@ -61,6 +70,11 @@ func installHostedFrictionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenan
 	}
 	if len(missing) > 0 {
 		if err := InstallHostedTables(ctx, tx, schema, tenant, missing); err != nil {
+			return err
+		}
+	}
+	if hadDigests && missingSkipped {
+		if err := backfillFrictionDigestSkippedTx(ctx, tx); err != nil {
 			return err
 		}
 	}

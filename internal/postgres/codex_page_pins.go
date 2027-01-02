@@ -173,8 +173,15 @@ func (s *Sync) migrateCodexPages(
 					"or remove it from --exclude-projects or the exclude_projects setting",
 				old.id, page.Project)
 		}
-		var pageExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, pageID).Scan(&pageExists); err != nil {
+		var pageExists, pageWasTrashed bool
+		var priorDeletedAt sql.NullString
+		err = tx.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = $1`, pageID).Scan(&priorDeletedAt)
+		switch {
+		case err == nil:
+			pageExists = true
+			pageWasTrashed = priorDeletedAt.Valid
+		case errors.Is(err, sql.ErrNoRows):
+		default:
 			return fmt.Errorf("checking retained Codex page: %w", err)
 		}
 		// Apply a selected empty anchor's current trash scope before the page
@@ -206,6 +213,16 @@ func (s *Sync) migrateCodexPages(
 		if !hasHead {
 			if err := retireCodexPageThread(ctx, tx, old.id, pageID, pageExists); err != nil {
 				return err
+			}
+		}
+		var nowDeletedAt sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = $1`, pageID).Scan(&nowDeletedAt); err != nil {
+			return fmt.Errorf("checking migrated Codex page trash state: %w", err)
+		}
+		pageNowTrashed := nowDeletedAt.Valid
+		if (pageExists && pageWasTrashed != pageNowTrashed) || (!pageExists && pageNowTrashed) {
+			if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{pageID}, false); err != nil {
+				return fmt.Errorf("reconciling friction state for migrated Codex page %s: %w", pageID, err)
 			}
 		}
 	}
@@ -242,22 +259,65 @@ func retireCodexPageThread(ctx context.Context, tx *sql.Tx, threadID, pageID str
 	// Cascades discard all duplicate content and derived usage. A trashed
 	// thread-wide scope still needs an empty anchor for returning pages and
 	// restore/purge; retain its ownership and source/remote trash baselines.
-	_, err := tx.ExecContext(ctx, `
-		WITH retired AS (DELETE FROM sessions WHERE id = $1 RETURNING *),
-		links AS (DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM retired)
-			AND NOT EXISTS (SELECT 1 FROM retired WHERE trash_includes_codex_pages AND deleted_at IS NOT NULL))
-		INSERT INTO sessions (
-			id, machine, owner_marker, project, agent, created_at,
+	// Run the commit_links cleanup, session delete, and anchor re-insert as
+	// separate statements in tx so CockroachDB does not reject either a
+	// columnless DML CTE or multiple mutations of sessions in one statement.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM commit_links
+		WHERE NOT retained AND session_id = $1
+		  AND NOT EXISTS (
+			SELECT 1 FROM sessions
+			WHERE id = $1 AND trash_includes_codex_pages AND deleted_at IS NOT NULL
+		  )`, threadID); err != nil {
+		return fmt.Errorf("clearing retired Codex thread commit links: %w", err)
+	}
+	var (
+		retiredID                     string
+		machine                       string
+		ownerMarker                   string
+		project                       string
+		agent                         string
+		createdAt                     sql.NullTime
+		deletedAt                     sql.NullTime
+		sourceDeletedAt               sql.NullTime
+		deletionCause                 sql.NullString
+		trashIncludesCodexPages       bool
+		sourceTrashIncludesCodexPages bool
+		sourceArchiveID               string
+		sourceDatabaseGeneration      string
+	)
+	err := tx.QueryRowContext(ctx, `
+		DELETE FROM sessions WHERE id = $1
+		RETURNING id, machine, owner_marker, project, agent, created_at,
 			deleted_at, source_deleted_at, deletion_cause,
 			trash_includes_codex_pages, source_trash_includes_codex_pages,
-			source_archive_id, source_database_generation, data_version)
-		SELECT id, machine, owner_marker, project, agent, created_at,
-			deleted_at, source_deleted_at, deletion_cause,
-			trash_includes_codex_pages, source_trash_includes_codex_pages,
-			source_archive_id, source_database_generation, 131
-		FROM retired WHERE trash_includes_codex_pages AND deleted_at IS NOT NULL`, threadID)
-	if err != nil {
+			source_archive_id, source_database_generation`, threadID).Scan(
+		&retiredID, &machine, &ownerMarker, &project, &agent, &createdAt,
+		&deletedAt, &sourceDeletedAt, &deletionCause,
+		&trashIncludesCodexPages, &sourceTrashIncludesCodexPages,
+		&sourceArchiveID, &sourceDatabaseGeneration,
+	)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("retiring duplicate Codex thread: %w", err)
+	}
+	if err == nil && trashIncludesCodexPages && deletedAt.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO sessions (
+				id, machine, owner_marker, project, agent, created_at,
+				deleted_at, source_deleted_at, deletion_cause,
+				trash_includes_codex_pages, source_trash_includes_codex_pages,
+				source_archive_id, source_database_generation, data_version)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 131)`,
+			retiredID, machine, ownerMarker, project, agent, createdAt,
+			deletedAt, sourceDeletedAt, deletionCause,
+			trashIncludesCodexPages, sourceTrashIncludesCodexPages,
+			sourceArchiveID, sourceDatabaseGeneration,
+		); err != nil {
+			return fmt.Errorf("retaining retired Codex thread anchor: %w", err)
+		}
+	}
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{threadID}, true); err != nil {
+		return fmt.Errorf("reconciling friction state for retired Codex thread %s: %w", threadID, err)
 	}
 	return nil
 }

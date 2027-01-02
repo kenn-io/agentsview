@@ -2,12 +2,15 @@ package sync
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -482,4 +486,72 @@ func TestDrainStaleFrictionLockedInsidePushWork(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+func TestResyncAllScrubsExcludedSessionFromFrictionDigestsAndPatterns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newFrictionFixture(t)
+	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-replaced-by-usage")
+	require.Equal(t, 1, syncAndReview(t, fx).Synced)
+	id := fx.sessionIDFor(t, path)
+
+	findings, err := fx.db.SessionFrictionFindings(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, findings)
+
+	sig := friction.Signal{
+		Kind:        friction.Kind(findings[0].Kind),
+		SubjectID:   id,
+		SubjectKind: friction.SubjectSession,
+		Detector:    findings[0].Detector,
+		ToolName:    findings[0].ToolName,
+		Text:        findings[0].Text,
+		Ordinal:     findings[0].MessageOrdinal,
+		OccurredAt:  time.Date(2026, 9, 16, 1, 0, 2, 0, time.UTC),
+	}
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-16", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: id}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	require.NoError(t, fx.db.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-resync",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: id, Date: "2026-09-16", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
+		Date: "2026-09-16", Occurrences: 1, SubjectID: id, Ordinal: sig.Ordinal,
+	}}))
+
+	// Replace the Claude transcript with an excluded /usage probe before full resync.
+	usageProbe := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-09-16T02:00:00Z", "<command-name>/usage</command-name>").
+		AddClaudeAssistant("2026-09-16T02:00:01Z", "usage summary")
+	require.NoError(t, os.WriteFile(path, []byte(usageProbe.String()), 0o644))
+
+	stats := fx.engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
+	require.True(t, stats.ArchiveRebuilt)
+
+	sess, err := fx.db.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	assert.Nil(t, sess, "excluded /usage probe session must not survive full resync")
+
+	digest, err := fx.db.GetFrictionDigest(ctx, "2026-09-16")
+	require.NoError(t, err)
+	require.NotNil(t, digest)
+	assert.Zero(t, digest.SessionsScanned)
+	assert.NotContains(t, string(digest.SnapshotJSON), id)
+
+	patterns, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, patterns, "excluded session's findings must be scrubbed from friction_patterns on full resync")
 }

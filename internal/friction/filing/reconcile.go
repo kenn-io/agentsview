@@ -39,23 +39,32 @@ type ReconcileReport struct {
 	Created, Linked, Retry, NeedsPerson int
 }
 
-// Reconcile retries patterns waiting to retry, whatever their age, so a
-// retry ends in a link or in needs_person, then files recent unlinked
-// patterns the policy covers, most frequent first. It skips patterns a
-// person paused or must settle and those not yet due, and records why a
-// pattern stays unlinked. While Kata is not ready it does nothing, so an
-// outage costs no attempts. Because each pass looks at the stored patterns
-// afresh, a restart, an outage, or turning automatic filing on later needs
-// no catch-up of its own.
+// Reconcile retries eligible patterns waiting to retry, whatever their age, so
+// a retry ends in a link or in needs_person, then files recent unlinked
+// patterns the policy covers, most frequent first. Retries ignore Since and
+// MaxNew, while still honoring MinSessions so trashing a session below the
+// threshold pauses automatic filing. It skips patterns a person paused or must
+// settle and those not yet due, and records why a pattern stays unlinked. While
+// Kata is not ready it does nothing, so an outage costs no attempts. Because
+// each pass looks at the stored patterns afresh, a restart, an outage, or
+// turning automatic filing on later needs no catch-up of its own.
 func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error) {
 	var rep ReconcileReport
 	if f.Kata.Status(ctx, false).State != kata.StateReady {
 		return rep, nil
 	}
+	if reconciler, ok := f.Store.(interface{ ReconcileFriction(context.Context) error }); ok {
+		if err := reconciler.ReconcileFriction(ctx); err != nil {
+			return rep, err
+		}
+	}
 	// Read every candidate before filing any: filing takes a pattern out of
 	// the retry state, which would shift the offset-based pages.
 	seen := map[string]bool{}
-	retries, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{FilingState: frictiondb.FrictionFilingRetry}, seen)
+	retries, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{
+		FilingState: frictiondb.FrictionFilingRetry,
+		MinSessions: p.MinSessions,
+	}, seen)
 	if err != nil {
 		return rep, err
 	}
@@ -66,18 +75,35 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	slices.SortStableFunc(fresh, func(a, b frictiondb.FrictionPattern) int {
 		return cmp.Or(cmp.Compare(b.OccurrenceCount, a.OccurrenceCount), cmp.Compare(b.SessionCount, a.SessionCount))
 	})
-	if p.MaxNew > 0 && len(fresh) > p.MaxNew {
-		fresh = fresh[:p.MaxNew]
-	}
 	days := make(dailySignals)
-	for _, pat := range append(retries, fresh...) {
+	retryCount := len(retries)
+	newAttempted := 0
+	for i, pat := range append(retries, fresh...) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
-		res, err := f.file(ctx, pat.Fingerprint, true, days)
+		var pol *Policy
+		if i < retryCount {
+			if p.MinSessions > 0 {
+				retryPol := Policy{MinSessions: p.MinSessions}
+				pol = &retryPol
+			}
+		} else {
+			if p.MaxNew > 0 && newAttempted >= p.MaxNew {
+				break
+			}
+			pol = &p
+		}
+		res, err := f.file(ctx, pat.Fingerprint, true, pol, days)
 		switch {
+		case errors.Is(err, errPausedBeforeCreate), errors.Is(err, errPatternGone),
+			errors.Is(err, errPolicyNotMet), errors.Is(err, errPatternChanged):
+			// Skipped before Kata issue creation; leave filing state alone and
+			// do not consume the MaxNew budget.
+			continue
 		case errors.Is(err, errPaused):
-			// A person unlinked it meanwhile; leave it paused.
+			// A person unlinked it after Kata created an issue; leave filing
+			// state alone, but count the creation against MaxNew.
 		case err == nil && res.Created:
 			rep.Created++
 		case err == nil:
@@ -95,6 +121,9 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 			} else {
 				rep.NeedsPerson++
 			}
+		}
+		if i >= retryCount {
+			newAttempted++
 		}
 	}
 	return rep, nil

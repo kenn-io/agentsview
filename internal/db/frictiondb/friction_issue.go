@@ -107,8 +107,8 @@ func (store *Friction) SaveFrictionIssueLink(ctx context.Context, l FrictionIssu
 	return tx.Commit()
 }
 
-// SaveFrictionFilingState records st unless the pattern has a link or a
-// person paused it.
+// SaveFrictionFilingState records st unless the pattern no longer exists,
+// has a link, or a person paused it.
 func (store *Friction) SaveFrictionFilingState(ctx context.Context, st FrictionFilingState) error {
 	store.Mu.Lock()
 	defer store.Mu.Unlock()
@@ -116,7 +116,8 @@ func (store *Friction) SaveFrictionFilingState(ctx context.Context, st FrictionF
 		INSERT INTO friction_filing_state (fingerprint, state, attempts,
 			first_failed_at, next_attempt_at, last_error, updated_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?
-		WHERE NOT EXISTS (SELECT 1 FROM friction_issue_links WHERE fingerprint = ?)
+		WHERE EXISTS (SELECT 1 FROM friction_patterns WHERE fingerprint = ?)
+		  AND NOT EXISTS (SELECT 1 FROM friction_issue_links WHERE fingerprint = ?)
 		ON CONFLICT(fingerprint) DO UPDATE SET
 			state = excluded.state, attempts = excluded.attempts,
 			first_failed_at = excluded.first_failed_at,
@@ -125,7 +126,7 @@ func (store *Friction) SaveFrictionFilingState(ctx context.Context, st FrictionF
 		WHERE friction_filing_state.state <> ?`,
 		st.Fingerprint, st.State, st.Attempts, timeText(st.FirstFailedAt),
 		timeText(st.NextAttemptAt), st.LastError, st.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		st.Fingerprint, FrictionFilingPaused)
+		st.Fingerprint, st.Fingerprint, FrictionFilingPaused)
 	if err != nil {
 		return fmt.Errorf("saving friction filing state: %w", err)
 	}

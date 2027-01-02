@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 	"golang.org/x/sync/semaphore"
@@ -75,6 +76,7 @@ type storeRuntime struct {
 	frictionFilingStatePresent atomic.Bool
 	// frictionFindingsPresent is the same for friction_findings.
 	frictionFindingsPresent atomic.Bool
+	frictionSeatPatterns    atomic.Pointer[[]friction.SeatPattern]
 
 	pricingMu           sync.Mutex
 	pricingLoadMu       sync.Mutex

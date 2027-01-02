@@ -344,7 +344,7 @@ func (store *Rebuild) rewriteSessionToolContent(ctx context.Context, sessionID s
 	if err != nil || !changed {
 		return false, err
 	}
-	if err := db.BumpTranscriptRevisionTx(tx, sessionID); err != nil {
+	if err := db.BumpTranscriptRevisionTx(db.ContextTransaction{Ctx: ctx, Tx: tx}, sessionID); err != nil {
 		return false, err
 	}
 	// The revision bump removes obsolete branch pushes. Recompute PR links

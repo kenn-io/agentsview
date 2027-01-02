@@ -717,6 +717,7 @@ func (db *DB) writeOneSessionBatchTx(
 	filled, completed := 0, 0
 	var imageDiff *messageDiffPlan
 	useDiff := false
+	pinRemapFallback := false
 	var diffPlan messageDiffPlan
 	if replaceMessages && sessionExists {
 		if !write.SkipSignalUpdates {
@@ -737,6 +738,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 			if needsPinRemap {
 				useDiff = false
+				pinRemapFallback = true
 			}
 		}
 		if !write.SkipSignalUpdates && write.Signals.ToolObservations != nil {
@@ -932,9 +934,36 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := updateSessionSignalsTx(queries, write.Session.ID, write.Signals); err != nil {
 			return 0, err
 		}
+		if write.Signals.Friction != nil {
+			if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, write.Session.ID, write.Signals.Friction.Findings); err != nil {
+				return 0, err
+			}
+		} else if sessionExists && replaceMessages && transcriptChanged {
+			if !useDiff && !pinRemapFallback {
+				if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+					return 0, err
+				}
+			} else if diffPlan.mutatesStoredMessages() {
+				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
+				if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+					return 0, err
+				}
+			}
+		}
 		if err := ReplaceSecretFindingsTx(queries, write.Session.ID, write.Findings,
 			write.Signals.SecretLeakCount, write.Signals.SecretsRulesVersion); err != nil {
 			return 0, err
+		}
+	} else if sessionExists && replaceMessages && transcriptChanged {
+		if !useDiff && !pinRemapFallback {
+			if err := db.clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+				return 0, err
+			}
+		} else if diffPlan.mutatesStoredMessages() {
+			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
+			if err := db.pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if replaceMessages {

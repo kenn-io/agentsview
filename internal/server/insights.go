@@ -398,6 +398,12 @@ func (s *Server) generateCannedInsight(
 		})
 		return insertErr
 	})
+	if errors.Is(err, annotationdb.ErrStaleFrictionInsight) {
+		sendJSON("error", map[string]string{
+			"message": "friction digest changed while generating summary; regenerate the summary",
+		})
+		return
+	}
 	if err != nil {
 		log.Printf("canned insight insert error: %v", err)
 		sendJSON("error", map[string]string{

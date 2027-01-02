@@ -176,7 +176,14 @@ GRANT INSERT, UPDATE, DELETE ON hosted_sessions.raw_upload_sessions,
   hosted_sessions.raw_pins TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.starred_sessions,
   hosted_sessions.raw_session_links TO hosted_runtime;
-GRANT INSERT, DELETE ON hosted_sessions.friction_findings TO hosted_runtime;
+GRANT INSERT, DELETE ON hosted_sessions.friction_findings,
+  hosted_sessions.friction_digest_skipped_sessions TO hosted_runtime;
+GRANT UPDATE ON hosted_sessions.friction_digests TO hosted_runtime;
+GRANT DELETE ON hosted_sessions.friction_digest_sessions,
+  hosted_sessions.friction_filing_state,
+  hosted_sessions.insights TO hosted_runtime;
+GRANT INSERT, UPDATE, DELETE ON hosted_sessions.friction_patterns
+  TO hosted_runtime;
 
 GRANT INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.model_pricing_bands TO hosted_runtime;
@@ -929,19 +936,32 @@ GRANT SELECT, UPDATE ON agentsview.raw_ingest_jobs TO raw_sync_runtime;
 ```
 
 Upgrading also adds the `friction_findings` table, which the runtime role
-rewrites when it projects a session. Grant it as the schema owner before
-restarting `replica pg serve`:
+rewrites when it projects a session, and updates friction digests, patterns,
+filing state, and cached insights when sessions are trashed, restored, or
+deleted. Grant them as the schema owner before restarting `replica pg serve`:
 
 ```sql
-GRANT SELECT, INSERT, DELETE ON agentsview.friction_findings TO raw_sync_runtime;
+GRANT SELECT, INSERT, DELETE ON agentsview.friction_findings,
+  agentsview.friction_digest_skipped_sessions TO raw_sync_runtime;
+GRANT SELECT, UPDATE ON agentsview.friction_digests TO raw_sync_runtime;
+GRANT SELECT, DELETE ON agentsview.friction_digest_sessions,
+  agentsview.friction_filing_state,
+  agentsview.insights TO raw_sync_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON agentsview.friction_patterns
+  TO raw_sync_runtime;
 ```
 
 Then run the rollout in [Reparse and rollback](#reparse-and-rollback) so
 sessions projected before the upgrade get findings.
 
 Replace `agentsview` and `raw_sync_runtime` with your schema and runtime role.
-Until you apply these grants, the normal session UI keeps working, while
-raw-sync HTTP routes are omitted.
+When `raw_tenant` is configured on the PostgreSQL target (whether
+`raw_derivation` is `true` or `false`), `replica pg serve` fails startup until
+you apply these grants. On a standard PostgreSQL mirror target without
+`raw_tenant`, raw-sync HTTP routes remain available whenever the role has the
+raw-sync custody grants; missing friction or insight cleanup grants disable
+Friction Log digest writes and keep read-time filtering active while the normal
+session UI keeps working.
 
 The health read uses `SELECT` on the raw-sync metadata tables and needs no
 privilege beyond the grants above.

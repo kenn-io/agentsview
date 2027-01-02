@@ -247,6 +247,45 @@ func (p messageDiffPlan) deletes(ordinal int) bool {
 	return p.replaceFrom != nil && ordinal >= *p.replaceFrom
 }
 
+// mutatesStoredMessages reports whether the plan modifies or deletes any
+// previously stored message row (as opposed to a pure append).
+func (p messageDiffPlan) mutatesStoredMessages() bool {
+	return len(p.Updates) > 0 || p.replaceFrom != nil
+}
+
+// onlyToolPayloadStripped reports whether incoming matches old except for
+// tool-payload retention stripping applied under db's current cutoff.
+func (db *DB) onlyToolPayloadStripped(ctx context.Context, old, incoming Message) bool {
+	if db.ToolPayloadRetentionDays <= 0 {
+		return false
+	}
+	projected := db.ProjectToolPayloads([]Message{old}, db.ToolPayloadWriteCutoff(ctx))
+	return len(projected) == 1 && messageRowEqual(projected[0], incoming)
+}
+
+// mutatedFrictionOrdinals partitions updated message ordinals into those whose
+// stored content genuinely changed vs. those that only had expired tool
+// payloads stripped (already handled selectively by removeStrippedToolErrorsTx).
+func (db *DB) mutatedFrictionOrdinals(
+	ctx context.Context, stored []Message, plan messageDiffPlan,
+) (mutated []int, strippedOnly bool) {
+	if len(plan.Updates) == 0 {
+		return nil, false
+	}
+	storedByOrd := make(map[int]Message, len(stored))
+	for _, m := range stored {
+		storedByOrd[m.Ordinal] = m
+	}
+	for _, u := range plan.Updates {
+		if old, ok := storedByOrd[u.msg.Ordinal]; ok && db.onlyToolPayloadStripped(ctx, old, u.msg) {
+			strippedOnly = true
+			continue
+		}
+		mutated = append(mutated, u.msg.Ordinal)
+	}
+	return mutated, strippedOnly
+}
+
 // firstWrittenOrdinal returns the lowest ordinal the plan updates, deletes,
 // or inserts. ok is false when the plan writes nothing.
 func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {
