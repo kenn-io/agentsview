@@ -487,7 +487,7 @@ func (store *Friction) sanitizeDigestForReadOnly(ctx context.Context, d *Frictio
 		return fmt.Errorf("checking live friction sessions for %s: %w", d.Date, err)
 	}
 	rebuilt, dirty := friction.SanitizeSnapshotForReadOnly(
-		snap, len(liveMembers), hasDirtyMember,
+		snap, liveMembers, hasDirtyMember,
 		func(id string) bool { return liveMembers[id] || extraLive[id] },
 		func(id string) bool { return subAgent[id] },
 	)

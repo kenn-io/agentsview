@@ -919,6 +919,19 @@ func TestReadOnlyPG_SanitizesPreUpgradeDeletedSessionsAndInsights(t *testing.T) 
 				cols: []string{"date", "tz", "rv", "ba", "rev", "sc", "snap", "sum", "md", "sha", "run"},
 				rows: [][]driver.Value{{"2026-09-15", "UTC", friction.RulesVersion, builtAt, int64(1), int64(2), rawSnap, "{}", "SECRET-DELETED-TEXT deleted-skip", "sha", "run-1"}},
 			}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "WHERE ds.date = ANY($1)"):
+			return &staticDriverRows{
+				cols: []string{"date", "id", "live"},
+				rows: [][]driver.Value{
+					{"2026-09-15", "live-1", true},
+					{"2026-09-15", "deleted-1", false},
+				},
+			}, nil
+		case strings.Contains(query, "SELECT date, snapshot_json FROM friction_digests WHERE date = ANY($1)"):
+			return &staticDriverRows{
+				cols: []string{"date", "snap"},
+				rows: [][]driver.Value{{"2026-09-15", rawSnap}},
+			}, nil
 		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "s.deleted_at IS NULL"):
 			return &staticDriverRows{
 				cols: []string{"id", "live", "sub"},
@@ -1023,47 +1036,55 @@ func TestCheckHostedRuntimeWritable_ChecksFrictionAndInsightsPrivileges(t *testi
 func TestReadOnlyPG_FailsClosedOnInsufficientPrivilege(t *testing.T) {
 	builtAt := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
 	denied := &pgconn.PgError{Code: "42501", Message: "permission denied"}
-	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
-		switch {
-		case strings.Contains(query, "information_schema.tables"):
-			return &staticDriverRows{cols: []string{"n"}, rows: [][]driver.Value{{int64(1)}}}, nil
-		case strings.Contains(query, "SELECT id, type, date_from, date_to") && strings.Contains(query, "FROM insights"):
-			return &staticDriverRows{
-				cols: []string{"id", "type", "df", "dt", "proj", "ag", "model", "prompt", "content", "kind", "sv", "tid", "tv", "ah", "ck", "cs", "prov", "sj", "created"},
-				rows: [][]driver.Value{{
-					int64(9), "llm_canned", "2026-09-15", "2026-09-15", "", "claude", "m", "",
-					"unverified summary", "friction_review", "1", "tpl", "1",
-					"hash", "cache-key-denied", "hit", `{"source_versions":{"friction_digest_revision":"1"}}`, "{}", builtAt,
-				}},
-			}, nil
-		case strings.Contains(query, "SELECT snapshot_json, revision, sessions_scanned FROM friction_digests"):
-			return &staticDriverRows{cols: []string{"snap", "rev", "sc"}, rows: [][]driver.Value{{"{}", int64(1), int64(1)}}}, nil
-		case strings.Contains(query, "COUNT(*) FILTER (WHERE s.id IS NULL)"):
-			return nil, denied
-		case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM friction_digests)"):
-			return nil, denied
-		default:
-			return nil, errors.New("unexpected query: " + query)
-		}
-	})
-	pg.SetMaxOpenConns(1)
-	store := &Store{pg: pg}
 
-	got, err := store.GetInsight(t.Context(), 9)
-	require.NoError(t, err)
-	assert.Nil(t, got, "restricted reader lacking friction_digest_sessions SELECT must fail closed on GetInsight")
+	for _, revokedTable := range []string{"friction_digests", "friction_digest_sessions"} {
+		t.Run("revoked_"+revokedTable, func(t *testing.T) {
+			pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+				switch {
+				case strings.Contains(query, "information_schema.tables"):
+					return nil, errors.New("insight stale check must not rely on information_schema.tables (hides tables lacking privileges)")
+				case strings.Contains(query, "SELECT id, type, date_from, date_to") && strings.Contains(query, "FROM insights"):
+					return &staticDriverRows{
+						cols: []string{"id", "type", "df", "dt", "proj", "ag", "model", "prompt", "content", "kind", "sv", "tid", "tv", "ah", "ck", "cs", "prov", "sj", "created"},
+						rows: [][]driver.Value{{
+							int64(9), "llm_canned", "2026-09-15", "2026-09-15", "", "claude", "m", "",
+							"unverified summary", "friction_review", "1", "tpl", "1",
+							"hash", "cache-key-denied", "hit", `{"source_versions":{"friction_digest_revision":"1"}}`, "{}", builtAt,
+						}},
+					}, nil
+				case strings.Contains(query, "SELECT snapshot_json, revision, sessions_scanned FROM friction_digests"):
+					if revokedTable == "friction_digests" {
+						return nil, denied
+					}
+					return &staticDriverRows{cols: []string{"snap", "rev", "sc"}, rows: [][]driver.Value{{"{}", int64(1), int64(1)}}}, nil
+				case strings.Contains(query, "COUNT(*) FILTER (WHERE s.id IS NULL)"):
+					return nil, denied
+				case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM friction_digests)"):
+					return nil, denied
+				default:
+					return nil, errors.New("unexpected query: " + query)
+				}
+			})
+			pg.SetMaxOpenConns(1)
+			store := &Store{pg: pg}
 
-	cached, err := store.GetCachedInsight(t.Context(), "cache-key-denied")
-	require.NoError(t, err)
-	assert.Nil(t, cached, "restricted reader lacking friction_digest_sessions SELECT must fail closed on GetCachedInsight")
+			got, err := store.GetInsight(t.Context(), 9)
+			require.NoError(t, err)
+			assert.Nil(t, got, "restricted reader lacking %s SELECT must fail closed on GetInsight", revokedTable)
 
-	listed, err := store.ListInsights(t.Context(), annotationdb.InsightFilter{Type: "llm_canned"})
-	require.NoError(t, err)
-	assert.Empty(t, listed, "restricted reader lacking friction_digest_sessions SELECT must fail closed on ListInsights")
+			cached, err := store.GetCachedInsight(t.Context(), "cache-key-denied")
+			require.NoError(t, err)
+			assert.Nil(t, cached, "restricted reader lacking %s SELECT must fail closed on GetCachedInsight", revokedTable)
 
-	patterns, _, err := store.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
-	require.NoError(t, err)
-	assert.Empty(t, patterns, "restricted reader lacking friction_digests SELECT must fail closed on ListFrictionPatterns")
+			listed, err := store.ListInsights(t.Context(), annotationdb.InsightFilter{Type: "llm_canned"})
+			require.NoError(t, err)
+			assert.Empty(t, listed, "restricted reader lacking %s SELECT must fail closed on ListInsights", revokedTable)
+
+			patterns, _, err := store.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+			require.NoError(t, err)
+			assert.Empty(t, patterns, "restricted reader lacking friction_digests SELECT must fail closed on ListFrictionPatterns")
+		})
+	}
 }
 
 func TestReadOnlyPG_PreservesCleanRevisionMatchedSummaryAfterTrash(t *testing.T) {
@@ -1316,4 +1337,90 @@ func TestPrepareServeStore_ReconcilesWithoutSchemaCreateAndDowngradesOnReadOnly(
 	require.NoError(t, err)
 	assert.True(t, reconcileAttempted, "role without schema CREATE privileges must still attempt friction reconciliation")
 	assert.False(t, store.FrictionAvailable(), "insufficient privilege during reconciliation must downgrade FrictionAvailable so read-time filtering stays active")
+}
+
+func TestPrepareServeStore_DowngradesOnIncompleteCleanupPrivilegeCheck(t *testing.T) {
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "MAX(data_version)"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{int64(db.CurrentDataVersion())}}}, nil
+		case strings.Contains(query, "CREATE SCHEMA") || strings.Contains(query, "CREATE TABLE"):
+			return nil, &pgconn.PgError{Code: "42501", Message: "permission denied for schema"}
+		case strings.Contains(query, "SELECT value FROM sync_state WHERE key = 'data_version'"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{""}}}, nil
+		case strings.Contains(query, "model_pricing") && strings.Contains(query, "updated_at_typed"):
+			return &staticDriverRows{
+				cols: []string{"table_name", "column_name", "data_type"},
+				rows: [][]driver.Value{
+					{"model_pricing", "updated_at", "timestamp with time zone"},
+					{"model_pricing_bands", "updated_at", "timestamp with time zone"},
+					{"genai_pricing", "updated_at", "timestamp with time zone"},
+				},
+			}, nil
+		case strings.Contains(query, "pg_tables") || strings.Contains(query, "information_schema.tables"):
+			return &staticDriverRows{cols: []string{"n"}, rows: [][]driver.Value{{int64(1)}}}, nil
+		case strings.Contains(query, "SELECT value FROM sync_state"):
+			return &staticDriverRows{cols: []string{"v"}, rows: [][]driver.Value{{"done"}}}, nil
+		case strings.Contains(query, "SELECT EXISTS") && strings.Contains(query, "total_output_tokens"):
+			return &staticDriverRows{cols: []string{"p"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "SHOW transaction_read_only"):
+			return &staticDriverRows{cols: []string{"ro"}, rows: [][]driver.Value{{"off"}}}, nil
+		case strings.Contains(query, "INSERT INTO insights"):
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{int64(1)}}}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds") && strings.Contains(query, "GROUP BY subject_id"):
+			return &staticDriverRows{cols: []string{"id", "is_orphan"}, rows: [][]driver.Value{{"orphan-1", true}}}, nil
+		case strings.Contains(query, "sessions_skipped"):
+			return &staticDriverRows{cols: []string{"snap"}}, nil
+		case strings.Contains(query, "version() LIKE 'CockroachDB%'"):
+			return &staticDriverRows{cols: []string{"has", "can", "crdb"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "pg_advisory_xact_lock"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT date") && strings.Contains(query, "FROM friction_digest_sessions"):
+			return &staticDriverRows{cols: []string{"date"}, rows: [][]driver.Value{{"2026-09-15"}}}, nil
+		case strings.Contains(query, "FROM friction_patterns") && strings.Contains(query, "last_subject_id"):
+			return &staticDriverRows{cols: []string{"fp", "date"}}, nil
+		case strings.Contains(query, "has_table_privilege(to_regclass('friction_filing_state')"):
+			// Simulate role with digest/pattern writes but missing friction_filing_state DELETE.
+			return &staticDriverRows{cols: []string{"can_write"}, rows: [][]driver.Value{{false}}}, nil
+		case strings.Contains(query, "has_table_privilege"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		default:
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{true}}}, nil
+		}
+	})
+	store := &Store{pg: pg, ownedDB: pg}
+	err := prepareServeStore(t.Context(), store, "public")
+	require.NoError(t, err, "missing friction_filing_state cleanup grant must degrade to read-only filtering rather than aborting startup")
+	assert.False(t, store.FrictionAvailable())
+}
+
+func TestReadOnlyPG_GetFrictionDigestPreservesCleanStoredCountAndMarkdown(t *testing.T) {
+	builtAt := time.Date(2026, 9, 22, 1, 0, 0, 0, time.UTC)
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "FROM friction_digests WHERE date = $1"):
+			return &staticDriverRows{
+				cols: []string{"date", "tz", "rv", "ba", "rev", "sc", "snap", "sum", "md", "sha", "run"},
+				rows: [][]driver.Value{{
+					"2026-09-15", "UTC", "friction-v1", builtAt, int64(1), int64(2),
+					`{"date":"2026-09-15"}`, "{}\n", "md\n", "abc", "run-1",
+				}},
+			}, nil
+		case strings.Contains(query, "FROM friction_digest_sessions ds"):
+			return &staticDriverRows{
+				cols: []string{"id", "live", "sub"},
+				rows: [][]driver.Value{{"a", true, false}},
+			}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	pg.SetMaxOpenConns(1)
+	store := &Store{pg: pg}
+	got, err := store.GetFrictionDigest(t.Context(), "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 2, got.SessionsScanned)
+	assert.Equal(t, []byte("md\n"), got.Markdown)
+	assert.Equal(t, "abc", got.MarkdownSHA256)
 }

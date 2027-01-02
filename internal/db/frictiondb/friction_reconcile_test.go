@@ -900,3 +900,155 @@ func TestReadOnlySQLite_SanitizesDigestsPatternsAndInsights(t *testing.T) {
 	require.Len(t, listed, 1)
 	assert.Equal(t, cleanID, listed[0].ID)
 }
+
+func TestReadOnlySQLite_OverBudgetSkippedSessionMatchesGetAndList(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	seedFrictionFindingSession(t, fdb.DB, "s-scan", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-overbudget", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-trashed", "2026-09-15T14:00:00Z", "2026-09-15T15:00:00Z", nil)
+
+	// Revision 1 scanned s-scan and s-overbudget (recording both in
+	// friction_digest_sessions). Revision 2 rebuilt after s-overbudget grew
+	// over budget: s-overbudget stays in friction_digest_sessions and moves
+	// into SessionsSkipped, leaving SessionsScanned = 1.
+	snap1 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 1, SessionsSkipped: []string{"s-overbudget"},
+	}
+	snap1JSON, err := friction.EncodeStoredSnapshot(snap1)
+	require.NoError(t, err)
+	md1 := friction.RenderMarkdown(snap1.DigestSnapshot)
+	sum1 := sha256.Sum256(md1)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snap1JSON, SummaryJSON: friction.RenderSummaryJSON(snap1.DigestSnapshot),
+		Markdown: md1, MarkdownSHA256: hex.EncodeToString(sum1[:]), RunID: "run-1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-scan", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-overbudget", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+	require.NoError(t, fdb.Close())
+
+	roCore, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	roFDB := New(roCore)
+	got, err := roFDB.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	listed, err := roFDB.ListFrictionDigests(ctx, "2026-09-15", "2026-09-15")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, 1, got.SessionsScanned, "clean over-budget digest must report 1 scanned session via Get")
+	assert.Equal(t, 1, listed[0].SessionsScanned, "clean over-budget digest must report 1 scanned session via List")
+	require.NoError(t, roCore.Close())
+
+	// Also verify parity when a second scanned session on that day was deleted
+	// pre-upgrade while s-overbudget remains live in SessionsSkipped.
+	rwCore, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	rwFDB := New(rwCore)
+	snap2 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-15",
+		SessionsScanned: 2, SessionsSkipped: []string{"s-overbudget"},
+	}
+	snap2JSON, err := friction.EncodeStoredSnapshot(snap2)
+	require.NoError(t, err)
+	md2 := friction.RenderMarkdown(snap2.DigestSnapshot)
+	sum2 := sha256.Sum256(md2)
+	require.NoError(t, rwFDB.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 1, 0, 0, 0, time.UTC), Revision: 2, SessionsScanned: 2,
+		SnapshotJSON: snap2JSON, SummaryJSON: friction.RenderSummaryJSON(snap2.DigestSnapshot),
+		Markdown: md2, MarkdownSHA256: hex.EncodeToString(sum2[:]), RunID: "run-2",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-scan", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-overbudget", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-trashed", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+	_, err = rwFDB.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-16T02:00:00Z' WHERE id = 's-trashed'`)
+	require.NoError(t, err)
+	require.NoError(t, rwCore.Close())
+
+	roCore2, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = roCore2.Close() })
+	roFDB2 := New(roCore2)
+	got2, err := roFDB2.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, got2)
+	listed2, err := roFDB2.ListFrictionDigests(ctx, "2026-09-15", "2026-09-15")
+	require.NoError(t, err)
+	require.Len(t, listed2, 1)
+	assert.Equal(t, 1, got2.SessionsScanned, "dirty digest with live over-budget skipped session must report 1 via Get")
+	assert.Equal(t, 1, listed2[0].SessionsScanned, "dirty digest with live over-budget skipped session must report 1 via List")
+}
+
+func TestReconcileMultiDayTrashPrunesStaleCountedOnAffectedDate(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	sharedF := func(sessionID string) db.FrictionFinding {
+		f := db.FrictionFinding{
+			SessionID: sessionID, Kind: "error", Detector: "error",
+			ToolName: "Bash", Text: "shared flaky build", Evidence: "err-" + sessionID,
+			Title: "Bash: shared flaky build", MessageOrdinal: new(1), Seq: 1,
+			RulesVersion: friction.RulesVersion,
+		}
+		f.Fingerprint = signalFromTestFinding(f).Fingerprint()
+		return f
+	}
+	fA := sharedF("s-a")
+	fB := sharedF("s-b")
+
+	// Day 1 has s-a (finding removed, but Counted still carries (fp, s-a)) and
+	// unrelated session s-u (no findings). Day 2 has s-b (active finding fp).
+	seedFrictionFindingSession(t, fdb.DB, "s-a", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-u", "2026-09-14T12:00:00Z", "2026-09-14T13:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-b", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{fB})
+
+	snapDay1 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: "2026-09-14",
+		Signals: []friction.Signal{}, SessionsScanned: 2,
+		Counted: []friction.PatternSubject{{Fingerprint: fA.Fingerprint, SubjectID: "s-a"}},
+	}
+	snapDay1JSON, err := friction.EncodeStoredSnapshot(snapDay1)
+	require.NoError(t, err)
+	md1 := friction.RenderMarkdown(snapDay1.DigestSnapshot)
+	sum1 := sha256.Sum256(md1)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 14, 23, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snapDay1JSON, SummaryJSON: friction.RenderSummaryJSON(snapDay1.DigestSnapshot),
+		Markdown: md1, MarkdownSHA256: hex.EncodeToString(sum1[:]), RunID: "run-1",
+	}, []FrictionDigestSubject{
+		{SubjectID: "s-a", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-u", Date: "2026-09-14", SubjectKind: friction.SubjectSession},
+	}, []FrictionPatternUpdate{{
+		Fingerprint: fA.Fingerprint, Kind: "error", Title: fA.Title,
+		Date: "2026-09-14", SubjectID: "s-a", Ordinal: fA.MessageOrdinal, Occurrences: 1,
+	}}))
+
+	saveTestDigest(t, fdb, "2026-09-15", []friction.Signal{signalFromTestFinding(fB)}, []string{"s-b"}, []FrictionPatternUpdate{{
+		Fingerprint: fB.Fingerprint, Kind: "error", Title: fB.Title,
+		Date: "2026-09-15", SubjectID: "s-b", Ordinal: fB.MessageOrdinal, Occurrences: 1,
+	}})
+
+	// Trash unrelated s-u on Day 1 alongside s-b on Day 2 in a single batch.
+	// Day 1 is in affectedDates because of s-u, even though its local rebuild
+	// did not touch fA.Fingerprint — the Counted cleanup must still prune the
+	// stale (fp, s-a) pair from Day 1.
+	n, err := fdb.SoftDeleteSessions(ctx, []string{"s-u", "s-b"})
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+
+	d1, err := fdb.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	require.NotNil(t, d1)
+	decoded, err := friction.DecodeStoredSnapshot(d1.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Empty(t, decoded.Counted, "stale (fp, s-a) pair on affected Day 1 must be pruned during multi-day trash")
+}

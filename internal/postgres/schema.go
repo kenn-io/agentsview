@@ -2950,10 +2950,19 @@ func checkDataVersionCompat(ctx context.Context, pg hostedQuerier) error {
 	return nil
 }
 
+// errInsufficientFrictionPrivileges marks a privilege pre-check failure during
+// friction reconciliation so startup fallback recognizes it alongside SQLSTATE
+// 42501 / 25006 errors.
+var errInsufficientFrictionPrivileges = errors.New("insufficient privileges on friction tables")
+
 // IsReadOnlyError returns true when the error indicates a PG
 // read-only or insufficient-privilege condition (SQLSTATE 25006
-// or 42501). Uses pgconn.PgError for reliable SQLSTATE matching.
+// or 42501), or a privilege pre-check failure on friction tables.
+// Uses pgconn.PgError for reliable SQLSTATE matching.
 func IsReadOnlyError(err error) bool {
+	if errors.Is(err, errInsufficientFrictionPrivileges) {
+		return true
+	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pgErr.Code == "25006" || pgErr.Code == "42501"
 	}

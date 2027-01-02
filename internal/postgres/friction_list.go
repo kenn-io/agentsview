@@ -143,39 +143,85 @@ func (s *Store) ListFrictionDigests(
 			dates[i] = d.Date
 		}
 		liveRows, err := s.pg.QueryContext(ctx, `
-			SELECT ds.date,
-			       COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NULL) AS live_count,
-			       BOOL_OR(s.id IS NULL OR s.deleted_at IS NOT NULL) AS dirty
+			SELECT ds.date, ds.subject_id,
+			       (s.id IS NOT NULL AND s.deleted_at IS NULL) AS live
 			FROM friction_digest_sessions ds
 			LEFT JOIN sessions s ON s.id = ds.subject_id
-			WHERE ds.date = ANY($1) AND ds.subject_kind = 'session'
-			GROUP BY ds.date`, dates)
+			WHERE ds.date = ANY($1) AND ds.subject_kind = 'session'`, dates)
 		if err != nil {
 			if !isUndefinedTable(err) {
 				return nil, fmt.Errorf("checking live friction digest counts: %w", err)
 			}
 		} else {
 			defer liveRows.Close()
-			liveByDate := map[string]int{}
+			liveByDate := map[string]map[string]bool{}
+			dirtyDates := map[string]bool{}
 			for liveRows.Next() {
 				var (
-					date      string
-					liveCount int
-					dirty     bool
+					date, id string
+					live     bool
 				)
-				if err := liveRows.Scan(&date, &liveCount, &dirty); err != nil {
+				if err := liveRows.Scan(&date, &id, &live); err != nil {
 					return nil, fmt.Errorf("scanning live friction digest count: %w", err)
 				}
-				if dirty {
-					liveByDate[date] = liveCount
+				if live {
+					if liveByDate[date] == nil {
+						liveByDate[date] = map[string]bool{}
+					}
+					liveByDate[date][id] = true
+				} else {
+					dirtyDates[date] = true
 				}
 			}
 			if err := liveRows.Err(); err != nil {
 				return nil, fmt.Errorf("checking live friction digest counts: %w", err)
 			}
-			for i := range out {
-				if liveCount, ok := liveByDate[out[i].Date]; ok {
-					out[i].SessionsScanned = liveCount
+			if err := liveRows.Close(); err != nil {
+				return nil, fmt.Errorf("checking live friction digest counts: %w", err)
+			}
+			if len(dirtyDates) > 0 {
+				snapRows, err := s.pg.QueryContext(ctx,
+					`SELECT date, snapshot_json FROM friction_digests WHERE date = ANY($1)`,
+					slices.Sorted(maps.Keys(dirtyDates)))
+				if err != nil {
+					return nil, fmt.Errorf("checking skipped friction digest sessions: %w", err)
+				}
+				defer snapRows.Close()
+				skippedByDate := map[string]map[string]bool{}
+				for snapRows.Next() {
+					var date, rawSnap string
+					if err := snapRows.Scan(&date, &rawSnap); err != nil {
+						return nil, fmt.Errorf("scanning skipped friction digest sessions: %w", err)
+					}
+					skipped, err := friction.SkippedSessionIDs([]byte(rawSnap))
+					if err != nil {
+						return nil, fmt.Errorf("decoding skipped friction digest sessions for %s: %w", date, err)
+					}
+					if len(skipped) > 0 {
+						set := make(map[string]bool, len(skipped))
+						for _, id := range skipped {
+							set[id] = true
+						}
+						skippedByDate[date] = set
+					}
+				}
+				if err := snapRows.Err(); err != nil {
+					return nil, fmt.Errorf("checking skipped friction digest sessions: %w", err)
+				}
+				for i := range out {
+					if !dirtyDates[out[i].Date] {
+						continue
+					}
+					skipped := skippedByDate[out[i].Date]
+					liveScanned := 0
+					for id := range liveByDate[out[i].Date] {
+						if !skipped[id] {
+							liveScanned++
+						}
+					}
+					if liveScanned < out[i].SessionsScanned {
+						out[i].SessionsScanned = liveScanned
+					}
 				}
 			}
 		}

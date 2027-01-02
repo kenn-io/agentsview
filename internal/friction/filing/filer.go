@@ -250,6 +250,17 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy 
 	if err != nil {
 		return Result{}, err
 	}
+	// Re-check pattern eligibility and reload the latest live signal right
+	// after Kata metadata lookup so a session trashed or deleted while the
+	// lookup ran cannot mark an ineligible pattern needs_person, link a stale
+	// pattern, or slip past policy limits into a new issue.
+	current, sig, date, err := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days)
+	if err != nil {
+		return Result{}, err
+	}
+	if current.Issue != nil {
+		return Result{Link: *current.Issue}, nil
+	}
 	switch len(matches) {
 	case 0:
 	case 1:
@@ -258,22 +269,12 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy 
 	default:
 		return Result{}, &AmbiguousError{Candidates: matches}
 	}
-	// Re-check pattern eligibility and reload the latest live signal right
-	// before creating the Kata issue so a session trashed or deleted while
-	// Kata metadata lookup ran cannot be quoted or slip past policy limits.
-	current, sig, date, err := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days)
-	if err != nil {
-		return Result{}, err
-	}
-	if current.Issue != nil {
-		return Result{Link: *current.Issue}, nil
-	}
 	req := buildIssue(sig, issueContext{Date: date, PublicURL: f.PublicURL, Pattern: current})
 	// The fingerprint names the pattern, so a retried create reuses the
 	// issue the first attempt made.
 	created, err := f.Kata.CreateIssue(ctx, "friction-"+fingerprint, req)
 	if err != nil {
-		return f.onCreateError(ctx, fingerprint, err, auto)
+		return f.onCreateError(ctx, fingerprint, err, auto, policy, days)
 	}
 	source := frictiondb.FrictionIssueSourceCreated
 	if created.Reused {
@@ -285,13 +286,19 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy 
 
 // onCreateError links the issue Kata names when an earlier create with the
 // same key carried different text, and surfaces look-alike candidates.
-func (f *Filer) onCreateError(ctx context.Context, fingerprint string, err error, auto bool) (Result, error) {
+func (f *Filer) onCreateError(
+	ctx context.Context, fingerprint string, err error,
+	auto bool, policy *Policy, days dailySignals,
+) (Result, error) {
 	apiErr, ok := errors.AsType[*kata.APIError](err)
 	if !ok {
 		return Result{}, err
 	}
 	switch apiErr.Code {
 	case "idempotency_mismatch":
+		if _, _, _, lerr := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days); lerr != nil {
+			return Result{}, lerr
+		}
 		var data struct {
 			UID string `json:"uid"`
 		}
@@ -305,6 +312,9 @@ func (f *Filer) onCreateError(ctx context.Context, fingerprint string, err error
 		link, serr := f.add(ctx, fingerprint, is, frictiondb.FrictionIssueSourceFound, auto)
 		return Result{Link: link}, serr
 	case "duplicate_candidates":
+		if _, _, _, lerr := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days); lerr != nil {
+			return Result{}, lerr
+		}
 		var data struct {
 			Candidates []struct {
 				UID         string `json:"uid"`

@@ -855,3 +855,93 @@ func TestReconcileSkipsWhenConcurrentTrashDropsBelowMinSessions(t *testing.T) {
 	assert.Nil(t, row.Filing, "pattern dropped below MinSessions must not be marked needs_person")
 	assert.Equal(t, 1, row.SessionCount)
 }
+
+type hookLookupKata struct {
+	*kata.Conn
+	onFind func()
+}
+
+func (k *hookLookupKata) FindByMetadata(ctx context.Context, key, value string) ([]kata.Issue, error) {
+	matches, err := k.Conn.FindByMetadata(ctx, key, value)
+	if k.onFind != nil {
+		k.onFind()
+	}
+	return matches, err
+}
+
+func TestReconcileAmbiguousLookupAfterConcurrentTrashDoesNotMarkNeedsPerson(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "claude:s1", "proj")
+	dbtest.SeedSession(t, d, "claude:s2", "proj")
+
+	sig1 := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "ambiguous failure", Ordinal: new(1),
+		Evidence: "LIVE-S1",
+	}
+	sig2 := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s2", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "ambiguous failure", Ordinal: new(2),
+		Evidence: "TRASHED-S2",
+	}
+	fp := sig1.Fingerprint()
+	snap, err := review.EncodeSnapshot(review.Snapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Signals: []friction.Signal{sig1, sig2}, SessionsScanned: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+		MarkdownSHA256: "sha", RunID: "run-1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "claude:s1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "claude:s2", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: fp, Kind: "error", Title: sig1.Title(), Date: "2026-09-15", SubjectID: "claude:s1", Ordinal: sig1.Ordinal, Occurrences: 1},
+		{Fingerprint: fp, Kind: "error", Title: sig2.Title(), Date: "2026-09-15", SubjectID: "claude:s2", Ordinal: sig2.Ordinal, Occurrences: 1},
+	}))
+
+	// Seed two Kata issues with the same fingerprint so FindByMetadata returns
+	// two matches (ambiguous).
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	for i := 1; i <= 2; i++ {
+		_, err := conn.CreateIssue(t.Context(), fmt.Sprintf("pre-ambig-%d", i), kata.CreateIssue{
+			Title:    fmt.Sprintf("duplicate %d", i),
+			Body:     "body",
+			Metadata: map[string]any{filing.MetadataFingerprint: fp},
+		})
+		require.NoError(t, err)
+	}
+
+	// Trash s2 while FindByMetadata is in flight: live sessions drop from 2 to
+	// 1 (below MinSessions=2), so Reconcile must skip without writing
+	// needs_person even though FindByMetadata returned 2 candidates.
+	trashed := false
+	f := &filing.Filer{
+		Kata: &hookLookupKata{
+			Conn: conn,
+			onFind: func() {
+				if !trashed {
+					trashed = true
+					_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s2"})
+					require.NoError(t, err)
+				}
+			},
+		},
+		Store: d,
+		Now:   func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 1, Since: "2026-09-15",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{}, rep)
+	row := patternRow(t, d, fp)
+	assert.Nil(t, row.Issue, "ineligible pattern must not be linked")
+	assert.Nil(t, row.Filing, "ineligible pattern must not be marked needs_person on ambiguous lookup")
+	assert.Equal(t, 1, row.SessionCount)
+}

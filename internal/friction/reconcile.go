@@ -372,13 +372,13 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		}
 	}
 	// Because RecomputePatternsFromSnapshots derived friction_patterns strictly
-	// from live signals, any other date in [minDate, maxDate] whose Counted list
+	// from live signals, any date in [minDate, maxDate] whose Counted list
 	// still records a pair for affectedFingerprints with no matching live signal
 	// would suppress re-counting if that finding returns on a later rebuild.
+	// Inspect every date in snapshots (including affected dates rebuilt above
+	// for an unrelated session whose touchedFPs did not include every
+	// fingerprint in affectedFingerprints).
 	for _, date := range slices.Sorted(maps.Keys(snapshots)) {
-		if affectedDates[date] {
-			continue
-		}
 		snap := snapshots[date]
 		if len(snap.Counted) == 0 {
 			continue
@@ -579,7 +579,17 @@ func rebuildSnapshot(
 		})
 	}
 
-	sessionsScanned := max(len(liveMembers), distinctSessionSubjects(sessionSignals))
+	skippedSet := make(map[string]bool, len(keptSkipped))
+	for _, id := range keptSkipped {
+		skippedSet[id] = true
+	}
+	liveScanned := 0
+	for id := range liveMembers {
+		if !skippedSet[id] {
+			liveScanned++
+		}
+	}
+	sessionsScanned := max(liveScanned, distinctSessionSubjects(sessionSignals))
 
 	rebuilt := StoredSnapshot{
 		Counted:         counted,
@@ -757,15 +767,16 @@ func SkippedSessionIDs(snapshotJSON []byte) ([]string, error) {
 
 // SanitizeSnapshotForReadOnly strips non-live session signals, skipped session
 // IDs, and counted pairs from a stored digest snapshot in memory for read-only
-// stores that could not run startup reconciliation.
+// stores that could not run startup reconciliation. Clean digests are returned
+// untouched so stored counts and rendered Markdown never drift.
 func SanitizeSnapshotForReadOnly(
 	snap StoredSnapshot,
-	liveMemberCount int,
+	liveMembers map[string]bool,
 	hasDirtyMember bool,
 	isLive func(string) bool,
 	isSubAgent func(string) bool,
 ) (StoredSnapshot, bool) {
-	dirty := hasDirtyMember
+	dirty := false
 	var (
 		keptSignals  []Signal
 		errorSignals []Signal
@@ -785,25 +796,39 @@ func SanitizeSnapshotForReadOnly(
 		}
 	}
 	var keptSkipped []string
+	skippedSet := map[string]bool{}
 	for _, id := range snap.SessionsSkipped {
 		if isLive(id) {
 			keptSkipped = append(keptSkipped, id)
+			skippedSet[id] = true
 		} else {
 			dirty = true
 		}
-	}
-	sessionsScanned := max(liveMemberCount, len(liveSignalID))
-	if sessionsScanned != snap.SessionsScanned {
-		dirty = true
-	}
-	if !dirty {
-		return snap, false
 	}
 	var keptCounted []PatternSubject
 	for _, ps := range snap.Counted {
 		if ps.SubjectID == "" || isLive(ps.SubjectID) {
 			keptCounted = append(keptCounted, ps)
+		} else {
+			dirty = true
 		}
+	}
+	liveScanned := 0
+	for id := range liveMembers {
+		if !skippedSet[id] {
+			liveScanned++
+		}
+	}
+	maxLiveScanned := max(liveScanned, len(liveSignalID))
+	if hasDirtyMember && snap.SessionsScanned > maxLiveScanned {
+		dirty = true
+	}
+	if !dirty {
+		return snap, false
+	}
+	sessionsScanned := maxLiveScanned
+	if snap.SessionsScanned > 0 {
+		sessionsScanned = max(min(snap.SessionsScanned, liveScanned), len(liveSignalID))
 	}
 	if keptSignals == nil {
 		keptSignals = []Signal{}

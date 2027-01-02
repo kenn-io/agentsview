@@ -562,7 +562,7 @@ func (s *Store) sanitizeDigestForReadOnly(ctx context.Context, d *frictiondb.Fri
 		}
 	}
 	rebuilt, rebuiltDirty := friction.SanitizeSnapshotForReadOnly(
-		snap, len(liveMembers), dirty,
+		snap, liveMembers, dirty,
 		func(id string) bool { return liveMembers[id] || extraLive[id] },
 		func(id string) bool { return subAgent[id] },
 	)
@@ -598,9 +598,10 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 		insight.DateFrom == "" || insight.DateFrom != insight.DateTo {
 		return false, nil
 	}
-	if !pgHasTable(ctx, s.pg, "friction_digests") || !pgHasTable(ctx, s.pg, "friction_digest_sessions") {
-		return false, nil
-	}
+	// Query friction_digests and friction_digest_sessions directly instead of
+	// probing information_schema.tables: PostgreSQL hides tables from
+	// information_schema when the role has no privileges on them, which would
+	// mistake an inaccessible table for a missing one instead of failing closed.
 	var (
 		rawSnap         string
 		rev             int
@@ -628,18 +629,35 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 	}
 
 	var (
+		snap    friction.StoredSnapshot
+		hasSnap bool
+	)
+	trimmed := strings.TrimSpace(rawSnap)
+	if trimmed != "" && trimmed != "{}" {
+		snap, err = friction.DecodeStoredSnapshot([]byte(rawSnap))
+		if err != nil {
+			return false, fmt.Errorf("decoding friction snapshot for %s: %w", insight.DateFrom, err)
+		}
+		hasSnap = true
+	}
+
+	skippedIDs := snap.SessionsSkipped
+	if skippedIDs == nil {
+		skippedIDs = []string{}
+	}
+	var (
 		deletedMembers int
 		trashedMembers int
-		liveMembers    int
+		liveScanned    int
 	)
 	if err := s.pg.QueryRowContext(ctx, `
 		SELECT
 			COALESCE(COUNT(*) FILTER (WHERE s.id IS NULL), 0),
 			COALESCE(COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NOT NULL), 0),
-			COALESCE(COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NULL), 0)
+			COALESCE(COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NULL AND NOT (ds.subject_id = ANY($2))), 0)
 		FROM friction_digest_sessions ds
 		LEFT JOIN sessions s ON s.id = ds.subject_id
-		WHERE ds.date = $1 AND ds.subject_kind = 'session'`, insight.DateFrom).Scan(&deletedMembers, &trashedMembers, &liveMembers); err != nil {
+		WHERE ds.date = $1 AND ds.subject_kind = 'session'`, insight.DateFrom, skippedIDs).Scan(&deletedMembers, &trashedMembers, &liveScanned); err != nil {
 		if isUndefinedTable(err) {
 			return false, nil
 		}
@@ -655,17 +673,12 @@ func (s *Store) isFrictionReviewInsightStaleReadOnly(ctx context.Context, insigh
 	// restore knows which date to rebuild. A revision-matched summary whose
 	// digest already scrubbed the trashed session (sessions_scanned <= live)
 	// stays visible; an unreconciled or legacy summary stays hidden.
-	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveMembers) {
+	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveScanned) {
 		return true, nil
 	}
 
-	trimmed := strings.TrimSpace(rawSnap)
-	if trimmed == "" || trimmed == "{}" {
+	if !hasSnap {
 		return false, nil
-	}
-	snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
-	if err != nil {
-		return false, fmt.Errorf("decoding friction snapshot for %s: %w", insight.DateFrom, err)
 	}
 	checkIDs := map[string]bool{}
 	for _, sig := range snap.Signals {
@@ -954,7 +967,7 @@ func reconcilePGFrictionForSessionsWithSeatsTx(
 		return nil
 	}
 	if !canInspect {
-		return errors.New("checking friction tables for session changes: role lacks SELECT privilege on friction_digests, friction_digest_sessions, or friction_patterns")
+		return fmt.Errorf("checking friction tables for session changes: role lacks SELECT privilege on friction_digests, friction_digest_sessions, or friction_patterns: %w", errInsufficientFrictionPrivileges)
 	}
 	if !isCockroach {
 		if err := lockPGFrictionWriteTx(ctx, tx); err != nil {
@@ -987,7 +1000,7 @@ func (s *pgFrictionReconcileStore) CheckWriteAccess(ctx context.Context, permane
 		return fmt.Errorf("checking friction reconcile write privileges: %w", err)
 	}
 	if !canWrite {
-		return errors.New("reconciling friction tables: role lacks required INSERT/UPDATE/DELETE privileges on friction_digests, friction_digest_sessions, friction_patterns, or friction_filing_state")
+		return fmt.Errorf("reconciling friction tables: role lacks required INSERT/UPDATE/DELETE privileges on friction_digests, friction_digest_sessions, friction_patterns, or friction_filing_state: %w", errInsufficientFrictionPrivileges)
 	}
 	return nil
 }

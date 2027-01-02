@@ -346,36 +346,76 @@ func (store *Annotation) isFrictionReviewInsightStaleReadOnly(ctx context.Contex
 	}
 
 	var (
+		snap    friction.StoredSnapshot
+		hasSnap bool
+	)
+	trimmed := strings.TrimSpace(rawSnap)
+	if trimmed != "" && trimmed != "{}" {
+		snap, err = friction.DecodeStoredSnapshot([]byte(rawSnap))
+		if err != nil {
+			return false, fmt.Errorf("decoding friction snapshot for %s: %w", insight.DateFrom, err)
+		}
+		hasSnap = true
+	}
+	skippedSet := make(map[string]bool, len(snap.SessionsSkipped))
+	for _, id := range snap.SessionsSkipped {
+		if id != "" {
+			skippedSet[id] = true
+		}
+	}
+
+	var (
 		deletedMembers int
 		trashedMembers int
-		liveMembers    int
+		liveScanned    int
 	)
-	if err := store.Reader().QueryRowContext(ctx, `
-		SELECT
-			COALESCE(SUM(CASE WHEN s.id IS NULL THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN s.id IS NOT NULL AND s.deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN s.id IS NOT NULL AND s.deleted_at IS NULL THEN 1 ELSE 0 END), 0)
+	memberRows, err := store.Reader().QueryContext(ctx, `
+		SELECT ds.subject_id,
+		       (s.id IS NULL) AS deleted,
+		       (s.id IS NOT NULL AND s.deleted_at IS NOT NULL) AS trashed
 		FROM friction_digest_sessions ds
 		LEFT JOIN sessions s ON s.id = ds.subject_id
 		WHERE ds.date = ? AND ds.subject_kind = 'session'`,
 		insight.DateFrom,
-	).Scan(&deletedMembers, &trashedMembers, &liveMembers); err != nil {
+	)
+	if err != nil {
+		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
+	}
+	defer memberRows.Close()
+	for memberRows.Next() {
+		var (
+			id               string
+			deleted, trashed bool
+		)
+		if err := memberRows.Scan(&id, &deleted, &trashed); err != nil {
+			return false, fmt.Errorf("scanning friction insight member freshness for %s: %w", insight.DateFrom, err)
+		}
+		switch {
+		case deleted:
+			deletedMembers++
+		case trashed:
+			trashedMembers++
+		default:
+			if !skippedSet[id] {
+				liveScanned++
+			}
+		}
+	}
+	if err := memberRows.Err(); err != nil {
+		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
+	}
+	if err := memberRows.Close(); err != nil {
 		return false, fmt.Errorf("checking friction insight member freshness for %s: %w", insight.DateFrom, err)
 	}
 	if deletedMembers > 0 {
 		return true, nil
 	}
-	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveMembers) {
+	if trashedMembers > 0 && (!hasRev || sessionsScanned > liveScanned) {
 		return true, nil
 	}
 
-	trimmed := strings.TrimSpace(rawSnap)
-	if trimmed == "" || trimmed == "{}" {
+	if !hasSnap {
 		return false, nil
-	}
-	snap, err := friction.DecodeStoredSnapshot([]byte(rawSnap))
-	if err != nil {
-		return false, fmt.Errorf("decoding friction snapshot for %s: %w", insight.DateFrom, err)
 	}
 	checkIDs := map[string]bool{}
 	for _, sig := range snap.Signals {
