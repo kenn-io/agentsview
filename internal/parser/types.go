@@ -1951,6 +1951,11 @@ type ParsedSession struct {
 	// recorded part count to distinguish pre-migration CLI deletions from
 	// mixed-session CLI appends before loose_psylocke.
 	OpenCodeLegacyPartTimesMs []int64 `json:"-"`
+	// OpenCodeLegacyAsstSummaries records the part shape of surviving legacy
+	// assistant rows so pre-295 part-count checks can tell whether pre-cutoff
+	// legacy assistant turns carried content or step-start parts independently
+	// of v2 projection rows or post-cutoff replacements.
+	OpenCodeLegacyAsstSummaries []OpenCodeLegacyAsstSummary `json:"-"`
 	// OpenCodeMigrationNoticeIDs records SourceUUIDs of system/synthetic rows
 	// newly injected by OpenCode's v1-to-v2 migration (such as the tool-change
 	// notice) that had no counterpart in the pre-migration v1 transcript.
@@ -2007,6 +2012,14 @@ type ParsedSession struct {
 	// than a caller-supplied project hint, so fork relabels can rebrand
 	// the producer name without touching explicit hints.
 	ProjectSynthesizedByHermes bool `json:"-"`
+}
+
+// OpenCodeLegacyAsstSummary records the legacy part shape of one surviving
+// OpenCode v1 assistant message row.
+type OpenCodeLegacyAsstSummary struct {
+	TimeCreatedMs int64
+	HasStepStart  bool
+	HasContent    bool
 }
 
 // ParsedToolCall holds a single tool invocation extracted from
