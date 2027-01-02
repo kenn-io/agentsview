@@ -3246,14 +3246,23 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	return pins, nil
 }
 
+type pinRestoreContext struct {
+	unchangedSource      bool
+	sameMessageCount     bool
+	gptmeTimezoneUpgrade bool
+	storedMsgs           []Message
+	newMsgs              []Message
+	archiveSalt          string
+}
+
 func RestorePinsTx(
 	tx transactionQueries, sessionID string, pins []savedPin,
 ) error {
-	return restorePinsTx(tx, sessionID, pins, false)
+	return restorePinsTx(tx, sessionID, pins, pinRestoreContext{})
 }
 
 func restorePinsTx(
-	tx transactionQueries, sessionID string, pins []savedPin, unchangedSource bool,
+	tx transactionQueries, sessionID string, pins []savedPin, rctx pinRestoreContext,
 ) error {
 	// Re-attach saved pins only when the old and new message identities
 	// are both unambiguous. A unique source_uuid may move to another
@@ -3262,10 +3271,53 @@ func restorePinsTx(
 	// identity group. A legacy UUID-less row may gain a provider UUID
 	// while retaining that fallback identity. Otherwise the pin is
 	// dropped rather than duplicated or attached to an unrelated
-	// message. When the source file hash is byte-for-byte unchanged
-	// (e.g., a parser timezone upgrade or storage policy switch), fall
-	// back to the same (ordinal, role) row for any pin that strict
-	// identity matching missed.
+	// message. When the source file hash is byte-for-byte unchanged and
+	// the message count is preserved (e.g., a parser timezone upgrade or
+	// storage policy switch), fall back to the same (ordinal, role) row
+	// after validating any usage-turn identity.
+	var (
+		newDerived      []Message
+		newDerivedReady bool
+		oldDerivedByOrd map[int]string
+		oldDerivedReady bool
+		newByOrd        map[int]Message
+		newByOrdReady   bool
+	)
+	getNewDerived := func() []Message {
+		if !newDerivedReady {
+			newDerivedReady = true
+			if rctx.archiveSalt != "" && len(rctx.newMsgs) > 0 {
+				newDerived = PrepareUsageTurnIdentities(rctx.newMsgs, sessionID, rctx.archiveSalt)
+			}
+		}
+		return newDerived
+	}
+	getOldDerivedByOrd := func() map[int]string {
+		if !oldDerivedReady {
+			oldDerivedReady = true
+			if rctx.archiveSalt != "" && len(rctx.storedMsgs) > 0 {
+				derived := PrepareUsageTurnIdentities(rctx.storedMsgs, sessionID, rctx.archiveSalt)
+				oldDerivedByOrd = make(map[int]string, len(derived))
+				for _, m := range derived {
+					if m.SourceUUID != "" {
+						oldDerivedByOrd[m.Ordinal] = m.SourceUUID
+					}
+				}
+			}
+		}
+		return oldDerivedByOrd
+	}
+	getNewByOrd := func() map[int]Message {
+		if !newByOrdReady {
+			newByOrdReady = true
+			newByOrd = make(map[int]Message, len(rctx.newMsgs))
+			for _, m := range rctx.newMsgs {
+				newByOrd[m.Ordinal] = m
+			}
+		}
+		return newByOrd
+	}
+
 	for _, sp := range pins {
 		if sp.messageFound == 0 {
 			continue
@@ -3274,21 +3326,94 @@ func restorePinsTx(
 			restored int64
 			err      error
 		)
+		if rctx.gptmeTimezoneUpgrade {
+			// An unchanged gptme v261->262 upgrade shifts every naive local
+			// timestamp by the same offset. Match by (ordinal, role, content)
+			// first so a shifted earlier reply never collides with the old
+			// timestamp of a later identical reply.
+			restored, err = restoreUnchangedSourcePinTx(tx, sessionID, sp, true)
+			if err != nil {
+				return err
+			}
+			if restored > 0 {
+				continue
+			}
+		}
 		if sp.SourceUUID != "" {
 			restored, err = restorePinBySourceUUIDTx(tx, sessionID, sp)
+			if err != nil {
+				return err
+			}
+			if restored == 0 && IsUsageTurnIdentity(sp.SourceUUID) {
+				restored, err = restorePinByDerivedUsageTurnTx(tx, sessionID, sp, getNewDerived())
+				if err != nil {
+					return err
+				}
+			}
 		} else {
 			restored, err = restoreLegacyPinByRankTx(tx, sessionID, sp)
+			if err != nil {
+				return err
+			}
 		}
-		if err != nil {
-			return err
-		}
-		if restored == 0 && unchangedSource {
-			if err := restoreUnchangedSourcePinTx(tx, sessionID, sp); err != nil {
+		if restored == 0 && rctx.unchangedSource && rctx.sameMessageCount {
+			if sp.content != "" {
+				if target, ok := getNewByOrd()[sp.ordinal]; ok && target.Content == "" && IsUsageTurnIdentity(target.SourceUUID) {
+					if derived := getOldDerivedByOrd(); derived != nil && derived[sp.ordinal] != target.SourceUUID {
+						continue
+					}
+				}
+			}
+			if _, err := restoreUnchangedSourcePinTx(tx, sessionID, sp, rctx.gptmeTimezoneUpgrade); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func restorePinByDerivedUsageTurnTx(
+	tx transactionQueries, sessionID string, sp savedPin, derived []Message,
+) (int64, error) {
+	if len(derived) == 0 {
+		return 0, nil
+	}
+	var matchingOrds []int
+	for _, m := range derived {
+		if m.SourceUUID == sp.SourceUUID {
+			matchingOrds = append(matchingOrds, m.Ordinal)
+		}
+	}
+	if len(matchingOrds) == 0 {
+		return 0, nil
+	}
+	var targetOrd int
+	switch {
+	case sp.sourceUUIDCount == 1 && len(matchingOrds) == 1:
+		targetOrd = matchingOrds[0]
+	case len(matchingOrds) == sp.sourceIdentityCount && sp.sourceIdentityRank >= 1 && sp.sourceIdentityRank <= len(matchingOrds):
+		targetOrd = matchingOrds[sp.sourceIdentityRank-1]
+	default:
+		return 0, nil
+	}
+	res, err := tx.Exec(`
+		INSERT OR IGNORE INTO pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT ?, m.id, m.ordinal, ?, ?
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal = ? AND m.role = ?
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
+		sessionID, sp.note, sp.createdAt,
+		sessionID, targetOrd, sp.Role, sp.ordinary,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("restoring derived usage-turn pin ord=%d: %w", sp.ordinal, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking derived usage-turn pin ord=%d: %w", sp.ordinal, err)
+	}
+	return n, nil
 }
 
 func restorePinBySourceUUIDTx(
@@ -3549,12 +3674,17 @@ func restoreLegacyPinByRankModeTx(
 }
 
 // restoreUnchangedSourcePinTx re-attaches a pin that strict identity matching
-// missed when the source file hash is byte-for-byte unchanged (for example a
-// parser timezone fix like gptme v261->262 or switching full-text to usage-only).
+// missed when the source file hash is byte-for-byte unchanged and message count
+// is preserved (for example a parser timezone fix like gptme v261->262 or
+// switching between full-text and usage-only storage).
 func restoreUnchangedSourcePinTx(
-	tx transactionQueries, sessionID string, sp savedPin,
-) error {
-	if _, err := tx.Exec(`
+	tx transactionQueries, sessionID string, sp savedPin, allowTimestampShift bool,
+) (int64, error) {
+	allowShift := 0
+	if allowTimestampShift {
+		allowShift = 1
+	}
+	res, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
 		SELECT ?, m.id, m.ordinal, ?, ?
@@ -3562,14 +3692,21 @@ func restoreUnchangedSourcePinTx(
 		WHERE m.session_id = ?
 			AND m.ordinal = ?
 			AND m.role = ?
-			AND (m.content = ? OR m.content = '')
+			AND (m.content = ? OR m.content = '' OR ? = '')
+			AND (? = '' OR COALESCE(m.timestamp, '') = ? OR ? = 1)
 			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
 		sessionID, sp.note, sp.createdAt,
-		sessionID, sp.ordinal, sp.Role, sp.content, sp.ordinary,
-	); err != nil {
-		return fmt.Errorf("restoring unchanged-source pin ord=%d: %w", sp.ordinal, err)
+		sessionID, sp.ordinal, sp.Role, sp.content, sp.content,
+		sp.timestamp, sp.timestamp, allowShift, sp.ordinary,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("restoring unchanged-source pin ord=%d: %w", sp.ordinal, err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking unchanged-source pin ord=%d: %w", sp.ordinal, err)
+	}
+	return n, nil
 }
 
 func promptPinText(content string) string {

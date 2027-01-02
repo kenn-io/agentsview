@@ -1092,45 +1092,55 @@ func prepareCopiedUsageTurnIdentities(
 		return err
 	}
 	defer rows.Close()
-	type rowData struct {
-		id         int64
-		sessionID  string
-		role       string
-		content    string
-		isSystem   int
-		subtype    string
-		sourceUUID string
-		timestamp  string
+	type turnUpdate struct {
+		id  int64
+		key string
 	}
-	var all []rowData
+	var (
+		updates    []turnUpdate
+		curSession string
+	)
+	prefix := newUsageTurnPrefixHasher()
 	for rows.Next() {
-		var r rowData
-		if err := rows.Scan(&r.id, &r.sessionID, &r.role, &r.content, &r.isSystem, &r.subtype, &r.sourceUUID, &r.timestamp); err != nil {
+		var (
+			id         int64
+			sessionID  string
+			role       string
+			content    string
+			isSystem   int
+			subtype    string
+			sourceUUID string
+			timestamp  string
+		)
+		if err := rows.Scan(&id, &sessionID, &role, &content, &isSystem, &subtype, &sourceUUID, &timestamp); err != nil {
 			return err
 		}
-		all = append(all, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(all) == 0 {
-		return err
-	}
-	var curSession string
-	prefix := newUsageTurnPrefixHasher()
-	for _, r := range all {
-		if r.sessionID != curSession {
-			curSession = r.sessionID
+		if sessionID != curSession {
+			curSession = sessionID
 			prefix.Reset()
 		}
-		ordinary := r.isSystem == 0 || r.subtype == parser.SourceSubtypeWithdrawn
-		if !ordinary || (r.role != "user" && r.role != "assistant") {
+		ordinary := isSystem == 0 || subtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || (role != "user" && role != "assistant") {
 			continue
 		}
-		if r.role == "assistant" && r.sourceUUID == "" && r.timestamp == "" && r.content != "" {
-			key := UsageTurnIdentityKeyFromPrefix(r.sessionID, prefix.Digest(), r.role, r.content, scope.ArchiveSalt)
-			if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`, key, r.id); err != nil {
-				return err
-			}
+		if role == "assistant" && sourceUUID == "" && timestamp == "" && content != "" {
+			key := UsageTurnIdentityKeyFromPrefix(sessionID, prefix.Digest(), role, content, scope.ArchiveSalt)
+			updates = append(updates, turnUpdate{id: id, key: key})
 		}
-		prefix.Append(r.role, r.content)
+		prefix.Append(role, content)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(updates) == 0 {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, u := range updates {
+		if _, err := stmt.ExecContext(ctx, u.key, u.id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1178,6 +1188,7 @@ func compactCopiedSessionsForUsageTx(
 		{"messages outside usage accounting", `
 			DELETE FROM messages
 			WHERE session_id` + inCopied + `
+			  AND NOT EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.message_id = messages.id)
 			  AND (source_type = 'inherited' OR NOT (
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
@@ -1193,7 +1204,13 @@ func compactCopiedSessionsForUsageTx(
 			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
 			    content_length = 0, is_system = CASE WHEN role='assistant' OR session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` OR ` + forgeBoundary + ` THEN is_compact_boundary ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' AND NOT ` + grokBlob + ` THEN '' ELSE source_uuid END,
-			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `) THEN 'usage_reply_boundary' ELSE '' END,
+			    source_type = CASE
+			        WHEN (role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `))
+			          OR (role!='assistant' AND EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.message_id = messages.id))
+			          OR (source_type = '` + UsageReplyBoundarySource + `' AND EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.message_id = messages.id))
+			        THEN '` + UsageReplyBoundarySource + `'
+			        ELSE ''
+			    END,
 			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype WHEN source_subtype='` + parser.SourceSubtypeCodexPatchEvent + `' AND session_id IN (` + codexSessions + `) THEN source_subtype ELSE '' END, prompt_source = '', direct_skills = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = CASE WHEN ` + grokBlob + ` OR ` + forgeBoundary + ` THEN is_compact_boundary ELSE 0 END

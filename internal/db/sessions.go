@@ -4461,16 +4461,38 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		return nil, err
 	}
 	staleVersion := max(CurrentDataVersion()-1, 0)
+	var usageChanged []string
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sessions
-			 SET deleted_at = NULL,
-				 data_version = `+RetryDataVersionSQL+`,
-				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id = ?`,
-			staleVersion, staleVersion, id,
-		); err != nil {
-			return nil, err
+		if isReplacedSessionCopyID(id) {
+			if _, err := db.deduplicateSessionCopyAgainstActiveSiblingsTx(ctx, tx, id); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sessions
+				 SET deleted_at = NULL,
+					 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				 WHERE id = ?`,
+				id,
+			); err != nil {
+				return nil, err
+			}
+			usageChanged = append(usageChanged, id)
+		} else {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sessions
+				 SET deleted_at = NULL,
+					 data_version = `+RetryDataVersionSQL+`,
+					 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				 WHERE id = ?`,
+				staleVersion, staleVersion, id,
+			); err != nil {
+				return nil, err
+			}
+			changedCopies, err := db.reconcileActiveReplacedCopiesAgainstLiveTx(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			usageChanged = append(usageChanged, changedCopies...)
 		}
 		if err := invalidateRestoredArchiveSourceTx(ctx, tx, id); err != nil {
 			return nil, err
@@ -4515,6 +4537,9 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if len(usageChanged) > 0 {
+		db.NotifyUsageSessions(usageChanged)
 	}
 	return ids, nil
 }

@@ -674,10 +674,19 @@ func (db *DB) writeOneSessionBatchTx(
 	prior *sessionCopyData,
 ) (int, error) {
 	start := time.Now()
-	var priorFileHash string
+	var (
+		priorFileHash     string
+		priorAgent        string
+		priorDataVersion  int
+		priorMessageCount int
+	)
 	if write.ReplaceMessages || write.ReplaceIfStale {
 		var fh sql.NullString
-		_ = tx.QueryRowContext(ctx, `SELECT file_hash FROM sessions WHERE id = ?`, write.Session.ID).Scan(&fh)
+		_ = tx.QueryRowContext(
+			ctx,
+			`SELECT file_hash, agent, data_version, message_count FROM sessions WHERE id = ?`,
+			write.Session.ID,
+		).Scan(&fh, &priorAgent, &priorDataVersion, &priorMessageCount)
 		priorFileHash = fh.String
 	}
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
@@ -735,7 +744,15 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs)
+		var hasPins int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT EXISTS(SELECT 1 FROM pinned_messages WHERE session_id = ?)`,
+			write.Session.ID,
+		).Scan(&hasPins); err != nil {
+			return 0, fmt.Errorf("checking session pins: %w", err)
+		}
+		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs, hasPins != 0)
 		if useDiff {
 			needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, diffPlan)
 			if err != nil {
@@ -918,8 +935,20 @@ func (db *DB) writeOneSessionBatchTx(
 	}
 	if replaceMessages {
 		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
+		sameMessageCount := priorMessageCount == write.Session.MessageCount
+		gptmeTZUpgrade := unchangedSource && sameMessageCount &&
+			priorAgent == string(parser.AgentGptme) &&
+			priorDataVersion > 0 && priorDataVersion < 262 &&
+			write.DataVersion >= 262
 		if err := restorePinsTx(
-			queries, write.Session.ID, pins, unchangedSource,
+			queries, write.Session.ID, pins, pinRestoreContext{
+				unchangedSource:      unchangedSource,
+				sameMessageCount:     sameMessageCount,
+				gptmeTimezoneUpgrade: gptmeTZUpgrade,
+				storedMsgs:           stored,
+				newMsgs:              write.Messages,
+				archiveSalt:          db.CachedArchiveSalt(),
+			},
 		); err != nil {
 			return 0, err
 		}
@@ -953,6 +982,11 @@ func (db *DB) writeOneSessionBatchTx(
 				"setting data_version for %s: %w",
 				write.Session.ID, err,
 			)
+		}
+	}
+	if replaceMessages && sessionExists && !isReplacedSessionCopyID(write.Session.ID) {
+		if _, err := db.reconcileActiveReplacedCopiesAgainstLiveTx(ctx, tx, write.Session.ID); err != nil {
+			return 0, err
 		}
 	}
 

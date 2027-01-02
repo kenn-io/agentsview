@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -583,7 +582,7 @@ func PlanSessionMessageDiff(
 // which decides whether the pin moves or goes to Trash with the previous
 // transcript.
 func planSessionMessageRewrite(
-	stored, incoming []Message,
+	stored, incoming []Message, checkUndatedPins bool,
 ) (messageDiffPlan, bool) {
 	plan, ok := planLeadingMessagesInPlace(stored, incoming)
 	if !ok {
@@ -594,18 +593,17 @@ func planSessionMessageRewrite(
 			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, u.id)
 		}
 	}
-	markPrecedingContextChangesForUndatedPins(stored, incoming, &plan)
+	if checkUndatedPins {
+		markPrecedingContextChangesForUndatedPins(stored, incoming, &plan)
+	}
 	return plan, true
 }
 
-func appendConversationTurnForDiff(b *strings.Builder, m Message) {
+func appendConversationTurnForDiff(h *usageTurnPrefixHasher, m Message) {
 	if m.Role != "user" && m.Role != "assistant" {
 		return
 	}
-	if b.Len() > 0 {
-		b.WriteByte('\x1e')
-	}
-	fmt.Fprintf(b, "%s:%d:%s", m.Role, utf8.RuneCountInString(m.Content), m.Content)
+	h.Append(m.Role, m.Content)
 }
 
 // markPrecedingContextChangesForUndatedPins marks any retained undated,
@@ -628,15 +626,22 @@ func markPrecedingContextChangesForUndatedPins(
 	if !hasUndated {
 		return
 	}
-	storedOrd := slices.Clone(stored)
-	slices.SortFunc(storedOrd, func(a, b Message) int {
-		return cmp.Compare(a.Ordinal, b.Ordinal)
-	})
-	incomingOrd := slices.Clone(incoming)
-	slices.SortFunc(incomingOrd, func(a, b Message) int {
-		return cmp.Compare(a.Ordinal, b.Ordinal)
-	})
-	var storedPrefix, incomingPrefix strings.Builder
+	storedOrd := stored
+	if !ordinalsAscend(storedOrd) {
+		storedOrd = slices.Clone(stored)
+		slices.SortFunc(storedOrd, func(a, b Message) int {
+			return cmp.Compare(a.Ordinal, b.Ordinal)
+		})
+	}
+	incomingOrd := incoming
+	if !ordinalsAscend(incomingOrd) {
+		incomingOrd = slices.Clone(incoming)
+		slices.SortFunc(incomingOrd, func(a, b Message) int {
+			return cmp.Compare(a.Ordinal, b.Ordinal)
+		})
+	}
+	storedPrefix := newUsageTurnPrefixHasher()
+	incomingPrefix := newUsageTurnPrefixHasher()
 	inIdx := 0
 	for _, old := range storedOrd {
 		if plan.deletes(old.Ordinal) {
@@ -647,7 +652,7 @@ func markPrecedingContextChangesForUndatedPins(
 			inIdx++
 		}
 		if old.SourceUUID == "" && old.Timestamp == "" &&
-			storedPrefix.String() != incomingPrefix.String() {
+			storedPrefix.Digest() != incomingPrefix.Digest() {
 			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, old.ID)
 		}
 		appendConversationTurnForDiff(&storedPrefix, old)

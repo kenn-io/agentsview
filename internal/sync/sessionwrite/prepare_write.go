@@ -149,7 +149,9 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve &&
+		(ingest.IsEmptiedTranscript(candidate) ||
+			(candidate.Parsed.Session.Agent == parser.AgentGptme && candidate.Parsed.Session.MalformedLines > 0)) {
 		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&

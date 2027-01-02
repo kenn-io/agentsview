@@ -1,6 +1,7 @@
 package annotationdb
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -104,13 +105,20 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	require.Len(t, liveEvents, 1)
 	assert.Equal(t, "usage-1", liveEvents[0].DedupKey)
 
-	copyEvents, err := usagedb.New(d.DB).GetUsageEvents(ctx, copyID)
+	// While in Trash the copy keeps its full historical usage; RestoreSession
+	// deduplicates against currently active siblings.
+	trashedEvents, err := usagedb.New(d.DB).GetUsageEvents(ctx, copyID)
 	require.NoError(t, err)
-	assert.Empty(t, copyEvents, "shared usage event stays on the live session so restoring the copy cannot double-count it")
+	require.Len(t, trashedEvents, 1)
+	assert.Equal(t, "usage-1", trashedEvents[0].DedupKey)
 
 	restored, err := d.RestoreSession(ctx, copyID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), restored)
+
+	copyEvents, err := usagedb.New(d.DB).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "shared usage event stays on the live session so restoring the copy cannot double-count it")
 }
 
 func TestReplaceSessionKeepingTrashedCopyDeduplicatesSharedUsageOnRestore(t *testing.T) {
@@ -179,11 +187,6 @@ func TestReplaceSessionKeepingTrashedCopyDeduplicatesSharedUsageOnRestore(t *tes
 	require.NotEmpty(t, copyID)
 
 	usage := usagedb.New(d.DB)
-	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
-	require.NoError(t, err)
-	require.Len(t, copyEvents, 1, "only the rewound turn's usage event stays on the trashed copy")
-	assert.Equal(t, 2000, copyEvents[0].OutputTokens)
-
 	filter := usagedb.UsageFilter{From: "2026-10-01", To: "2026-10-01", Timezone: "UTC"}
 	beforeRestore, err := usage.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
@@ -191,6 +194,12 @@ func TestReplaceSessionKeepingTrashedCopyDeduplicatesSharedUsageOnRestore(t *tes
 
 	_, err = d.RestoreSession(ctx, copyID)
 	require.NoError(t, err)
+
+	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 1, "only the rewound turn's usage event stays on the restored copy")
+	assert.Equal(t, 2000, copyEvents[0].OutputTokens)
+
 	afterRestore, err := usage.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 4000, afterRestore.Totals.OutputTokens,
@@ -362,6 +371,9 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 	require.NotEmpty(t, copyID)
 
 	usage := usagedb.New(d.DB)
+	_, err = d.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+
 	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
 	require.NoError(t, err)
 	require.Len(t, copyEvents, 2, "exact shared event and shifted gptme positional event are omitted; reused positional key and distinct key are kept")
@@ -373,8 +385,6 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 	assert.Equal(t, 600, copySess.TotalOutputTokens)
 	assert.Equal(t, 2500, copySess.PeakContextTokens, "peak context must recompute from remaining copy usage events rather than display-only message counters or stripped events")
 
-	_, err = d.RestoreSession(ctx, copyID)
-	require.NoError(t, err)
 	daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-10-03", To: "2026-10-03", Timezone: "UTC",
 	})
@@ -581,13 +591,14 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 				require.NotEmpty(t, copyID)
 
 				usage := usagedb.New(d.DB)
+				_, err = d.RestoreSession(ctx, copyID)
+				require.NoError(t, err)
+
 				copyEvents, err := usage.GetUsageEvents(ctx, copyID)
 				require.NoError(t, err)
 				require.Len(t, copyEvents, 1, "removed turn must be preserved while shared turn is omitted")
 				assert.Equal(t, tc.key2, copyEvents[0].DedupKey)
 
-				_, err = d.RestoreSession(ctx, copyID)
-				require.NoError(t, err)
 				daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
 					From: tc.day, To: tc.day, Timezone: "UTC",
 				})
@@ -644,12 +655,13 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 		require.NotEmpty(t, copyID)
 
 		usage := usagedb.New(d.DB)
-		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
-		require.NoError(t, err)
-		assert.Empty(t, copyEvents, "retained legacy event migrated from prompt_id to legacy:...:turn-1 must not remain on the trashed copy")
-
 		_, err = d.RestoreSession(ctx, copyID)
 		require.NoError(t, err)
+
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		assert.Empty(t, copyEvents, "retained legacy event migrated from prompt_id to legacy:...:turn-1 must not remain on the restored copy")
+
 		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
 			From: "2026-10-14", To: "2026-10-14", Timezone: "UTC",
 		})
@@ -717,6 +729,9 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 		require.NotEmpty(t, copyID)
 
 		usage := usagedb.New(d.DB)
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+
 		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
 		require.NoError(t, err)
 		require.Len(t, copyEvents, 1, "shifted tool-uuid-1 must be omitted while distinct tool-uuid-old is preserved")
@@ -728,8 +743,6 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 		assert.Equal(t, 2000, copySess.PeakContextTokens,
 			"multi-request Pi tool session usage must not inflate peak context tokens")
 
-		_, err = d.RestoreSession(ctx, copyID)
-		require.NoError(t, err)
 		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
 			From: "2026-10-15", To: "2026-10-15", Timezone: "UTC",
 		})
@@ -792,6 +805,187 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(200_000), daily.Totals.TotalCost.Microdollars)
+			})
+		}
+	})
+	t.Run("grok legacy migration deduplicates cache-bearing turns partitioned across input and cache creation", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "grok:migrated-cache"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "grok"
+		seed.Messages[3].Content = "pinned legacy reply"
+		// Legacy updates.jsonl subtracted cache_read (20) from total input (140)
+		// -> InputTokens=120, CacheRead=20, CacheCreation=0.
+		seed.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "grok-code", DedupKey: "session:grok:migrated-cache:p-legacy-1:grok-code",
+			InputTokens: 120, OutputTokens: 12, CacheReadInputTokens: 20,
+			Cost: &money.Money{Microdollars: 12_000}, CostStatus: "exact", CostSource: "provider-reported",
+			OccurredAt: "2026-10-16T10:00:00Z",
+		}}
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 12, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		// Migrated usage.json subtracts cache_creation (20) from InputTokens as well
+		// -> InputTokens=100, CacheRead=20, CacheCreation=20.
+		migrated := coretest.MessageCountWrite(id, 4)
+		migrated.Session.Agent = "grok"
+		migrated.Messages[3].Content = "unified reply"
+		migrated.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "grok-code", DedupKey: "session:grok:migrated-cache:turn-1:grok-code",
+			InputTokens: 100, OutputTokens: 12, CacheReadInputTokens: 20, CacheCreationInputTokens: 20,
+			Cost: &money.Money{Microdollars: 12_000}, CostStatus: "exact", CostSource: "provider-reported",
+			OccurredAt: "2026-10-16T10:00:00Z",
+		}}
+		migrated.Session.TotalOutputTokens, migrated.Session.HasTotalOutputTokens = 12, true
+		migrated.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, migrated)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-16", To: "2026-10-16", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 12, daily.Totals.OutputTokens, "migrated cache-bearing Grok turn must not double-count")
+	})
+
+	t.Run("distinct identical gptme replies 15 minutes apart are not merged on ordinary rewrite", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "gptme:15min-distinct"
+		seed := coretest.MessageCountWrite(id, 2)
+		seed.Session.Agent = "gptme"
+		seed.Messages[0].Role, seed.Messages[0].Content = "user", "ping"
+		seed.Messages[0].Timestamp = "2026-10-17T10:00:00Z"
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "pong"
+		seed.Messages[1].Model = "gpt-test"
+		seed.Messages[1].Timestamp = "2026-10-17T10:00:01Z"
+		seed.Messages[1].TokenUsage = []byte(`{"input_tokens":50,"output_tokens":100}`)
+		seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 100, true
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 100, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[1].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		// Replace with an identical 100-token reply 15 minutes later (same data version).
+		later := coretest.MessageCountWrite(id, 2)
+		later.Session.Agent = "gptme"
+		later.Messages[0].Role, later.Messages[0].Content = "user", "ping"
+		later.Messages[0].Timestamp = "2026-10-17T10:15:00Z"
+		later.Messages[1].Role, later.Messages[1].Content = "assistant", "pong"
+		later.Messages[1].Model = "gpt-test"
+		later.Messages[1].Timestamp = "2026-10-17T10:15:01Z"
+		later.Messages[1].TokenUsage = []byte(`{"input_tokens":50,"output_tokens":100}`)
+		later.Messages[1].OutputTokens, later.Messages[1].HasOutputTokens = 100, true
+		later.Session.TotalOutputTokens, later.Session.HasTotalOutputTokens = 100, true
+		later.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, later)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-17", To: "2026-10-17", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 200, daily.Totals.OutputTokens, "distinct replies 15 minutes apart must both be counted")
+	})
+
+	t.Run("subsequent rewrites before or after restore keep deduplication accurate", func(t *testing.T) {
+		t.Parallel()
+		for _, scenario := range []string{"remove-first-before-restore", "reinstate-both-before-restore", "restore-before-reinstating"} {
+			t.Run(scenario, func(t *testing.T) {
+				t.Parallel()
+				d := testDB(t)
+				ctx := t.Context()
+				const id = "forge:subsequent-rewrite"
+				makeMsg := func(ord int, role, content, ts string, out int) db.Message {
+					m := db.Message{
+						SessionID: id, Ordinal: ord, Role: role, Content: content,
+						ContentLength: len(content), Timestamp: ts,
+					}
+					if role == "assistant" {
+						m.Model = "claude-sonnet-4-6"
+						m.TokenUsage = []byte(`{"input_tokens":50,"output_tokens":` + strconv.Itoa(out) + `}`)
+						m.OutputTokens, m.HasOutputTokens = out, true
+					}
+					return m
+				}
+				makeWrite := func(msgs []db.Message, totalOut int) db.SessionBatchWrite {
+					w := coretest.MessageCountWrite(id, len(msgs))
+					w.Session.Agent = "forge"
+					w.Messages = msgs
+					w.Session.TotalOutputTokens, w.Session.HasTotalOutputTokens = totalOut, totalOut > 0
+					w.KeepTrashedCopyOnlyOnPinLoss = true
+					return w
+				}
+
+				u1 := makeMsg(0, "user", "q1", "2026-10-18T10:00:00Z", 0)
+				a1 := makeMsg(1, "assistant", "a1", "2026-10-18T10:00:01Z", 100)
+				u2 := makeMsg(2, "user", "q2", "2026-10-18T10:01:00Z", 0)
+				a2 := makeMsg(3, "assistant", "a2 pinned", "2026-10-18T10:01:01Z", 200)
+
+				_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
+					makeWrite([]db.Message{u1, a1, u2, a2}, 300),
+				})
+				require.NoError(t, err)
+				stored, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin a2"))
+				require.NoError(t, err)
+
+				// Undo turn 2 -> Trash copy preserves [u1, a1, u2, a2].
+				copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{u1, a1}, 100))
+				require.NoError(t, err)
+				require.NotEmpty(t, copyID)
+
+				switch scenario {
+				case "remove-first-before-restore":
+					// Also remove turn 1 from live before restoring Trash.
+					c2, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{
+						makeMsg(0, "user", "empty prompt", "2026-10-18T10:02:00Z", 0),
+					}, 0))
+					require.NoError(t, err)
+					assert.Empty(t, c2)
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+				case "reinstate-both-before-restore":
+					// Reinstate turn 1 + turn 2 on live before restoring Trash.
+					c2, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{u1, a1, u2, a2}, 300))
+					require.NoError(t, err)
+					assert.Empty(t, c2)
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+				case "restore-before-reinstating":
+					// Restore Trash first, then reinstate turn 2 on live.
+					_, err = d.RestoreSession(ctx, copyID)
+					require.NoError(t, err)
+					c2, err := d.ReplaceSessionKeepingTrashedCopy(ctx, makeWrite([]db.Message{u1, a1, u2, a2}, 300))
+					require.NoError(t, err)
+					assert.Empty(t, c2)
+				}
+
+				daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+					From: "2026-10-18", To: "2026-10-18", Timezone: "UTC",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, 300, daily.Totals.OutputTokens)
 			})
 		}
 	})

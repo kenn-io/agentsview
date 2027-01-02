@@ -753,6 +753,7 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 		name           string
 		archiveContent config.ArchiveContent
 		preV100        bool
+		reasoning      int
 		resync         bool
 	}{
 		{name: "full", archiveContent: config.ArchiveContentFull},
@@ -760,6 +761,8 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 		{name: "pre-v100/full/sync", archiveContent: config.ArchiveContentFull, preV100: true},
 		{name: "pre-v100/usage-only/sync", archiveContent: config.ArchiveContentUsage, preV100: true},
 		{name: "pre-v100/full/resync", archiveContent: config.ArchiveContentFull, preV100: true, resync: true},
+		{name: "pre-v100-reasoning/full/sync", archiveContent: config.ArchiveContentFull, preV100: true, reasoning: 20},
+		{name: "pre-v100-reasoning/full/resync", archiveContent: config.ArchiveContentFull, preV100: true, reasoning: 20, resync: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -782,9 +785,9 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 					`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?)`,
 					"prt_"+msgID, rawID, msgID, fmt.Sprintf(`{"type":"text","text":%q}`, text), ts, ts)
 			}
-			insertAssistant := func(msgID, text string, outTokens int, ts int64) {
+			insertAssistant := func(msgID, text string, outTokens, reasoning int, ts int64) {
 				t.Helper()
-				data := fmt.Sprintf(`{"role":"assistant","modelID":%q,"providerID":"openai","tokens":{"input":50,"output":%d,"reasoning":0,"cache":{"read":0,"write":0}}}`, model, outTokens)
+				data := fmt.Sprintf(`{"role":"assistant","modelID":%q,"providerID":"openai","tokens":{"input":50,"output":%d,"reasoning":%d,"cache":{"read":0,"write":0}}}`, model, outTokens, reasoning)
 				oc.MustExec(t, "insert assistant message",
 					`INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?)`,
 					msgID, rawID, data, ts, ts)
@@ -793,9 +796,9 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 					"prt_"+msgID, rawID, msgID, fmt.Sprintf(`{"type":"text","text":%q}`, text), ts, ts)
 			}
 			insertUser("msg_u1", "First prompt", t0)
-			insertAssistant("msg_a1", "First reply", 100, t0+10000)
+			insertAssistant("msg_a1", "First reply", 100, tc.reasoning, t0+10000)
 			insertUser("msg_u2", "Second prompt", t0+20000)
-			insertAssistant("msg_a2", "Pinned reply", 200, t0+30000)
+			insertAssistant("msg_a2", "Pinned reply", 200, tc.reasoning, t0+30000)
 
 			database := dbtest.OpenTestDB(t)
 			database.SetArchiveContent(tc.archiveContent)
@@ -812,13 +815,24 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
 			require.NoError(t, err)
 			if tc.preV100 {
-				// Pre-v100 OpenCode rows lacked both source_uuid and the newer
-				// reasoning_tokens field in token_usage JSON.
-				_, err = database.Writer().Exec(ctx, `
-					UPDATE messages
-					SET source_uuid = '',
-						token_usage = REPLACE(token_usage, ',"reasoning_tokens":0', '')
-					WHERE session_id = ?`, sessionID)
+				// Pre-v100 OpenCode rows lacked source_uuid and either stored
+				// explicit-zero JSON fields differently or omitted reasoning_tokens.
+				if tc.reasoning > 0 {
+					_, err = database.Writer().Exec(ctx, fmt.Sprintf(`
+						UPDATE messages
+						SET source_uuid = '',
+							token_usage = REPLACE(token_usage, ',"reasoning_tokens":%d', '')
+						WHERE session_id = ?`, tc.reasoning), sessionID)
+				} else {
+					_, err = database.Writer().Exec(ctx, `
+						UPDATE messages
+						SET source_uuid = '',
+							token_usage = CASE
+								WHEN length(token_usage) > 0 THEN REPLACE(token_usage, '}', ',"reasoning_tokens":0}')
+								ELSE token_usage
+							END
+						WHERE session_id = ?`, sessionID)
+				}
 				require.NoError(t, err)
 				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 99 WHERE id = ?`, sessionID)
 				require.NoError(t, err)
@@ -828,7 +842,7 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 			oc.MustExec(t, "delete undone parts", `DELETE FROM part WHERE message_id IN ('msg_u2', 'msg_a2')`)
 			oc.MustExec(t, "delete undone messages", `DELETE FROM message WHERE id IN ('msg_u2', 'msg_a2')`)
 			insertUser("msg_u3", "Replacement prompt", t0+40000)
-			insertAssistant("msg_a3", "Replacement reply", 400, t0+50000)
+			insertAssistant("msg_a3", "Replacement reply", 400, tc.reasoning, t0+50000)
 			oc.MustExec(t, "bump session updated", `UPDATE session SET time_updated = ? WHERE id = ?`, t0+90000, rawID)
 
 			if tc.resync {
@@ -976,16 +990,19 @@ func TestGptmeProviderPricedRewindAndEditRestoreDoesNotInflateAnalyticsTokens(t 
 func TestGptmeIncompleteLinePreservesArchivedMessages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	const sessionID = "gptme:2026-10-20-partial-record"
+	const (
+		sessionID = "gptme:2026-10-20-partial-record"
+		model     = "openrouter/deepseek/deepseek-v4.1-flash"
+	)
 	root := t.TempDir()
 	path := filepath.Join(root, "2026-10-20-partial-record", "conversation.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 
-	initial := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
-{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
+	initial := fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
 {"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
-{"role":"assistant","content":"Second answer","timestamp":"2026-10-20T10:01:01.000000"}
-`
+{"role":"assistant","content":"Second answer","timestamp":"2026-10-20T10:01:01.000000","metadata":{"model":%q,"cost":0.002,"cost_source":"provider","usage":{"input_tokens":80,"output_tokens":200}}}
+`, model, model)
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
 
 	database := dbtest.OpenTestDB(t)
@@ -998,27 +1015,454 @@ func TestGptmeIncompleteLinePreservesArchivedMessages(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	assert.Equal(t, []string{"First question", "First answer", "Second question", "Second answer"},
 		messageContents(t, database, sessionID))
+	usageFilter := usagedb.UsageFilter{From: "2026-10-19", To: "2026-10-21", Timezone: "UTC"}
+	daily, err := database.GetDailyUsage(ctx, usageFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens)
 
-	// A damaged/incomplete tail record during an active rewrite must not
-	// delete previously archived messages.
-	damaged := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
-{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
-{"role":"user","content":"truncated mid-write`
+	// A damaged/incomplete tail record during an active rewrite must preserve
+	// both archived messages and provider-priced usage on ordinary sync AND on
+	// a full ResyncAll rebuild.
+	damaged := fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"truncated mid-write`, model)
 	require.NoError(t, os.WriteFile(path, []byte(damaged), 0o600))
 	engine.SyncAll(ctx, nil)
 	assert.Equal(t, []string{"First question", "First answer", "Second question", "Second answer"},
 		messageContents(t, database, sessionID),
-		"incomplete final record must preserve archived messages until parsing succeeds cleanly")
+		"incomplete final record must preserve archived messages on ordinary sync")
+	daily, err = database.GetDailyUsage(ctx, usageFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens,
+		"incomplete final record must preserve provider-priced usage on ordinary sync")
+
+	resyncStats := engine.ResyncAll(ctx, nil)
+	require.Empty(t, resyncStats.RebuildRefused)
+	assert.Equal(t, []string{"First question", "First answer", "Second question", "Second answer"},
+		messageContents(t, database, sessionID),
+		"incomplete final record must preserve archived messages across ResyncAll")
+	daily, err = database.GetDailyUsage(ctx, usageFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 300, daily.Totals.OutputTokens,
+		"incomplete final record must preserve provider-priced usage across ResyncAll")
 
 	// Once the shorter valid rewrite finishes cleanly, ordinary sync replaces it.
-	validShorter := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
-{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
-`
+	validShorter := fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+`, model)
 	require.NoError(t, os.WriteFile(path, []byte(validShorter), 0o600))
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	assert.Equal(t, []string{"First question", "First answer"},
 		messageContents(t, database, sessionID),
 		"clean shorter rewrite must replace the archived transcript")
+	daily, err = database.GetDailyUsage(ctx, usageFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 100, daily.Totals.OutputTokens)
+}
+
+func TestGptmeUsageOnlyPinnedUserPromptTrashSurvivesRepeatedRebuilds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const sessionID = "gptme:2026-10-20-usage-only-user-pin"
+	root := t.TempDir()
+	path := filepath.Join(root, "2026-10-20-usage-only-user-pin", "conversation.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+	transcript := `{"role":"user","content":"Important prompt","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":"gpt-5.4","usage":{"input_tokens":50,"output_tokens":100}}}
+`
+	require.NoError(t, os.WriteFile(path, []byte(transcript), 0o600))
+
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	fullDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	fullEngine := sync.NewEngine(ctx, fullDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+		Machine:   "local",
+	})
+	require.Equal(t, 1, fullEngine.SyncAll(ctx, nil).Synced)
+	before := syncenv.FetchMessages(t, fullDB, sessionID)
+	require.Len(t, before, 2)
+	note := "pinned prompt"
+	_, err = fullDB.PinMessage(ctx, sessionID, before[0].ID, &note)
+	require.NoError(t, err)
+	fullEngine.Close()
+	require.NoError(t, fullDB.Close())
+
+	usageDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = usageDB.Close() })
+	usageDB.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(ctx, usageDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(usageEngine.Close)
+
+	// First rebuild under usage-only drops the gptme user prompt from the live
+	// session and preserves its pin on a content-free placeholder in Trash.
+	res1 := usageEngine.ResyncAll(ctx, nil)
+	require.Empty(t, res1.RebuildRefused)
+	trashed1, err := usageDB.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed1, 1)
+	pins1, err := usageDB.ListPinnedMessages(ctx, trashed1[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins1, 1)
+	assert.Equal(t, 0, pins1[0].Ordinal)
+	assert.Nil(t, pins1[0].Note)
+
+	// Second rebuild must keep the trashed placeholder row and its pin intact.
+	res2 := usageEngine.ResyncAll(ctx, nil)
+	require.Empty(t, res2.RebuildRefused)
+	trashed2, err := usageDB.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed2, 1)
+	pins2, err := usageDB.ListPinnedMessages(ctx, trashed2[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins2, 1, "second usage-only rebuild must keep the trashed pinned placeholder")
+	assert.Equal(t, 0, pins2[0].Ordinal)
+	msgs2 := syncenv.FetchMessages(t, usageDB, trashed2[0].ID)
+	require.NotEmpty(t, msgs2)
+	assert.Empty(t, msgs2[0].Content)
+}
+
+func TestCodeWhalePolicySwitchUsageOnlyToFullPreservesLivePin(t *testing.T) {
+	t.Parallel()
+	for _, resync := range []bool{false, true} {
+		name := "sync"
+		if resync {
+			name = "resync"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			dir := t.TempDir()
+			const sessionID = "deepseek-tui:garden"
+			writeCodeWhaleSession(t, dir,
+				codeWhaleText("user", "Run tests"),
+				codeWhaleText("assistant", "Done."),
+			)
+
+			dbPath := filepath.Join(t.TempDir(), "archive.db")
+			usageDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+			require.NoError(t, err)
+			usageDB.SetArchiveContent(config.ArchiveContentUsage)
+			usageEngine := sync.NewEngine(ctx, usageDB, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+				Machine:   "local",
+			})
+			require.Equal(t, 1, usageEngine.SyncAll(ctx, nil).Synced)
+			before := syncenv.FetchMessages(t, usageDB, sessionID)
+			require.Len(t, before, 1)
+			require.True(t, strings.HasPrefix(before[0].SourceUUID, db.UsageTurnIdentityPrefix))
+			_, err = usageDB.PinMessage(ctx, sessionID, before[0].ID, nil)
+			require.NoError(t, err)
+			usageEngine.Close()
+			require.NoError(t, usageDB.Close())
+
+			fullDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = fullDB.Close() })
+			fullDB.SetArchiveContent(config.ArchiveContentFull)
+			fullEngine := sync.NewEngine(ctx, fullDB, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(fullEngine.Close)
+
+			if resync {
+				res := fullEngine.ResyncAll(ctx, nil)
+				require.Empty(t, res.RebuildRefused)
+			} else {
+				// Force a scoped replacement via stale data_version.
+				_, err = fullDB.Writer().Exec(ctx, `UPDATE sessions SET data_version = 1 WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+				require.Equal(t, 1, fullEngine.SyncAll(ctx, nil).Synced)
+			}
+
+			livePins, err := fullDB.ListPinnedMessages(ctx, sessionID, "")
+			require.NoError(t, err)
+			require.Len(t, livePins, 1, "switching from usage-only to full must keep the live pin")
+			assert.Equal(t, 1, livePins[0].Ordinal)
+			trashed, err := fullDB.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, trashed, "switching from usage-only to full must not create a spurious Trash copy")
+		})
+	}
+}
+
+func TestCodeWhaleCompactedPolicySwitchDoesNotMigratePreCompactionPin(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	const sessionID = "deepseek-tui:garden"
+
+	// Initial pre-compaction conversation (ordinals 0..3).
+	first := codeWhaleText("user", "Early question 1")
+	writeCodeWhaleSession(t, dir,
+		first,
+		codeWhaleText("assistant", "Early reply 1"),
+		codeWhaleText("user", "Early question 2"),
+		codeWhaleText("assistant", "Pinned pre-compaction reply"),
+	)
+
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	fullDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	fullEngine := sync.NewEngine(ctx, fullDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	require.Equal(t, 1, fullEngine.SyncAll(ctx, nil).Synced)
+	initialMsgs := syncenv.FetchMessages(t, fullDB, sessionID)
+	require.Len(t, initialMsgs, 4)
+	note := "pre-compaction pin"
+	_, err = fullDB.PinMessage(ctx, sessionID, initialMsgs[3].ID, &note)
+	require.NoError(t, err)
+
+	// CodeWhale compacts the transcript on disk, keeping the opening prompt
+	// ahead of the checkpoint summary + new post-compaction turns. Full archive
+	// retains pre-compaction messages (ordinals 0..3) ahead of the checkpoint
+	// and post-compaction turns; on disk alone, ordinal 3 is the unrelated
+	// post-compaction reply.
+	writeCodeWhaleSession(t, dir,
+		first,
+		codeWhaleCheckpoint("Codewhale handoff note. Earlier discussion summarized."),
+		codeWhaleText("user", "New question"),
+		codeWhaleText("assistant", "Unrelated post-compaction reply"),
+	)
+	require.Equal(t, 1, fullEngine.SyncAll(ctx, nil).Synced)
+	compactedMsgs := syncenv.FetchMessages(t, fullDB, sessionID)
+	require.Greater(t, len(compactedMsgs), 4)
+	fullEngine.Close()
+	require.NoError(t, fullDB.Close())
+
+	// Switch to usage-only storage and rebuild unchanged. Because usage-only
+	// does not retain full pre-compaction history, ordinal 3 now holds an
+	// unrelated post-compaction reply. The pin must NOT attach to it and must
+	// instead be preserved in Trash.
+	usageDB, err := archivedb.Wrap(db.Open(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = usageDB.Close() })
+	usageDB.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(ctx, usageDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(usageEngine.Close)
+
+	res := usageEngine.ResyncAll(ctx, nil)
+	require.Empty(t, res.RebuildRefused)
+	livePins, err := usageDB.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	assert.Empty(t, livePins, "pre-compaction pin must not migrate to unrelated post-compaction ordinal 3")
+	trashed, err := usageDB.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1, "lost pre-compaction pin must be preserved in Trash")
+	trashPins, err := usageDB.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, trashPins, 1)
+	assert.Equal(t, 3, trashPins[0].Ordinal)
+}
+
+func TestGptmeV261UpgradeDoesNotMovePinAcrossIdenticalReplies(t *testing.T) {
+	origLocal := time.Local                       //nolint:forbidigo // gptme records local wall time.
+	time.Local = time.FixedZone("UTC-4", -4*3600) //nolint:forbidigo // gptme records local wall time.
+	t.Cleanup(func() { time.Local = origLocal })  //nolint:forbidigo // gptme records local wall time.
+
+	for _, resync := range []bool{false, true} {
+		name := "sync"
+		if resync {
+			name = "resync"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			const sessionID = "gptme:2026-10-20-v261-pin-order"
+			root := t.TempDir()
+			path := filepath.Join(root, "2026-10-20-v261-pin-order", "conversation.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+			// Two identical replies 4 hours apart: in UTC-4, v261 stored 10:00Z
+			// and 14:00Z; v262 shifts them to 14:00Z and 18:00Z. Pinning the
+			// second reply (ordinal 3, old 14:00Z) must NOT move the pin onto
+			// the first reply (ordinal 1, new 14:00Z).
+			transcript := `{"role":"user","content":"Check status","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"All green.","timestamp":"2026-10-20T10:00:01.000000"}
+{"role":"user","content":"Check status again","timestamp":"2026-10-20T14:00:00.000000"}
+{"role":"assistant","content":"All green.","timestamp":"2026-10-20T14:00:01.000000"}
+`
+			require.NoError(t, os.WriteFile(path, []byte(transcript), 0o600))
+
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			// Rewind stored timestamps and data_version back to v261 (naive UTC).
+			_, err := database.Writer().Exec(ctx, `
+				UPDATE messages
+				SET timestamp = CASE ordinal
+					WHEN 0 THEN '2026-10-20T10:00:00Z'
+					WHEN 1 THEN '2026-10-20T10:00:01Z'
+					WHEN 2 THEN '2026-10-20T14:00:00Z'
+					WHEN 3 THEN '2026-10-20T14:00:01Z'
+				END
+				WHERE session_id = ?`, sessionID)
+			require.NoError(t, err)
+			_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 261 WHERE id = ?`, sessionID)
+			require.NoError(t, err)
+
+			before := syncenv.FetchMessages(t, database, sessionID)
+			require.Len(t, before, 4)
+			note := "second reply"
+			_, err = database.PinMessage(ctx, sessionID, before[3].ID, &note)
+			require.NoError(t, err)
+
+			if resync {
+				res := engine.ResyncAll(ctx, nil)
+				require.Empty(t, res.RebuildRefused)
+			} else {
+				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			}
+
+			pins, err := database.ListPinnedMessages(ctx, sessionID, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 3, pins[0].Ordinal, "pin must stay on the second reply (ordinal 3), not move to ordinal 1")
+			trashed, err := database.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, trashed)
+		})
+	}
+}
+
+func TestGptmePreV262NonUTCProviderPricedRewindAndV140EditRestore(t *testing.T) {
+	origLocal := time.Local                       //nolint:forbidigo // gptme records local wall time.
+	time.Local = time.FixedZone("UTC-4", -4*3600) //nolint:forbidigo // gptme records local wall time.
+	t.Cleanup(func() { time.Local = origLocal })  //nolint:forbidigo // gptme records local wall time.
+
+	const model = "openrouter/deepseek/deepseek-v4.1-flash@cloudflare"
+	for _, tc := range []struct {
+		name     string
+		fromV140 bool
+		editOnly bool
+	}{
+		{name: "v261/provider-priced-rewind", fromV140: false, editOnly: false},
+		{name: "v140/provider-priced-edit", fromV140: true, editOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			const sessionID = "gptme:2026-10-20-non-utc-upgrade"
+			root := t.TempDir()
+			path := filepath.Join(root, "2026-10-20-non-utc-upgrade", "conversation.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+			initial := fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
+{"role":"assistant","content":"Pinned answer","timestamp":"2026-10-20T10:01:01.000000","metadata":{"model":%q,"cost":0.002,"cost_source":"provider","usage":{"input_tokens":80,"output_tokens":200}}}
+`, model, model)
+			require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			before := syncenv.FetchMessages(t, database, sessionID)
+			require.Len(t, before, 4)
+			storedModel := before[3].Model
+			note := "keep"
+			_, err := database.PinMessage(ctx, sessionID, before[3].ID, &note)
+			require.NoError(t, err)
+
+			// Rewind stored timestamps to naive UTC (pre-v262 behavior in UTC-4).
+			_, err = database.Writer().Exec(ctx, `
+				UPDATE messages
+				SET timestamp = CASE ordinal
+					WHEN 0 THEN '2026-10-20T10:00:00Z'
+					WHEN 1 THEN '2026-10-20T10:00:01Z'
+					WHEN 2 THEN '2026-10-20T10:01:00Z'
+					WHEN 3 THEN '2026-10-20T10:01:01Z'
+				END
+				WHERE session_id = ?`, sessionID)
+			require.NoError(t, err)
+			if tc.fromV140 {
+				// Pre-v141/v247/v262 stored usage on messages.token_usage with the
+				// raw @cloudflare model suffix and no usage_events.
+				_, err = database.Writer().Exec(ctx, `DELETE FROM usage_events WHERE session_id = ?`, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `
+					UPDATE messages
+					SET model = CASE WHEN role = 'assistant' THEN ? ELSE model END,
+						token_usage = CASE ordinal
+							WHEN 1 THEN '{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":50,"output_tokens":100}'
+							WHEN 3 THEN '{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":80,"output_tokens":200}'
+							ELSE token_usage
+						END
+					WHERE session_id = ?`, model, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 140 WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+			} else {
+				_, err = database.Writer().Exec(ctx, `
+					UPDATE usage_events
+					SET occurred_at = CASE message_ordinal
+						WHEN 1 THEN '2026-10-20T10:00:01Z'
+						WHEN 3 THEN '2026-10-20T10:01:01Z'
+						ELSE occurred_at
+					END
+					WHERE session_id = ?`, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 261 WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+			}
+
+			var updated string
+			if tc.editOnly {
+				updated = fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
+{"role":"assistant","content":"Edited pinned answer","timestamp":"2026-10-20T10:01:01.000000","metadata":{"model":%q,"cost":0.002,"cost_source":"provider","usage":{"input_tokens":80,"output_tokens":200}}}
+`, model, model)
+			} else {
+				// Rewind turn 2 (200 tokens), keeping turn 1 (100 tokens).
+				updated = fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+`, model)
+			}
+			require.NoError(t, os.WriteFile(path, []byte(updated), 0o600))
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+			trashed, err := database.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, trashed, 1)
+
+			restored, err := database.RestoreSession(ctx, trashed[0].ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), restored)
+
+			daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 300, daily.Totals.OutputTokens)
+			assert.Equal(t, int64(3000), daily.Totals.TotalCost.Microdollars)
+
+			filtered, err := database.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC", Model: storedModel,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 300, filtered.TotalOutputTokens)
+		})
+	}
 }
 
 func messageContents(t *testing.T, database *archivedb.DB, id string) []string {

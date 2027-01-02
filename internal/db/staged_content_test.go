@@ -594,7 +594,12 @@ func TestWriteSessionBatchStagedPreservesLostPinsInTrash(t *testing.T) {
 	require.NotNil(t, copyPins[0].Note)
 	assert.Equal(t, note, *copyPins[0].Note)
 
-	// Shared usage event (turn-1) stays on the live session; only turn-2 stays on the copy.
+	// While trashed, the copy keeps its full history (excluded from usage);
+	// restoring it deduplicates the shared turn-1 against the live session and
+	// keeps only turn-2 on the restored copy.
+	restored, err := database.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), restored)
 	copyEvents, err := usagedb.New(database).GetUsageEvents(ctx, copyID)
 	require.NoError(t, err)
 	require.Len(t, copyEvents, 1)
