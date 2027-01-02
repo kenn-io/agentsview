@@ -264,9 +264,9 @@ export class SessionUsage {
       this.costFetchKey = null;
     }
     if (key === this.costFetchKey) return;
-    if (id === this.costSessionId && this.costRead.pending) {
-      // Aborting the pending read on every reply would leave a slow cost
-      // unanswered, so it finishes and one more read follows it.
+    if (id === this.costSessionId && (this.costRead.pending || this.costRetryTimer !== null)) {
+      // A reply must neither abort a slow read, which would leave the cost
+      // unanswered, nor cut a data_preparing delay short.
       this.costRefreshQueued = true;
       return;
     }
@@ -302,7 +302,7 @@ export class SessionUsage {
       })
       .finally(() => {
         if (!this.costRead.finish(signal)) return;
-        if (this.costRefreshQueued) this.costRetryNonce += 1;
+        if (this.costRefreshQueued && this.costRetryTimer === null) this.costRetryNonce += 1;
       });
   }
 

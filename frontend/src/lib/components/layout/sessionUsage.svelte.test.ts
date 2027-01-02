@@ -4,6 +4,7 @@ import { flushSync } from "svelte";
 import type { Session } from "../../api/types.js";
 import { SessionsService } from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
+import { sessions } from "../../stores/sessions.svelte.js";
 import { testMoney } from "../../test/money.js";
 import { SessionUsage } from "./sessionUsage.svelte.js";
 
@@ -14,6 +15,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
     SessionsService: {
       getApiV1SessionsById: vi.fn(),
       getApiV1SessionsByIdUsage: vi.fn(),
+      patchApiV1SessionsByIdRename: vi.fn(),
     },
   };
 });
@@ -21,6 +23,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
 const sessionsService = SessionsService as unknown as {
   getApiV1SessionsById: ReturnType<typeof vi.fn>;
   getApiV1SessionsByIdUsage: ReturnType<typeof vi.fn>;
+  patchApiV1SessionsByIdRename: ReturnType<typeof vi.fn>;
 };
 
 function makeSession(id: string): Session {
@@ -252,6 +255,39 @@ describe("SessionUsage", () => {
       expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
     } finally {
       stop();
+    }
+  });
+
+  it("keeps the 503 retry delay across a rename and a new message", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+    sessionsService.patchApiV1SessionsByIdRename.mockResolvedValue({ display_name: "New name" });
+    sessions.sessions = [makeSession("sess-1")];
+    sessions.activeSessionId = "sess-1";
+
+    const stop = $effect.root(() => {
+      new SessionUsage(() => sessions.activeSession);
+    });
+    try {
+      await flushAsync(0);
+      await sessions.renameSession("sess-1", "New name");
+      await flushAsync(0);
+      first.reject(
+        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 7000),
+      );
+      await flushAsync(0);
+      sessions.sessions = [{ ...sessions.sessions[0]!, message_count: 3 }];
+      await flushAsync(6999);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+
+      await flushAsync(1);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      sessions.sessions = [];
+      sessions.activeSessionId = null;
     }
   });
 });
