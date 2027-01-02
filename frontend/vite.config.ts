@@ -327,7 +327,7 @@ export default defineConfig(({ command }) => {
       environment: "jsdom",
       // Vite does not load the compiled translations, so watch mode cannot see
       // which tests use a changed message. Run all of them again.
-      forceRerunTriggers: ["**/package.json", "**/vite.config.*", "**/messages/*.json"],
+      forceRerunTriggers: ["**/package.json", "**/vite.config.*", "**/messages/**/*.json"],
       exclude: ["e2e/**", "node_modules/**"],
       setupFiles: ["./src/vitest-setup.ts"],
       server: {
