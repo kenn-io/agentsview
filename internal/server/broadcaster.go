@@ -80,6 +80,12 @@ func (b *Broadcaster) Emit(scope string) {
 		}
 	}
 
+	// One early refresh per startup check must not delay the final sync.
+	if scope == "startup" {
+		b.broadcastLocked(Event{Scope: "sessions"})
+		return
+	}
+
 	now := time.Now()
 	if b.minInterval == 0 || b.lastEmit.IsZero() ||
 		now.Sub(b.lastEmit) >= b.minInterval {

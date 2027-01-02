@@ -1091,7 +1091,7 @@ func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 	for scanner.Scan() {
 		var line workerLine
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &line))
-		if line.SessionsChanged {
+		if line.SessionScope == "sessions" {
 			refresh = true
 		}
 		if line.Result != nil {

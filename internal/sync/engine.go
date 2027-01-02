@@ -6561,6 +6561,19 @@ func (e *Engine) syncAllLocked(
 	} else if pendingUpgrade {
 		options.afterWrite = func() { e.emit("sessions") }
 		options.flushOnNoWrite = true
+	} else if startup && writeMode != sessionwrite.ModeBulk {
+		if finished := e.LastSyncFinishedAt(ctx); !finished.IsZero() {
+			options.recent = make(map[firstImportSource]struct{})
+			next := 0
+			for i, file := range all {
+				if discoveredFileOrderingMtime(ctx, file) < finished.UnixNano() {
+					continue
+				}
+				options.recent[firstImportSource{file.Agent, file.Path}] = struct{}{}
+				all[next], all[i] = all[i], all[next]
+				next++
+			}
+		}
 	}
 	ctx = e.withPassGate(ctx, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, work), len(work), progressTotal, onProgress, writeMode, options)
@@ -8209,6 +8222,7 @@ func (e *Engine) pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
+	recent              map[firstImportSource]struct{}
 	observeResult       func(FileResult)
 	afterWrite          func()
 	flushOnNoWrite      bool
@@ -8702,7 +8716,17 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.rebuildSuccessfulSources[machineSessionSource{Machine: r.machine, Source: db.SessionSourcePath{Agent: string(r.agent), FilePath: r.Path}}] = struct{}{}
 		}
 	}
+	refreshRecent := func() {
+		if options.recent != nil && len(options.recent) == 0 {
+			flushPending()
+			if stats.hasSessionChanges() {
+				e.emit("startup")
+			}
+			options.recent = nil
+		}
+	}
 	for i := range total {
+		refreshRecent()
 		turn.drop()
 		if ctx.Err() != nil {
 			resumeGate()
@@ -8821,6 +8845,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			DrainFileResults(results, total-i-1)
 			goto flush
 		}
+		delete(options.recent, firstImportSource{r.agent, r.Path})
 		// Publish the first partial batch promptly, then limit refreshes while scanning unchanged sources.
 		if options.flushOnNoWrite && len(pending) > 0 && (scannedSinceFlush >= firstImportWaveSize || (stats.Synced == 0 && (r.Err != nil || r.Skip || (len(r.Results) == 0 && r.Incremental == nil)))) {
 			flushPending()
@@ -9463,6 +9488,9 @@ flush:
 		)
 	}
 	flushPending()
+	if !stats.Aborted {
+		refreshRecent()
+	}
 	if gate != nil && ctx.Err() == nil && gate.pass.turnLeft() <= 0 {
 		handoff()
 		if err := turn.hold(ctx); err != nil {
@@ -11313,8 +11341,8 @@ func sourceRequiresAtomicDAGCompletion(
 }
 
 // NotifySessionsChanged relays committed writes from an external sync worker.
-func (e *Engine) NotifySessionsChanged() {
-	e.emit("sessions")
+func (e *Engine) NotifySessionsChanged(scope string) {
+	e.emit(scope)
 }
 
 // emit fires a refresh event if an emitter is wired. Safe to call

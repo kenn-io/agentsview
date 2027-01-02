@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func writeFirstImportClaudeSession(t *testing.T, project string, i int, mtime time.Time) {
@@ -434,7 +435,7 @@ type countingDBProvider struct {
 	discovered *atomic.Int32
 	parses     *atomic.Int32
 	wait       <-chan struct{}
-	waitExcept string
+	waitFor    func(string) bool
 }
 
 func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
@@ -447,7 +448,7 @@ func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.
 }
 
 func (p countingDBProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if p.wait != nil && filepath.Base(req.Source.DisplayPath) != p.waitExcept {
+	if p.wait != nil && (p.waitFor == nil || p.waitFor(filepath.Base(req.Source.DisplayPath))) {
 		select {
 		case <-p.wait:
 		case <-ctx.Done():
@@ -465,11 +466,11 @@ type countingDBFactory struct {
 	discovered *atomic.Int32
 	parses     *atomic.Int32
 	wait       <-chan struct{}
-	waitExcept string
+	waitFor    func(string) bool
 }
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitExcept}
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitFor}
 }
 
 // useSmallImportWave lets a few sessions cross a wave. The test must not run in
@@ -479,6 +480,124 @@ func useSmallImportWave(t *testing.T) {
 	wave := firstImportWaveSize
 	firstImportWaveSize = 16
 	t.Cleanup(func() { firstImportWaveSize = wave })
+}
+
+func importStartupSessions(t *testing.T, count int) (*archivedb.DB, string) {
+	t.Helper()
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0o700))
+	for i := range count {
+		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
+	}
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+	})
+	defer engine.Close()
+	initial := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, initial.Failed)
+	require.Equal(t, count, initial.Synced)
+	return archive, project
+}
+
+func TestStartupRefreshesRecentFilesTogether(t *testing.T) {
+	t.Parallel()
+	archive, project := importStartupSessions(t, 3)
+	recent := time.Now().Add(time.Minute)
+	writeFirstImportClaudeSession(t, project, 999, recent)
+	reply := filepath.Join(project, "session-002.jsonl")
+	testutil.AppendFile(t, reply, testjsonl.NewSessionBuilder().AddClaudeAssistant("2026-01-01T00:00:01Z", "reply").String())
+	require.NoError(t, os.Chtimes(reply, recent, recent))
+	for i := range 2 {
+		old := filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i))
+		content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "rewritten").String()
+		require.NoError(t, os.WriteFile(old, []byte(content), 0o600))
+		require.NoError(t, os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0)))
+	}
+
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	release := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	refreshes := 0
+	engine := NewEngine(ctx, archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(project)}}, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, wait: release, waitFor: func(name string) bool { return name == "session-000.jsonl" || name == "session-001.jsonl" }}},
+		Emitter: emitterFunc(func(scope string) {
+			if scope != "startup" {
+				return
+			}
+			refreshes++
+			if refreshes == 1 {
+				defer close(release)
+			}
+			for id, count := range map[string]int{"session-999": 1, "session-002": 2} {
+				session, err := archive.GetSession(ctx, id)
+				if assert.NoError(t, err) && assert.NotNil(t, session) {
+					assert.Equal(t, count, session.MessageCount)
+				}
+			}
+		}),
+	})
+	t.Cleanup(engine.Close)
+	// Both workers would block on the older files in discovery order.
+	engine.writer.WorkerCountOverride = 1
+	stats, ran, err := engine.RunStartupSyncFallback(ctx, nil)
+	require.NoError(t, err)
+	require.True(t, ran)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, refreshes)
+}
+
+func TestStartupRetriesRecentFileAfterInterruptedScan(t *testing.T) {
+	t.Parallel()
+	archive, project := importStartupSessions(t, 1)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(project)}}, Machine: "local", DeferStartupMaintenance: true}
+	finished := time.Now().Add(-time.Hour)
+	require.NoError(t, archive.SetSyncState(t.Context(), syncStateFinishedAt, finished.Format(time.RFC3339Nano)))
+	writeFirstImportClaudeSession(t, project, 999, finished.Add(time.Minute))
+	first := NewEngine(t.Context(), archive, cfg)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stats, _, _ := first.RunStartupSyncFallback(ctx, func(p Progress) {
+		if p.Phase == PhaseDiscovering {
+			cancel()
+		}
+	})
+	first.Close()
+	require.True(t, stats.Aborted)
+	emitter := &syncfixture.Emitter{}
+	cfg.Emitter = emitter
+	// Let an unchanged file finish first. A count of completed files
+	// cannot tell us whether the recent file has been saved.
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	release := make(chan struct{})
+	cfg.ProviderFactories = []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, wait: release, waitFor: func(name string) bool { return name == "session-999.jsonl" }}}
+	retry := NewEngine(t.Context(), archive, cfg)
+	retryCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	stats, ran, err := retry.RunStartupSyncFallback(retryCtx, func(p Progress) {
+		if p.Phase == PhaseSyncing && p.SessionsDone == 1 {
+			close(release)
+		}
+	})
+	retry.Close()
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Equal(t, 1, stats.Synced)
+	assert.Equal(t, []string{"startup", "sync"}, emitter.Scopes())
+
+	emitter.Reset()
+	unchanged := NewEngine(t.Context(), archive, cfg)
+	t.Cleanup(unchanged.Close)
+	stats, ran, err = unchanged.RunStartupSyncFallback(t.Context(), nil)
+	require.NoError(t, err)
+	require.True(t, ran)
+	assert.Zero(t, stats.Synced)
+	assert.NotContains(t, emitter.Scopes(), "startup")
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -543,7 +662,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	firstCollected := make(chan struct{})
 	engine = NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-039.jsonl"}, forgeFactory},
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitFor: func(name string) bool { return name != "session-039.jsonl" }}, forgeFactory},
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {

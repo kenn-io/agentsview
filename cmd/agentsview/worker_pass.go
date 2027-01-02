@@ -246,7 +246,7 @@ func runWorkerSyncPassExclusive(
 		defer engine.FinishProgress()
 		streamedSessions := false
 		relayLine := func(line workerLine) {
-			streamedSessions = streamedSessions || line.SessionsChanged
+			streamedSessions = streamedSessions || line.SessionScope != ""
 			if line.Progress != nil {
 				engine.UpdateProgress(*line.Progress)
 			}
@@ -272,7 +272,7 @@ func runWorkerSyncPassExclusive(
 			workerErr = errors.Join(workerErr, auditErr)
 		}
 		if workerResultHasSessionChanges(result) && !streamedSessions {
-			engine.NotifySessionsChanged()
+			engine.NotifySessionsChanged("sessions")
 		}
 		engine.RecordStartupReconciledExclusive(stats, recordErr)
 		recorded = true
@@ -326,8 +326,8 @@ func workerWritePassLocked(
 
 	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
 	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
-		if line.SessionsChanged {
-			engine.NotifySessionsChanged()
+		if line.SessionScope != "" {
+			engine.NotifySessionsChanged(line.SessionScope)
 		}
 		if onLine != nil {
 			onLine(line)

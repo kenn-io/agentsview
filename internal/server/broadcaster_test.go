@@ -133,6 +133,20 @@ func TestBroadcaster_LeadingEdgeEmitsImmediately(t *testing.T) {
 	})
 }
 
+func TestBroadcaster_StartupLeavesSyncWindowAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := NewBroadcaster(10 * time.Second)
+		sub, unsub := b.Subscribe()
+		defer unsub()
+		b.Emit("startup")
+		b.Emit("sync")
+		require.Len(t, sub, 2)
+		assert.Equal(t, "sessions", (<-sub).Scope)
+		assert.Equal(t, "sync", (<-sub).Scope)
+	})
+}
+
 func TestBroadcaster_CoalescesWithinWindow(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
