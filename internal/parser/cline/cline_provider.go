@@ -16,6 +16,51 @@ type clineSourceSet struct {
 	sourceset.SingleFileSourceSet
 }
 
+func (s clineSourceSet) ComputeMultiFileStatHash(path string) uint64 {
+	cleanPath := filepath.Clean(path)
+	info, err := os.Lstat(cleanPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	sessionDir := filepath.Dir(cleanPath)
+	dirInfo, err := os.Lstat(sessionDir)
+	if err != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+		return 0
+	}
+	sessionID := filepath.Base(sessionDir)
+	if !ValidClineSessionID(sessionID) {
+		return 0
+	}
+	metaPath := filepath.Join(sessionDir, sessionID+".json")
+	if metaInfo, err := os.Lstat(metaPath); err != nil || !metaInfo.Mode().IsRegular() {
+		return 0
+	}
+	msgPath := filepath.Join(sessionDir, sessionID+".messages.json")
+	if msgInfo, err := os.Lstat(msgPath); err == nil && !msgInfo.Mode().IsRegular() {
+		return 0
+	}
+	paths := []string{sessionDir, metaPath, msgPath}
+	entries, err := os.ReadDir(sessionDir)
+	if err != nil {
+		return 0
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !IsClineTeammateMessagesFile(sessionID, name) {
+			continue
+		}
+		teammatePath := filepath.Join(sessionDir, name)
+		if tInfo, err := os.Lstat(teammatePath); err != nil || !tInfo.Mode().IsRegular() {
+			return 0
+		}
+		paths = append(paths, teammatePath)
+	}
+	return parser.FileStatTupleDigest(0x43, paths...)
+}
+
 func (s clineSourceSet) FindSource(
 	ctx context.Context,
 	req parser.FindSourceRequest,
@@ -430,6 +475,7 @@ func clineParseFile(
 func clineProviderCapabilities() parser.Capabilities {
 	sourceCaps := sourceset.JSONLFileProviderSourceCapabilities()
 	sourceCaps.StoredSourceHints = parser.CapabilitySupported
+	sourceCaps.MultiFileStatHash = parser.CapabilitySupported
 	return parser.Capabilities{
 		Source: sourceCaps,
 		Content: parser.ContentCapabilities{
@@ -446,6 +492,9 @@ func clineProviderCapabilities() parser.Capabilities {
 			AggregateUsageEvents: parser.CapabilitySupported,
 			TerminationStatus:    parser.CapabilitySupported,
 			MalformedLineCount:   parser.CapabilityNotApplicable,
+		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashRequiredForFreshness: true,
 		},
 	}
 }

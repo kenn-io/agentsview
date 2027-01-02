@@ -229,6 +229,12 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		parser.AgentReasonix: {
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// Cline folds <id>.json, <id>.messages.json, and teammate transcripts
+		// into its composite fingerprint hash, so equal-size metadata or
+		// teammate rewrites require hash freshness.
+		parser.AgentCline: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

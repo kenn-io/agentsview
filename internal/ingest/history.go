@@ -3,6 +3,7 @@ package ingest
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
 	"maps"
 	"slices"
 	"strconv"
@@ -129,7 +130,7 @@ func ReconcileProviderHistory(
 		}
 		if emptied || err != nil || len(prior.Messages) > 0 {
 			if err == nil && agent == parser.AgentPrimeAgent {
-				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, nil)
 			}
 			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
 			result.Action, result.PriorContributed = HistoryPreserve, true
@@ -1001,6 +1002,72 @@ func primeMessagesMatch(priorMsg, candMsg db.Message, usageOnly, isSubagent bool
 	return true
 }
 
+func primeTokenUsageMax(a, b parser.PrimeTokenUsage) parser.PrimeTokenUsage {
+	return parser.PrimeTokenUsage{
+		Input:      max(a.Input, b.Input),
+		Output:     max(a.Output, b.Output),
+		CacheRead:  max(a.CacheRead, b.CacheRead),
+		CacheWrite: max(a.CacheWrite, b.CacheWrite),
+	}
+}
+
+func marshalPrimeTokenUsageJSON(u parser.PrimeTokenUsage) []byte {
+	normalized := map[string]int64{
+		"input_tokens":                u.Input,
+		"output_tokens":               u.Output,
+		"cache_read_input_tokens":     u.CacheRead,
+		"cache_creation_input_tokens": u.CacheWrite,
+	}
+	j, err := json.Marshal(normalized, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	return j
+}
+
+func applyPrimeTokenUsageToDBMessage(msg *db.Message, u parser.PrimeTokenUsage) {
+	msg.TokenUsage = marshalPrimeTokenUsageJSON(u)
+	msg.OutputTokens = int(u.Output)
+	msg.HasOutputTokens = true
+	msg.ContextTokens = int(u.Input + u.CacheRead + u.CacheWrite)
+	msg.HasContextTokens = true
+}
+
+func applyPrimeTokenUsageToParsedMessage(msg *parser.ParsedMessage, u parser.PrimeTokenUsage) {
+	msg.TokenUsage = marshalPrimeTokenUsageJSON(u)
+	msg.OutputTokens = int(u.Output)
+	msg.HasOutputTokens = true
+	msg.ContextTokens = int(u.Input + u.CacheRead + u.CacheWrite)
+	msg.HasContextTokens = true
+}
+
+func primeNewDiskAttributionEntries(stored, disk parser.PrimeParentAttribution) []parser.PrimeAttributionEntry {
+	if len(disk.Entries) == 0 {
+		return nil
+	}
+	usedStored := make([]bool, len(stored.Entries))
+	var added []parser.PrimeAttributionEntry
+	for _, de := range disk.Entries {
+		matched := false
+		for si, se := range stored.Entries {
+			if usedStored[si] {
+				continue
+			}
+			if se.Usage == de.Usage &&
+				se.Timestamp.Equal(de.Timestamp) &&
+				se.ExplicitChildUsage == de.ExplicitChildUsage {
+				usedStored[si] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			added = append(added, de)
+		}
+	}
+	return added
+}
+
 func reconcilePrimeArchiveHistory(
 	ctx context.Context,
 	candidate Candidate,
@@ -1053,10 +1120,11 @@ func reconcilePrimeArchiveHistory(
 
 	// Pure truncation (archived messages missing, no genuinely new replies):
 	// preserve the archived transcript (and for children, apply any newly
-	// matched archived parent attribution without overwriting archived rows).
+	// matched archived parent attribution without overwriting archived rows;
+	// for parents, merge any new disk attributions targeting surviving turns).
 	if (missingPrior > 0 || candidate.Session.MessageCount < prior.Session.MessageCount) &&
 		len(newCandIndexes) == 0 {
-		return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+		return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, priorForCand)
 	}
 
 	// Divergent rewrite (archived messages missing AND genuinely new replies
@@ -1097,25 +1165,40 @@ func reconcilePrimeArchiveHistory(
 		totalSuppressed := priorUsage
 		newSuppressed := false
 
+		var gainedOverPrior parser.PrimeTokenUsage
+		parentTargetIdx := -1
+		parentFallbackIdx := -1
 		if !isSubagent {
 			for ci, pi := range priorForCand {
 				if pi < 0 || merged.Messages[pi].Role != "assistant" {
 					continue
 				}
+				if parentFallbackIdx < 0 {
+					parentFallbackIdx = pi
+				}
 				pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
 				cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
-				if cmUsage.NonZero() && cmUsage.Covers(pmUsage) && cmUsage != pmUsage {
-					merged.Messages[pi].TokenUsage = slices.Clone(candidate.Messages[ci].TokenUsage)
-					merged.Messages[pi].OutputTokens = candidate.Messages[ci].OutputTokens
-					merged.Messages[pi].HasOutputTokens = candidate.Messages[ci].HasOutputTokens
-					merged.Messages[pi].ContextTokens = candidate.Messages[ci].ContextTokens
-					merged.Messages[pi].HasContextTokens = candidate.Messages[ci].HasContextTokens
+				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+				if maxUsage != pmUsage {
+					gainedOverPrior = gainedOverPrior.Add(maxUsage.SubClamped(pmUsage))
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[pi], maxUsage)
+					if parentTargetIdx < 0 {
+						parentTargetIdx = pi
+					}
+				} else if cmUsage != pmUsage && parentTargetIdx < 0 {
+					parentTargetIdx = pi
 				}
 			}
 		}
 
+		var newAsstUsages []parser.PrimeTokenUsage
 		for _, ci := range newCandIndexes {
 			cm := candidate.Messages[ci]
+			if !isSubagent && cm.Role == "assistant" {
+				if u := parser.ParsePrimeTokenUsageJSON(cm.TokenUsage); u.NonZero() {
+					newAsstUsages = append(newAsstUsages, u)
+				}
+			}
 			origOrd := cm.Ordinal
 			cm.Ordinal = nextOrd
 			nextOrd++
@@ -1150,6 +1233,32 @@ func reconcilePrimeArchiveHistory(
 			switch {
 			case hasStored && diskAttr.TotalDelta.NonZero():
 				mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+				if parser.PrimeParentAttributionRicher(storedAttr, diskAttr) &&
+					parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
+					var mustLiveOnMatched parser.PrimeTokenUsage
+					for _, de := range primeNewDiskAttributionEntries(storedAttr, diskAttr) {
+						coveredByNew := false
+						for _, nu := range newAsstUsages {
+							if nu.Covers(de.Usage) {
+								coveredByNew = true
+								break
+							}
+						}
+						if !coveredByNew {
+							mustLiveOnMatched = mustLiveOnMatched.Add(de.Usage)
+						}
+					}
+					if shortfall := mustLiveOnMatched.SubClamped(gainedOverPrior); shortfall.NonZero() {
+						idx := parentTargetIdx
+						if idx < 0 {
+							idx = parentFallbackIdx
+						}
+						if idx >= 0 {
+							cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+							applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+						}
+					}
+				}
 				merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
 				merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
 				merged.Parsed.Session.PrimeAttribution = &mergedAttr
@@ -1224,11 +1333,15 @@ func reconcilePrimeArchiveHistory(
 			if candidate.Session.MessageCount == prior.Session.MessageCount &&
 				len(newCandIndexes) == 0 &&
 				!parser.PrimeParentAttributionRicher(diskAttr, storedAttr) {
-				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options)
+				return reconcileTruncatedPrimeArchive(ctx, candidate, prior, options, priorForCand)
 			}
 			merged := candidate
 			merged.Messages = slices.Clone(candidate.Messages)
 			merged.Parsed.Messages = slices.Clone(candidate.Parsed.Messages)
+			mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			var recoveredOverDisk parser.PrimeTokenUsage
+			targetIdx := -1
+			fallbackIdx := -1
 			for ci, pi := range priorForCand {
 				if pi < 0 {
 					continue
@@ -1237,24 +1350,40 @@ func reconcilePrimeArchiveHistory(
 				if pm.Role != "assistant" {
 					continue
 				}
+				if fallbackIdx < 0 {
+					fallbackIdx = ci
+				}
 				pmUsage := parser.ParsePrimeTokenUsageJSON(pm.TokenUsage)
 				cmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[ci].TokenUsage)
-				if pmUsage.NonZero() && !cmUsage.Covers(pmUsage) {
-					merged.Messages[ci].TokenUsage = slices.Clone(pm.TokenUsage)
-					merged.Messages[ci].OutputTokens = pm.OutputTokens
-					merged.Messages[ci].HasOutputTokens = pm.HasOutputTokens
-					merged.Messages[ci].ContextTokens = pm.ContextTokens
-					merged.Messages[ci].HasContextTokens = pm.HasContextTokens
+				maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+				if maxUsage != cmUsage {
+					recoveredOverDisk = recoveredOverDisk.Add(maxUsage.SubClamped(cmUsage))
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[ci], maxUsage)
 					if ci < len(merged.Parsed.Messages) {
-						merged.Parsed.Messages[ci].TokenUsage = slices.Clone(pm.TokenUsage)
-						merged.Parsed.Messages[ci].OutputTokens = pm.OutputTokens
-						merged.Parsed.Messages[ci].HasOutputTokens = pm.HasOutputTokens
-						merged.Parsed.Messages[ci].ContextTokens = pm.ContextTokens
-						merged.Parsed.Messages[ci].HasContextTokens = pm.HasContextTokens
+						applyPrimeTokenUsageToParsedMessage(&merged.Parsed.Messages[ci], maxUsage)
+					}
+					if targetIdx < 0 {
+						targetIdx = ci
+					}
+				} else if cmUsage != pmUsage && targetIdx < 0 {
+					targetIdx = ci
+				}
+			}
+			missingFromDisk := mergedAttr.TotalDelta.SubClamped(diskAttr.TotalDelta)
+			if shortfall := missingFromDisk.SubClamped(recoveredOverDisk); shortfall.NonZero() {
+				idx := targetIdx
+				if idx < 0 {
+					idx = fallbackIdx
+				}
+				if idx >= 0 {
+					cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+					updated := cur.Add(shortfall)
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], updated)
+					if idx < len(merged.Parsed.Messages) {
+						applyPrimeTokenUsageToParsedMessage(&merged.Parsed.Messages[idx], updated)
 					}
 				}
 			}
-			mergedAttr := parser.MergePrimeParentAttribution(storedAttr, diskAttr)
 			merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
 			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
 			merged.Parsed.Session.PrimeAttribution = &mergedAttr
@@ -1282,6 +1411,7 @@ func reconcileTruncatedPrimeArchive(
 	candidate Candidate,
 	prior *PriorSession,
 	options ContentOptions,
+	priorForCand []int,
 ) (HistoryResult, error) {
 	if err := prior.loadMessages(ctx); err != nil {
 		return HistoryResult{}, err
@@ -1294,6 +1424,77 @@ func reconcileTruncatedPrimeArchive(
 	merged.Messages = append([]db.Message(nil), prior.Messages...)
 	if options.ArchiveContent == config.ArchiveContentUsage {
 		merged.Parsed.Session.CountsAuthoritative = true
+	}
+	if candidate.Session.RelationshipType != string(parser.RelSubagent) {
+		storedAttr, hasStored := parser.ParsePrimeParentAttributionSourceVersion(prior.Session.SourceVersion)
+		var diskAttr parser.PrimeParentAttribution
+		if candidate.Parsed.Session.PrimeAttribution != nil {
+			diskAttr = *candidate.Parsed.Session.PrimeAttribution
+		}
+		changed := false
+		var gainedOverPrior parser.PrimeTokenUsage
+		targetIdx := -1
+		fallbackIdx := -1
+		for ci, pi := range priorForCand {
+			if pi < 0 || pi >= len(merged.Messages) || merged.Messages[pi].Role != "assistant" {
+				continue
+			}
+			if fallbackIdx < 0 {
+				fallbackIdx = pi
+			}
+			pmUsage := parser.ParsePrimeTokenUsageJSON(merged.Messages[pi].TokenUsage)
+			cmUsage := parser.ParsePrimeTokenUsageJSON(candidate.Messages[ci].TokenUsage)
+			maxUsage := primeTokenUsageMax(pmUsage, cmUsage)
+			if maxUsage != pmUsage {
+				gainedOverPrior = gainedOverPrior.Add(maxUsage.SubClamped(pmUsage))
+				applyPrimeTokenUsageToDBMessage(&merged.Messages[pi], maxUsage)
+				changed = true
+				if targetIdx < 0 {
+					targetIdx = pi
+				}
+			} else if cmUsage != pmUsage && targetIdx < 0 {
+				targetIdx = pi
+			}
+		}
+		var mergedAttr parser.PrimeParentAttribution
+		attrChanged := false
+		switch {
+		case hasStored && parser.PrimeParentAttributionRicher(diskAttr, storedAttr):
+			mergedAttr = parser.MergePrimeParentAttribution(storedAttr, diskAttr)
+			attrChanged = true
+		case !hasStored && diskAttr.TotalDelta.NonZero():
+			mergedAttr = diskAttr
+			attrChanged = true
+		}
+		if attrChanged {
+			addedFromDisk := mergedAttr.TotalDelta.SubClamped(storedAttr.TotalDelta)
+			if shortfall := addedFromDisk.SubClamped(gainedOverPrior); shortfall.NonZero() {
+				idx := targetIdx
+				if idx < 0 {
+					idx = fallbackIdx
+				}
+				if idx >= 0 {
+					cur := parser.ParsePrimeTokenUsageJSON(merged.Messages[idx].TokenUsage)
+					applyPrimeTokenUsageToDBMessage(&merged.Messages[idx], cur.Add(shortfall))
+				}
+			}
+			merged.Session.SourceVersion = parser.FormatPrimeParentAttributionSourceVersion(mergedAttr)
+			merged.Parsed.Session.SourceVersion = merged.Session.SourceVersion
+			merged.Parsed.Session.PrimeAttribution = &mergedAttr
+			changed = true
+		}
+		if changed {
+			if candidate.Session.EndedAt != nil &&
+				(merged.Session.EndedAt == nil || *candidate.Session.EndedAt > *merged.Session.EndedAt) {
+				ended := *candidate.Session.EndedAt
+				merged.Session.EndedAt = &ended
+			}
+			if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &merged.Session, merged.Messages); err != nil {
+				return HistoryResult{}, err
+			}
+			syncPrimeParsedTotals(&merged)
+			return HistoryResult{Candidate: merged, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+		}
 	}
 	if candidate.Session.RelationshipType == string(parser.RelSubagent) &&
 		candidate.Parsed.Session.PrimeChildParentAttr != nil &&

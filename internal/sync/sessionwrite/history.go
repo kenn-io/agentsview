@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 
@@ -676,25 +677,18 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	superseded := make(map[string]bool)
 	var extraSummaries []parser.PrimeChildUsageSummary
 	for _, a := range archived {
-		if diskSib, onDisk := diskByID[a.sess.ID]; onDisk {
-			var diskUsage parser.PrimeTokenUsage
-			for _, m := range diskSib.Messages {
-				diskUsage = diskUsage.Add(m.Usage)
-			}
-			// If the sibling on disk still carries its full attributed usage
-			// (or has messages when only a legacy all-messages marker exists),
-			// the parser already accounted for it from disk.
-			if a.priorUsage.NonZero() && diskUsage.Covers(a.priorUsage) {
-				continue
-			}
-			if !a.priorUsage.NonZero() && len(diskSib.Messages) > 0 {
-				continue
-			}
-			superseded[a.sess.ID] = true
-		}
 		msgs, err := a.sourceDB.GetAllMessages(ctx, a.sess.ID)
 		if err != nil {
 			return err
+		}
+		diskSib, onDisk := diskByID[a.sess.ID]
+		if onDisk {
+			if primeArchivedSiblingSurvivedOnDisk(
+				msgs, a.priorOrds, a.priorUsage, a.priorPerOrd, a.priorAll, diskSib,
+			) {
+				continue
+			}
+			superseded[a.sess.ID] = true
 		}
 		summary := parser.PrimeChildUsageSummary{
 			ID:                            a.sess.ID,
@@ -706,19 +700,78 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 		if a.sess.FilePath != nil {
 			summary.Path = *a.sess.FilePath
 		}
+		maxOrd := -1
+		type archivedAsst struct {
+			asstIdx int
+			usage   parser.PrimeTokenUsage
+			ts      time.Time
+		}
+		var archivedAssts []archivedAsst
+		asstIdx := 0
 		for _, m := range msgs {
+			if m.Ordinal > maxOrd {
+				maxOrd = m.Ordinal
+			}
 			if m.Role != "assistant" {
 				continue
 			}
 			u := parser.ParsePrimeTokenUsageJSON(m.TokenUsage)
-			if !u.NonZero() && !a.priorAll && !a.priorOrds[m.Ordinal] {
+			ts := parser.ParseTimestamp(m.Timestamp)
+			isAttr := a.priorAll || a.priorOrds[m.Ordinal]
+			if isAttr {
+				origU := a.priorPerOrd[m.Ordinal]
+				if !origU.NonZero() && len(a.priorOrds) == 1 {
+					origU = a.priorUsage
+				}
+				archivedAssts = append(archivedAssts, archivedAsst{asstIdx: asstIdx, usage: origU, ts: ts})
+			} else if u.NonZero() {
+				archivedAssts = append(archivedAssts, archivedAsst{asstIdx: asstIdx, usage: u, ts: ts})
+			}
+			asstIdx++
+			if !u.NonZero() && !isAttr {
 				continue
 			}
 			summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
 				Ordinal:   m.Ordinal,
 				Usage:     u,
-				Timestamp: parser.ParseTimestamp(m.Timestamp),
+				Timestamp: ts,
 			})
+		}
+		if onDisk {
+			// Preserve any newly appended or rewritten on-disk assistant
+			// replies on a truncated sibling without duplicating surviving
+			// archived messages or clobbering archived attributed ordinals.
+			usedArchived := make([]bool, len(archivedAssts))
+			for _, dm := range diskSib.Messages {
+				if !dm.Usage.NonZero() {
+					continue
+				}
+				matchedArchived := false
+				for ai, aa := range archivedAssts {
+					if usedArchived[ai] || !aa.usage.NonZero() || aa.usage != dm.Usage {
+						continue
+					}
+					if !aa.ts.IsZero() && !dm.Timestamp.IsZero() {
+						if !aa.ts.Equal(dm.Timestamp) {
+							continue
+						}
+					} else if aa.asstIdx != dm.Ordinal {
+						continue
+					}
+					usedArchived[ai] = true
+					matchedArchived = true
+					break
+				}
+				if matchedArchived {
+					continue
+				}
+				maxOrd++
+				summary.Messages = append(summary.Messages, parser.PrimeChildMessageUsage{
+					Ordinal:   maxOrd,
+					Usage:     dm.Usage,
+					Timestamp: dm.Timestamp,
+				})
+			}
 		}
 		extraSummaries = append(extraSummaries, summary)
 	}
@@ -896,4 +949,74 @@ func (w *Writer) reconcilePrimeChildWithParentAttribution(
 	candidate.Parsed.Session.PeakContextTokens = candidate.Session.PeakContextTokens
 	candidate.Parsed.Session.HasPeakContextTokens = candidate.Session.HasPeakContextTokens
 	return nil
+}
+
+// primeArchivedSiblingSurvivedOnDisk reports whether every archived attributed
+// assistant turn of a sibling still exists on disk with matching usage and
+// timestamp (or assistant position when timestamps are absent). Comparing
+// aggregate usage alone mistakes a larger surviving earlier turn for a
+// truncated attributed turn and lets another sibling steal the attribution.
+func primeArchivedSiblingSurvivedOnDisk(
+	archivedMsgs []db.Message,
+	priorOrds map[int]bool,
+	priorUsage parser.PrimeTokenUsage,
+	priorPerOrd map[int]parser.PrimeTokenUsage,
+	priorAll bool,
+	diskSib parser.PrimeChildUsageSummary,
+) bool {
+	if !priorAll && len(priorOrds) > 0 {
+		usedDisk := make([]bool, len(diskSib.Messages))
+		asstIdx := 0
+		checked := 0
+		for _, m := range archivedMsgs {
+			if m.Role != "assistant" {
+				continue
+			}
+			curIdx := asstIdx
+			asstIdx++
+			if !priorOrds[m.Ordinal] {
+				continue
+			}
+			checked++
+			want := priorPerOrd[m.Ordinal]
+			if !want.NonZero() && len(priorOrds) == 1 {
+				want = priorUsage
+			}
+			ts := parser.ParseTimestamp(m.Timestamp)
+			matched := false
+			for di, dm := range diskSib.Messages {
+				if usedDisk[di] {
+					continue
+				}
+				if want.NonZero() && dm.Usage != want {
+					continue
+				}
+				if !ts.IsZero() && !dm.Timestamp.IsZero() {
+					if !ts.Equal(dm.Timestamp) {
+						continue
+					}
+				} else if dm.Ordinal != curIdx {
+					continue
+				}
+				usedDisk[di] = true
+				matched = true
+				break
+			}
+			if !matched {
+				return false
+			}
+		}
+		if checked == len(priorOrds) {
+			return true
+		}
+		return false
+	}
+	if priorUsage.NonZero() {
+		var diskUsage parser.PrimeTokenUsage
+		for _, m := range diskSib.Messages {
+			diskUsage = diskUsage.Add(m.Usage)
+		}
+		return diskUsage.Covers(priorUsage)
+	}
+	return len(diskSib.Messages) > 0
 }

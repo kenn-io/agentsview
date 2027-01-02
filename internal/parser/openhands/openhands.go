@@ -55,13 +55,18 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 		if info.IsDir() {
 			return nil
 		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
 		mtime := info.ModTime().UnixNano()
 		totalSize += info.Size()
 		if mtime > maxMtime {
 			maxMtime = mtime
 		}
 		manifest = append(manifest, fmt.Sprintf(
-			"%s:%d:%d", rel, info.Size(), mtime,
+			"%s:%d:%d:%x", rel, info.Size(), mtime, sum,
 		))
 		return nil
 	}

@@ -468,31 +468,35 @@ func vibeFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) 
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
-	// Subagent transcripts under <parent>/agents/<subagent>/messages.jsonl
-	// inherit parent session ID and cwd from <parent>/meta.json. Fold both
-	// own meta.json and parent meta.json into the fingerprint so later parent
-	// metadata writes refresh the subagent on sync.
+	// Always fold own meta.json content into the fingerprint so equal-size
+	// preserved-mtime metadata writes (e.g. cwd updates) refresh both parent
+	// and subagent sessions. Subagent transcripts under
+	// <parent>/agents/<subagent>/messages.jsonl also inherit parent session ID
+	// and cwd from <parent>/meta.json, so fold parent meta.json too.
+	extraPaths := []string{metaPath}
 	subDir := filepath.Dir(src.Path)
+	parentMetaPath := ""
 	if filepath.Base(filepath.Dir(subDir)) == "agents" {
-		parentMetaPath := filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
-		h := sha256.New()
-		_, _ = fmt.Fprintf(h, "%s", hash)
-		for _, extraPath := range []string{metaPath, parentMetaPath} {
-			var data []byte
-			if extraInfo, statErr := os.Stat(extraPath); statErr == nil && !extraInfo.IsDir() {
-				if extraPath == parentMetaPath {
-					size += extraInfo.Size()
-					if extraMTime := extraInfo.ModTime().UnixNano(); extraMTime > mtime {
-						mtime = extraMTime
-					}
-				}
-				data, _ = os.ReadFile(extraPath)
-			}
-			_, _ = fmt.Fprintf(h, "\x00%s=", filepath.Base(filepath.Dir(extraPath)))
-			_, _ = h.Write(data)
-		}
-		hash = hex.EncodeToString(h.Sum(nil))
+		parentMetaPath = filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
+		extraPaths = append(extraPaths, parentMetaPath)
 	}
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s", hash)
+	for _, extraPath := range extraPaths {
+		var data []byte
+		if extraInfo, statErr := os.Stat(extraPath); statErr == nil && !extraInfo.IsDir() {
+			if extraPath == parentMetaPath {
+				size += extraInfo.Size()
+				if extraMTime := extraInfo.ModTime().UnixNano(); extraMTime > mtime {
+					mtime = extraMTime
+				}
+			}
+			data, _ = os.ReadFile(extraPath)
+		}
+		_, _ = fmt.Fprintf(h, "\x00%s=", filepath.Base(filepath.Dir(extraPath)))
+		_, _ = h.Write(data)
+	}
+	hash = hex.EncodeToString(h.Sum(nil))
 	return parser.SourceFingerprint{
 		Size:    size,
 		MTimeNS: mtime,

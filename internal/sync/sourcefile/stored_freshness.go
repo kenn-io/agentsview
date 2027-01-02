@@ -522,6 +522,9 @@ func (fp *Processor) providerStatFreshnessMtime(
 	switch agent {
 	case parser.AgentCodebuff, parser.AgentFreebuff:
 		return codebuff.CodebuffCompanionMtime(lookupPath, chatInfo)
+	case parser.AgentCline:
+		_, mtime := ClineEffectiveStat(lookupPath, chatInfo)
+		return mtime
 	case parser.AgentCodex:
 		return fp.Writer.CodexMetadata().EffectiveMtime(
 			lookupPath, chatInfo.ModTime().UnixNano(),
