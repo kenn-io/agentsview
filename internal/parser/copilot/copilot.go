@@ -1445,19 +1445,19 @@ func (p *copilotProvider) parseJournalSegments(
 	}()
 	b := newCopilotSessionBuilder()
 	skippedLines := 0
+	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
+	allowOrphanSubagents := incomplete || hasRotatedJournal
 	var seenIDs, seenKeys map[string]bool
+	hoistedPreChain := false
 	if len(chain) > 1 {
 		seenIDs = make(map[string]bool)
 		seenKeys = make(map[string]bool)
-	}
-	hasRotatedJournal := len(chain) > 1 || (len(chain) > 0 && (chain[len(chain)-1].header.prevFile != "" || chain[len(chain)-1].header.invalidLink))
-	allowOrphanSubagents := incomplete || hasRotatedJournal
-	hoistedPreChain := false
-	if incomplete && len(chain) > 1 {
-		var err error
-		hoistedPreChain, err = replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents)
-		if err != nil {
-			return nil, err
+		if incomplete {
+			var err error
+			hoistedPreChain, err = replayPreChainCheckpoints(ctx, chain, b, seenIDs, seenKeys, allowOrphanSubagents)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	for i := range chain {

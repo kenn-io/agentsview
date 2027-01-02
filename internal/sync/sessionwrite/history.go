@@ -1901,185 +1901,8 @@ func (w *Writer) keepTruncatedCopilotUsage(
 			usageChanged = true
 		}
 
-		// Pair archived and newly accepted usage-records 1-to-1 with assistant
-		// replies across the truncation boundary.
-		var archReceipts []db.UsageEvent
-		for _, ev := range archivedEvents {
-			if ev.Source == "usage-record" {
-				archReceipts = append(archReceipts, ev)
-			}
-		}
-		sort.SliceStable(archReceipts, func(i, j int) bool {
-			return ingest.SessionTimeAfter(&archReceipts[j].OccurredAt, &archReceipts[i].OccurredAt)
-		})
-		archReplyUsed := make([]bool, len(prepared.Messages))
-		var outstandingArchReceipts []db.UsageEvent
-		for ri, r := range archReceipts {
-			var nextReceiptAt string
-			if ri+1 < len(archReceipts) {
-				nextReceiptAt = archReceipts[ri+1].OccurredAt
-			}
-			paired := false
-			// First look for a covered archived reply at or after r (receipt-before-reply
-			// or same timestamp) before any intervening user prompt or next receipt.
-			for i, m := range prepared.Messages {
-				if !fromPrior[i] || archReplyUsed[i] || !covered[i] {
-					continue
-				}
-				if m.Role != "assistant" || m.OutputTokens <= 0 {
-					continue
-				}
-				if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
-					continue
-				}
-				if nextReceiptAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &nextReceiptAt) {
-					break
-				}
-				if hasPromptBetween(r.OccurredAt, m.Timestamp) {
-					break
-				}
-				archReplyUsed[i] = true
-				paired = true
-				break
-			}
-			if !paired {
-				// Otherwise look for a covered archived reply immediately before r
-				// (reply-before-receipt in the same turn).
-				for i := len(prepared.Messages) - 1; i >= 0; i-- {
-					if !fromPrior[i] || archReplyUsed[i] || !covered[i] {
-						continue
-					}
-					m := prepared.Messages[i]
-					if m.Role != "assistant" || m.OutputTokens <= 0 {
-						continue
-					}
-					if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &r.OccurredAt) {
-						continue
-					}
-					if hasPromptBetween(m.Timestamp, r.OccurredAt) {
-						break
-					}
-					archReplyUsed[i] = true
-					paired = true
-					break
-				}
-			}
-			if !paired {
-				outstandingArchReceipts = append(outstandingArchReceipts, r)
-			}
-		}
-
-		// Track which covered newly-inserted replies already belong to newly
-		// accepted receipts so a new receipt with its own reply never also
-		// absorbs an earlier uncovered archived reply.
-		sort.SliceStable(newAcceptedReceipts, func(i, j int) bool {
-			return ingest.SessionTimeAfter(&newAcceptedReceipts[j].OccurredAt, &newAcceptedReceipts[i].OccurredAt)
-		})
-		newCoveredUsed := make([]bool, len(prepared.Messages))
-		for ri, r := range newAcceptedReceipts {
-			var nextReceiptAt string
-			if ri+1 < len(newAcceptedReceipts) {
-				nextReceiptAt = newAcceptedReceipts[ri+1].OccurredAt
-			}
-			pairedInNew := false
-			for i, m := range prepared.Messages {
-				if fromPrior[i] || newCoveredUsed[i] || !covered[i] {
-					continue
-				}
-				if m.Role != "assistant" || m.OutputTokens <= 0 {
-					continue
-				}
-				if hasPromptBetween(r.OccurredAt, m.Timestamp) {
-					continue
-				}
-				newCoveredUsed[i] = true
-				pairedInNew = true
-				break
-			}
-			if pairedInNew {
-				continue
-			}
-			// Receipt arriving or restored with no newly-inserted reply: first
-			// look forward for the earliest uncovered archived reply at or
-			// after r in the same turn (receipt-before-reply, e.g. restored
-			// intermediate segment), then backward for the latest uncovered
-			// archived reply at or before r (reply-before-receipt).
-			pairedArchived := false
-			for i := range prepared.Messages {
-				if !fromPrior[i] || covered[i] {
-					continue
-				}
-				m := &prepared.Messages[i]
-				if m.Role != "assistant" || m.OutputTokens <= 0 {
-					continue
-				}
-				if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
-					continue
-				}
-				if nextReceiptAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &nextReceiptAt) {
-					break
-				}
-				if hasPromptBetween(r.OccurredAt, m.Timestamp) {
-					break
-				}
-				covered[i] = true
-				if len(m.TokenUsage) > 0 {
-					m.TokenUsage = nil
-					usageChanged = true
-				}
-				pairedArchived = true
-				break
-			}
-			if pairedArchived {
-				continue
-			}
-			for i := len(prepared.Messages) - 1; i >= 0; i-- {
-				if !fromPrior[i] || covered[i] {
-					continue
-				}
-				m := &prepared.Messages[i]
-				if m.Role != "assistant" || m.OutputTokens <= 0 {
-					continue
-				}
-				if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &r.OccurredAt) {
-					continue
-				}
-				if hasPromptBetween(m.Timestamp, r.OccurredAt) {
-					break
-				}
-				covered[i] = true
-				if len(m.TokenUsage) > 0 {
-					m.TokenUsage = nil
-					usageChanged = true
-				}
-				break
-			}
-		}
-
-		// Pair each outstanding archived receipt 1-to-1 with the first uncovered
-		// newly-inserted assistant reply in the same turn, clearing its fallback TokenUsage.
-		for _, r := range outstandingArchReceipts {
-			for i := range prepared.Messages {
-				if fromPrior[i] || covered[i] {
-					continue
-				}
-				m := &prepared.Messages[i]
-				if m.Role != "assistant" || m.OutputTokens <= 0 {
-					continue
-				}
-				if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
-					continue
-				}
-				if hasPromptBetween(r.OccurredAt, m.Timestamp) {
-					break
-				}
-				covered[i] = true
-				if len(m.TokenUsage) > 0 {
-					m.TokenUsage = nil
-					usageChanged = true
-				}
-				break
-			}
+		if pairTruncatedCopilotReceipts(prepared.Messages, fromPrior, covered, archivedEvents, newAcceptedReceipts, hasPromptBetween) {
+			usageChanged = true
 		}
 
 		// Retained model-backed shutdowns cover replies at or before them on
@@ -2579,4 +2402,195 @@ func (w *Writer) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
+}
+
+// pairTruncatedCopilotReceipts pairs archived and newly accepted usage-record
+// receipts 1-to-1 with assistant replies across a truncated Copilot journal
+// boundary, updating covered and clearing fallback TokenUsage on covered replies.
+func pairTruncatedCopilotReceipts(
+	msgs []db.Message,
+	fromPrior, covered []bool,
+	archivedEvents, newAcceptedReceipts []db.UsageEvent,
+	hasPromptBetween func(string, string) bool,
+) bool {
+	usageChanged := false
+	var archReceipts []db.UsageEvent
+	for _, ev := range archivedEvents {
+		if ev.Source == "usage-record" {
+			archReceipts = append(archReceipts, ev)
+		}
+	}
+	sort.SliceStable(archReceipts, func(i, j int) bool {
+		return ingest.SessionTimeAfter(&archReceipts[j].OccurredAt, &archReceipts[i].OccurredAt)
+	})
+	archReplyUsed := make([]bool, len(msgs))
+	var outstandingArchReceipts []db.UsageEvent
+	for ri, r := range archReceipts {
+		var nextReceiptAt string
+		if ri+1 < len(archReceipts) {
+			nextReceiptAt = archReceipts[ri+1].OccurredAt
+		}
+		paired := false
+		// First look for a covered archived reply at or after r (receipt-before-reply
+		// or same timestamp) before any intervening user prompt or next receipt.
+		for i, m := range msgs {
+			if !fromPrior[i] || archReplyUsed[i] || !covered[i] {
+				continue
+			}
+			if m.Role != "assistant" || m.OutputTokens <= 0 {
+				continue
+			}
+			if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
+				continue
+			}
+			if nextReceiptAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &nextReceiptAt) {
+				break
+			}
+			if hasPromptBetween(r.OccurredAt, m.Timestamp) {
+				break
+			}
+			archReplyUsed[i] = true
+			paired = true
+			break
+		}
+		if !paired {
+			// Otherwise look for a covered archived reply immediately before r
+			// (reply-before-receipt in the same turn).
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if !fromPrior[i] || archReplyUsed[i] || !covered[i] {
+					continue
+				}
+				m := msgs[i]
+				if m.Role != "assistant" || m.OutputTokens <= 0 {
+					continue
+				}
+				if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &r.OccurredAt) {
+					continue
+				}
+				if hasPromptBetween(m.Timestamp, r.OccurredAt) {
+					break
+				}
+				archReplyUsed[i] = true
+				paired = true
+				break
+			}
+		}
+		if !paired {
+			outstandingArchReceipts = append(outstandingArchReceipts, r)
+		}
+	}
+
+	// Track which covered newly-inserted replies already belong to newly
+	// accepted receipts so a new receipt with its own reply never also
+	// absorbs an earlier uncovered archived reply.
+	sort.SliceStable(newAcceptedReceipts, func(i, j int) bool {
+		return ingest.SessionTimeAfter(&newAcceptedReceipts[j].OccurredAt, &newAcceptedReceipts[i].OccurredAt)
+	})
+	newCoveredUsed := make([]bool, len(msgs))
+	for ri, r := range newAcceptedReceipts {
+		var nextReceiptAt string
+		if ri+1 < len(newAcceptedReceipts) {
+			nextReceiptAt = newAcceptedReceipts[ri+1].OccurredAt
+		}
+		pairedInNew := false
+		for i, m := range msgs {
+			if fromPrior[i] || newCoveredUsed[i] || !covered[i] {
+				continue
+			}
+			if m.Role != "assistant" || m.OutputTokens <= 0 {
+				continue
+			}
+			if hasPromptBetween(r.OccurredAt, m.Timestamp) {
+				continue
+			}
+			newCoveredUsed[i] = true
+			pairedInNew = true
+			break
+		}
+		if pairedInNew {
+			continue
+		}
+		// Receipt arriving or restored with no newly-inserted reply: first
+		// look forward for the earliest uncovered archived reply at or
+		// after r in the same turn (receipt-before-reply, e.g. restored
+		// intermediate segment), then backward for the latest uncovered
+		// archived reply at or before r (reply-before-receipt).
+		pairedArchived := false
+		for i := range msgs {
+			if !fromPrior[i] || covered[i] {
+				continue
+			}
+			m := &msgs[i]
+			if m.Role != "assistant" || m.OutputTokens <= 0 {
+				continue
+			}
+			if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
+				continue
+			}
+			if nextReceiptAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &nextReceiptAt) {
+				break
+			}
+			if hasPromptBetween(r.OccurredAt, m.Timestamp) {
+				break
+			}
+			covered[i] = true
+			if len(m.TokenUsage) > 0 {
+				m.TokenUsage = nil
+				usageChanged = true
+			}
+			pairedArchived = true
+			break
+		}
+		if pairedArchived {
+			continue
+		}
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if !fromPrior[i] || covered[i] {
+				continue
+			}
+			m := &msgs[i]
+			if m.Role != "assistant" || m.OutputTokens <= 0 {
+				continue
+			}
+			if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, &r.OccurredAt) {
+				continue
+			}
+			if hasPromptBetween(m.Timestamp, r.OccurredAt) {
+				break
+			}
+			covered[i] = true
+			if len(m.TokenUsage) > 0 {
+				m.TokenUsage = nil
+				usageChanged = true
+			}
+			break
+		}
+	}
+
+	// Pair each outstanding archived receipt 1-to-1 with the first uncovered
+	// newly-inserted assistant reply in the same turn, clearing its fallback TokenUsage.
+	for _, r := range outstandingArchReceipts {
+		for i := range msgs {
+			if fromPrior[i] || covered[i] {
+				continue
+			}
+			m := &msgs[i]
+			if m.Role != "assistant" || m.OutputTokens <= 0 {
+				continue
+			}
+			if r.OccurredAt != "" && m.Timestamp != "" && ingest.SessionTimeAfter(&r.OccurredAt, &m.Timestamp) {
+				continue
+			}
+			if hasPromptBetween(r.OccurredAt, m.Timestamp) {
+				break
+			}
+			covered[i] = true
+			if len(m.TokenUsage) > 0 {
+				m.TokenUsage = nil
+				usageChanged = true
+			}
+			break
+		}
+	}
+	return usageChanged
 }
