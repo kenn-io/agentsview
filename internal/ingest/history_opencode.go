@@ -815,15 +815,18 @@ func buildOpenCodeRescuedBuckets(
 	rescuedTotal, rescuedUsers int,
 	fallbackCutoffMs int64,
 ) []openCodeRescuedBucket {
-	if len(netNewPriorIdx) == 0 {
+	if len(netNewPriorIdx) == 0 || len(projPrior) == 0 {
 		if rescuedTotal > 0 || rescuedUsers > 0 {
 			return []openCodeRescuedBucket{{tsMs: fallbackCutoffMs, total: rescuedTotal, users: rescuedUsers}}
 		}
 		return nil
 	}
-	buckets := make([]openCodeRescuedBucket, len(netNewPriorIdx))
-	gaps := make([]int, len(netNewPriorIdx))
-	for i, idx := range netNewPriorIdx {
+	buckets := make([]openCodeRescuedBucket, 0, len(netNewPriorIdx)+1)
+	gaps := make([]int, 0, len(netNewPriorIdx))
+	for _, idx := range netNewPriorIdx {
+		if idx < 0 || idx >= len(projPrior) {
+			continue
+		}
 		pm := projPrior[idx]
 		tsMs := fallbackCutoffMs
 		if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok {
@@ -833,10 +836,10 @@ func buildOpenCodeRescuedBuckets(
 		if idx > 0 {
 			prevOrd = projPrior[idx-1].Ordinal
 		}
-		gaps[i] = max(pm.Ordinal-prevOrd-1, 0)
-		buckets[i] = openCodeRescuedBucket{tsMs: tsMs, total: 1}
+		gaps = append(gaps, max(pm.Ordinal-prevOrd-1, 0))
+		buckets = append(buckets, openCodeRescuedBucket{tsMs: tsMs, total: 1})
 	}
-	remTotal := max(rescuedTotal-len(netNewPriorIdx), 0)
+	remTotal := max(rescuedTotal-len(buckets), 0)
 	remUsers := rescuedUsers
 	for i, gap := range gaps {
 		if gap <= 0 || remTotal <= 0 {
