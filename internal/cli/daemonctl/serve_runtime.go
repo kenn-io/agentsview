@@ -50,9 +50,6 @@ type ServeRuntime struct {
 
 // StartScheduledSync runs each configured ticker until the daemon stops.
 func (rt *ServeRuntime) StartScheduledSync(ctx context.Context, hosts []config.RemoteHost, run func(context.Context, config.RemoteHost)) {
-	if len(hosts) == 0 {
-		return
-	}
 	ctx, rt.cancelSync = context.WithCancel(ctx)
 	rt.syncDone = make(chan struct{})
 	go func() {
