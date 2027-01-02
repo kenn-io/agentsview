@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -111,6 +112,7 @@ func vsCopilotDiscoverEach(
 	}
 	root = filepath.Clean(root)
 	var composite vsCopilotRootComposite
+	uncacheable := map[string]bool{}
 	err = parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		if entry.IsDir() || !parser.IsVisualStudioCopilotTraceFileName(entry.Name()) {
 			return nil
@@ -127,14 +129,25 @@ func vsCopilotDiscoverEach(
 			if id == "" {
 				return nil
 			}
-			encoded, err := jsonutil.Marshal(span)
-			if err != nil {
-				return err
-			}
-			if err := parser.ReconciliationCacheAppend(
-				ctx, vsCopilotCachedSpansKey(root, id), string(encoded),
-			); err != nil {
-				return err
+			if !uncacheable[id] {
+				if !vsCopilotSpanCacheable(span) {
+					uncacheable[id] = true
+					if err := parser.ReconciliationCachePut(
+						ctx, vsCopilotCachedSpansKey(root, id), vsCopilotUncacheableSpanSentinel,
+					); err != nil {
+						return err
+					}
+				} else {
+					encoded, err := jsonutil.Marshal(span)
+					if err != nil {
+						return err
+					}
+					if err := parser.ReconciliationCacheAppend(
+						ctx, vsCopilotCachedSpansKey(root, id), string(encoded),
+					); err != nil {
+						return err
+					}
+				}
 			}
 			return remember(id, path, info.ModTime().UnixNano())
 		})
@@ -932,7 +945,7 @@ func vsCopilotParseMemberContext(
 	if err != nil {
 		return nil, err
 	}
-	if !found || parser.IsVisualStudioCopilotVS2026SessionPath(src.Container) {
+	if !found || encoded == vsCopilotUncacheableSpanSentinel || parser.IsVisualStudioCopilotVS2026SessionPath(src.Container) {
 		return vsCopilotParseMember(ctx, src, req)
 	}
 	retained := parser.ConservativeDecodedRetainedBytes(int64(len(encoded)))
@@ -976,12 +989,19 @@ func vsCopilotParseContainer(
 		return nil, err
 	}
 	project := parser.FirstNonEmptyJSONLString(req.Source.ProjectHint, "visualstudio")
+	var firstDamagedErr error
 	results := make([]parser.ParseResult, 0, len(ids))
 	for _, id := range ids {
 		sess, msgs, err := parseVisualStudioCopilotConversation(
 			ctx, src.Container, id, project, req.Machine,
 		)
 		if err != nil {
+			if errors.Is(err, errVSCopilotDamagedID) {
+				if firstDamagedErr == nil {
+					firstDamagedErr = err
+				}
+				continue
+			}
 			return nil, err
 		}
 		if sess == nil {
@@ -989,7 +1009,27 @@ func vsCopilotParseContainer(
 		}
 		results = append(results, parser.ParseResult{Session: *sess, Messages: msgs})
 	}
+	if len(results) == 0 && firstDamagedErr != nil {
+		return nil, firstDamagedErr
+	}
 	return results, nil
+}
+
+const vsCopilotUncacheableSpanSentinel = "uncacheable"
+
+// vsCopilotSpanCacheable reports whether span can be JSON-serialized into the
+// reconciliation cache without losing strict identifier errors or normalizing
+// invalid UTF-8 bytes inside embedded message payloads.
+func vsCopilotSpanCacheable(span vsCopilotSpan) bool {
+	if span.strictError() != nil {
+		return false
+	}
+	for _, attr := range span.Attributes {
+		if !utf8.ValidString(attr.Value.StringValue) {
+			return false
+		}
+	}
+	return true
 }
 
 func visualStudioCopilotTraceUnderRoot(

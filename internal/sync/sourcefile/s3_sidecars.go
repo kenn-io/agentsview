@@ -216,7 +216,10 @@ func rewriteS3ClaudeToolResultLine(
 			blockType != "tool_result" {
 			continue
 		}
-		content, original, ok := claude.StrictPersistedOutputPathFromBlock(block["content"])
+		content, original, damaged, ok := claude.StrictPersistedOutputPathFromBlock(block["content"])
+		if damaged {
+			return line, false, false, nil
+		}
 		if !ok || original == "" {
 			continue
 		}

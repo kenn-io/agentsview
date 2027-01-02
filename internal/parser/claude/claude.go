@@ -2808,23 +2808,23 @@ func LineIDsValid(top map[string]jsontext.Value, blocks []jsontext.Value) bool {
 // from a tool_result block's raw content JSON string without allowing damaged
 // UTF-8 bytes or lone UTF-16 surrogates in the path itself to normalize onto an
 // unrelated U+FFFD filename.
-func StrictPersistedOutputPathFromBlock(rawContent jsontext.Value) (content, path string, ok bool) {
+func StrictPersistedOutputPathFromBlock(rawContent jsontext.Value) (content, path string, damaged, ok bool) {
 	if err := jsonutil.Unmarshal(rawContent, &content); err != nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	tolerantPath := PersistedOutputPathFromContent(content)
 	if tolerantPath == "" || rawContent.IsValid() {
-		return content, tolerantPath, true
+		return content, tolerantPath, false, true
 	}
 	preserved, valid := jsonutil.UnescapeJSONStringPreservingInvalid(rawContent)
 	if !valid {
-		return content, "", true
+		return content, "", true, true
 	}
 	preservedPath := PersistedOutputPathFromContent(preserved)
 	if preservedPath == "" || preservedPath != tolerantPath || !utf8.ValidString(preservedPath) {
-		return content, "", true
+		return content, "", true, true
 	}
-	return content, preservedPath, true
+	return content, preservedPath, false, true
 }
 
 func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
@@ -2948,8 +2948,8 @@ func resolveClaudePersistedToolResultsWithReader(
 			blockType != "tool_result" {
 			continue
 		}
-		content, path, ok := StrictPersistedOutputPathFromBlock(block["content"])
-		if !ok {
+		content, path, damaged, ok := StrictPersistedOutputPathFromBlock(block["content"])
+		if !ok || damaged {
 			continue
 		}
 		if path == "" && (toolResultCount == 1 ||

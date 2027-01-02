@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func TestVisualStudioCopilotSkipsDamagedConversationIDWithoutBlockingCleanConversations(t *testing.T) {
@@ -99,4 +102,67 @@ func TestVisualStudioCopilotIsolatesDamagedOutputMessageToolCallID(t *testing.T)
 	assert.Contains(t, msgs[len(msgs)-1].Content, "\ufffd")
 	require.Len(t, msgs[len(msgs)-1].ToolCalls, 1)
 	assert.Equal(t, "call-1", msgs[len(msgs)-1].ToolCalls[0].ToolUseID)
+}
+
+func TestVisualStudioCopilotCachedSyncDoesNotCollapseDamagedEmbeddedToolIDs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tracePath := filepath.Join(dir, "20260612T194439_11111111_VSGitHubCopilot_traces.jsonl")
+	raw := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
+		`{"traceId":"t1","spanId":"s1","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-raw"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Ask\"}]}]"}},` +
+		`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-` + "\xff" + `\",\"name\":\"read\",\"arguments\":{}},{\"type\":\"tool_call\",\"id\":\"c-` + "\xfe" + `\",\"name\":\"write\",\"arguments\":{}}]}]"}}` +
+		`]}]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(raw), 0o644))
+
+	ctx, closeCache, err := parser.WithReconciliationCache(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, closeCache()) }()
+
+	var matches []sourceset.MultiSessionMatch
+	err = vsCopilotDiscoverEach(ctx, dir, func(m sourceset.MultiSessionMatch) error {
+		matches = append(matches, m)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+
+	res, err := vsCopilotParseMemberContext(ctx, sourceset.MultiSessionSource{
+		Root:      dir,
+		Container: matches[0].Container,
+		MemberID:  matches[0].MemberID,
+	}, parser.ParseRequest{Machine: "local"})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	for _, m := range res.Messages {
+		assert.Empty(t, m.ToolCalls, "cached sync must not normalize raw 0xff/0xfe tool IDs to U+FFFD")
+	}
+}
+
+func TestVisualStudioCopilotContainerParseIsolatesDamagedSpanIDToAffectedConversation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tracePath := filepath.Join(dir, "20260612T194439_11111111_VSGitHubCopilot_traces.jsonl")
+	raw := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
+		`{"traceId":"t1","spanId":"s-\ud83d","name":"chat gpt-4","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-bad"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Bad ask\"}]}]"}}` +
+		`]},` +
+		`{"traceId":"t2","spanId":"s2","name":"chat gpt-4","startTimeUnixNano":"1700000002000000000","endTimeUnixNano":"1700000003000000000","attributes":[` +
+		`{"key":"gen_ai.conversation.id","value":{"stringValue":"conv-good"}},` +
+		`{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Good ask\"}]}]"}},` +
+		`{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Good reply\"}]}]"}}` +
+		`]}]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(raw), 0o644))
+
+	results, err := vsCopilotParseContainer(t.Context(), sourceset.MultiSessionSource{
+		Root:      dir,
+		Container: tracePath,
+	}, parser.ParseRequest{Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "visualstudio-copilot:conv-good", results[0].Session.ID)
+	require.Len(t, results[0].Messages, 2)
+	assert.Equal(t, "Good reply", results[0].Messages[1].Content)
 }

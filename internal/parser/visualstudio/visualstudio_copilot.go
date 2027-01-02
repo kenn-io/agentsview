@@ -98,13 +98,15 @@ func (s *vsCopilotSpan) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+var errVSCopilotDamagedID = errors.New("damaged visual studio copilot identifier")
+
 func (s *vsCopilotSpan) strictError() error {
 	if s.strictIDErr != nil {
-		return s.strictIDErr
+		return fmt.Errorf("%w: %w", errVSCopilotDamagedID, s.strictIDErr)
 	}
 	for _, attr := range s.Attributes {
 		if attr.strictIDErr != nil {
-			return attr.strictIDErr
+			return fmt.Errorf("%w: %w", errVSCopilotDamagedID, attr.strictIDErr)
 		}
 	}
 	return nil
