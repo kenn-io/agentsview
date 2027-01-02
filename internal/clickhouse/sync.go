@@ -128,6 +128,12 @@ type pushHooks struct {
 	// beforeDeleteSessionRows runs after deleteMirrorSessions removes dependent
 	// rows and before it deletes sessions and usage_session_snapshots.
 	beforeDeleteSessionRows func(ids []string) error
+	// afterStartupMetaRead runs right after reading startup sync_metadata and
+	// before verifying that full_push_run stayed stable during startup.
+	afterStartupMetaRead func() error
+	// beforeCompletionMetadata runs after the final supersession check and
+	// immediately before writing completion sync_metadata.
+	beforeCompletionMetadata func() error
 	// beforeCuration runs after session publication and before curation refresh.
 	beforeCuration func() error
 	// afterCurationInsert runs after replaceCuration inserts stars/pins and

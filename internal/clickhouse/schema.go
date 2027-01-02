@@ -1389,6 +1389,104 @@ func replaceMetadataIfMatch(
 	return found && curVer == ver && curVal == newValue, ver, nil
 }
 
+type metadataMatchGuard struct {
+	key     string
+	value   string
+	version uint64
+	found   bool
+}
+
+// writeMetadataGuarded atomically inserts every key/value pair in values at a
+// single monotonic push_version if and only if guard still matches
+// sync_metadata FINAL. It returns the version used and whether the write
+// landed as the winning version.
+func writeMetadataGuarded(
+	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64, guard metadataMatchGuard,
+) (uint64, bool, error) {
+	if len(values) == 0 {
+		return minVersion, true, nil
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	checkKeys := keys
+	if _, hasGuardKey := values[guard.key]; !hasGuardKey {
+		checkKeys = append(slices.Clone(keys), guard.key)
+	}
+	placeholders, phArgs := inArgs(checkKeys)
+	var maxExisting uint64
+	if err := conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key IN ("+placeholders+")",
+		phArgs...,
+	).Scan(&maxExisting); err != nil {
+		return 0, false, fmt.Errorf("reading clickhouse metadata version: %w", err)
+	}
+	ver := max(newPushVersion(), minVersion, maxExisting+1, guard.version+1)
+
+	selectParts := make([]string, len(keys))
+	args := make([]any, 0, len(keys)*2+4)
+	args = append(args, ver)
+	for i, k := range keys {
+		selectParts[i] = "SELECT ? AS key, ? AS value"
+		args = append(args, k, values[k])
+	}
+	var guardSQL string
+	if guard.found {
+		guardSQL = "(SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) > 0"
+		args = append(args, guard.key, guard.value, guard.version)
+	} else {
+		guardSQL = "(SELECT count() FROM sync_metadata FINAL WHERE key = ?) = 0"
+		args = append(args, guard.key)
+	}
+	query := "INSERT INTO sync_metadata (key, value, push_version) " +
+		"SELECT key, value, ? FROM (" + strings.Join(selectParts, " UNION ALL ") + ") WHERE " + guardSQL
+	if _, err := conn.ExecContext(ctx, query, args...); err != nil {
+		return 0, false, fmt.Errorf("writing guarded clickhouse metadata: %w", err)
+	}
+	verifyKey := keys[0]
+	if _, ok := values[guard.key]; ok {
+		verifyKey = guard.key
+	}
+	curVal, curVer, curFound, err := readMetadataKey(ctx, conn, verifyKey)
+	if err != nil {
+		return 0, false, err
+	}
+	return ver, curFound && curVer == ver && curVal == values[verifyKey], nil
+}
+
+// readMetadataWithVersions returns the current FINAL values and push_versions
+// stored for the given keys; missing keys are absent from both maps.
+func readMetadataWithVersions(ctx context.Context, conn *sql.DB, keys ...string) (map[string]string, map[string]uint64, error) {
+	if len(keys) == 0 {
+		return map[string]string{}, map[string]uint64{}, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	rows, err := conn.QueryContext(ctx,
+		"SELECT key, value, push_version FROM sync_metadata FINAL WHERE key IN ("+placeholders+")", args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading clickhouse metadata: %w", err)
+	}
+	defer rows.Close()
+	values := make(map[string]string, len(keys))
+	versions := make(map[string]uint64, len(keys))
+	for rows.Next() {
+		var k, v string
+		var ver uint64
+		if err := rows.Scan(&k, &v, &ver); err != nil {
+			return nil, nil, fmt.Errorf("scanning clickhouse metadata: %w", err)
+		}
+		values[k] = v
+		versions[k] = ver
+	}
+	return values, versions, rows.Err()
+}
+
 // readMetadata returns the values stored for the given keys; missing keys
 // are absent from the map.
 func readMetadata(ctx context.Context, conn *sql.DB, keys ...string) (map[string]string, error) {
@@ -1401,7 +1499,7 @@ func readMetadata(ctx context.Context, conn *sql.DB, keys ...string) (map[string
 		args[i] = k
 	}
 	rows, err := conn.QueryContext(ctx,
-		"SELECT key, value FROM sync_metadata WHERE key IN ("+placeholders+")", args...)
+		"SELECT key, value FROM sync_metadata FINAL WHERE key IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse metadata: %w", err)
 	}

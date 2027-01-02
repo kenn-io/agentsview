@@ -3879,3 +3879,151 @@ func TestClickHousePushEdgeCasesFromReview(t *testing.T) {
 		assert.Equal(t, 3, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
 	})
 }
+
+func TestOverlappingNarrowedFullPushSupersessionGuards(t *testing.T) {
+	t.Parallel()
+
+	t.Run("paused unfiltered incremental batch cannot publish excluded session after narrowed full push", func(t *testing.T) {
+		t.Parallel()
+		for _, stage := range []string{"beforeBatchWrite", "afterSessionInsert"} {
+			t.Run(stage, func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				local, target := seedFixture(t)
+				conn := chtest.Open(t, target.URL, target.Database)
+
+				// Initial unfiltered push establishes beta (and alpha), then seed a
+				// brand-new unmirrored alpha session so the next unfiltered push
+				// runs incrementally and tries to publish it.
+				base := newTestSync(t, local, target, storage.PusherOptions{})
+				_, err := base.Push(ctx, false, nil)
+				require.NoError(t, err)
+
+				const newAlphaID = "alpha-unmirrored-excluded"
+				require.NoError(t, local.UpsertSession(ctx, db.Session{
+					ID: newAlphaID, Project: "alpha", Machine: fixtureMachine, Agent: "claude",
+					MessageCount: 1, UserMessageCount: 1,
+				}))
+				require.NoError(t, local.InsertMessages(ctx, []db.Message{{
+					SessionID: newAlphaID, Ordinal: 0, Role: "user",
+					Content: "excluded prompt", Timestamp: "2026-01-13T00:00:00.000Z", ContentLength: 15,
+				}}))
+
+				triggered := false
+				runNarrowed := func(batch []db.Session) error {
+					if triggered {
+						return nil
+					}
+					triggered = true
+					narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+					_, err := narrowed.Push(ctx, false, nil)
+					return err
+				}
+				stale := newTestSync(t, local, target, storage.PusherOptions{})
+				stale.hooks = &pushHooks{}
+				if stage == "beforeBatchWrite" {
+					stale.hooks.beforeBatchWrite = runNarrowed
+				} else {
+					stale.hooks.afterSessionInsert = runNarrowed
+				}
+
+				res, err := stale.Push(ctx, false, nil)
+				require.NoError(t, err)
+				require.True(t, triggered)
+				assert.Greater(t, res.Errors, 0, "superseded batch must fail rather than publish excluded session")
+				assert.True(t, res.Vectors.Skipped, "superseded push must report vector phase skipped")
+				assert.Contains(t, res.Vectors.SkippedReason, "superseded")
+
+				assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", newAlphaID),
+					"excluded session must not be left readable in sessions")
+				assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", newAlphaID),
+					"excluded session must not leave readable messages behind")
+				assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+					"alpha excluded by narrowed full push must remain absent")
+				assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID),
+					"beta included by narrowed full push must stay intact")
+
+				meta, err := readMetadata(ctx, conn, stale.archiveKey(pushScopeKeyBase))
+				require.NoError(t, err)
+				assert.Equal(t, `{"projects":["beta"]}`, meta[stale.archiveKey(pushScopeKeyBase)])
+			})
+		}
+	})
+
+	t.Run("startup metadata reload detects intervening narrowed full push and restores full scope", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+
+		triggered := false
+		unfiltered := newTestSync(t, local, target, storage.PusherOptions{})
+		unfiltered.hooks = &pushHooks{
+			afterStartupMetaRead: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+				_, err := narrowed.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		res, err := unfiltered.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Zero(t, res.Errors)
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+			"startup metadata reload must observe the narrowed scope and reconcile alpha back into the mirror")
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+
+		meta, err := readMetadata(ctx, conn, unfiltered.archiveKey(pushScopeKeyBase))
+		require.NoError(t, err)
+		assert.Equal(t, "", meta[unfiltered.archiveKey(pushScopeKeyBase)])
+	})
+
+	t.Run("intervening narrowed full push before completion metadata prevents stale scope overwrite", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		appendMessage(t, local, fixtureBetaID, "beta update before race", "2026-01-13T00:00:00.000Z")
+
+		triggered := false
+		stale := newTestSync(t, local, target, storage.PusherOptions{})
+		stale.hooks = &pushHooks{
+			beforeCompletionMetadata: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+				_, err := narrowed.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		res, err := stale.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Zero(t, res.Errors)
+
+		meta, err := readMetadata(ctx, conn, stale.archiveKey(pushScopeKeyBase))
+		require.NoError(t, err)
+		assert.Equal(t, `{"projects":["beta"]}`, meta[stale.archiveKey(pushScopeKeyBase)],
+			"guarded completion metadata write must not overwrite newer narrowed push_scope")
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureBetaID))
+	})
+}

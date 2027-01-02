@@ -945,14 +945,22 @@ func TestArchiveResidentSessionIDsMatchesFinalRows(t *testing.T) {
 			require.NoError(t, err)
 
 			ids := []string{"mine", "theirs", "moved", "claimed-foreign", "snapshot-foreign", "absent"}
+			expected := map[string]bool{"mine": true}
 			for i := len(ids); i < size; i++ {
-				ids = append(ids, fmt.Sprintf("absent-%03d", i))
+				if size > idBatchSize {
+					id := fmt.Sprintf("pad-%03d", i)
+					insert(id, s.archiveID, 1)
+					ids = append(ids, id)
+					expected[id] = true
+				} else {
+					ids = append(ids, fmt.Sprintf("absent-%03d", i))
+				}
 			}
 			require.Len(t, ids, size)
 
 			resident, err := s.archiveResidentSessionIDs(ctx, ids)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]bool{"mine": true}, resident)
+			assert.Equal(t, expected, resident)
 		})
 	}
 }

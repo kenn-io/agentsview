@@ -376,14 +376,79 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 	}
 	// Documents outlive chunks when a push stopped after inserting them or
 	// an eviction stopped between its two deletes; neither state nor chunks
-	// lead back to them, so sweep them by the session's archive directly.
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_documents
-		WHERE session_id IN (SELECT id FROM sessions FINAL WHERE source_archive_id = ?)
-		  AND session_id NOT IN (SELECT session_id FROM vector_chunks)
-		  AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ?)`,
-		s.archiveID, s.archiveID); err != nil {
-		return fmt.Errorf("clearing clickhouse orphaned vector documents: %w", err)
+	// lead back to them, so sweep only sessions currently owned by this
+	// archive across sessions, usage_session_snapshots, and write claims.
+	orphanCandidates, err := func() ([]string, error) {
+		orphanRows, err := s.conn.QueryContext(ctx, `
+			SELECT DISTINCT session_id FROM vector_documents
+			WHERE session_id IN (SELECT id FROM sessions FINAL WHERE source_archive_id = ?)
+			  AND session_id NOT IN (SELECT session_id FROM vector_chunks)
+			  AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ?)`,
+			s.archiveID, s.archiveID)
+		if err != nil {
+			return nil, fmt.Errorf("listing clickhouse orphaned vector document sessions: %w", err)
+		}
+		defer orphanRows.Close()
+		var ids []string
+		for orphanRows.Next() {
+			var id string
+			if err := orphanRows.Scan(&id); err != nil {
+				return nil, fmt.Errorf("scanning clickhouse orphaned vector document session: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		if err := orphanRows.Err(); err != nil {
+			return nil, fmt.Errorf("reading clickhouse orphaned vector document sessions: %w", err)
+		}
+		return ids, nil
+	}()
+	if err != nil {
+		return err
+	}
+	if len(orphanCandidates) > 0 {
+		resident, err := s.archiveResidentSessionIDs(ctx, orphanCandidates)
+		if err != nil {
+			return err
+		}
+		ownedOrphans := make([]string, 0, len(resident))
+		for _, id := range orphanCandidates {
+			if resident[id] {
+				ownedOrphans = append(ownedOrphans, id)
+			}
+		}
+		for batch := range idBatches(ownedOrphans) {
+			placeholders, idArgs := inArgs(batch)
+			keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
+			var maxDocVer uint64
+			if err := s.conn.QueryRowContext(ctx,
+				"SELECT coalesce(max(push_version), toUInt64(0)) FROM vector_documents WHERE session_id IN ("+placeholders+")",
+				idArgs...,
+			).Scan(&maxDocVer); err != nil {
+				return fmt.Errorf("reading clickhouse orphaned vector document versions: %w", err)
+			}
+			if maxDocVer == 0 {
+				continue
+			}
+			if _, err := s.conn.ExecContext(ctx,
+				"DELETE FROM vector_documents"+
+					" WHERE session_id IN ("+placeholders+")"+
+					" AND push_version <= ?"+
+					" AND session_id NOT IN (SELECT session_id FROM vector_chunks WHERE session_id IN ("+placeholders+"))"+
+					" AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ? AND session_id IN ("+placeholders+"))"+
+					" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
+					" AND session_id NOT IN (SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
+					" AND session_id NOT IN (SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) FROM sync_metadata FINAL WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] != ?)",
+				slices.Concat(
+					idArgs, []any{maxDocVer},
+					idArgs,
+					[]any{s.archiveID}, idArgs,
+					idArgs, []any{s.archiveID},
+					idArgs, []any{s.archiveID},
+					keyArgs, []any{s.archiveID},
+				)...); err != nil {
+				return fmt.Errorf("clearing clickhouse orphaned vector documents: %w", err)
+			}
+		}
 	}
 	if _, err := s.conn.ExecContext(ctx, `
 		DELETE FROM vector_push_state WHERE source_archive_id = ? AND session_id = ?`,
@@ -1227,19 +1292,46 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 		if err != nil {
 			return err
 		}
-		if err := s.deleteVectorChunksThrough(ctx, fingerprint, bounds); err != nil {
-			return err
-		}
+		var docBound uint64
 		if len(bounds) > 0 {
 			ids := slices.Collect(maps.Keys(bounds))
 			keys, params := vectorKeyCondition(ids)
 			params["vector_evict_sessions"] = chStringArrayLiteral(ids)
+			if err := s.conn.QueryRowContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
+				SELECT coalesce(max(push_version), toUInt64(0)) FROM vector_documents
+				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys).Scan(&docBound); err != nil {
+				return fmt.Errorf("reading clickhouse vector document bounds for %d session(s): %w", len(ids), err)
+			}
+		}
+		if err := s.deleteVectorChunksThrough(ctx, fingerprint, bounds); err != nil {
+			return err
+		}
+		if len(bounds) > 0 && docBound > 0 {
+			ids := slices.Collect(maps.Keys(bounds))
+			keys, params := vectorKeyCondition(ids)
+			params["vector_evict_sessions"] = chStringArrayLiteral(ids)
+			params["vector_evict_keys"] = chStringArrayLiteral(claimKeys(ids))
+			params["vector_evict_archive"] = chParamString(s.archiveID)
+			params["vector_evict_doc_bound"] = strconv.FormatUint(docBound, 10)
 			if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 				DELETE FROM vector_documents
 				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
+				  AND push_version <= {vector_evict_doc_bound:UInt64}
 				  AND session_id NOT IN (
 					SELECT session_id FROM vector_chunks
-					WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`)`); err != nil {
+					WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`)
+				  AND session_id NOT IN (
+					SELECT session_id FROM vector_push_state FINAL
+					WHERE session_id IN {vector_evict_sessions:Array(String)} AND source_archive_id <> {vector_evict_archive:String})
+				  AND session_id NOT IN (
+					SELECT id FROM sessions FINAL
+					WHERE id IN {vector_evict_sessions:Array(String)} AND source_archive_id != '' AND source_archive_id != {vector_evict_archive:String})
+				  AND session_id NOT IN (
+					SELECT id FROM `+usageSessionSnapshotTable+` FINAL
+					WHERE id IN {vector_evict_sessions:Array(String)} AND source_archive_id != '' AND source_archive_id != {vector_evict_archive:String})
+				  AND session_id NOT IN (
+					SELECT substring(key, length('`+sessionClaimKeyPrefix+`') + 1) FROM sync_metadata FINAL
+					WHERE key IN {vector_evict_keys:Array(String)} AND value != '' AND splitByChar('\t', value)[1] != {vector_evict_archive:String})`); err != nil {
 				return fmt.Errorf("evicting clickhouse vector documents for %d session(s): %w", len(ids), err)
 			}
 		}

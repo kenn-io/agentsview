@@ -152,13 +152,8 @@ func (s *Sync) pushWithOptions(
 	if onProgress != nil {
 		onProgress(storage.PushProgress{Phase: "preparing"})
 	}
-	version := newPushVersion()
-	cutoff, err := s.local.MirrorPushCutoff(ctx)
-	if err != nil {
-		return result, err
-	}
 
-	meta, err := readMetadata(ctx, conn,
+	metaKeys := []string{
 		s.archiveKey(lastPushCutoffKeyBase),
 		s.archiveKey(pushScopeKeyBase),
 		s.archiveKey(deletionRevisionKeyBase),
@@ -175,26 +170,60 @@ func (s *Sync) pushWithOptions(
 		s.archiveKey(curationLocalFingerprintKeyBase),
 		s.archiveKey(cursorUsageMaxIDKeyBase),
 		s.archiveKey(cursorConvMaxIDKeyBase),
+	}
+	runKey := s.archiveKey(fullPushRunKeyBase)
+	var (
+		meta           map[string]string
+		runMetaValue   string
+		runMetaVersion uint64
+		runMetaFound   bool
 	)
-	if err != nil {
-		return result, err
+	const maxStartupMetaAttempts = 5
+	for attempt := 0; ; attempt++ {
+		preVal, preVer, preFound, err := readMetadataKey(ctx, conn, runKey)
+		if err != nil {
+			return result, err
+		}
+		loadedMeta, loadedVers, err := readMetadataWithVersions(ctx, conn, metaKeys...)
+		if err != nil {
+			return result, err
+		}
+		if s.hooks != nil && s.hooks.afterStartupMetaRead != nil {
+			if err := s.hooks.afterStartupMetaRead(); err != nil {
+				return result, err
+			}
+		}
+		postVal, postVer, postFound, err := readMetadataKey(ctx, conn, runKey)
+		if err != nil {
+			return result, err
+		}
+		midVal, midFound := loadedMeta[runKey]
+		midVer := loadedVers[runKey]
+		if preFound == midFound && preVal == midVal && preVer == midVer &&
+			midFound == postFound && midVal == postVal && midVer == postVer {
+			meta = loadedMeta
+			runMetaValue, runMetaVersion, runMetaFound = midVal, midVer, midFound
+			break
+		}
+		if attempt+1 >= maxStartupMetaAttempts {
+			return result, errors.New("clickhouse sync_metadata full_push_run changed repeatedly during push startup; retry after concurrent pushes settle")
+		}
 	}
 	storedCutoff := meta[s.archiveKey(lastPushCutoffKeyBase)]
 	storedScope := meta[s.archiveKey(pushScopeKeyBase)]
 	storedDeletion, _ := strconv.ParseInt(meta[s.archiveKey(deletionRevisionKeyBase)], 10, 64)
 	storedIdentity, _ := strconv.ParseInt(meta[s.archiveKey(identityRevisionKeyBase)], 10, 64)
 	storedMapping, _ := strconv.ParseInt(meta[s.archiveKey(mappingRevisionKeyBase)], 10, 64)
-	runKey := s.archiveKey(fullPushRunKeyBase)
-	runMetaValue, runMetaVersion, runMetaFound, err := readMetadataKey(ctx, conn, runKey)
-	if err != nil {
-		return result, err
-	}
-	meta[runKey] = runMetaValue
 	s.runGuard = &fullPushRunGuard{
 		key:     runKey,
 		value:   runMetaValue,
 		version: runMetaVersion,
 		found:   runMetaFound,
+	}
+	version := max(newPushVersion(), runMetaVersion+1)
+	cutoff, err := s.local.MirrorPushCutoff(ctx)
+	if err != nil {
+		return result, err
 	}
 
 	// Guard against a mistyped include project filter wiping the mirror: reject
@@ -525,6 +554,8 @@ func (s *Sync) pushWithOptions(
 	mappingRevision := storedMapping
 	if supersededRun {
 		log.Printf("clickhouse push: another full push run superseded this push; skipping curation, vectors, and metadata updates")
+		result.Vectors.Skipped = true
+		result.Vectors.SkippedReason = "superseded by a newer full push"
 	} else {
 		curationVersion := max(newPushVersion(), version+1)
 		if err := s.refreshCurationIfChanged(ctx, curationVersion, pushedIDs, full); err != nil {
@@ -611,13 +642,35 @@ func (s *Sync) pushWithOptions(
 				pushed[s.archiveKey(launcherRowsReadyKeyBase)] = cutoff
 				pushed[s.archiveKey(messageDialogueReadyKeyBase)] = cutoff
 				pushed[s.archiveKey(commitLinksReadyKeyBase)] = cutoff
+				pushed[runKey] = ""
 			}
-			if err := writeMetadata(ctx, conn, pushed); err != nil {
+			if s.hooks != nil && s.hooks.beforeCompletionMetadata != nil {
+				if err := s.hooks.beforeCompletionMetadata(); err != nil {
+					return result, err
+				}
+			}
+			_, applied, err := writeMetadataGuarded(ctx, conn, pushed, version, metadataMatchGuard{
+				key:     runKey,
+				value:   runMetaValue,
+				version: runMetaVersion,
+				found:   runMetaFound,
+			})
+			if err != nil {
 				return result, err
 			}
-			if full {
-				if _, _, err := replaceMetadataIfMatch(ctx, conn, runKey, runMetaValue, runMetaVersion, ""); err != nil {
+			if !applied {
+				log.Printf("clickhouse push: another full push run superseded completion metadata publication; keeping newer run marker and metadata")
+			} else if !full {
+				if supersededAfter, err := s.isRunSuperseded(ctx); err != nil {
 					return result, err
+				} else if supersededAfter {
+					// A concurrent full push changed full_push_run at the same
+					// instant this incremental push published progress keys;
+					// ensure a full push remains pending so the next push
+					// reconciles scope and cutoffs cleanly.
+					if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+						return result, err
+					}
 				}
 			}
 		}
@@ -2426,6 +2479,11 @@ func (s *Sync) pushSessionBatch(
 			return nil, err
 		}
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return nil, err
+	} else if superseded {
+		return nil, fmt.Errorf("clickhouse batch write at push_version %d was superseded by a newer full push run", version)
+	}
 	currentMirror, err := s.readMirrorSessions(ctx, sessionIDs(batch))
 	if err != nil {
 		return nil, err
@@ -2682,6 +2740,14 @@ func (s *Sync) pushSessionBatch(
 		}
 		written[pw.batchIdx] = sessionWritten{write: w, messages: n}
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return nil, err
+	} else if superseded {
+		if err := s.releaseSessionClaims(ctx, claimedIDs, version); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("clickhouse batch write at push_version %d was superseded by a newer full push run", version)
+	}
 	if err := s.insertDependents(ctx, content, version); err != nil {
 		return nil, err
 	}
@@ -2766,6 +2832,18 @@ func (s *Sync) pushSessionBatch(
 			links = slices.DeleteFunc(links, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
 			published = slices.DeleteFunc(published, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
 		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return nil, err
+	} else if superseded {
+		retract := uniqueIDs(append(slices.Clone(ids), sessionIDs(sessionsOf(links))...))
+		if err := s.deleteSessionRowsAtVersion(ctx, retract, version); err != nil {
+			return nil, err
+		}
+		if err := s.releaseSessionClaims(ctx, slices.Concat(retract, claimedIDs), version); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("clickhouse batch write at push_version %d was superseded by a newer full push run", version)
 	}
 	// The usage_messages view never sees deletes, so a shorter republished
 	// session would leave its removed ordinals behind at the old version.
@@ -2852,6 +2930,18 @@ func (s *Sync) pushSessionBatch(
 		if err := s.hooks.beforeSnapshotInsert(sessionsOf(published)); err != nil {
 			return nil, err
 		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return nil, err
+	} else if superseded {
+		retract := uniqueIDs(slices.Concat(ids, sessionIDs(sessionsOf(links)), sessionIDs(sessionsOf(published))))
+		if err := s.deleteSessionRowsAtVersion(ctx, retract, version); err != nil {
+			return nil, err
+		}
+		if err := s.releaseSessionClaims(ctx, slices.Concat(retract, claimedIDs), version); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("clickhouse batch write at push_version %d was superseded by a newer full push run", version)
 	}
 	if err := s.insertUsageSessionSnapshots(ctx, published, publications, carries, version); err != nil {
 		return nil, err
@@ -3004,6 +3094,40 @@ func (s *Sync) pushSessionBatch(
 			if err := s.releaseSessionClaims(ctx, releaseIDs, version); err != nil {
 				return nil, err
 			}
+		}
+		if superseded, err := s.isRunSuperseded(ctx); err != nil {
+			return nil, err
+		} else if superseded {
+			// A newer same-archive full push run changed full_push_run (for
+			// example, narrowing the project filter and deleting excluded
+			// sessions) while this batch published. Retract any session still
+			// holding our exact version so an excluded session is never left
+			// readable, while leaving any newer same-archive or foreign
+			// publication untouched.
+			var runRetractIDs []string
+			for _, sess := range pubSessions {
+				pushedMachine := db.MirroredSessionMachine(sess, s.machine)
+				mirror, hasMirror := postMirror[sess.ID]
+				if hasMirror && isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
+					continue
+				}
+				sameArchiveNewer := (hasMirror && (mirror.sessionVersion > version || mirror.snapshotVersion > version ||
+					(mirror.claimArchiveID == s.archiveID && mirror.claimVersion > version))) ||
+					maxMsgVer[sess.ID] > version
+				if sameArchiveNewer {
+					continue
+				}
+				runRetractIDs = append(runRetractIDs, sess.ID)
+			}
+			if len(runRetractIDs) > 0 {
+				if err := s.retractSessionPublicationAtVersion(ctx, runRetractIDs, version); err != nil {
+					return nil, err
+				}
+			}
+			if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("clickhouse batch publication at push_version %d was superseded by a newer full push run", version)
 		}
 		if len(supersededIDs) > 0 {
 			id := supersededIDs[0]

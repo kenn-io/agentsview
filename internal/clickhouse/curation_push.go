@@ -195,22 +195,28 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	// per-table version floors for obsolete owned rows so clock rollbacks still
 	// remove ahead-of-clock stars or pins without advancing unrelated sessions'
 	// pin versions (which would block subsequent transcript appends).
-	if _, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version); err != nil {
+	incompleteVer, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version)
+	if err != nil {
 		return err
 	}
 	obsoleteStarMax, obsoletePinMax, err := s.obsoleteOwnedCurationVersions(ctx, snap)
 	if err != nil {
 		return err
 	}
-	baseVersion := max(newPushVersion(), version+1)
+	baseVersion := max(newPushVersion(), incompleteVer+1)
 	written, err := s.replaceCuration(ctx, snap, baseVersion, obsoleteStarMax, obsoletePinMax)
 	if err != nil {
 		return err
 	}
-	_, err = writeMetadataMonotonic(ctx, s.conn, map[string]string{
+	_, _, err = writeMetadataGuarded(ctx, s.conn, map[string]string{
 		key:      written,
 		localKey: localFP,
-	}, baseVersion+1)
+	}, baseVersion+1, metadataMatchGuard{
+		key:     key,
+		value:   "",
+		version: incompleteVer,
+		found:   true,
+	})
 	return err
 }
 
