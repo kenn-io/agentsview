@@ -94,10 +94,22 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	cleanStored := "---\ndate: 2026-09-15\nsignals_captured: 1\n---\n\n## Errors\n\n- `s1` / `Bash`: `exit status 1`\n"
 	assert.Equal(t, cleanStored, RedactMarkdownWithSignals(cleanStored, nil))
 
-	// A partial snapshot sharing a subject ID must not overwrite an unrelated bullet.
-	partialMD := "## Errors\n\n- `s1` / `Bash`: `exit status 1`\n- `s1` / `Bash`: `exit status 2`\n"
+	// A partial snapshot sharing a subject ID must not overwrite an unrelated bullet,
+	// even when the unrelated bullet ends with a literal ellipsis ("…").
+	partialMD := "## Errors\n\n- `s1` / `Bash`: `exit status 1`\n- `s1` / `Bash`: `exit status …`\n- `s1` / `Bash`: `exit status 2`\n"
 	partialSigs := []Signal{{Kind: KindError, SubjectID: "s1", ToolName: "Bash", Text: "exit status 2"}}
 	assert.Equal(t, partialMD, RedactMarkdownWithSignals(partialMD, partialSigs))
+
+	// A literal ellipsis diagnostic bullet before a flattened prefixed private key
+	// must not consume the private key's snapshot signal.
+	diagPartialMD := "## Diagnostics\n\n" +
+		"- `worker`: `web-1  | …` x1\n" +
+		"- `worker`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----` x1\n"
+	diagPartialSigs := []Signal{{Kind: KindDiagnostic, SubjectID: "diagnostic:2", SubjectKind: SubjectDiagnostic, Label: "worker", Text: prefixedPEM}}
+	diagGot := RedactMarkdownWithSignals(diagPartialMD, diagPartialSigs)
+	assert.Contains(t, diagGot, "- `worker`: `web-1  | …` x1\n")
+	assert.Contains(t, diagGot, "- `worker`: `web-1  | [redacted private key block]` x1\n")
+	assert.NotContains(t, diagGot, pemBody)
 }
 
 func TestCode(t *testing.T) {

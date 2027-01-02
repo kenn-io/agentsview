@@ -134,7 +134,7 @@ func redactMarkdownLineFromSnapshot(
 			}
 			oldSpan := line[len(prefix) : len(line)-len(suffix)]
 			oldInner, ok := unwrapCodeSpan(oldSpan)
-			if !ok || !spanMatchesRaw(oldInner, SanitizeDisplay(g.Message)) {
+			if !ok || !spanMatchesRaw(oldInner, KindDiagnostic, g.Message) {
 				continue
 			}
 			indices[KindDiagnostic] = j + 1
@@ -199,7 +199,7 @@ func redactMarkdownLineFromSnapshot(
 		}
 		spanStart := searchFrom + rel + len(sep)
 		oldInner, ok := unwrapCodeSpan(line[spanStart:])
-		if !ok || !spanMatchesRaw(oldInner, SanitizeDisplay(raw)) {
+		if !ok || !spanMatchesRaw(oldInner, sig.Kind, raw) {
 			continue
 		}
 		indices[kind] = j + 1
@@ -232,57 +232,17 @@ func unwrapCodeSpan(span string) (string, bool) {
 }
 
 // spanMatchesRaw reports whether oldInner (the stored Markdown code span text)
-// could have been produced from rawSanitized (SanitizeDisplay of the snapshot's
-// unmasked signal text) with zero or more earlier secret redactions.
-func spanMatchesRaw(oldInner, rawSanitized string) bool {
+// matches the snapshot signal's raw text before or after redaction.
+func spanMatchesRaw(oldInner string, kind Kind, raw string) bool {
+	rawSanitized := SanitizeDisplay(raw)
 	if oldInner == rawSanitized {
 		return true
 	}
-	parts := splitRedactionPlaceholders(oldInner)
-	if len(parts) <= 1 {
-		return false
+	if secrets.Redact(oldInner) == secrets.Redact(rawSanitized) {
+		return true
 	}
-	if parts[0] != "" && !strings.HasPrefix(rawSanitized, parts[0]) {
-		return false
-	}
-	pos := len(parts[0])
-	for _, mid := range parts[1 : len(parts)-1] {
-		if mid == "" {
-			continue
-		}
-		rel := strings.Index(rawSanitized[pos:], mid)
-		if rel < 0 {
-			return false
-		}
-		pos += rel + len(mid)
-	}
-	last := parts[len(parts)-1]
-	return last == "" || strings.HasSuffix(rawSanitized[pos:], last)
-}
-
-func splitRedactionPlaceholders(s string) []string {
-	var parts []string
-	start := 0
-	for i := 0; i < len(s); {
-		switch {
-		case strings.HasPrefix(s[i:], "[redacted private key block]"):
-			parts = append(parts, s[start:i])
-			i += len("[redacted private key block]")
-			start = i
-		case strings.HasPrefix(s[i:], "••••"):
-			parts = append(parts, s[start:i])
-			i += len("••••")
-			start = i
-		case strings.HasPrefix(s[i:], "…"):
-			parts = append(parts, s[start:i])
-			i += len("…")
-			start = i
-		default:
-			i++
-		}
-	}
-	parts = append(parts, s[start:])
-	return parts
+	return oldInner == SanitizeDisplay(secrets.Redact(raw)) ||
+		oldInner == SanitizeDisplay(RedactText(kind, raw))
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the
