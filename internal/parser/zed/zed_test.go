@@ -445,6 +445,7 @@ func TestZedRejectsDamagedToolCallAndResultIDs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			require.Error(t, validateZedToolIDs(tc.payload))
 			dbPath := createZedThreadsDB(t, []zedTestThread{{
 				id:        "usage-collision",
