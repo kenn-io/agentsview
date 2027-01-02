@@ -877,11 +877,13 @@ func writeReplicaServeRuntimeRecord(name string, rt *daemonctl.ServeRuntime) boo
 func resolvePushProjects(
 	target storage.ConfiguredReplica, cfg ReplicaPushConfig,
 ) (projects, exclude []string, err error) {
-	if cfg.ProjectsFlag != "" && cfg.ExcludeProjects != "" {
+	overrideProjects := cli.SplitProjectList(cfg.ProjectsFlag)
+	overrideExclude := cli.SplitProjectList(cfg.ExcludeProjects)
+	if len(overrideProjects) > 0 && len(overrideExclude) > 0 {
 		return nil, nil, errors.New("--projects and --exclude-projects are mutually exclusive")
 	}
 	if cfg.AllProjects &&
-		(cfg.ProjectsFlag != "" || cfg.ExcludeProjects != "") {
+		(len(overrideProjects) > 0 || len(overrideExclude) > 0) {
 		return nil, nil, errors.New("--all-projects cannot be combined with " +
 			"--projects or --exclude-projects",
 		)
@@ -892,12 +894,12 @@ func resolvePushProjects(
 		projects = nil
 		exclude = nil
 	}
-	if cfg.ProjectsFlag != "" {
-		projects = cli.SplitProjectList(cfg.ProjectsFlag)
+	if len(overrideProjects) > 0 {
+		projects = overrideProjects
 		exclude = nil
 	}
-	if cfg.ExcludeProjects != "" {
-		exclude = cli.SplitProjectList(cfg.ExcludeProjects)
+	if len(overrideExclude) > 0 {
+		exclude = overrideExclude
 		projects = nil
 	}
 	if err := storage.ValidateProjectFilters(projects, exclude); err != nil {

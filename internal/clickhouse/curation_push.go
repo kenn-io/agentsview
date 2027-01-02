@@ -269,31 +269,24 @@ func (s *Sync) replaceCuration(
 	if err != nil {
 		return "", err
 	}
-	for _, table := range []string{"starred_sessions", "pinned_messages"} {
-		if _, err := s.conn.ExecContext(ctx,
-			"DELETE FROM "+table+" WHERE push_version < ? AND session_id IN "+
-				"(SELECT id FROM sessions FINAL WHERE source_archive_id = ?)",
-			version, s.archiveID); err != nil {
-			return "", fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
-		}
-	}
-	// Also clear older stars and pins on legacy unowned sessions (empty
-	// source_archive_id) and unlanded claimed/snapshotted sessions owned by
-	// this archive so unstarring or unpinning them takes effect immediately.
-	if err := s.deleteOlderExtraOwnedCuration(ctx, version); err != nil {
+	// Clear older stars and pins only for sessions effectively owned by this
+	// archive under the full (sessions, usage_session_snapshots, claims)
+	// precedence so a newer competing claim or snapshot from another archive
+	// never loses its stars or pins before its sessions row lands.
+	if err := s.deleteOlderOwnedCuration(ctx, version); err != nil {
 		return "", err
 	}
 	return fingerprint, nil
 }
 
-func (s *Sync) deleteOlderExtraOwnedCuration(ctx context.Context, version uint64) error {
+func (s *Sync) deleteOlderOwnedCuration(ctx context.Context, version uint64) error {
 	rows, err := s.conn.QueryContext(ctx,
 		"SELECT DISTINCT session_id FROM ("+
 			"SELECT session_id FROM starred_sessions FINAL WHERE push_version < ? "+
 			"UNION ALL "+
 			"SELECT session_id FROM pinned_messages FINAL WHERE push_version < ?"+
 			") WHERE session_id IN ("+
-			"SELECT id FROM sessions FINAL WHERE source_archive_id = '' "+
+			"SELECT id FROM sessions FINAL WHERE source_archive_id = ? OR source_archive_id = '' "+
 			"UNION ALL "+
 			"SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE source_archive_id = ? "+
 			"UNION ALL "+
@@ -301,16 +294,16 @@ func (s *Sync) deleteOlderExtraOwnedCuration(ctx context.Context, version uint64
 			"FROM sync_metadata FINAL "+
 			"WHERE startsWith(key, ?) AND value != '' AND splitByChar('\\t', value)[1] = ?"+
 			")",
-		version, version, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
+		version, version, s.archiveID, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
 	if err != nil {
-		return fmt.Errorf("listing older legacy or claimed clickhouse curation sessions: %w", err)
+		return fmt.Errorf("listing older owned clickhouse curation sessions: %w", err)
 	}
 	defer rows.Close()
 	var candidates []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return fmt.Errorf("scanning older legacy or claimed clickhouse curation session: %w", err)
+			return fmt.Errorf("scanning older owned clickhouse curation session: %w", err)
 		}
 		candidates = append(candidates, id)
 	}
@@ -331,7 +324,7 @@ func (s *Sync) deleteOlderExtraOwnedCuration(ctx context.Context, version uint64
 			remove = append(remove, id)
 		}
 	}
-	for batch := range idBatches(remove) {
+	for batch := range guardedIDBatches(remove, 3, len(sessionClaimKeyPrefix)+16) {
 		placeholders, idArgs := inArgs(batch)
 		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
 		deleteArgs := slices.Concat(
@@ -343,7 +336,7 @@ func (s *Sync) deleteOlderExtraOwnedCuration(ctx context.Context, version uint64
 			foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
 		for _, table := range []string{"starred_sessions", "pinned_messages"} {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+where, deleteArgs...); err != nil {
-				return fmt.Errorf("deleting older legacy clickhouse %s rows: %w", table, err)
+				return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 			}
 		}
 	}

@@ -1156,6 +1156,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.Writer().ExecContext(ctx, SessionPRLinksTriggersSQL)
 	}
 	if err == nil {
+		_, err = d.Writer().ExecContext(ctx, sessionDeletionJournalTriggerSQL)
+	}
+	if err == nil {
 		_, err = d.Writer().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
 	}
 	if err == nil {
@@ -2996,6 +2999,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN spawn_linked INTEGER NOT NULL DEFAULT 0;" +
 				" UPDATE sessions SET spawn_linked = 1 WHERE " + legacySpawnLinkedSQL,
 		},
+		{
+			"session_deletion_changes", "machine",
+			"ALTER TABLE session_deletion_changes ADD COLUMN machine TEXT NOT NULL DEFAULT ''",
+		},
 	}
 }
 
@@ -3245,6 +3252,9 @@ func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	}
 	if _, err := tx.ExecContext(ctx, usageGenerationSchemaSQL); err != nil {
 		return fmt.Errorf("installing usage generation triggers: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, sessionDeletionJournalTriggerSQL); err != nil {
+		return fmt.Errorf("installing deletion journal triggers: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, sessionClassificationJournalTriggerSQL); err != nil {
 		return fmt.Errorf("installing classification journal trigger: %w", err)

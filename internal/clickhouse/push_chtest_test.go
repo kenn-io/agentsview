@@ -688,10 +688,16 @@ func TestPushPreservesSessionOwnedByAnotherArchive(t *testing.T) {
 
 	// An idle change-triggered push must converge instead of rewriting curation
 	// forever when a local star points at a foreign-owned session.
+	idleStart := mirrorClock(t, conn)
 	idle, err := syncOld.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
 	assert.Zero(t, idle.SessionsPushed)
 	assert.Zero(t, idle.SkippedConflicts, "idle push converges and skips mirror work")
+	assert.Zero(t, mirrorQueriesSince(t, conn, idleStart, "query_kind != 'Select'"),
+		"idle watch push must not write to ClickHouse when local star points at foreign session")
+	assert.Zero(t, mirrorQueriesSince(t, conn, idleStart,
+		"has(tables, currentDatabase() || '.sessions') AND query NOT ILIKE '%MAX(data_version)%'"),
+		"idle watch push must not read session rows beyond data version check")
 
 	resOldFull, err := syncOld.Push(ctx, true, nil)
 	require.NoError(t, err)
@@ -787,13 +793,23 @@ func TestCurationCleanupRespectsFinalSessionOwner(t *testing.T) {
 	t.Cleanup(func() { _, _ = conn.ExecContext(context.Background(), "SYSTEM START MERGES sessions") })
 
 	// Hand fixtureAlphaID to another archive at a higher push_version without
-	// merging away archive A's superseded row, and star it for the new owner.
+	// merging away archive A's superseded row, and give the new owner's star a
+	// version strictly above A's existing star (and below A's upcoming refresh).
+	_, err = localA.StarSession(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	_, err = syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	var origStarVer uint64
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT push_version FROM starred_sessions FINAL WHERE session_id = ?", fixtureAlphaID).Scan(&origStarVer))
+	foreignStarVer := origStarVer + 1
+
 	_, err = conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
 			'archive-new-owner' AS source_archive_id, 'new-host' AS machine, push_version + 10 AS push_version)
 		FROM (SELECT * FROM sessions WHERE id = ?)`, fixtureAlphaID)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(ctx, `INSERT INTO starred_sessions (session_id, created_at, push_version)
-		VALUES (?, now64(3), 1)`, fixtureAlphaID)
+		VALUES (?, now64(3), ?)`, fixtureAlphaID, foreignStarVer)
 	require.NoError(t, err)
 
 	// Trigger a curation refresh on archive A by starring its own beta session.
@@ -802,8 +818,11 @@ func TestCurationCleanupRespectsFinalSessionOwner(t *testing.T) {
 	_, err = syncA.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
-		"superseded session ownership row must not let old owner delete new owner's star")
+	var survivingStarVer uint64
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT push_version FROM starred_sessions FINAL WHERE session_id = ?", fixtureAlphaID).Scan(&survivingStarVer))
+	assert.Equal(t, foreignStarVer, survivingStarVer,
+		"superseded session ownership row must not let old owner delete or overwrite new owner's star")
 	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID))
 }
 
@@ -901,10 +920,16 @@ func TestCurationRestoresStarWhenForeignSessionBecomesOwned(t *testing.T) {
 		"archive A must not star archive B's session")
 
 	// While B still owns fixtureAlphaID, an idle watch push on A stays idle.
+	idleStart := mirrorClock(t, conn)
 	idle, err := syncA.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
 	assert.Zero(t, idle.SessionsPushed)
 	assert.Zero(t, idle.SkippedConflicts)
+	assert.Zero(t, mirrorQueriesSince(t, conn, idleStart, "query_kind != 'Select'"),
+		"idle watch push must not write when locally starred session is foreign-owned")
+	assert.Zero(t, mirrorQueriesSince(t, conn, idleStart,
+		"has(tables, currentDatabase() || '.sessions') AND query NOT ILIKE '%MAX(data_version)%'"),
+		"idle watch push must not query sessions beyond data version check")
 
 	// Archive B removes its copy from the mirror.
 	require.NoError(t, localB.DeleteSession(ctx, fixtureAlphaID))
@@ -1179,12 +1204,15 @@ func TestDeleteMirrorSessionsGuardsConcurrentOwnershipTransfer(t *testing.T) {
 		},
 	}
 
-	// Hard-delete fixtureAlphaID on A and run incremental push.
+	// Hard-delete fixtureAlphaID on A (cascades to fixtureChildID) and run incremental push.
 	require.NoError(t, localA.SoftDeleteSession(ctx, fixtureAlphaID))
-	_, err = localA.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
+	deletedLocal, err := localA.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
 	require.NoError(t, err)
-	_, err = syncA.Push(ctx, false, nil)
+	require.EqualValues(t, 2, deletedLocal)
+	res, err := syncA.Push(ctx, false, nil)
 	require.NoError(t, err)
+	assert.Equal(t, 1, res.DeletedStale, "only the non-transferred child session must be counted as deleted; preserved foreign session must not be counted")
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureChildID))
 
 	var owner string
 	require.NoError(t, conn.QueryRowContext(ctx,
@@ -2131,11 +2159,18 @@ func TestWatchPushStaysIdleAfterForeignArchiveDeletesLocallyStarredSession(t *te
 		syncB.archiveKey(curationFingerprintKeyBase)).Scan(&beforeVer))
 
 	// Both consecutive unchanged periodic pushes and watch pushes
-	// (SkipIfUnchanged) must leave curation metadata untouched.
+	// (SkipIfUnchanged) must leave curation metadata untouched, and the watch
+	// push must issue zero writes and zero session reads beyond MAX(data_version).
 	_, err = syncB.Push(ctx, false, nil)
 	require.NoError(t, err)
+	watchStart := mirrorClock(t, conn)
 	_, err = syncB.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
+	assert.Zero(t, mirrorQueriesSince(t, conn, watchStart, "query_kind != 'Select'"),
+		"idle watch push must perform no writes for absent starred session")
+	assert.Zero(t, mirrorQueriesSince(t, conn, watchStart,
+		"has(tables, currentDatabase() || '.sessions') AND query NOT ILIKE '%MAX(data_version)%'"),
+		"idle watch push must not read session rows beyond data version check")
 	var afterVer uint64
 	require.NoError(t, conn.QueryRowContext(ctx,
 		"SELECT push_version FROM sync_metadata FINAL WHERE key = ?",
@@ -2274,4 +2309,260 @@ func TestPushCompetingClaimAndStaleSessionPrecedence(t *testing.T) {
 		assert.Equal(t, []string{"0:b-0", "1:b-1"}, got,
 			"winner's deleteVanishedRows must remove stale loser ordinal 2 and leave only winner's messages")
 	})
+}
+
+func TestCurationCleanupPreservesForeignClaimAndSnapshotOwner(t *testing.T) {
+	t.Parallel()
+	for _, evidence := range []string{"claim", "usage_snapshot"} {
+		t.Run(evidence, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			localA, target := seedFixture(t)
+			syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+			_, err := syncA.Push(ctx, false, nil)
+			require.NoError(t, err)
+
+			conn := chtest.Open(t, target.URL, target.Database)
+			const foreignArchive = "archive-transfer-b"
+			vTransfer := newPushVersion()
+			if evidence == "claim" {
+				_, err = conn.ExecContext(ctx,
+					"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, ?, ?)",
+					sessionClaimKey(fixtureAlphaID), encodeSessionClaim(foreignArchive, "host-b"), vTransfer)
+				require.NoError(t, err)
+			} else {
+				_, err = conn.ExecContext(ctx,
+					"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, ?)",
+					fixtureAlphaID, foreignArchive, vTransfer)
+				require.NoError(t, err)
+			}
+			// Foreign archive B writes its star and pin before its sessions row lands.
+			_, err = conn.ExecContext(ctx,
+				"INSERT INTO starred_sessions (session_id, created_at, push_version) VALUES (?, now64(3), ?)",
+				fixtureAlphaID, vTransfer)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(ctx,
+				"INSERT INTO pinned_messages (id, session_id, message_id, ordinal, note, created_at, push_version) VALUES (999, ?, 1, 0, 'b-note', now64(3), ?)",
+				fixtureAlphaID, vTransfer)
+			require.NoError(t, err)
+
+			// Archive A refreshes its own curation by starring beta.
+			_, err = localA.StarSession(ctx, fixtureBetaID)
+			require.NoError(t, err)
+			_, err = syncA.Push(ctx, false, nil)
+			require.NoError(t, err)
+
+			var starVer, pinVer uint64
+			require.NoError(t, conn.QueryRowContext(ctx,
+				"SELECT push_version FROM starred_sessions FINAL WHERE session_id = ?", fixtureAlphaID).Scan(&starVer))
+			assert.Equal(t, vTransfer, starVer, "archive A curation refresh must preserve archive B's star")
+			require.NoError(t, conn.QueryRowContext(ctx,
+				"SELECT push_version FROM pinned_messages FINAL WHERE session_id = ? AND id = 999", fixtureAlphaID).Scan(&pinVer))
+			assert.Equal(t, vTransfer, pinVer, "archive A curation refresh must preserve archive B's pin")
+		})
+	}
+}
+
+func TestDeleteMirrorSessionsInterruptedTransferLeavesNoOrphanedSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	_, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	localB := seedFixtureArchive(t)
+	_, err = localB.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-interrupted-transfer-b", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	syncB, err := New(ctx, target, localB, "host-b", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncB.Close() })
+
+	// Archive B wrote a higher-version usage snapshot during an interrupted
+	// transfer (with no active write claim), while archive A's older sessions
+	// row still exists.
+	conn := chtest.Open(t, target.URL, target.Database)
+	vSnap := newPushVersion()
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, ?)",
+		fixtureAlphaID, syncB.archiveID, vSnap)
+	require.NoError(t, err)
+
+	// Hard-delete fixtureAlphaID on archive B and push.
+	require.NoError(t, localB.DeleteSession(ctx, fixtureAlphaID))
+	res, err := syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.DeletedStale)
+
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+		"deleteMirrorSessions must remove superseded foreign sessions row instead of leaving a session with zero messages")
+	assert.Zero(t, chtest.Count(t, conn, usageSessionSnapshotTable, "id = ?", fixtureAlphaID))
+	assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+}
+
+func TestGuardedOperationsRespectDefaultMaxQuerySizeWith500CodexIDs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	require.NoError(t, s.EnsureSchema(ctx))
+
+	const n = 500
+	candidates := make([]db.Session, n)
+	ids := make([]string, n)
+	keptThrough := make(map[string]int, n)
+	for i := range n {
+		id := fmt.Sprintf("codex:rollout-2026-01-10T10-00-00-0195a1b2-c3d4-7e8f-9a0b-%012d", i)
+		ids[i] = id
+		candidates[i] = db.Session{ID: id, Machine: fixtureMachine}
+		keptThrough[id] = 1
+	}
+
+	v1 := newPushVersion()
+	claimed, err := s.claimSessions(ctx, candidates, v1)
+	require.NoError(t, err, "claiming 500 Codex session IDs must stay within ClickHouse's 256 KiB default max_query_size")
+	require.Len(t, claimed, n)
+
+	// Seed one stale message row per session so deleteVanishedRows runs the
+	// guarded DELETE (not just the SELECT preflight) across all 500 IDs.
+	conn := chtest.Open(t, target.URL, target.Database)
+	rows := make([][]any, n)
+	for i, id := range ids {
+		rows[i] = messageRow(fixtureMessage(id, 5, "assistant", "stale", "2026-01-10T10:00:00.000Z"), v1)
+	}
+	require.NoError(t, insertRows(ctx, conn, "messages", rows))
+
+	v2 := newPushVersion()
+	require.NoError(t, s.deleteVanishedRows(ctx, ids, []string{"messages"}, keptThrough, v2),
+		"deleteVanishedRows for 500 Codex session IDs must stay within ClickHouse's 256 KiB default max_query_size")
+	assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", ids[0]))
+	assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", ids[n-1]))
+
+	deleted, err := s.deleteMirrorSessions(ctx, ids)
+	require.NoError(t, err, "deleteMirrorSessions for 500 Codex session IDs must stay within ClickHouse's 256 KiB default max_query_size")
+	assert.Equal(t, n, deleted)
+}
+
+func TestHardDeleteLegacyImportedSessionRemovesUnownedMirrorRow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	started := "2026-01-12T00:00:00.000Z"
+	const (
+		importedIncID  = "sess-legacy-imported-inc"
+		importedFullID = "sess-legacy-imported-full"
+		foreignID      = "sess-legacy-other-foreign"
+	)
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
+		{
+			Session: db.Session{
+				ID: importedIncID, Project: "alpha", Machine: "imported-workstation", Agent: "claude",
+				StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages:        []db.Message{fixtureMessage(importedIncID, 0, "user", "hi", started)},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		},
+		{
+			Session: db.Session{
+				ID: importedFullID, Project: "alpha", Machine: "imported-workstation", Agent: "claude",
+				StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages:        []db.Message{fixtureMessage(importedFullID, 0, "user", "hi2", started)},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		},
+	})
+	require.NoError(t, err)
+
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	// Rewrite the two imported sessions as legacy unowned mirror rows (empty
+	// source_archive_id) and insert a genuinely foreign unowned session.
+	conn := chtest.Open(t, target.URL, target.Database)
+	for _, id := range []string{importedIncID, importedFullID} {
+		_, err = conn.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? SETTINGS lightweight_deletes_sync = 2", id)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, "DELETE FROM "+usageSessionSnapshotTable+" WHERE id = ? SETTINGS lightweight_deletes_sync = 2", id)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'imported-workstation', 'claude', 1, 1, '', ?)",
+			id, newPushVersion())
+		require.NoError(t, err)
+	}
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'other-foreign-host', 'claude', 1, 1, '', ?)",
+		foreignID, newPushVersion())
+	require.NoError(t, err)
+
+	// Hard-delete importedIncID and run incremental push: durable tombstone
+	// machine lets classifyResidentSessions recognize ownership and delete it.
+	require.NoError(t, local.DeleteSession(ctx, importedIncID))
+	resInc, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resInc.DeletedStale)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", importedIncID))
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", foreignID),
+		"genuinely foreign legacy row must stay protected")
+
+	// Hard-delete importedFullID and reset the pusher's unowned-prune flag +
+	// run full push (simulating a fresh pusher / cursor reset).
+	require.NoError(t, local.DeleteSession(ctx, importedFullID))
+	sFull := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = sFull.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", importedFullID),
+		"full push must also remove hard-deleted imported legacy sessions")
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", foreignID),
+		"genuinely foreign legacy row must stay protected on full push")
+}
+
+func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	require.NoError(t, s.EnsureSchema(ctx))
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	futureVer := uint64(time.Now().Add(time.Hour).UnixNano())
+	// Seed an empty retirement tombstone ahead of the current clock with no
+	// active foreign owner on fixtureAlphaID.
+	_, err := conn.ExecContext(ctx,
+		"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, '', ?)",
+		sessionClaimKey(fixtureAlphaID), futureVer)
+	require.NoError(t, err)
+
+	// Direct claimSessions with an older version must return a retryable error
+	// rather than treating the suppressed claim as a foreign conflict.
+	_, err = s.claimSessions(ctx, []db.Session{{ID: fixtureAlphaID, Machine: fixtureMachine}}, futureVer-10)
+	require.Error(t, err)
+
+	// End-to-end Push must count an error (not SkippedConflicts) and hold back
+	// progress so fixtureAlphaID is not permanently skipped.
+	res, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, res.SkippedConflicts)
+	assert.Equal(t, 1, res.Errors)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+
+	// When a genuine foreign owner DOES own the session alongside a higher
+	// retirement tombstone, claimSessions must classify it as a foreign
+	// conflict (no error, not claimed).
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'host-b', 'claude', 1, 1, 'archive-other', ?)",
+		fixtureBetaID, futureVer)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sync_metadata (key, value, push_version) VALUES (?, '', ?)",
+		sessionClaimKey(fixtureBetaID), futureVer)
+	require.NoError(t, err)
+
+	claimed, err := s.claimSessions(ctx, []db.Session{{ID: fixtureBetaID, Machine: fixtureMachine}}, futureVer-10)
+	require.NoError(t, err)
+	assert.False(t, claimed[fixtureBetaID])
 }
