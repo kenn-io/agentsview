@@ -271,3 +271,18 @@ func TestAppendDeduplicatesCollidingDamagedPayloadKeys(t *testing.T) {
 	assert.True(t, got[0].Data.IsValid())
 	assert.Contains(t, string(got[0].Data), `"id":"i1"`)
 }
+
+func TestAppendRejectsDuplicatePayloadIDKeys(t *testing.T) {
+	path := mirrorPath(t)
+	valid := rec(KindItem, `{"id":"item-a","text":"Legit A"}`)
+	afterA := appendOK(t, path, 0, valid).Offset
+
+	dup := rec(KindItem, `{"id":"item-b","id":"item-a","text":"Secret B"}`)
+	_, err := Append(path, afterA, []Record{dup})
+	require.Error(t, err)
+
+	got := readOK(t, path)
+	require.Len(t, got, 1)
+	assert.Contains(t, string(got[0].Data), `"text":"Legit A"`)
+	assert.NotContains(t, string(got[0].Data), "Secret B")
+}

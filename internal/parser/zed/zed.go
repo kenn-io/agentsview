@@ -498,11 +498,20 @@ func walkZedToolIDs(dec *jsontext.Decoder, mode zedIDWalkMode) error {
 		if _, err := dec.ReadToken(); err != nil {
 			return err
 		}
+		seen := make(map[string]struct{})
 		for dec.PeekKind() != '}' {
 			rawKey, err := dec.ReadValue()
 			if err != nil {
 				return err
 			}
+			preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+			if !ok {
+				return errors.New("invalid zed object key")
+			}
+			if _, dup := seen[preserved]; dup {
+				return fmt.Errorf("duplicate zed object key %q", preserved)
+			}
+			seen[preserved] = struct{}{}
 			if mode == zedIDWalkToolResults && !rawKey.IsValid() {
 				return jsonutil.ErrInvalidStrictString
 			}

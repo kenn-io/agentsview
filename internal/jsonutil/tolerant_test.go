@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,4 +114,60 @@ func TestStrictStringAndSanitizeRawJSON(t *testing.T) {
 	require.NoError(t, Canonicalize(&canonical))
 	assert.True(t, canonical.IsValid())
 	assert.Equal(t, "{\"a\":{\"\ufffd\":2},\"b\":1}", string(canonical))
+}
+
+func TestRejectsGenuineDuplicateKeysWhileDeduplicatingCollidingDamagedKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "duplicate_valid_key", raw: `{"id":"B","id":"A"}`},
+		{name: "duplicate_escaped_valid_key", raw: `{"id":"B","\u0069d":"A"}`},
+		{name: "duplicate_identical_surrogate_key", raw: `{"\ud83d":1,"\ud83d":2}`},
+		{name: "duplicate_valid_with_colliding_damaged_sibling", raw: `{"meta":{"\ud83d":1,"\ud83e":2},"id":"B","id":"A"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := []byte(tc.raw)
+
+			var dst struct {
+				ID StrictString `json:"id"`
+			}
+			require.Error(t, Unmarshal(raw, &dst))
+			require.Error(t, UnmarshalRead(bytes.NewReader(raw), &dst))
+			require.Error(t, UnmarshalDecode(NewDecoder(bytes.NewReader(raw)), &dst))
+			assert.False(t, IsValid(raw))
+
+			_, err := Marshal(jsontext.Value(raw))
+			require.Error(t, err)
+			_, err = Marshal(struct {
+				Data jsontext.Value `json:"data"`
+			}{Data: jsontext.Value(raw)})
+			require.Error(t, err)
+
+			var writeBuf bytes.Buffer
+			require.Error(t, MarshalWrite(&writeBuf, struct {
+				Data jsontext.Value `json:"data"`
+			}{Data: jsontext.Value(raw)}))
+
+			c := jsontext.Value(slices.Clone(raw))
+			require.Error(t, Canonicalize(&c))
+		})
+	}
+
+	// Colliding distinct damaged sibling keys still succeed when identifiers
+	// are valid, and still fail StrictString when an identifier is damaged.
+	var okDst struct {
+		ID StrictString `json:"id"`
+	}
+	require.NoError(t, Unmarshal([]byte(`{"meta":{"\ud83d":1,"\ud83e":2},"id":"ok-1"}`), &okDst))
+	assert.Equal(t, StrictString("ok-1"), okDst.ID)
+
+	var badDst struct {
+		ID StrictString `json:"id"`
+	}
+	err := Unmarshal([]byte(`{"meta":{"\ud83d":1,"\ud83e":2},"id":"bad-\ud83d"}`), &badDst)
+	require.ErrorIs(t, err, ErrInvalidStrictString)
 }

@@ -995,3 +995,51 @@ func TestProcessS3ClaudeDamagedSecondBlockKeepsFirstSidecarWithoutMisattribution
 		})
 	}
 }
+
+func TestProcessS3ClaudeRejectsDuplicateToolUseID(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	path := "s3://bucket/laptop/raw/claude/test-proj/parent-dup.jsonl"
+	firstSidecarURI := "s3://bucket/laptop/raw/claude/test-proj/parent-dup/tool-results/first.txt"
+	secondSidecarURI := "s3://bucket/laptop/raw/claude/test-proj/parent-dup/tool-results/second.txt"
+	firstLocalPath := "/tmp/projects/test-proj/parent-dup/tool-results/first.txt"
+	secondLocalPath := "/tmp/projects/test-proj/parent-dup/tool-results/second.txt"
+	content := strings.Join([]string{
+		`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","sessionId":"parent-dup","message":{"content":"run both"},"cwd":"/tmp/project"}`,
+		`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"parent-dup","message":{"content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"one"}},{"type":"tool_use","id":"call-2","name":"Bash","input":{"command":"two"}}]}}`,
+		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"parent-dup","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","tool_use_id":"call-2","content":"<persisted-output>\nOutput too large. Full output saved to: ` + firstLocalPath + `\n</persisted-output>","is_error":false},{"type":"tool_result","tool_use_id":"call-2","content":"<persisted-output>\nOutput too large. Full output saved to: ` + secondLocalPath + `\n</persisted-output>","is_error":false}]}}`,
+	}, "\n")
+
+	oldFetch := FetchS3Object
+	t.Cleanup(func() { FetchS3Object = oldFetch })
+	FetchS3Object = func(got string) (io.ReadCloser, error) {
+		switch got {
+		case path:
+			return io.NopCloser(strings.NewReader(content)), nil
+		case firstSidecarURI:
+			return io.NopCloser(strings.NewReader("first-s3-payload")), nil
+		case secondSidecarURI:
+			return io.NopCloser(strings.NewReader("second-s3-payload")), nil
+		default:
+			return nil, errors.New("unexpected s3 fetch: " + got)
+		}
+	}
+
+	e := &Processor{Writer: &sessionwrite.Writer{DB: database, Machine: "central"}}
+	res := e.Process(t.Context(), parser.DiscoveredFile{
+		Agent:       parser.AgentClaude,
+		Path:        path,
+		Project:     "test-proj",
+		Machine:     "laptop",
+		SourceSize:  int64(len(content)),
+		SourceMtime: time.Date(2026, 6, 24, 12, 16, 0, 0, time.UTC).UnixNano(),
+	})
+	require.NoError(t, res.Err)
+	require.Len(t, res.Results, 1)
+
+	for _, msg := range res.Results[0].Messages {
+		for _, tr := range msg.ToolResults {
+			assert.NotContains(t, tr.DecodedContent(), "first-s3-payload")
+			assert.NotContains(t, tr.DecodedContent(), "second-s3-payload")
+		}
+	}
+}

@@ -859,12 +859,24 @@ func forEachWindsurfRecordFromReader(
 	}
 	var session vscode.VSCodeCopilotSession
 	hasRequests := false
+	seen := make(map[string]struct{})
 	for dec.PeekKind() != jsontext.KindEndObject {
-		nameToken, err := dec.ReadToken()
+		rawKey, err := dec.ReadValue()
 		if err != nil {
 			return err
 		}
-		name := nameToken.String()
+		preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+		if !ok {
+			return errors.New("parse windsurf chatdata: invalid key")
+		}
+		if _, dup := seen[preserved]; dup {
+			return fmt.Errorf("parse windsurf chatdata: duplicate member %q", preserved)
+		}
+		seen[preserved] = struct{}{}
+		var name string
+		if err := jsonutil.Unmarshal(rawKey, &name); err != nil {
+			return err
+		}
 		switch name {
 		case "version":
 			err = jsonutil.UnmarshalDecode(dec, &session.Version)

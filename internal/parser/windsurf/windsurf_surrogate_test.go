@@ -100,4 +100,30 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		require.NoError(t, WriteWindsurfSessionJSON(t.Context(), &exported, dbPath, "tab-clean"))
 		assert.Contains(t, exported.String(), "Clean reply")
 	})
+
+	t.Run("duplicate_tab_id_rejected_before_legitimate_tab", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		wsDir := filepath.Join(root, "workspaceStorage", "ws1")
+		require.NoError(t, os.MkdirAll(wsDir, 0o755))
+		dbPath := filepath.Join(wsDir, WindsurfStateDBName)
+		db, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		_, err = db.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+		require.NoError(t, err)
+		chatVal := `{"tabs":[` +
+			`{"tabId":"tab-b","tabId":"tab-a","bubbles":[{"type":"user","text":"Secret B"},{"type":"assistant","text":"Reply B"}]},` +
+			`{"tabId":"tab-a","bubbles":[{"type":"user","text":"Legit A"},{"type":"assistant","text":"Reply A"}]}` +
+			`]}`
+		_, err = db.ExecContext(t.Context(), `INSERT INTO ItemTable (key, value) VALUES (?, ?)`, windsurfChatDataKeys[0], chatVal)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+
+		var exported bytes.Buffer
+		err = WriteWindsurfSessionJSON(t.Context(), &exported, dbPath, "tab-a")
+		require.Error(t, err)
+		assert.NotContains(t, exported.String(), "Secret B")
+		assert.NotContains(t, exported.String(), "Reply B")
+	})
 }

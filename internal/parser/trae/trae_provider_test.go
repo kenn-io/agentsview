@@ -259,6 +259,23 @@ func TestTraeWorkspaceChangedPathAndRawExport(t *testing.T) {
 	assert.Contains(t, exported.String(), `"sessionId":"session-1"`)
 }
 
+func TestTraeRejectsDuplicateSessionIDBeforeLegitimateSession(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
+	rawStore := `{"list":[` +
+		`{"sessionId":"session-b","sessionId":"session-a","createdAt":1715340600000,"updatedAt":1715340605000,"messages":[{"role":"user","content":"Secret B","timestamp":1715340600000},{"role":"assistant","content":"Reply B","timestamp":1715340605000}]},` +
+		`{"sessionId":"session-a","createdAt":1715340700000,"updatedAt":1715340705000,"messages":[{"role":"user","content":"Legit A","timestamp":1715340700000},{"role":"assistant","content":"Reply A","timestamp":1715340705000}]}` +
+		`]}`
+	writeTraeDB(t, path, rawStore, "memento/unrelated-chat-storage")
+
+	var exported bytes.Buffer
+	err := WriteTraeSessionJSON(t.Context(), &exported, path, "session-a")
+	require.Error(t, err)
+	assert.NotContains(t, exported.String(), "Secret B")
+	assert.NotContains(t, exported.String(), "Reply B")
+}
+
 func TestTraeUnsupportedKeyNegativeSpace(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

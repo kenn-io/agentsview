@@ -63,6 +63,16 @@ func SanitizeRawJSON(raw jsontext.Value) string {
 	return strings.TrimSpace(string(raw))
 }
 
+var errDuplicateObjectKey = errors.New("duplicate object member name")
+
+func decodeTolerantStringToken(raw jsontext.Value) (string, error) {
+	var s string
+	if err := json.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
 func sanitizeRawJSONTokens(raw []byte) (string, bool) {
 	dec := jsontext.NewDecoder(
 		bytes.NewReader(raw),
@@ -96,12 +106,24 @@ func copySanitizedJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error 
 		}
 		members := make([]member, 0)
 		index := make(map[string]int)
+		seenPreserved := make(map[string]struct{})
 		for dec.PeekKind() != '}' {
-			keyTok, err := dec.ReadToken()
+			rawKey, err := dec.ReadValue()
 			if err != nil {
 				return err
 			}
-			key := keyTok.String()
+			preservedKey, ok := UnescapeJSONStringPreservingInvalid(rawKey)
+			if !ok {
+				return fmt.Errorf("invalid object key")
+			}
+			if _, dup := seenPreserved[preservedKey]; dup {
+				return errDuplicateObjectKey
+			}
+			seenPreserved[preservedKey] = struct{}{}
+			key, err := decodeTolerantStringToken(rawKey)
+			if err != nil {
+				return err
+			}
 			var valBuf bytes.Buffer
 			valEnc := jsontext.NewEncoder(&valBuf)
 			if err := copySanitizedJSONValue(dec, valEnc); err != nil {
@@ -158,6 +180,129 @@ func copySanitizedJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error 
 			return err
 		}
 		return enc.WriteValue(val)
+	}
+}
+
+// dedupDamagedObjectKeys rewrites JSON bytes to collapse ONLY distinct damaged
+// object keys that fold to the same string after U+FFFD replacement. Genuine
+// duplicate keys (same raw/unescaped key, including all valid duplicate keys)
+// are rejected. All string values are copied byte-for-byte unmodified so
+// downstream StrictString checks still see raw invalid UTF-8 and lone
+// surrogates.
+func dedupDamagedObjectKeys(raw []byte) ([]byte, bool) {
+	dec := jsontext.NewDecoder(
+		bytes.NewReader(raw),
+		jsontext.AllowInvalidUTF8(true),
+		jsontext.AllowDuplicateNames(true),
+	)
+	var buf bytes.Buffer
+	collided, err := copyDedupedRawJSONValue(dec, &buf)
+	if err != nil || !collided {
+		return nil, false
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+func copyDedupedRawJSONValue(dec *jsontext.Decoder, out *bytes.Buffer) (bool, error) {
+	switch dec.PeekKind() {
+	case '{':
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		type member struct {
+			rawKey jsontext.Value
+			rawVal []byte
+		}
+		members := make([]member, 0)
+		index := make(map[string]int)
+		seenPreserved := make(map[string]struct{})
+		collided := false
+		for dec.PeekKind() != '}' {
+			rawKey, err := dec.ReadValue()
+			if err != nil {
+				return false, err
+			}
+			// ReadValue aliases the decoder's buffer until the next read, so
+			// clone before recursing into the member value.
+			rawKey = bytes.Clone(bytes.TrimSpace(rawKey))
+			preservedKey, ok := UnescapeJSONStringPreservingInvalid(rawKey)
+			if !ok {
+				return false, fmt.Errorf("invalid object key")
+			}
+			if _, dup := seenPreserved[preservedKey]; dup {
+				return false, errDuplicateObjectKey
+			}
+			seenPreserved[preservedKey] = struct{}{}
+			foldedKey, err := decodeTolerantStringToken(rawKey)
+			if err != nil {
+				return false, err
+			}
+			var valBuf bytes.Buffer
+			valCollided, err := copyDedupedRawJSONValue(dec, &valBuf)
+			if err != nil {
+				return false, err
+			}
+			if valCollided {
+				collided = true
+			}
+			rawVal := bytes.Clone(valBuf.Bytes())
+			if pos, exists := index[foldedKey]; exists {
+				collided = true
+				members[pos] = member{rawKey: rawKey, rawVal: rawVal}
+			} else {
+				index[foldedKey] = len(members)
+				members = append(members, member{rawKey: rawKey, rawVal: rawVal})
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		out.WriteByte('{')
+		for i, m := range members {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			out.Write(bytes.TrimSpace(m.rawKey))
+			out.WriteByte(':')
+			out.Write(m.rawVal)
+		}
+		out.WriteByte('}')
+		return collided, nil
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		out.WriteByte('[')
+		collided := false
+		first := true
+		for dec.PeekKind() != ']' {
+			if !first {
+				out.WriteByte(',')
+			}
+			first = false
+			elemCollided, err := copyDedupedRawJSONValue(dec, out)
+			if err != nil {
+				return false, err
+			}
+			if elemCollided {
+				collided = true
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		out.WriteByte(']')
+		return collided, nil
+	default:
+		val, err := dec.ReadValue()
+		if err != nil {
+			return false, err
+		}
+		out.Write(bytes.TrimSpace(val))
+		return false, nil
 	}
 }
 
@@ -255,7 +400,8 @@ func parseHex4(b []byte) (rune, bool) {
 // Marshal encodes in as JSON while replacing invalid UTF-8 and lone UTF-16
 // surrogates inside strings or embedded jsontext.Value fields with U+FFFD.
 // Distinct damaged object keys inside embedded jsontext.Value fields that fold
-// to U+FFFD are deduplicated into valid UTF-8 JSON.
+// to U+FFFD are deduplicated into valid UTF-8 JSON, while genuine duplicate
+// keys are rejected.
 func Marshal(in any, opts ...json.Options) ([]byte, error) {
 	all := make([]json.Options, 0, len(opts)+1)
 	all = append(all, jsontext.AllowInvalidUTF8(true))
@@ -264,25 +410,25 @@ func Marshal(in any, opts ...json.Options) ([]byte, error) {
 	if err == nil {
 		return out, nil
 	}
-	dupOpts := make([]json.Options, 0, len(opts)+2)
-	dupOpts = append(dupOpts, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
-	dupOpts = append(dupOpts, opts...)
-	raw, dupErr := json.Marshal(in, json.JoinOptions(dupOpts...))
-	if dupErr != nil {
+	sanitizeRaw := json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, v jsontext.Value) error {
+		if len(v) == 0 {
+			return enc.WriteValue(jsontext.Value("null"))
+		}
+		sanitized, ok := sanitizeRawJSONTokens(v)
+		if !ok {
+			return errDuplicateObjectKey
+		}
+		return enc.WriteValue(jsontext.Value(sanitized))
+	}))
+	fallback := make([]json.Options, 0, len(opts)+2)
+	fallback = append(fallback, jsontext.AllowInvalidUTF8(true))
+	fallback = append(fallback, opts...)
+	fallback = append(fallback, sanitizeRaw)
+	out, fallbackErr := json.Marshal(in, json.JoinOptions(fallback...))
+	if fallbackErr != nil {
 		return nil, err
 	}
-	sanitized, ok := sanitizeRawJSONTokens(raw)
-	if !ok {
-		return nil, err
-	}
-	if len(opts) == 0 {
-		return []byte(sanitized), nil
-	}
-	reencoded, reErr := json.Marshal(jsontext.Value(sanitized), json.JoinOptions(opts...))
-	if reErr != nil {
-		return nil, err
-	}
-	return reencoded, nil
+	return out, nil
 }
 
 // MarshalWrite encodes in to w as JSON while replacing invalid UTF-8 and lone
@@ -297,45 +443,61 @@ func MarshalWrite(w io.Writer, in any, opts ...json.Options) error {
 }
 
 // Unmarshal decodes JSON bytes into out while replacing invalid UTF-8 and lone
-// UTF-16 surrogates (such as truncated emoji escapes) with U+FFFD and allowing
-// duplicate member names (including distinct damaged keys that fold to U+FFFD).
+// UTF-16 surrogates (such as truncated emoji escapes) with U+FFFD. Distinct
+// damaged object keys that collide only after U+FFFD replacement are
+// deduplicated, while duplicate valid or identical keys are rejected unless
+// opts explicitly permits them.
 func Unmarshal(in []byte, out any, opts ...json.Options) error {
+	var err error
 	if len(opts) == 0 {
-		return json.Unmarshal(in, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+		err = json.Unmarshal(in, out, jsontext.AllowInvalidUTF8(true))
+	} else {
+		all := make([]json.Options, 0, len(opts)+1)
+		all = append(all, jsontext.AllowInvalidUTF8(true))
+		all = append(all, opts...)
+		err = json.Unmarshal(in, out, json.JoinOptions(all...))
 	}
-	all := make([]json.Options, 0, len(opts)+2)
-	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	if err == nil {
+		return nil
+	}
+	deduped, ok := dedupDamagedObjectKeys(in)
+	if !ok {
+		return err
+	}
+	if len(opts) == 0 {
+		return json.Unmarshal(deduped, out, jsontext.AllowInvalidUTF8(true))
+	}
+	all := make([]json.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
-	return json.Unmarshal(in, out, json.JoinOptions(all...))
+	return json.Unmarshal(deduped, out, json.JoinOptions(all...))
 }
 
 // UnmarshalRead decodes JSON from r into out while replacing invalid UTF-8 and
-// lone UTF-16 surrogates with U+FFFD and allowing duplicate member names.
+// lone UTF-16 surrogates with U+FFFD and rejecting genuine duplicate keys.
 func UnmarshalRead(r io.Reader, out any, opts ...json.Options) error {
-	if len(opts) == 0 {
-		return json.UnmarshalRead(r, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	in, err := io.ReadAll(r)
+	if err != nil {
+		return err
 	}
-	all := make([]json.Options, 0, len(opts)+2)
-	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
-	all = append(all, opts...)
-	return json.UnmarshalRead(r, out, json.JoinOptions(all...))
+	return Unmarshal(in, out, opts...)
 }
 
 // UnmarshalDecode decodes the next JSON value from dec into out while
-// replacing invalid UTF-8 and lone UTF-16 surrogates with U+FFFD and allowing
-// duplicate member names.
+// replacing invalid UTF-8 and lone UTF-16 surrogates with U+FFFD and rejecting
+// genuine duplicate keys.
 func UnmarshalDecode(dec *jsontext.Decoder, out any, opts ...json.Options) error {
-	if len(opts) == 0 {
-		return json.UnmarshalDecode(dec, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
 	}
-	all := make([]json.Options, 0, len(opts)+2)
-	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
-	all = append(all, opts...)
-	return json.UnmarshalDecode(dec, out, json.JoinOptions(all...))
+	return Unmarshal(raw, out, opts...)
 }
 
 // NewDecoder returns a jsontext.Decoder that replaces invalid UTF-8 and lone
-// UTF-16 surrogates with U+FFFD and allows duplicate member names.
+// UTF-16 surrogates with U+FFFD and allows raw token slicing past colliding
+// damaged object keys so downstream Unmarshal / UnmarshalDecode calls can
+// enforce strict unique-key rules per value.
 func NewDecoder(r io.Reader, opts ...jsontext.Options) *jsontext.Decoder {
 	if len(opts) == 0 {
 		return jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
@@ -347,15 +509,25 @@ func NewDecoder(r io.Reader, opts ...jsontext.Options) *jsontext.Decoder {
 }
 
 // IsValid reports whether in is syntactically valid JSON while tolerating
-// invalid UTF-8, lone UTF-16 surrogates, and duplicate member names.
+// invalid UTF-8, lone UTF-16 surrogates, and distinct damaged keys that fold
+// to U+FFFD, while rejecting genuine duplicate member names unless opts
+// explicitly allows them.
 func IsValid(in []byte, opts ...jsontext.Options) bool {
 	if len(opts) == 0 {
-		return jsontext.Value(in).IsValid(jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+		if jsontext.Value(in).IsValid(jsontext.AllowInvalidUTF8(true)) {
+			return true
+		}
+		_, ok := dedupDamagedObjectKeys(in)
+		return ok
 	}
-	all := make([]jsontext.Options, 0, len(opts)+2)
-	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	all := make([]jsontext.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
-	return jsontext.Value(in).IsValid(json.JoinOptions(all...))
+	if jsontext.Value(in).IsValid(json.JoinOptions(all...)) {
+		return true
+	}
+	_, ok := dedupDamagedObjectKeys(in)
+	return ok
 }
 
 // Canonicalize canonicalizes *v in place while tolerating invalid UTF-8, lone

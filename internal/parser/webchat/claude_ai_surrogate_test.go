@@ -199,3 +199,50 @@ func TestWebchatParsersRejectDamagedInternalIdentifiers(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestWebchatParsersRejectDuplicateConversationIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("chatgpt_duplicate_conversation_id", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{
+			"conversation_id": "22222222-2222-4222-8222-222222222222",
+			"conversation_id": "11111111-1111-4111-8111-111111111111",
+			"title": "Secret B",
+			"current_node": "n1",
+			"mapping": {
+				"n1": {"id": "n1", "parent": null, "children": [], "message": {"id": "m1", "author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Secret B"]}}}
+			}
+		}`)
+		_, err := ParseChatGPTConversation(raw)
+		require.Error(t, err)
+	})
+
+	t.Run("claude_ai_duplicate_uuid", func(t *testing.T) {
+		t.Parallel()
+		export := `[{
+			"uuid": "22222222-2222-4222-8222-222222222222",
+			"uuid": "11111111-1111-4111-8111-111111111111",
+			"name": "Secret B",
+			"created_at": "2026-10-01T10:00:00Z",
+			"updated_at": "2026-10-01T10:00:05Z",
+			"chat_messages": [
+				{"uuid": "m1", "sender": "human", "text": "Secret B", "created_at": "2026-10-01T10:00:00Z"}
+			]
+		}]`
+		p := &claudeAIImportOnlyProvider{}
+		var errs []error
+		var okCount int
+		err := p.ParseClaudeAIExport(strings.NewReader(export), func(_ parser.ParseResult, convErr error) error {
+			if convErr != nil {
+				errs = append(errs, convErr)
+			} else {
+				okCount++
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 0, okCount)
+		require.Len(t, errs, 1)
+	})
+}

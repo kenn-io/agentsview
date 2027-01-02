@@ -276,3 +276,46 @@ func TestWriteVisualStudioCopilotConversationJSONLRejectsDuplicateContainerMembe
 		})
 	}
 }
+
+func TestWriteVisualStudioCopilotConversationJSONLRejectsDuplicateSpanIdentityFields(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	convA := "11111111-1111-4111-8111-111111111111"
+	convB := "22222222-2222-4222-8222-222222222222"
+	promptB := `{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Secret B\"}]}]"}}`
+	opChat := `{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}}`
+
+	for _, tc := range []struct {
+		name string
+		span string
+	}{
+		{
+			name: "duplicate_attributes",
+			span: `{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000",` +
+				`"attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convB + `"}},` + opChat + `,` + promptB + `],` +
+				`"attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convA + `"}},` + opChat + `,` + promptB + `]}`,
+		},
+		{
+			name: "duplicate_value",
+			span: `{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000",` +
+				`"attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convB + `"},"value":{"stringValue":"` + convA + `"}},` + opChat + `,` + promptB + `]}`,
+		},
+		{
+			name: "duplicate_stringValue",
+			span: `{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000",` +
+				`"attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convB + `","stringValue":"` + convA + `"}},` + opChat + `,` + promptB + `]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tracePath := filepath.Join(dir, tc.name+"_VSGitHubCopilot_traces.jsonl")
+			line := `{"resourceSpans":[{"scopeSpans":[{"spans":[` + tc.span + `]}]}]}` + "\n"
+			require.NoError(t, os.WriteFile(tracePath, []byte(line), 0o644))
+
+			var buf bytes.Buffer
+			err := WriteVisualStudioCopilotConversationJSONL(&buf, tracePath, convA)
+			require.Error(t, err)
+			assert.NotContains(t, buf.String(), "Secret B")
+		})
+	}
+}

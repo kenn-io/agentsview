@@ -363,12 +363,25 @@ func forEachVisualStudioCopilotTraceSpan(
 func decodeVisualStudioCopilotTraceObject(
 	ctx context.Context, dec *jsontext.Decoder, yield func(vsCopilotSpan) error,
 ) error {
+	seen := make(map[string]struct{})
 	for dec.PeekKind() != jsontext.KindEndObject {
-		name, err := dec.ReadToken()
+		rawKey, err := dec.ReadValue()
 		if err != nil {
 			return err
 		}
-		if name.String() != "resourceSpans" {
+		preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+		if !ok {
+			return errors.New("invalid trace object key")
+		}
+		if _, dup := seen[preserved]; dup {
+			return fmt.Errorf("duplicate trace object member %q", preserved)
+		}
+		seen[preserved] = struct{}{}
+		var name string
+		if err := jsonutil.Unmarshal(rawKey, &name); err != nil {
+			return err
+		}
+		if name != "resourceSpans" {
 			if err := parser.SkipJSONValue(dec); err != nil {
 				return err
 			}
@@ -446,12 +459,25 @@ func decodeVisualStudioCopilotObjectArray(
 		if open.Kind() != jsontext.KindBeginObject {
 			return fmt.Errorf("%s parent: expected object", nestedField)
 		}
+		seen := make(map[string]struct{})
 		for dec.PeekKind() != jsontext.KindEndObject {
-			name, err := dec.ReadToken()
+			rawKey, err := dec.ReadValue()
 			if err != nil {
 				return err
 			}
-			if name.String() == nestedField {
+			preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+			if !ok {
+				return fmt.Errorf("%s parent: invalid key", nestedField)
+			}
+			if _, dup := seen[preserved]; dup {
+				return fmt.Errorf("%s parent: duplicate member %q", nestedField, preserved)
+			}
+			seen[preserved] = struct{}{}
+			var name string
+			if err := jsonutil.Unmarshal(rawKey, &name); err != nil {
+				return err
+			}
+			if name == nestedField {
 				if err := consumeNested(); err != nil {
 					return err
 				}
