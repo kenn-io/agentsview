@@ -197,12 +197,12 @@ func (store *Artifact) ApplyArtifactPublicationChanges(
 	}
 	store.Mu.Lock()
 	defer store.Mu.Unlock()
+	beforeApplyArtifactPublicationLock()
 	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, fmt.Errorf("beginning artifact publication changes: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	beforeApplyArtifactPublicationLock()
 	if err := db.LockArtifactPublicationTx(ctx, tx); err != nil {
 		return 0, false, err
 	}
