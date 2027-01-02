@@ -54,17 +54,13 @@ func NotifyStop(ctx context.Context) (context.Context, func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if _, err := windows.WaitForSingleObject(event, windows.INFINITE); err != nil {
-			log.Printf("waiting for server stop event: %v", err)
-			return
-		}
+		_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
 		cancel()
 	}()
 	return ctx, func() {
 		_ = windows.SetEvent(event)
 		<-done
 		_ = windows.CloseHandle(event)
-		cancel()
 	}
 }
 
