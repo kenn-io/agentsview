@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json/jsontext"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,4 +70,36 @@ func TestCodexCloudToolCallSanitizesDamagedInputJSON(t *testing.T) {
 		Arguments: jsontext.Value(`{"path":"a\ud83db"}`),
 	}, raw)
 	assert.True(t, jsontext.Value(call.InputJSON).IsValid(), "got %q", call.InputJSON)
+}
+
+func TestCodexRolloutSanitizesDamagedToolInputJSON(t *testing.T) {
+	t.Parallel()
+
+	lines := []string{
+		`{"timestamp":"2026-07-08T03:20:40.000Z","type":"session_meta","payload":{"id":"codex-surrogate-tools","cwd":"/workspace/app"}}`,
+		`{"timestamp":"2026-07-08T03:20:41.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"run tools"}]}}`,
+		`{"timestamp":"2026-07-08T03:20:42.000Z","type":"response_item","payload":{"type":"web_search_call","id":"ws-1","action":{"type":"search","query":"a\ud83db"}}}`,
+		`{"timestamp":"2026-07-08T03:20:43.000Z","type":"response_item","payload":{"type":"local_shell_call","call_id":"ls-1","action":{"type":"exec","command":["echo","a\ud83db"]}}}`,
+		`{"timestamp":"2026-07-08T03:20:44.000Z","type":"response_item","payload":{"type":"image_generation_call","id":"img-1","prompt":"a\ud83db","status":"completed"}}`,
+		`{"timestamp":"2026-07-08T03:20:45.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"cmd-1","exit_code":1,"command":["sh","-c","echo a\ud83db"]}}}`,
+	}
+
+	sess, msgs := runCodexParserTest(t, "rollout-surrogate-tools.jsonl", strings.Join(lines, "\n")+"\n", false)
+	require.NotNil(t, sess)
+
+	gotByTool := make(map[string]string)
+	for _, msg := range msgs {
+		for _, tc := range msg.ToolCalls {
+			assert.True(t, jsontext.Value(tc.InputJSON).IsValid(),
+				"tool %s (%s) produced invalid JSON: %q", tc.ToolName, tc.ToolUseID, tc.InputJSON)
+			assert.Contains(t, tc.InputJSON, "a\ufffdb",
+				"tool %s (%s) did not replace lone surrogate: %q", tc.ToolName, tc.ToolUseID, tc.InputJSON)
+			gotByTool[tc.ToolName] = tc.InputJSON
+		}
+	}
+
+	assert.Contains(t, gotByTool, "web_search")
+	assert.Contains(t, gotByTool, "local_shell")
+	assert.Contains(t, gotByTool, "image_generation")
+	assert.Contains(t, gotByTool, "exec_command")
 }

@@ -2,6 +2,7 @@ package vscode
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -846,7 +847,6 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 	reader := bufio.NewReaderSize(f, 64*1024)
 
 	var state any
-	sessionIDDamaged := false
 
 	for {
 		record, err := readVSCodeCopilotRecord(reader, hardRecordLimit)
@@ -863,15 +863,13 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 
 		switch op.Kind {
 		case 0: // Initial
-			var rawID struct {
-				SessionID jsontext.Value `json:"sessionId"`
-			}
-			sessionIDDamaged = jsonutil.Unmarshal(op.V, &rawID) == nil &&
-				rawID.SessionID.Kind() == '"' && !rawID.SessionID.IsValid()
 			if err := jsonutil.Unmarshal(op.V, &state); err != nil {
 				return nil, fmt.Errorf(
 					"jsonl initial: %w", err,
 				)
+			}
+			if !op.V.IsValid() {
+				markDamagedVSCodeIDs(op.V, nil, &state)
 			}
 			projectVSCodeCopilotResultOutput(state)
 
@@ -894,8 +892,8 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 			if err := jsonutil.Unmarshal(op.V, &val); err != nil {
 				continue
 			}
-			if len(keys) == 1 && keys[0] == "sessionId" {
-				sessionIDDamaged = op.V.Kind() == '"' && !op.V.IsValid()
+			if !op.V.IsValid() {
+				markDamagedVSCodeIDs(op.V, keys, &val)
 			}
 			if destination == vscodeCopilotDestinationExactResultDetails {
 				projectVSCodeCopilotResultDetails(val)
@@ -916,6 +914,10 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 			if len(op.V) != 0 && jsonutil.Unmarshal(op.V, &items) != nil {
 				continue
 			}
+			if len(op.V) != 0 && !op.V.IsValid() {
+				var itemsAny any = items
+				markDamagedVSCodeIDs(op.V, keys, &itemsAny)
+			}
 			if classifyVSCodeCopilotDestination(keys) == vscodeCopilotDestinationExactResultDetails {
 				for _, item := range items {
 					projectVSCodeCopilotResultDetails(item)
@@ -930,9 +932,6 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			keys := decodeJSONLKeys(op.K)
-			if len(keys) == 1 && keys[0] == "sessionId" {
-				sessionIDDamaged = false
-			}
 			jsonlDelete(state, keys)
 		}
 	}
@@ -940,11 +939,226 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 	if state == nil {
 		return nil, nil
 	}
-	if sessionIDDamaged {
-		return nil, fmt.Errorf("read %s: invalid UTF-8 or lone UTF-16 surrogate in sessionId", path)
+	if err := checkDamagedVSCodeIDs(state); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 
 	return jsonutil.Marshal(state, json.Deterministic(true))
+}
+
+// ValidateVSCodeCopilotResponseIDs rejects response items with invalid UTF-8
+// or lone UTF-16 surrogates in toolCallId before a caller re-marshals the
+// session through tolerant JSON encoding.
+func ValidateVSCodeCopilotResponseIDs(requests []VSCodeCopilotRequest) error {
+	for _, req := range requests {
+		for _, raw := range req.Response {
+			if raw.IsValid() {
+				continue
+			}
+			var item struct {
+				ToolCallID jsonutil.StrictString `json:"toolCallId"`
+			}
+			if err := jsonutil.Unmarshal(raw, &item); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// damagedVSCodeID marks a strict VS Code identifier field (sessionId,
+// requestId, or toolCallId) whose raw JSON string contained invalid UTF-8 or a
+// lone UTF-16 surrogate before tolerant replay decoding replaced it with
+// U+FFFD. Storing the marker inside the replayed tree lets later Set, Delete,
+// or Push-splice operations clear it if the damaged entry is overwritten or
+// removed.
+type damagedVSCodeID struct{}
+
+func markDamagedVSCodeIDs(raw jsontext.Value, keys []string, dst *any) {
+	switch len(keys) {
+	case 0:
+		markDamagedVSCodeRoot(raw, *dst)
+	case 1:
+		switch keys[0] {
+		case "sessionId":
+			if raw.Kind() == '"' && !raw.IsValid() {
+				*dst = damagedVSCodeID{}
+			}
+		case "requests":
+			markDamagedVSCodeRequests(raw, *dst)
+		}
+	case 2:
+		if keys[0] == "requests" {
+			markDamagedVSCodeRequest(raw, *dst)
+		}
+	case 3:
+		if keys[0] == "requests" {
+			switch keys[2] {
+			case "requestId":
+				if raw.Kind() == '"' && !raw.IsValid() {
+					*dst = damagedVSCodeID{}
+				}
+			case "response":
+				markDamagedVSCodeResponse(raw, *dst)
+			}
+		}
+	case 4:
+		if keys[0] == "requests" && keys[2] == "response" {
+			markDamagedVSCodeResponseItem(raw, *dst)
+		}
+	case 5:
+		if keys[0] == "requests" && keys[2] == "response" && keys[4] == "toolCallId" {
+			if raw.Kind() == '"' && !raw.IsValid() {
+				*dst = damagedVSCodeID{}
+			}
+		}
+	}
+}
+
+func markDamagedVSCodeRoot(raw jsontext.Value, val any) {
+	m, ok := val.(map[string]any)
+	if !ok || raw.Kind() != '{' {
+		return
+	}
+	walkVSCodeRawObject(raw, func(name string, childRaw jsontext.Value) {
+		switch name {
+		case "sessionId":
+			if childRaw.Kind() == '"' && !childRaw.IsValid() {
+				m[name] = damagedVSCodeID{}
+			}
+		case "requests":
+			if !childRaw.IsValid() {
+				markDamagedVSCodeRequests(childRaw, m[name])
+			}
+		}
+	})
+}
+
+func markDamagedVSCodeRequests(raw jsontext.Value, val any) {
+	arr, ok := val.([]any)
+	if !ok || raw.Kind() != '[' {
+		return
+	}
+	walkVSCodeRawArray(raw, func(i int, elemRaw jsontext.Value) {
+		if i < len(arr) && !elemRaw.IsValid() {
+			markDamagedVSCodeRequest(elemRaw, arr[i])
+		}
+	})
+}
+
+func markDamagedVSCodeRequest(raw jsontext.Value, val any) {
+	m, ok := val.(map[string]any)
+	if !ok || raw.Kind() != '{' {
+		return
+	}
+	walkVSCodeRawObject(raw, func(name string, childRaw jsontext.Value) {
+		switch name {
+		case "requestId":
+			if childRaw.Kind() == '"' && !childRaw.IsValid() {
+				m[name] = damagedVSCodeID{}
+			}
+		case "response":
+			if !childRaw.IsValid() {
+				markDamagedVSCodeResponse(childRaw, m[name])
+			}
+		}
+	})
+}
+
+func markDamagedVSCodeResponse(raw jsontext.Value, val any) {
+	arr, ok := val.([]any)
+	if !ok || raw.Kind() != '[' {
+		return
+	}
+	walkVSCodeRawArray(raw, func(i int, elemRaw jsontext.Value) {
+		if i < len(arr) && !elemRaw.IsValid() {
+			markDamagedVSCodeResponseItem(elemRaw, arr[i])
+		}
+	})
+}
+
+func markDamagedVSCodeResponseItem(raw jsontext.Value, val any) {
+	m, ok := val.(map[string]any)
+	if !ok || raw.Kind() != '{' {
+		return
+	}
+	walkVSCodeRawObject(raw, func(name string, childRaw jsontext.Value) {
+		if name == "toolCallId" && childRaw.Kind() == '"' && !childRaw.IsValid() {
+			m[name] = damagedVSCodeID{}
+		}
+	})
+}
+
+func walkVSCodeRawObject(raw jsontext.Value, visit func(name string, value jsontext.Value)) {
+	dec := jsonutil.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return
+	}
+	for dec.PeekKind() != '}' {
+		nameTok, err := dec.ReadToken()
+		if err != nil {
+			return
+		}
+		name := nameTok.String()
+		valRaw, err := dec.ReadValue()
+		if err != nil {
+			return
+		}
+		visit(name, valRaw)
+	}
+}
+
+func walkVSCodeRawArray(raw jsontext.Value, visit func(index int, value jsontext.Value)) {
+	dec := jsonutil.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return
+	}
+	for i := 0; dec.PeekKind() != ']'; i++ {
+		elemRaw, err := dec.ReadValue()
+		if err != nil {
+			return
+		}
+		visit(i, elemRaw)
+	}
+}
+
+func checkDamagedVSCodeIDs(state any) error {
+	root, ok := state.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if _, damaged := root["sessionId"].(damagedVSCodeID); damaged {
+		return fmt.Errorf("sessionId: %w", jsonutil.ErrInvalidStrictString)
+	}
+	requests, ok := root["requests"].([]any)
+	if !ok {
+		return nil
+	}
+	for _, reqAny := range requests {
+		req, ok := reqAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, damaged := req["requestId"].(damagedVSCodeID); damaged {
+			return fmt.Errorf("requestId: %w", jsonutil.ErrInvalidStrictString)
+		}
+		response, ok := req["response"].([]any)
+		if !ok {
+			continue
+		}
+		for _, itemAny := range response {
+			item, ok := itemAny.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, damaged := item["toolCallId"].(damagedVSCodeID); damaged {
+				return fmt.Errorf("toolCallId: %w", jsonutil.ErrInvalidStrictString)
+			}
+		}
+	}
+	return nil
 }
 
 func readVSCodeCopilotRecord(

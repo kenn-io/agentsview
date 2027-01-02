@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -121,4 +122,28 @@ func TestPositronProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, deleted, 1)
 	assert.Equal(t, sourcePath, deleted[0].DisplayPath)
+}
+
+func TestPositronProviderRejectsDamagedJSONLToolCallIDs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	hashDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
+	chatDir := filepath.Join(hashDir, "chatSessions")
+	sourcePath := filepath.Join(chatDir, "damaged.jsonl")
+	testkit.WriteSourceFile(t, filepath.Join(hashDir, "workspace.json"),
+		`{"folder":"file:///workspace/positron-app"}`)
+	testkit.WriteSourceFile(t, sourcePath,
+		`{"kind":0,"v":{"version":3,"sessionId":"damaged","requests":[{"requestId":"r1","message":{"text":"Hi"},"response":[`+
+			`{"kind":"toolInvocationSerialized","toolId":"read","toolCallId":"c-\ud83d"},`+
+			`{"kind":"toolInvocationSerialized","toolId":"write","toolCallId":"c-\ud83e"}]}]}}`+"\n")
+
+	provider, ok := newTestProvider(parser.AgentPositron, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+
+	discovered, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, discovered, 1)
+
+	_, err = provider.Parse(t.Context(), parser.ParseRequest{Source: discovered[0]})
+	require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 }

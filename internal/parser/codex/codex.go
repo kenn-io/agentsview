@@ -1202,7 +1202,7 @@ func codexLocalShellInput(argv gjson.Result) string {
 	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
 	}
-	return `{"command":` + argv.Raw + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
+	return `{"command":` + jsonutil.SanitizeRawJSON(jsontext.Value(argv.Raw)) + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
@@ -1221,7 +1221,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		category = "Tool"
 		switch kind {
 		case "web_search_call":
-			inputJSON = strings.Clone(payload.Get("action").Raw)
+			inputJSON = jsonutil.SanitizeRawJSON(jsontext.Value(payload.Get("action").Raw))
 		case "local_shell_call":
 			category = "Bash"
 			inputJSON = codexLocalShellInput(payload.Get("action.command"))
@@ -1340,6 +1340,7 @@ func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
 			inputJSON = input
 		}
 	}
+	inputJSON = jsonutil.SanitizeRawJSON(jsontext.Value(inputJSON))
 	// The viewer hides tool markers, so the call shows once, as its block.
 	content := parser.FormatToolHeader("Tool", parser.GeneratedImageCallName)
 	messageOrdinal := b.sink.AppendMessage(parser.ParsedMessage{

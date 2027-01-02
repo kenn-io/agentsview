@@ -890,6 +890,9 @@ func forEachWindsurfRecordFromReader(
 	if !hasRequests || len(session.Requests) == 0 {
 		return nil
 	}
+	if err := vscode.ValidateVSCodeCopilotResponseIDs(session.Requests); err != nil {
+		return fmt.Errorf("parse windsurf chatdata response: %w", err)
+	}
 	if session.SessionID == "" {
 		session.SessionID = jsonutil.StrictString(fallbackSessionID)
 	}
@@ -1064,6 +1067,9 @@ func windsurfRecordsFromValue(
 	if err := jsonutil.Unmarshal(data, &session); errors.Is(err, jsonutil.ErrInvalidStrictString) {
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	} else if err == nil && len(session.Requests) > 0 {
+		if err := vscode.ValidateVSCodeCopilotResponseIDs(session.Requests); err != nil {
+			return nil, fmt.Errorf("parse windsurf chatdata response: %w", err)
+		}
 		id := string(session.SessionID)
 		if id == "" {
 			id = fallbackSessionID

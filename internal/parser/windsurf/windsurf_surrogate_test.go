@@ -43,4 +43,24 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		_, err := windsurfRecordsFromValue(raw, "fallback")
 		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
 	})
+
+	t.Run("tool_call_id_stream", func(t *testing.T) {
+		t.Parallel()
+		raw := `{"version":3,"sessionId":"ses-1","requests":[{"requestId":"r1","message":{"text":"Hi"},"response":[` +
+			`{"kind":"toolInvocationSerialized","toolId":"read","toolCallId":"c-\ud83d"},` +
+			`{"kind":"toolInvocationSerialized","toolId":"write","toolCallId":"c-\ud83e"}]}]}`
+		err := forEachWindsurfRecordFromReader(t.Context(), strings.NewReader(raw), "fallback", func(windsurfSessionRecord) error {
+			return nil
+		})
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
+
+	t.Run("tool_call_id_value", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"version":3,"sessionId":"ses-1","requests":[{"requestId":"r1","message":{"text":"Hi"},"response":[` +
+			`{"kind":"toolInvocationSerialized","toolId":"read","toolCallId":"c-\ud83d"},` +
+			`{"kind":"toolInvocationSerialized","toolId":"write","toolCallId":"c-\ud83e"}]}]}`)
+		_, err := windsurfRecordsFromValue(raw, "fallback")
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
 }
