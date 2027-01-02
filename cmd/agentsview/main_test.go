@@ -4630,15 +4630,21 @@ func TestServeKeepsArchiveOpenForScheduledSync(t *testing.T) {
 	original := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = original })
 	saved := make(chan error, 1)
+	exited := make(chan struct{})
 	runRemoteHostSync = func(pull context.Context, _ config.Config, database *archivedb.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
 		stop()
 		<-pull.Done()
-		// Model a checkpoint that takes longer than HTTP shutdown.
-		time.Sleep(time.Second)
-		saved <- database.SetSyncState(t.Context(), "scheduled-progress", "200")
+		select {
+		case <-exited:
+			saved <- errors.New("server exited before the scheduled pull saved progress")
+		case <-time.After(time.Second):
+			saved <- database.SetSyncState(t.Context(), "scheduled-progress", "200")
+		}
 		return remotesync.SyncStats{}, pull.Err()
 	}
-	require.NoError(t, runServe(ctx, cfg, serveOptions{}, 0))
+	err := runServe(ctx, cfg, serveOptions{}, 0)
+	close(exited)
+	require.NoError(t, err)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.NoError(t, <-saved)
 }
