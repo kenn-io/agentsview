@@ -224,7 +224,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentKilo, parser.AgentKiloLegacy, parser.AgentOpenHands, parser.AgentCursor, parser.AgentCursorIDE,
 		parser.AgentIflow, parser.AgentJunie, parser.AgentAmp, parser.AgentZencoder, parser.AgentVSCodeCopilot,
 		parser.AgentWindsurf, parser.AgentTrae, parser.AgentVSCopilot, parser.AgentPi, parser.AgentTau,
-		parser.AgentPiRoam, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentPiRoam, parser.AgentFx, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentCommandCode, parser.AgentDeepSeekTUI,
 		parser.AgentDeepSeekHarness, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentKimi, parser.AgentKimiWork,
 		parser.AgentKiro, parser.AgentKiroIDE, parser.AgentCortex, parser.AgentHermes, parser.AgentAugureDesktop,

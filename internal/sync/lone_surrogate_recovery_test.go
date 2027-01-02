@@ -498,6 +498,68 @@ func TestScopedUpgrade296RecoversLoneSurrogatesAndSkipsCleanClaude(t *testing.T)
 	assert.Equal(t, "Only \ufffd prompt", skippedMsgs[0].Content)
 }
 
+func TestScopedUpgrade298RecoversFxLoneSurrogate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	fxRoot := t.TempDir()
+	sessionDir := filepath.Join(fxRoot, "fx-surrogate-1")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "session.json"), []byte(
+		`{"schema_version":4,"title":"Fx surrogate","workspace_root":"/workspace/project-a","created_at_ms":1760000000000,"updated_at_ms":1760000002000}`,
+	), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "events.jsonl"), []byte(
+		`{"schema_version":3,"timestamp_ms":1760000000000,"event":{"user":{"text":"Run check"}}}`+"\n"+
+			`{"schema_version":3,"timestamp_ms":1760000001000,"event":{"tool_call":{"call_id":"call-1","tool_name":"shell","arguments_json":"{\"command\":\"echo a\\ud83db\"}"}}}`+"\n",
+	), 0o644))
+
+	archive := dbtest.OpenTestDB(t)
+	cfg := syncengine.EngineConfig{
+		Machine: "local",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFx: {fxRoot},
+		},
+	}
+	eng := syncengine.NewEngine(ctx, archive, cfg)
+	require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+	eng.Close()
+
+	// Simulate an archived v296 fx session holding the pre-298 unsanitized lone
+	// surrogate in tool_calls.input_json while the source files remain unchanged.
+	const staleInput = `{"command":"echo a\ud83db"}`
+	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tool_calls SET input_json = ? WHERE session_id = 'fx:fx-surrogate-1'`,
+			staleInput,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 296`); err != nil {
+			return err
+		}
+		return db.WriteUserVersion(ctx, tx, 296)
+	}))
+
+	dbPath := archive.Path()
+	require.NoError(t, archive.Close())
+
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+
+	eng2 := syncengine.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(eng2.Close)
+	require.Zero(t, eng2.SyncAll(ctx, nil).Failed)
+
+	msgs, err := reopened.GetAllMessages(ctx, "fx:fx-surrogate-1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "{\"command\":\"echo a\ufffdb\"}", msgs[1].ToolCalls[0].InputJSON)
+	assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid())
+	assert.Equal(t, db.DataVersion, reopened.GetSessionDataVersion(ctx, "fx:fx-surrogate-1"))
+}
+
 func TestDamagedSessionIDsDoNotCollapseAcrossFiles(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
