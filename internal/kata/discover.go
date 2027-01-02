@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,10 +21,26 @@ const (
 	locateWaitDelay = 250 * time.Millisecond
 )
 
+// locateWorkingDir returns a neutral directory outside any project workspace so
+// `kata daemon locate` ignores per-repository `.kata.local.toml` overrides when
+// AgentsView happens to be started inside another team's repository.
+func locateWorkingDir() string {
+	if runtime.GOOS != "windows" {
+		return string(os.PathSeparator)
+	}
+	for _, candidate := range []string{os.Getenv("SystemDrive"), os.TempDir()} {
+		if vol := filepath.VolumeName(candidate); vol != "" {
+			return vol + string(os.PathSeparator)
+		}
+	}
+	return string(os.PathSeparator)
+}
+
 // locateCommand uses Kata's supported local discovery contract. It can start
 // a stopped daemon; argv is fixed and no shell is involved.
 var locateCommand = func(ctx context.Context) ([]byte, error) {
 	cmd := consolewindow.CommandContext(ctx, "kata", "daemon", "locate", "--json")
+	cmd.Dir = locateWorkingDir()
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = locateWaitDelay
 	return cmd.Output()

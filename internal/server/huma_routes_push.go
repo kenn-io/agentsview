@@ -109,12 +109,27 @@ type pushErrorResponse struct {
 	// the request did not rebuild the archive, which makes every replica push
 	// in full on its own.
 	PushStarted bool `json:"push_started"`
+	// DataVersionTooNew is populated when the archive or target database
+	// requires a newer agentsview binary than the running daemon.
+	DataVersionTooNew *pushDataVersionTooNew `json:"data_version_too_new,omitempty"`
+}
+
+type pushDataVersionTooNew struct {
+	DatabaseVersion int `json:"database_version"`
+	BinaryVersion   int `json:"binary_version"`
 }
 
 func pushErrorBody(message string, err error) pushErrorResponse {
 	_, notStarted := errors.AsType[storage.PushNotStartedError](err)
 	_, rebuilt := errors.AsType[archiveRebuiltError](err)
-	return pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	resp := pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	if tooNew, ok := errors.AsType[*db.DataVersionTooNewError](err); ok {
+		resp.DataVersionTooNew = &pushDataVersionTooNew{
+			DatabaseVersion: tooNew.DatabaseVersion,
+			BinaryVersion:   tooNew.BinaryVersion,
+		}
+	}
+	return resp
 }
 
 // logPushPhase logs a daemon push that has to wait for another push.
@@ -479,9 +494,7 @@ func (s *Server) syncThenRunForPush(
 	if err != nil {
 		return storage.PushNotStartedError{Err: err}
 	}
-	forceFull, incomplete, err := s.syncForPush(
-		ctx, engine, local, scope,
-	)
+	forceFull, incomplete, err := s.syncForPush(ctx, engine, local, scope)
 	rebuilt, idErr := archiveRebuiltSince(ctx, local, startDatabaseID)
 	if idErr != nil {
 		return storage.PushNotStartedError{Err: errors.Join(err, idErr)}
@@ -495,10 +508,13 @@ func (s *Server) syncThenRunForPush(
 		incomplete = errors.Join(incomplete, err)
 		err = nil
 	}
-	if err != nil {
-		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
+	if err == nil {
+		err = local.RestoreClaudeFastPricing(ctx)
 	}
-	if err := engine.SettleForPush(ctx); err != nil {
+	if err == nil {
+		err = engine.SettleForPush(ctx)
+	}
+	if err != nil {
 		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
 	}
 	pushErr := markArchiveRebuilt(ctx, local, startDatabaseID, work(forceFull))

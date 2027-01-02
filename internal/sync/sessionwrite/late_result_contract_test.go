@@ -106,12 +106,13 @@ func TestIncrementalResultLinkReadAsText(t *testing.T) {
 			ToolUseID: "call", HasResult: true, ResultContentText: output, ResultContentLen: len(output),
 		}},
 	}
-	assert.True(t, inc.hasResultSubagentLink())
 	require.NoError(t, writer.WriteIncremental(t.Context(), inc))
 	messages, err := database.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	require.Len(t, messages[0].ToolCalls, 1)
 	assert.Equal(t, output, messages[0].ToolCalls[0].ResultContent)
+	require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, output, messages[0].ToolCalls[0].ResultEvents[0].Content)
 	assert.Equal(t, len(output), messages[0].ToolCalls[0].ResultContentLength)
 }

@@ -565,6 +565,19 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 				assert.False(t, d.HasCJKFTS(t.Context()))
 				_, err = d.SearchContent(t.Context(), filter)
 				require.ErrorIs(t, err, ErrSearchRebuilding)
+				d.SetVectorSearcher(&fakeVectorSearcher{hits: []db.VectorHit{{SessionID: "chinese"}}})
+				hybrid := db.ContentSearchFilter{Pattern: `"中文搜索"`, Mode: "hybrid"}
+				_, err = d.SearchContent(t.Context(), hybrid)
+				require.ErrorIs(t, err, ErrSearchRebuilding)
+				hybrid.AllowPartial = true
+				meaning, err := d.SearchContent(t.Context(), hybrid)
+				require.NoError(t, err)
+				require.Len(t, meaning.Matches, 1)
+				assert.True(t, meaning.KeywordLate)
+				hybrid.Pattern = `"中文搜索" OR`
+				_, err = d.SearchContent(t.Context(), hybrid)
+				require.ErrorAs(t, err, new(*db.SearchInputError))
+
 				substring := filter
 				substring.Mode = "substring"
 				content, err := d.SearchContent(t.Context(), substring)

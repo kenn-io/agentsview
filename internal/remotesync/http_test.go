@@ -22,6 +22,7 @@ import (
 	stdsync "sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -225,6 +226,122 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Expire the sync at a specific event without racing the clock on slow hosts.
+type syncDeadlineContext struct{ context.Context }
+
+func (c syncDeadlineContext) Err() error {
+	if c.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestRemoteSyncTimeLimit(t *testing.T) {
+	t.Parallel()
+	const (
+		before = "remote sync ran out of time before importing sessions"
+		during = "remote sync ran out of time while importing sessions or waiting for another save to finish"
+	)
+	for _, stage := range []string{"download", "import", "write turn"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			remote := newMirrorTestRemote(t)
+			remote.writeSession(t, "session.jsonl", time.Now(), "session")
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			want := during
+			var err error
+			if stage == "write turn" {
+				prepared, prepareErr := hs.Prepare(t.Context())
+				require.NoError(t, prepareErr)
+				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
+				synctest.Test(t, func(t *testing.T) {
+					pass, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
+						// Block the first detached import wait until its grace period ends.
+						if _, timed := lockCtx.Deadline(); !timed && pass.Err() == nil {
+							<-lockCtx.Done()
+							return nil, lockCtx.Err()
+						}
+						return func() {}, nil
+					})
+					_, err = hs.Run(ctx)
+				})
+			} else {
+				pass, expire := context.WithCancel(t.Context())
+				defer expire()
+				if stage == "download" {
+					want = before
+					remote.serveArchive = func(http.ResponseWriter, *http.Request) { expire() }
+				} else {
+					hs.Progress = func(p syncpkg.Progress) {
+						if p.SessionsTotal > 0 {
+							expire()
+						}
+					}
+				}
+				_, err = hs.Run(syncDeadlineContext{pass})
+			}
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, context.Canceled)
+			assert.False(t, IsHostUnavailable(err))
+			assert.Equal(t, want, FailureSummary(err))
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, want, statuses[hs.Host].LastError)
+		})
+	}
+	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
+	t.Cleanup(cancel)
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		err     error
+		want    string
+		offline bool
+	}{
+		{"SSH process killed", expired, errors.New("ssh: signal: killed"), before, false},
+		{"rejected token at deadline", expired, &StatusError{Code: http.StatusUnauthorized}, before, false},
+		{"rejected token", t.Context(), &StatusError{Code: http.StatusUnauthorized}, "rejected the sync token", false},
+		{"network timeout", t.Context(), context.DeadlineExceeded, "connection timed out", true},
+		{"cleanup", expired, &PreparedCleanupError{cause: context.Canceled}, "cleanup failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			hs := RemoteSync{runPrepare: func(context.Context) (*PreparedRemote, error) { return nil, tc.err }}
+			_, err := hs.Run(tc.ctx)
+			assert.Contains(t, FailureSummary(err), tc.want)
+			assert.Equal(t, tc.offline, IsHostUnavailable(err))
+		})
+	}
+}
+
+func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
+	t.Parallel()
+	database, hs := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
+	hs.runPrepare = func(ctx context.Context) (*PreparedRemote, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	synctest.Test(t, func(t *testing.T) {
+		pass, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
+			select {
+			case <-lockCtx.Done():
+				return nil, lockCtx.Err()
+			case <-time.After(2 * time.Minute):
+				return func() {}, nil
+			}
+		})
+		_, err := hs.Run(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "remote sync ran out of time before importing sessions", statuses[hs.Host].LastError)
 }
 
 func TestRequestArchivePreservesEmptyDeltaSelection(t *testing.T) {
@@ -2811,7 +2928,7 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 	assert.Contains(t, joined, "Synced 1 sessions from devbox")
 	assert.NotContains(t, joined, changed)
 	assert.NotContains(t, logs.String(), changed)
-	assert.Contains(t, logs.String(), "full parse claude remote source: source refresh")
+	assert.Contains(t, logs.String(), "full parse claude remote source: file truncated")
 	for _, field := range []string{
 		"phase=targets", "phase=manifest",
 		"download_duration=", "extract_duration=", "wire_bytes=",
@@ -2819,10 +2936,10 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 		assert.Contains(t, logs.String(), field)
 	}
 	assert.Equal(t, 2, stats.PendingPaths)
-	assert.Equal(t, 2, stats.FilesProcessed,
-		"deletion uncertainty may expand only the owning provider")
-	assert.Equal(t, 1, stats.FallbackProviders)
-	assert.Equal(t, 2, stats.FallbackSources)
+	assert.Equal(t, 1, stats.FilesProcessed,
+		"a known deletion must leave the unchanged transcript alone")
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Zero(t, stats.FallbackSources)
 	assert.Empty(t, stats.FullReason)
 	require.Len(t, remote.archiveRequests, 2)
 	assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles,
@@ -5476,4 +5593,48 @@ func TestHTTPDeltaTitleUpdateAndCorruptFileReturnsError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, oldSync.Format(time.RFC3339), statuses[hs.Host].LastSync)
 	assert.NotEmpty(t, statuses[hs.Host].LastError)
+}
+
+func TestHTTPMirrorDefersPromptHistoryToArchiveOwner(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	owner := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(owner.Close)
+	ctx := syncpkg.WithWriteTurn(owner.WithRemoteSignals(t.Context()), owner.HoldExclusiveCtx)
+	const stamp = "2026-01-01T00:00:00Z"
+	path := remote.writeSession(t, "live.jsonl", time.Unix(1700000000, 0), "hello")
+	_, err := hs.Run(ctx)
+	require.NoError(t, err)
+	appendLine := func(line string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = f.WriteString(line + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		stats, err := hs.Run(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, stats.SessionsSynced)
+	}
+	loads := database.MessagesLoads.Load()
+	appendLine(testjsonl.ClaudeAssistantJSON("key AKIA7QHWN2DKR4FYPLJM leaked", stamp))
+	owner.FlushSignals()
+	require.Equal(t, loads, database.MessagesLoads.Load())
+	id := hs.Host + "~live"
+	sess, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Equal(t, 1, sess.SecretLeakCount)
+
+	for range 2 {
+		appendLine(testjsonl.ClaudeUserJSON("Please fix the failing test in example.go", stamp))
+	}
+	require.Equal(t, loads, database.MessagesLoads.Load(), "closing each importer must leave prompt history queued")
+	owner.FlushSignals()
+	require.Equal(t, loads+1, database.MessagesLoads.Load())
+	sess, err = database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Equal(t, 1, sess.DuplicatePromptCount)
 }

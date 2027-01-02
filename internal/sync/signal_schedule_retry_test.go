@@ -19,10 +19,10 @@ func TestCanceledPushFlushKeepsSignalRecomputeQueued(t *testing.T) {
 
 	fx.appendClaudeMessage(t, path, "key AKIA7QHWN2DKR4FYPLJM leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid))
+	require.Zero(t, secretLeakCount(t, fx, sid))
 	fx.appendClaudeMessage(t, path, "key AKIA9XKQV3ZTN8WMB2RC leaked")
 	fx.engine.SyncPaths([]string{path})
-	require.Equal(t, 1, secretLeakCount(t, fx, sid),
+	require.Zero(t, secretLeakCount(t, fx, sid),
 		"second write within interval should defer the recompute")
 
 	canceled, cancel := context.WithCancel(t.Context())
@@ -32,7 +32,7 @@ func TestCanceledPushFlushKeepsSignalRecomputeQueued(t *testing.T) {
 		seen = secretLeakCount(t, fx, sid)
 		return nil
 	}))
-	assert.Equal(t, 1, seen, "a canceled push must stop the flush")
+	assert.Zero(t, seen, "a canceled push must stop the flush")
 
 	fx.engine.FlushSignals()
 	assert.Equal(t, 2, secretLeakCount(t, fx, sid),

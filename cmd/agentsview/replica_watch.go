@@ -379,6 +379,23 @@ func prepareReplicaPushWatch(
 	// refreshing the watcher's start time on every attempt.
 	writer, closeWriter, err := resolveArchiveWriteBackend(ctx, appCfg, daemonctl.IntentLongLived)
 	if err != nil {
+		// When a long-lived watcher starts while an incompatible persistent
+		// daemon is still running (for example, an older daemon after this
+		// watcher just restarted into an upgraded binary), stay in the watch
+		// loop and retry on backoff rather than exiting into a service-manager
+		// restart loop or replacing the user's running daemon. Exit immediately
+		// only if this binary itself is older than the daemon AND a newer
+		// binary is already installed on disk.
+		if _, compat := errors.AsType[*daemonctl.LongLivedCompatibilityError](err); compat &&
+			!requireLocal && !cfg.Embed &&
+			replicaWatchUpgradeExitError(ctx, name+" watch", err, nil) == nil {
+			log.Printf("%s watch: %v; retrying until daemon is compatible", name, err)
+			writer = daemonArchiveWriteBackend{appCfg: appCfg}
+			closeWriter = func() {}
+			err = nil
+		}
+	}
+	if err != nil {
 		err = fmt.Errorf("opening writer: %w", err)
 		cfg.Health.finish(err)
 		stopLifecycle()

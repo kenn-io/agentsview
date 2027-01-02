@@ -1310,7 +1310,7 @@ func (s *Server) runRemoteSyncHosts(
 		// Share the scheduled pull's write discipline. Each host owns
 		// its own turn so an acquisition failure stays local to that host.
 		stats, err := runRemoteHostSync(
-			syncpkg.WithWriteTurn(ctx, engine.HoldExclusiveCtx),
+			syncpkg.WithWriteTurn(engine.WithRemoteSignals(ctx), engine.HoldExclusiveCtx),
 			ingestionCfg, s.version.Version, local, rh, full, progress,
 		)
 		totals.SessionsSynced += stats.SessionsSynced

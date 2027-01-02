@@ -95,7 +95,6 @@ func newTestProcessor(tb testing.TB, database *archivedb.DB, cfg testConfig) *Pr
 			_, err := writer.RecomputeSignalsFromDB(ctx, sessionID)
 			assert.NoError(tb, err)
 		},
-		func(flush func()) { flush() },
 	)
 	tb.Cleanup(writer.SignalSched.Stop)
 	if writer.DisableSignalRecompute {

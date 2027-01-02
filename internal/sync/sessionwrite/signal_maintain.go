@@ -25,8 +25,6 @@ type incrementalSignalMaintainer struct {
 	// appended carries the sanitized, filtered message rows the write
 	// transaction is inserting.
 	appended []db.Message
-	// resultUpdates carries the sanitized late tool-result updates.
-	resultUpdates []db.ToolCallResultUpdate
 	// messageUsageUpdates carries token metadata attached to assistant
 	// messages committed before this incremental batch. These updates are
 	// ordered before appended messages in the canonical transcript.
@@ -54,14 +52,12 @@ type incrementalSignalMaintainer struct {
 
 func (w *Writer) newIncrementalSignalMaintainer(
 	inc *IncrementalUpdate,
-	resultUpdates []db.ToolCallResultUpdate,
 	messageUsageUpdates []db.MessageTokenUsageUpdate,
 	preWriteRevision, preWriteSecretsVersion string,
 ) db.SignalMaintainer {
 	m := &incrementalSignalMaintainer{
 		engine:                 w,
 		sessionID:              inc.SessionID,
-		resultUpdates:          resultUpdates,
 		messageUsageUpdates:    messageUsageUpdates,
 		preWriteRevision:       preWriteRevision,
 		preWriteSecretsVersion: preWriteSecretsVersion,
@@ -117,32 +113,19 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	// Modified facts for late result updates, resolved in-transaction so
 	// the fold sees the post-update stored facts.
 	modified := make(map[signals.CallPos]signals.ToolFact)
-	deleteKeys := make([]db.FindingDeleteKey, 0, len(m.resultUpdates))
+	inserted := q.InsertedResultEvents()
+	deleteKeys := make([]db.FindingDeleteKey, 0, len(inserted))
 	var insertFindings []db.SecretFinding
-	positions := make([]db.ToolCallPosition, 0, len(m.resultUpdates))
-	for _, u := range m.resultUpdates {
-		if u.ToolUseID != "" {
-			positions = append(positions, u.Position)
-		}
-	}
-	callFacts, err := q.ToolCallsByPosition(ctx, positions)
+	// Claude links results by tool ID. Use the exact positions the database
+	// resolved and inserted, including multiple events for one call.
+	callFacts, err := q.ToolCallsByPosition(ctx, slices.Collect(maps.Keys(inserted)))
 	if err != nil {
 		return nil, err
 	}
-	factByPosition := make(
-		map[db.ToolCallPosition]db.ToolCallSignalFact, len(callFacts),
-	)
-	for _, f := range callFacts {
-		factByPosition[db.ToolCallPosition{
-			MessageOrdinal: f.MessageOrdinal,
-			CallIndex:      f.CallIndex,
-		}] = f
+	if len(callFacts) != len(inserted) {
+		return nil, nil
 	}
-	for _, u := range m.resultUpdates {
-		fact, ok := factByPosition[u.Position]
-		if !ok {
-			continue // update targeted nothing stored
-		}
+	for _, fact := range callFacts {
 		row := signals.ToolCallRow{
 			ToolName:             fact.ToolName,
 			Category:             fact.Category,
@@ -170,7 +153,7 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 		// When any event exists the full compute scans events instead of
 		// the result_content summary, so the summary-derived finding must
 		// go and the inserted events are scanned with their real indexes.
-		events := q.InsertedResultEvents(u.Position)
+		events := inserted[db.ToolCallPosition{MessageOrdinal: fact.MessageOrdinal, CallIndex: fact.CallIndex}]
 		if len(events) == 0 {
 			continue
 		}
@@ -214,6 +197,9 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 		RetryCount:     sess.ToolRetryCount,
 		EditChurnCount: sess.EditChurnCount,
 	}
+	boundaries := extractCompactBoundaryOrdinals(m.appended)
+	hadBoundaries := state.HasExplicitBoundaries
+	state.AddBoundaries(boundaries, appendedRows)
 	nextState, toolHealth, ok := state.FoldToolHealth(
 		appendedRows, modified, row,
 	)
@@ -235,6 +221,17 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 			fact.SequenceEnding = new(string(*change.Ending))
 		}
 		observations = append(observations, fact)
+	}
+	// A nested command has an individual outcome but is outside the
+	// sequence of calls issued by the model.
+	for _, row := range appendedRows {
+		if row.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			observations = append(observations, db.ToolObservationDelta{
+				MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+				Outcome: new(string(signals.ClassifyToolOutcome(row))),
+				Repeat:  new(string(signals.ToolRepeatNone)),
+			})
+		}
 	}
 
 	// Message-derived aggregates.
@@ -279,10 +276,9 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	}
 	for _, msg := range m.appended {
 		msgIndex++
-		if msg.IsSystem || msg.SourceSubtype == parser.SourceSubtypeToolResult || msg.SourceSubtype == parser.SourceSubtypeLocalCommand {
-			continue
+		if !msg.IsSystem && msg.SourceSubtype != parser.SourceSubtypeToolResult && msg.SourceSubtype != parser.SourceSubtypeLocalCommand {
+			lastRole, lastContent = msg.Role, msg.Content
 		}
-		lastRole, lastContent = msg.Role, msg.Content
 		if msg.Role == "assistant" && msg.Model != "" {
 			if _, seen := modelCounts[msg.Model]; !seen {
 				modelFirstSeen[msg.Model] = msgIndex
@@ -324,6 +320,10 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	compactionCount := sess.CompactionCount
 	if !nextState.HasExplicitBoundaries {
 		compactionCount += compactionDelta
+	} else if !hadBoundaries {
+		compactionCount = len(boundaries)
+	} else {
+		compactionCount += len(boundaries)
 	}
 	midTaskCount := sess.MidTaskCompactionCount +
 		toolHealth.MidTaskCompactions

@@ -132,7 +132,7 @@ func aggregateMemoryStatus(lexical MemoryCapabilityStatus, semantic MemoryVector
 	if lexical.Status == MemoryUnavailable && semantic.Status == MemoryUnavailable {
 		return MemoryUnavailable
 	}
-	if lexical.Status == MemoryUnknown && semantic.Status == MemoryUnknown {
+	if lexical.Status == MemoryUnknown || semantic.Status == MemoryUnknown {
 		return MemoryUnknown
 	}
 	return MemoryPartial

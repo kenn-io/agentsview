@@ -14,8 +14,7 @@ package signals
 //
 // The caller must fall back to a full recompute (and reseed) when a delta
 // touches a call older than ModifiedWindowSize, when the delta contains
-// user prompts or compact boundaries (not maintained here — see the sync
-// maintainer), or when the persisted state is missing/stale.
+// user prompts, or when the persisted state is missing/stale.
 
 import (
 	"encoding/json/v2"
@@ -145,9 +144,7 @@ type IncrementalState struct {
 	// HasExplicitBoundaries records whether the session has explicit
 	// compact-boundary messages. When true, the full compute derives the
 	// compaction count from the boundary count and ignores token-drop
-	// compactions; the incremental fold must do the same. Appends never
-	// carry boundaries (the maintainer declines them), so this is fixed at
-	// seed time.
+	// compactions. The first explicit boundary supersedes all token drops.
 	HasExplicitBoundaries bool `json:"has_explicit_boundaries"`
 
 	// PendingBoundaries are compact boundaries with an open after-window.
@@ -397,6 +394,26 @@ func overlapCount(a, b []string) int {
 	return matched
 }
 
+// AddBoundaries opens the windows that FoldToolHealth will advance. The
+// retained tail covers the entire before-window, even when the boundary is
+// the first message of this append. Later calls in the same batch count too.
+func (s *IncrementalState) AddBoundaries(boundaries []int, rows []ToolCallRow) {
+	if len(boundaries) == 0 {
+		return
+	}
+	s.HasExplicitBoundaries = true
+	calls := make([]ToolCallOrdinal, 0, len(s.Trailing)+len(rows))
+	for _, fact := range s.Trailing {
+		calls = append(calls, ToolCallOrdinal{MessageOrdinal: fact.MessageOrdinal, ToolName: fact.Sequence.ToolName})
+	}
+	calls = append(calls, CompactionCallOrdinals(rows)...)
+	for _, b := range boundaries {
+		if before := toolWindowBefore(calls, b, midTaskWindowBefore); len(before) > 0 {
+			s.PendingBoundaries = append(s.PendingBoundaries, PendingBoundary{Ordinal: b, BeforeNames: before})
+		}
+	}
+}
+
 // FoldToolHealth folds one incremental delta into the state. appended are
 // the newly appended calls in chronological order; modified carries the
 // post-delta facts of calls whose facts changed via late results (their
@@ -461,7 +478,7 @@ func (s *IncrementalState) FoldToolHealth(
 	next.Trailing = append([]ToolFact(nil), fullTail[newCut:]...)
 
 	// Failure count: flips plus appended failures.
-	failureDelta := 0
+	failureDelta := nestedCommandFailures(rows)
 	for _, f := range appended {
 		if IsFailure(f) {
 			failureDelta++

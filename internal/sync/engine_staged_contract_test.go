@@ -44,7 +44,7 @@ func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
 	require.NotEmpty(t, msgs, "disabling derived work still publishes transcript content")
 }
 
-func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
+func TestClaudeImportAndRecomputeSeedSignalState(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -61,12 +61,12 @@ func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
 	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT id FROM sessions").Scan(&sessionID))
 	_, exists, err := database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)
-	assert.False(t, exists, "only checkpoint-backed Codex appends consume compact state")
+	assert.True(t, exists)
 	_, err = engine.writer.RecomputeSignalsFromDB(t.Context(), sessionID)
 	require.NoError(t, err)
 	_, exists, err = database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)
-	assert.False(t, exists)
+	assert.True(t, exists)
 	sess, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess)

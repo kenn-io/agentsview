@@ -3401,6 +3401,40 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
+func TestResyncPreservesPendingClaudeFastPricingForOrphan(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "hello", "/project").String()
+	file := env.WriteClaudeSession(t, "project", "expired.jsonl", content)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	require.NoError(t, env.DB.ReplaceSessionMessages(ctx, "expired", []db.Message{{
+		SessionID: "expired", Role: "assistant", Content: "reply", TokenUsage: []byte(`{"speed":"fast","input_tokens":100}`),
+	}}))
+	require.NoError(t, env.DB.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 273) }))
+	path := env.DB.Path()
+	env.Engine.Close()
+	require.NoError(t, env.DB.Close())
+	require.NoError(t, os.Remove(file))
+	env.WriteClaudeSession(t, "project", "live.jsonl", content)
+
+	archive, err := archivedb.Wrap(db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
+	require.Equal(t, 1, stats.OrphanedCopied)
+	require.NoError(t, archive.RunDeferredMaintenance(ctx))
+	rows, err := archive.GetAllMessages(ctx, "expired")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "anthropic-fast", rows[0].ProviderID)
+}
+
 func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentClaude)

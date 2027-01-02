@@ -44,6 +44,10 @@ func ComputeSignalsAndSecretsWithContentFailures(
 	)
 }
 
+func maintainsSignals(agent parser.AgentType) bool {
+	return agent == parser.AgentClaude || IsCodexFormatAgent(agent)
+}
+
 // computeFullSignalsAndSecrets prepares all derived state for a full content
 // transaction. The database binds the seed to the revision it commits, so no
 // follow-up transaction or revision read is needed. Reuse the tool rows for
@@ -57,7 +61,7 @@ func computeFullSignalsAndSecrets(
 	findings, leak := ScanSecretsFromMessages(s, msgs, secrets.ScanDefinite)
 	update.SecretLeakCount = leak
 	update.SecretsRulesVersion = secrets.DefiniteRulesVersion()
-	if IsCodexFormatAgent(parser.AgentType(s.Agent)) {
+	if maintainsSignals(parser.AgentType(s.Agent)) {
 		state, err := buildSignalStateFromRows(s.ID, msgs, kept, "")
 		if err != nil {
 			return db.SessionSignalUpdate{}, nil, err
@@ -74,7 +78,7 @@ func (w *Writer) attachFullSignalState(
 	s db.Session, msgs []db.Message, update db.SessionSignalUpdate,
 	failures map[string]db.StagedToolVerdict,
 ) (db.SessionSignalUpdate, error) {
-	if !IsCodexFormatAgent(parser.AgentType(s.Agent)) {
+	if !maintainsSignals(parser.AgentType(s.Agent)) {
 		return update, nil
 	}
 	rows := db.AllToolCallRows(msgs)

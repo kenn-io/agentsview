@@ -16,7 +16,7 @@ func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
-	coretest.RequireIndexColumns(t, d, "idx_sessions_parent", []string{"parent_session_id", "is_automated"})
+	coretest.RequireIndexColumns(t, d, "idx_sessions_parent", append(db.SessionParentIndexColumnsForTest, coretest.IndexExpression))
 	assert.NotContains(t, output.String(), coretest.SidebarParentIndexRebuildLog)
 }
 

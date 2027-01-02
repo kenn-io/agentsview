@@ -71,10 +71,8 @@ func (f *fakeSignalQuery) CallResultEvents(
 	return f.callEvents, nil
 }
 
-func (f *fakeSignalQuery) InsertedResultEvents(
-	position db.ToolCallPosition,
-) []db.ToolResultEvent {
-	return f.inserted[position]
+func (f *fakeSignalQuery) InsertedResultEvents() map[db.ToolCallPosition][]db.ToolResultEvent {
+	return f.inserted
 }
 
 func (f *fakeSignalQuery) MessageTokenUsageUpdated(ordinal int) bool {
@@ -201,10 +199,6 @@ func TestIncrementalMaintainerScansOnlyInsertedResultEvents(t *testing.T) {
 	const oldContent = "old output that must not be rescanned"
 
 	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), nil)
-	m.resultUpdates = []db.ToolCallResultUpdate{{
-		ToolUseID: "call_0",
-		Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-	}}
 	state := signals.SeedIncrementalState(
 		[]signals.ToolCallRow{{
 			ToolName:       "exec_command",
@@ -299,10 +293,6 @@ func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
 	require.NoError(t, err)
 
 	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), nil)
-	m.resultUpdates = []db.ToolCallResultUpdate{{
-		ToolUseID: "reused-call",
-		Position:  second,
-	}}
 	q := &fakeSignalQuery{
 		sess: &db.Session{
 			QualitySignalVersion: db.CurrentQualitySignalVersion,
@@ -314,6 +304,7 @@ func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
 		},
 		hasState: true,
 		revision: "rev",
+		inserted: map[db.ToolCallPosition][]db.ToolResultEvent{second: {{Status: "errored"}}},
 		// Return both reused-ID facts in the opposite order. The maintainer
 		// must select by occurrence coordinates rather than whichever raw ID
 		// happens to win a map assignment.
@@ -634,7 +625,7 @@ func TestIncrementalMaintainerSequenceMetadataAndUnknown(t *testing.T) {
 			assert.Equal(t, "unknown", *delta.ToolObservations[0].SequenceEnding)
 			assert.Equal(t, "unknown", *delta.ToolObservations[1].Outcome)
 			q.callFacts = []db.ToolCallSignalFact{{MessageOrdinal: 1, ToolName: tool, Category: tool, ResultContentLength: 7, EventStatus: "completed", ToolUseID: "late-call"}}
-			m.resultUpdates = []db.ToolCallResultUpdate{{ToolUseID: "late-call", Position: db.ToolCallPosition{MessageOrdinal: 1}}}
+			q.inserted = map[db.ToolCallPosition][]db.ToolResultEvent{{MessageOrdinal: 1}: {{Status: "completed", ContentLength: 7}}}
 			delta, err = m.MaintainTx(t.Context(), q)
 			require.NoError(t, err)
 			require.NotNil(t, delta)

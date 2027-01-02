@@ -41,6 +41,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		{"reasoning and two counts", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"no reply and two counts", parser.AgentCodex, config.ArchiveContentUsage, nil, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"counts across syncs", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reply("second")}, []string{count(100, 10)}, true, false, true},
+		{"two pending replies", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning, reply("second")}, []string{count(100, 10), count(200, 20)}, true, false, false},
+		{"no earlier pending reply", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first")}, []string{count(100, 10), count(200, 20)}, true, false, false},
 		{"fork", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, false, true, false},
 	}
 	for _, tc := range cases {

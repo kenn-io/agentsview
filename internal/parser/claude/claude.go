@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -224,7 +225,14 @@ func ClaudeParseFile(
 		}
 	}
 
-	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	// The fingerprint, parsed rows and resume offset must cover the same
+	// bytes even if Claude appends during either read.
+	size, mtime := info.Size(), info.ModTime().UnixNano()
+	if (opts.snapshot.Size > 0 || opts.snapshot.MTimeNS != 0) && opts.snapshot.Hash != "" {
+		size, mtime = opts.snapshot.Size, opts.snapshot.MTimeNS
+	}
+	window := &io.LimitedReader{R: f, N: size}
+	lr := parser.NewLineReaderContext(ctx, window, parser.MaxLineSize)
 	defer parser.ReleaseLineReader(lr)
 	lastLineFailed := false
 	for {
@@ -502,6 +510,9 @@ func ClaudeParseFile(
 	if err := lr.Err(); err != nil {
 		return nil, nil, fmt.Errorf("reading %s: %w", path, err)
 	}
+	if window.N > 0 {
+		return nil, nil, fmt.Errorf("reading %s: %w", path, io.ErrUnexpectedEOF)
+	}
 	if opts.uploadIdentity && uploadEvidence && uploadRoot &&
 		!uploadSidechain && uploadSessionID != "" {
 		sessionID = uploadSessionID
@@ -529,7 +540,7 @@ func ClaudeParseFile(
 	// record, not a truncated write.
 	isTruncated := lastLineHasData &&
 		!lastLineValid &&
-		!parser.FileEndsWithNewline(f, info.Size())
+		!parser.FileEndsWithNewline(f, size)
 
 	// Merge consecutive assistant entries that share the same
 	// message.id. Claude Code writes both cumulative streaming
@@ -543,8 +554,8 @@ func ClaudeParseFile(
 
 	fileInfo := parser.FileInfo{
 		Path:  path,
-		Size:  info.Size(),
-		Mtime: info.ModTime().UnixNano(),
+		Size:  size,
+		Mtime: mtime,
 	}
 	if opts.CompatibleTitleEvents {
 		displayName = parser.FirstNonEmptyJSONLString(
@@ -1086,6 +1097,7 @@ type claudeIncrementalScan struct {
 	storedSessionName *string
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
+	newPRLinks    *parser.PRLinkCollector
 	// persistedSizes bounds each saved tool output to the size captured for
 	// it before the parse; nil leaves reads at the 16 MiB cap.
 	persistedSizes map[string]int64
@@ -1115,7 +1127,6 @@ func claudeParseSessionFrom(
 		appendedAITitle        string
 		sawSessionIdentityEdit bool
 		appendedCustomTitle    string
-		sawNewPRLink           bool
 		sessionTotal           *parser.ParsedSessionTotal
 	)
 
@@ -1178,9 +1189,9 @@ func claudeParseSessionFrom(
 				return
 			}
 			if entryType == "pr-link" {
-				if link, ok := claudePRLink([]byte(line)); ok {
+				if link, ok := claudePRLink([]byte(line)); ok && scan.newPRLinks != nil {
 					if _, stored := scan.storedPRLinks[link.URL]; !stored {
-						sawNewPRLink = true
+						scan.newPRLinks.Add(link)
 					}
 				}
 				return
@@ -1297,9 +1308,6 @@ func claudeParseSessionFrom(
 	}
 	if sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
-	}
-	if sawNewPRLink {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new PR link")
 	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental

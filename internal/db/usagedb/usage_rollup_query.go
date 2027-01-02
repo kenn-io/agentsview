@@ -1265,3 +1265,72 @@ func usageRollupDateBounds(snapshot usageQuerySnapshot) (string, string) {
 	return snapshot.Intervals[0].FromLocalDate,
 		snapshot.Intervals[len(snapshot.Intervals)-1].ToLocalDate
 }
+
+// SessionTotal keeps zero cost distinct from a missing cost for each source.
+type SessionTotal struct {
+	Computed, Reported sql.NullInt64
+}
+
+// CurrentSessionTotals reads only installed totals that match the archive and
+// its prices. A session omitted from the result needs request-level pricing.
+func CurrentSessionTotals(ctx context.Context, conn *sql.Conn, snapshot UsageSourceSnapshot, ids []string) (map[string]SessionTotal, error) {
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	fills, err := readUsageCachedSessions(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
+	pricing := NewUsagePricingIdentities(export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest))
+	var installs []int64
+	for start := 0; start < len(snapshot.Versions); start += usageLongRefreshLimit {
+		end := min(start+usageLongRefreshLimit, len(snapshot.Versions))
+		batch := snapshot
+		batch.Versions, batch.Sessions = snapshot.Versions[start:end], snapshot.Sessions[start:end]
+		items, stale, err := readUsageRollupInstalls(ctx, tx, identity, batch, fills, pricing)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range batch.Versions {
+			if fill, ok := fills[v.SessionID]; ok && fill.source.Equal(v) && !stale[v.SessionID] {
+				installs = append(installs, items[v.SessionID].ID)
+			}
+		}
+	}
+	encoded, err := json.Marshal(installs)
+	if err != nil {
+		return nil, err
+	}
+	// A mixed daily row has a single cost, so it can't tell us how much
+	// belongs to each source. Keep those sessions on the request path.
+	rows, err := tx.QueryContext(ctx, `SELECT i.session_id,
+		sum(CASE WHEN d.reported_count = 0 AND (d.input_tokens OR d.output_tokens OR d.reasoning_tokens
+			OR d.cache_creation_tokens OR d.cache_read_tokens OR d.web_search_requests)
+			THEN d.estimated_cost_microdollars END),
+		sum(CASE WHEN d.reported_count > 0 THEN d.estimated_cost_microdollars END)
+		FROM usage_rollup_installs i LEFT JOIN usage_daily_rollups d ON d.rollup_install_id = i.id
+		WHERE i.id IN (SELECT value FROM json_each(?)) AND i.has_authoritative = 0
+		AND NOT EXISTS (SELECT 1 FROM usage_rollup_exceptions e WHERE e.rollup_install_id = i.id)
+		GROUP BY i.id
+		HAVING count(d.rollup_install_id) = sum(CASE WHEN
+			(d.computed_request_count + d.computed_aggregate_count > 0 AND d.reported_count = 0 AND d.rate_ok)
+			OR (d.computed_request_count + d.computed_aggregate_count = 0 AND d.reported_count > 0)
+			THEN 1 ELSE 0 END)`, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	totals := make(map[string]SessionTotal, len(installs))
+	for rows.Next() {
+		var id string
+		var total SessionTotal
+		if err := rows.Scan(&id, &total.Computed, &total.Reported); err != nil {
+			return nil, err
+		}
+		totals[id] = total
+	}
+	return totals, rows.Err()
+}

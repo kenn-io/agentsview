@@ -97,7 +97,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	cfg.AuthToken = "test-token"
 	cfg.NoSync = lifecycle
 	// Unbuffered so sending a lifecycle wake waits until pushLoop.run receives
-	// it and upgrades any pending archive_change task before fire is sent.
+	// it and upgrades any pending archive_change task before the next fire.
 	wake := make(chan struct{})
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	broadcaster := server.NewBroadcaster(0)
@@ -120,7 +120,10 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		return archiveNotificationSnapshot{session: session, messages: messages, err: errors.Join(sessionErr, messageErr)}
 	}
 	write("committed first")
-	copies := make(chan archiveNotificationSnapshot, 8)
+	// Unbuffered so the push loop cannot arm its timer again while a copy
+	// is waiting to be read.
+	copies := make(chan archiveNotificationSnapshot)
+	finished := make(chan struct{})
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
@@ -128,7 +131,11 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		seen: make(chan []db.Message, 8),
 		inspect: func(ctx context.Context, archive *archivedb.DB) {
 			snapshot := read(ctx, archive)
-			copies <- snapshot
+			select {
+			case copies <- snapshot:
+			case <-finished:
+				return
+			}
 			if len(snapshot.messages) == 2 {
 				select {
 				case <-release:
@@ -155,7 +162,23 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	clientCfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {t.TempDir()}}
 	dbtest.WriteTestFile(t, filepath.Join(clientCfg.AgentDirs[parser.AgentClaude][0], "project", "client-only.jsonl"),
 		[]byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-02T00:00:00Z", "not owned by daemon", "client-only").String()))
-	fire := make(chan time.Time, 4)
+	fire := make(chan time.Time)
+	// One change can signal the loop twice. The second signal can arm the
+	// timer with nothing left to push, so fire until a copy arrives.
+	nextCopy := func() archiveNotificationSnapshot {
+		t.Helper()
+		hang := time.After(30 * time.Second)
+		for {
+			select {
+			case snapshot := <-copies:
+				return snapshot
+			case fire <- time.Now():
+			case <-hang:
+				stacktest.Dump(t)
+				require.FailNow(t, "timed out waiting for archive watch copy")
+			}
+		}
+	}
 	backend := daemonArchiveWriteBackend{
 		appCfg: clientCfg,
 		tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
@@ -177,6 +200,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		}}, ReplicaPushConfig{LifecycleWake: wake}, nil, nil, time.Hour, time.Hour)
 	}()
 	t.Cleanup(func() {
+		close(finished)
 		unblock()
 		cancel()
 		require.NoError(t, receiveArchiveTest(t, done))
@@ -184,8 +208,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	initial := receiveArchiveTest(t, copies)
 	require.NoError(t, initial.err)
 	require.NotNil(t, initial.session)
-	fire <- time.Now()
-	connected := receiveArchiveTest(t, copies)
+	connected := nextCopy()
 	assert.Equal(t, read(t.Context(), database), connected)
 
 	write("committed second")
@@ -196,8 +219,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 			stacktest.Dump(t)
 			require.FailNow(t, "timed out delivering lifecycle wake")
 		}
-		fire <- time.Now()
-		published := receiveArchiveTest(t, copies)
+		published := nextCopy()
 		assert.Equal(t, read(t.Context(), database), published)
 		var contents []string
 		for _, message := range published.messages {
@@ -208,8 +230,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 		require.NoError(t, engine.SettleForPush(t.Context()))
 		expectedSecond := read(t.Context(), database)
-		fire <- time.Now()
-		assert.Equal(t, expectedSecond, receiveArchiveTest(t, copies))
+		assert.Equal(t, expectedSecond, nextCopy())
 	}
 
 	write("committed third")
@@ -218,8 +239,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	expectedThird := read(t.Context(), database)
 	write("not committed fourth")
 	unblock()
-	fire <- time.Now()
-	assert.Equal(t, expectedThird, receiveArchiveTest(t, copies))
+	assert.Equal(t, expectedThird, nextCopy())
 	unrelated, err := database.GetSessionFull(t.Context(), "client-only")
 	require.NoError(t, err)
 	assert.Nil(t, unrelated)
