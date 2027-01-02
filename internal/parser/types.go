@@ -1915,6 +1915,11 @@ type ParsedSession struct {
 	// has OpenCode 2's session_v2 table (created by loose_psylocke before
 	// copying individual session rows from session into session_v2).
 	OpenCodeHasSessionV2Table bool `json:"-"`
+	// OpenCodeHasLegacyTables reports that the source SQLite database still
+	// contains the retained legacy v1 message and part tables, distinguishing
+	// OpenCode's API-preserving migration (tables intact, zero legacy rows)
+	// from destructive legacy table drops.
+	OpenCodeHasLegacyTables bool `json:"-"`
 	// OpenCodeHasLegacyRows and OpenCodeMaxLegacyAt report when a session_v2
 	// row still has retained legacy v1 message rows on disk (even when some
 	// legacy row is malformed) and the latest legacy message creation time.

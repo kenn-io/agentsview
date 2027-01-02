@@ -1393,6 +1393,7 @@ func buildOpenCodeSessionContext(
 	parsed := projected
 	malformed := 0
 	usedLegacyForV2 := false
+	hasLegacyTables := table == "session"
 	rawLegacyCount := 0
 	var maxLegacyAt time.Time
 	var legacySessionUpdatedAt time.Time
@@ -1483,6 +1484,7 @@ func buildOpenCodeSessionContext(
 		if err != nil {
 			return nil, nil, err
 		}
+		hasLegacyTables = hasLegacy
 		if hasLegacy {
 			if slices.Contains(tables, "session") {
 				hasLegacyDir, _ := openCodeTableHasColumn(ctx, db, "session", "directory")
@@ -1574,6 +1576,7 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeRevertedIDs = revertedIDs
 	sess.OpenCodeHasV2Projection = v2 != openCodeProjectionAbsent
 	sess.OpenCodeHasSessionV2Table = hasSessionV2Table
+	sess.OpenCodeHasLegacyTables = hasLegacyTables
 	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
 	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	sess.OpenCodeLegacySessionUpdatedAt = legacySessionUpdatedAt

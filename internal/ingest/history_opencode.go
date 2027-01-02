@@ -678,49 +678,57 @@ func openCodeHadPreMigrationRevertWithoutNewLegacy(
 	return sessionAdvanced && !metadataChanged && (priorCutoffMs == 0 || maxLegacyAtMs <= priorCutoffMs)
 }
 
-func openCodeMinLegacyPartsFull(m db.Message) int {
-	if m.Role == string(parser.RoleUser) {
-		return 1
+func openCodePriorHasMissingCLIMessage(
+	priorMessages []db.Message,
+	storedAPIHashes map[string]struct{},
+	legacyMsgIDs map[string]struct{},
+	revertedIDs map[string]struct{},
+	isPreCutoff func(string) bool,
+) bool {
+	if len(storedAPIHashes) == 0 || len(priorMessages) == 0 {
+		return false
 	}
-	parts := len(m.ToolCalls)
-	if m.HasThinking {
-		parts++
-	}
-	if (!m.HasThinking && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "") ||
-		(m.DialogueText != nil && strings.TrimSpace(*m.DialogueText) != "") {
-		parts++
-	}
-	if len(m.TokenUsage) > 0 {
-		u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
-		if u.RecordedCostMicrodollars != nil {
-			parts++
+	for _, pm := range priorMessages {
+		if !isPreCutoff(pm.Timestamp) || pm.SourceUUID == "" {
+			continue
+		}
+		if hasOpenCodeAPIHash(storedAPIHashes, pm.SourceUUID) {
+			continue
+		}
+		if _, isRev := revertedIDs[pm.SourceUUID]; isRev {
+			continue
+		}
+		baseID := openCodeMessageBaseID(pm.SourceUUID)
+		_, inUUID := legacyMsgIDs[pm.SourceUUID]
+		_, inBase := legacyMsgIDs[baseID]
+		if !inUUID && !inBase {
+			return true
 		}
 	}
-	if parts == 0 {
-		parts = 1
-	}
-	return parts
+	return false
 }
 
-func openCodeMinLegacyPartsUsage(m db.Message, gap int) int {
-	parts := len(m.ToolCalls)
-	if len(m.TokenUsage) > 0 {
-		u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
-		if u.RecordedCostMicrodollars != nil {
-			parts++
+func openCodeAnyStoredAPISurvives(candMessages []db.Message, storedAPIHashes map[string]struct{}) bool {
+	if len(storedAPIHashes) == 0 {
+		return false
+	}
+	for _, cm := range candMessages {
+		if hasOpenCodeAPIHash(storedAPIHashes, cm.SourceUUID) {
+			return true
 		}
 	}
-	if parts == 0 {
-		parts = 1
-	}
-	return gap + parts
+	return false
 }
 
-// openCodeUndonePre295FullIndices identifies trailing missing pre-cutoff
-// exchanges in a pre-295 full archive that were deleted by a pre-migration CLI
+// openCodeUndonePre295FullIndices identifies the trailing missing pre-cutoff
+// exchange in a pre-295 full archive that was deleted by a pre-migration CLI
 // undo (which always truncates from the end of the transcript and deletes
-// legacy part rows), while sparing earlier missing /api/session exchanges (which
-// had zero legacy parts and were later wiped by loose_psylocke).
+// legacy part rows). Because a pre-295 archive carries no per-message API
+// provenance and a single OpenCode CLI exchange can contain an unbounded
+// number of legacy parts (such as step-start, multi-step tools, or image file
+// attachments), only the single trailing missing exchange is marked undone so
+// an earlier missing /api/session exchange wiped by loose_psylocke is never
+// consumed.
 func openCodeUndonePre295FullIndices(
 	parsed, preCutoffPrior []db.Message,
 	legacyMsgIDs map[string]struct{},
@@ -752,39 +760,27 @@ func openCodeUndonePre295FullIndices(
 			_, surviving[i] = parsedByOrdRole[openCodeMessageIdentity{ordinal: sm.Ordinal, role: sm.Role}]
 		}
 	}
-	remParts := missingParts
-	var undone map[int]struct{}
-	for i := len(preCutoffPrior) - 1; i >= 0 && remParts > 0; {
-		if surviving[i] {
-			break
-		}
-		start := i
-		for start > 0 && !surviving[start-1] && !openCodeIsUserPrompt(preCutoffPrior[start]) {
-			start--
-		}
-		exParts := 0
-		for k := start; k <= i; k++ {
-			exParts += openCodeMinLegacyPartsFull(preCutoffPrior[k])
-		}
-		if exParts > remParts {
-			break
-		}
-		if undone == nil {
-			undone = make(map[int]struct{})
-		}
-		for k := start; k <= i; k++ {
-			undone[k] = struct{}{}
-		}
-		remParts -= exParts
-		i = start - 1
+	last := len(preCutoffPrior) - 1
+	if surviving[last] {
+		return nil
+	}
+	start := last
+	for start > 0 && !surviving[start-1] && !openCodeIsUserPrompt(preCutoffPrior[start]) {
+		start--
+	}
+	undone := make(map[int]struct{}, last-start+1)
+	for k := start; k <= last; k++ {
+		undone[k] = struct{}{}
 	}
 	return undone
 }
 
-// openCodeUndonePre295UsageIndices identifies trailing missing pre-cutoff
-// exchanges in a pre-295 usage-only archive that were deleted by a
-// pre-migration CLI undo, returning the skipped projPrior indices and the
-// undone total and user-prompt message counts.
+// openCodeUndonePre295UsageIndices identifies the trailing missing pre-cutoff
+// exchange in a pre-295 usage-only archive that was deleted by a pre-migration
+// CLI undo, returning the skipped projPrior indices and the undone total and
+// user-prompt message counts. As in full mode, only the single trailing
+// missing exchange is dropped so an earlier missing /api/session exchange is
+// never consumed by a CLI exchange with step-start or extra file parts.
 func openCodeUndonePre295UsageIndices(
 	projPrior []db.Message,
 	priorTotal, priorUsers int,
@@ -796,7 +792,6 @@ func openCodeUndonePre295UsageIndices(
 	if missingParts <= 0 || len(projPrior) == 0 {
 		return nil, 0, 0
 	}
-	remParts := missingParts
 	// Check trailing zero-token messages after the last projPrior row.
 	lastIdx := len(projPrior) - 1
 	lastPriorOrd := projPrior[lastIdx].Ordinal
@@ -815,14 +810,11 @@ func openCodeUndonePre295UsageIndices(
 			}
 			trailingTotal = max(trailingTotal-survivingTrailing, 0)
 		}
-		if trailingTotal > 0 && remParts > 0 {
-			dropTrail := min(trailingTotal, remParts)
-			droppedTotal += dropTrail
-			droppedUsers += min(dropTrail, priorUsers)
-			remParts -= dropTrail
+		if trailingTotal > 0 {
+			return nil, trailingTotal, min(trailingTotal, priorUsers)
 		}
 	}
-	for i := len(projPrior) - 1; i >= 0 && remParts > 0; i-- {
+	for i := len(projPrior) - 1; i >= 0; i-- {
 		if !isPreCutoff(projPrior[i].Timestamp) {
 			continue
 		}
@@ -834,10 +826,6 @@ func openCodeUndonePre295UsageIndices(
 			prevOrd = projPrior[i-1].Ordinal
 		}
 		gap := max(projPrior[i].Ordinal-prevOrd-1, 0)
-		exParts := openCodeMinLegacyPartsUsage(projPrior[i], gap)
-		if exParts > remParts {
-			break
-		}
 		if undone == nil {
 			undone = make(map[int]struct{})
 		}
@@ -848,7 +836,9 @@ func openCodeUndonePre295UsageIndices(
 		} else {
 			droppedUsers += gap
 		}
-		remParts -= exParts
+		if gap > 0 || openCodeIsUserPrompt(projPrior[i]) {
+			break
+		}
 	}
 	return undone, droppedTotal, droppedUsers
 }
@@ -890,29 +880,6 @@ func reconcileOpenCodeCutoverRescue(
 		cutoffMs, hasCutoff = openCodeInitialCutoffMillis(prior)
 	}
 
-	rescueMatchingIDsOnly := false
-	rescueAPIAndMatchingIDs := false
-	pre295MissingLegacyParts := 0
-	inMigrationWithLegacy := currentSV == opencode.SourceVersionV2V1 ||
-		(currentSV == opencode.SourceVersionV1 && candidate.Parsed.Session.OpenCodeHasSessionV2Table)
-	if inMigrationWithLegacy && !hasStoredRescue && !hasStoredLegacy {
-		switch {
-		case priorBase == opencode.SourceVersionV1:
-			rescueMatchingIDsOnly = true
-		case priorBase == opencode.SourceVersionV1Mixed:
-			if openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
-				rescueMatchingIDsOnly = true
-			} else if len(storedAPIHashes) > 0 {
-				rescueAPIAndMatchingIDs = true
-			}
-		case prior.Session.SourceVersion == "":
-			pre295MissingLegacyParts = openCodeMissingPreCutoffLegacyParts(candidate, storedHash, cutoffMs, true)
-			if pre295MissingLegacyParts == 0 && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
-				rescueMatchingIDsOnly = true
-			}
-		}
-	}
-
 	effectiveCutoffMs := cutoffMs
 	revertedIntoCutoff := false
 	if !candidate.Parsed.Session.OpenCodeRevertAt.IsZero() {
@@ -951,6 +918,61 @@ func reconcileOpenCodeCutoverRescue(
 		}
 		ms, ok := openCodeParseTimestampMillis(ts)
 		return ok && ms <= effectiveCutoffMs
+	}
+
+	rescueMatchingIDsOnly := false
+	rescueAPIAndMatchingIDs := false
+	pre295MissingLegacyParts := 0
+	inMigrationWithLegacy := currentSV == opencode.SourceVersionV2V1 ||
+		(currentSV == opencode.SourceVersionV1 && candidate.Parsed.Session.OpenCodeHasSessionV2Table)
+	apiPreservingV2NoLegacy := currentSV == opencode.SourceVersionV2 &&
+		candidate.Parsed.Session.OpenCodeHasLegacyTables &&
+		!candidate.Parsed.Session.OpenCodeHasLegacyRows &&
+		candidate.Parsed.Session.MalformedLines == 0
+	if !hasStoredRescue && !hasStoredLegacy {
+		switch {
+		case apiPreservingV2NoLegacy:
+			// Legacy v1 tables are still present on disk and hold zero message
+			// rows for this session. OpenCode's loose_psylocke only wipes
+			// session_message for sessions that have legacy message rows, and
+			// never deletes rows from the legacy message table. Any missing
+			// pre-cutoff message was therefore removed by a pre-migration CLI
+			// undo or a committed API revert; protect only degraded matching
+			// IDs.
+			rescueMatchingIDsOnly = true
+		case inMigrationWithLegacy:
+			switch {
+			case priorBase == opencode.SourceVersionV1:
+				rescueMatchingIDsOnly = true
+			case priorBase == opencode.SourceVersionV1Mixed:
+				hasMissingLegacyCLI := openCodePriorHasMissingCLIMessage(
+					prior.Messages, storedAPIHashes,
+					candidate.Parsed.Session.OpenCodeLegacyMessageIDs,
+					candidate.Parsed.Session.OpenCodeRevertedIDs,
+					isPreCutoff,
+				)
+				if !hasMissingLegacyCLI && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
+					rescueMatchingIDsOnly = true
+				} else if len(storedAPIHashes) > 0 {
+					rescueAPIAndMatchingIDs = true
+				}
+			case prior.Session.SourceVersion == "":
+				pre295MissingLegacyParts = openCodeMissingPreCutoffLegacyParts(candidate, storedHash, cutoffMs, true)
+				if pre295MissingLegacyParts == 0 && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
+					rescueMatchingIDsOnly = true
+				}
+			}
+		case currentSV == opencode.SourceVersionV2 && priorBase == opencode.SourceVersionV1Mixed && len(storedAPIHashes) > 0:
+			// Even after legacy tables are dropped, if any archived
+			// /api/session message survived in session_message then
+			// loose_psylocke did not wipe this session's API rows. When the
+			// prior archive also had zero legacy parts (pure API session), any
+			// missing message is a committed API revert.
+			hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
+			if isChildDigest && !hasLegacyParts && openCodeAnyStoredAPISurvives(candidate.Messages, storedAPIHashes) {
+				rescueMatchingIDsOnly = true
+			}
+		}
 	}
 
 	var priorStartMs int64
@@ -1150,6 +1172,15 @@ func reconcileOpenCodeCutoverRescue(
 			priorBase != opencode.SourceVersionV2 && priorBase != opencode.SourceVersionV2V1
 		pre295Prior := prior.Session.SourceVersion == "" && !hasStoredRescue && !hasStoredLegacy
 		migrationNotices := candidate.Parsed.Session.OpenCodeMigrationNoticeIDs
+		if len(migrationNotices) > 0 && len(storedAPIHashes) > 0 {
+			filtered := make(map[string]struct{}, len(migrationNotices))
+			for id := range migrationNotices {
+				if !hasOpenCodeAPIHash(storedAPIHashes, id) {
+					filtered[id] = struct{}{}
+				}
+			}
+			migrationNotices = filtered
+		}
 		subtaskPrompts := candidate.Parsed.Session.OpenCodeSubtaskPromptIDs
 		prefixTotal, prefixUsers := 0, 0
 		rawPrefixTotal := 0
