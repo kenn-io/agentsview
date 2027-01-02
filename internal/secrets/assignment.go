@@ -502,7 +502,7 @@ func isCamelOrAcronymIdentifier(s string) bool {
 			}
 			continue
 		}
-		if upperLen > 0 && lowerLen < 2 && !(i < len(s) && allUpper(s[i:])) {
+		if upperLen > 0 && lowerLen < 2 && (i >= len(s) || !allUpper(s[i:])) {
 			return false
 		}
 		if upperLen+lowerLen > maxVariableWordLen {
