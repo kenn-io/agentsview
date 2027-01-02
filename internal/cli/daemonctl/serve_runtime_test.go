@@ -359,76 +359,52 @@ func TestStartServerWithOptionalCaddyWaitsForBasePathBackend(t *testing.T) {
 }
 
 func TestServerShutdownDrainsScheduledSync(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		save time.Duration
-		want time.Duration
+		name                  string
+		save, httpDrain, want time.Duration
+		serveErr              error
+		runs                  int
 	}{
-		{"progress saved", 3 * time.Second, 3 * time.Second},
-		{"shared deadline", 8 * time.Second, ServeDrainTimeout},
+		{"progress saved", 3 * time.Second, 2 * time.Second, 3 * time.Second, nil, 1},
+		{"shared deadline", 8 * time.Second, 2 * time.Second, ServeDrainTimeout, nil, 1},
+		{"server failure", time.Second, 0, time.Second, net.ErrClosed, 1},
+		// Both channels are ready when HTTP finishes. Exercise both select outcomes.
+		{"HTTP outlasts finished sync", time.Second, 6 * time.Second, 6 * time.Second, nil, 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, stop := context.WithCancel(t.Context())
-				defer stop()
-				served := make(chan error)
-				rt := &ServeRuntime{ServeErrCh: served}
-				hosts := []config.RemoteHost{{Host: "scheduled", Interval: time.Minute}, {Host: "manual"}}
-				rt.StartScheduledSync(ctx, hosts, func(ctx context.Context, host config.RemoteHost) {
-					assert.Equal(t, "scheduled", host.Host)
-					<-ctx.Done()
-					time.Sleep(tc.save)
+			logs := testutil.CaptureLog(t)
+			for range tc.runs {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, stop := context.WithCancel(t.Context())
+					defer stop()
+					served := make(chan error, 1)
+					rt := &ServeRuntime{ServeErrCh: served}
+					hosts := []config.RemoteHost{{Host: "scheduled", Interval: time.Minute}, {Host: "manual"}}
+					rt.StartScheduledSync(ctx, hosts, func(ctx context.Context, host config.RemoteHost) {
+						assert.Equal(t, "scheduled", host.Host)
+						<-ctx.Done()
+						time.Sleep(tc.save)
+					})
+					synctest.Wait()
+					start := time.Now()
+					if tc.serveErr != nil {
+						served <- tc.serveErr
+					} else {
+						stop()
+						go func() {
+							time.Sleep(tc.httpDrain)
+							served <- http.ErrServerClosed
+						}()
+					}
+					err := WaitForServerRuntime(ctx, &server.Server{}, rt)
+					require.ErrorIs(t, err, tc.serveErr)
+					assert.Equal(t, tc.want, time.Since(start))
+					<-rt.syncDone // Let a pull that outlasted the deadline finish inside the bubble.
 				})
-				synctest.Wait()
-				go func() {
-					time.Sleep(2 * time.Second)
-					served <- http.ErrServerClosed
-				}()
-				start := time.Now()
-				stop()
-				require.NoError(t, WaitForServerRuntime(ctx, &server.Server{}, rt))
-				assert.Equal(t, tc.want, time.Since(start))
-				<-rt.syncDone // Let a pull that outlasted the deadline finish inside the bubble.
-			})
+			}
+			if tc.save <= ServeDrainTimeout {
+				assert.NotContains(t, logs.String(), "scheduled remote sync shutdown")
+			}
 		})
 	}
-}
-
-func TestServerFailureCancelsScheduledSync(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		served := make(chan error, 1)
-		rt := &ServeRuntime{ServeErrCh: served}
-		saved := make(chan struct{})
-		rt.StartScheduledSync(t.Context(), []config.RemoteHost{{Interval: time.Minute}}, func(ctx context.Context, _ config.RemoteHost) {
-			<-ctx.Done()
-			time.Sleep(time.Second)
-			close(saved)
-		})
-		synctest.Wait()
-		served <- net.ErrClosed
-		err := WaitForServerRuntime(t.Context(), &server.Server{}, rt)
-		require.ErrorIs(t, err, net.ErrClosed)
-		select {
-		case <-saved:
-		default:
-			t.Fatal("server returned before the scheduled pull saved progress")
-		}
-	})
-}
-
-func TestHTTPDrainTimeoutDoesNotBlameFinishedSync(t *testing.T) {
-	logs := testutil.CaptureLog(t)
-	synctest.Test(t, func(t *testing.T) {
-		rt := &ServeRuntime{}
-		rt.StartScheduledSync(t.Context(), []config.RemoteHost{{Interval: time.Minute}}, func(ctx context.Context, _ config.RemoteHost) {
-			<-ctx.Done()
-		})
-		drain, finish := rt.beginDrain(t.Context())
-		<-rt.syncDone
-		<-drain.Done()
-		finish()
-		assert.NotContains(t, logs.String(), "scheduled remote sync shutdown")
-	})
 }

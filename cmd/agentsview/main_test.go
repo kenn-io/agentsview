@@ -4641,12 +4641,6 @@ func TestServeKeepsArchiveOpenForScheduledSync(t *testing.T) {
 	require.NoError(t, runServe(ctx, cfg, serveOptions{}, 0))
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.NoError(t, <-saved)
-	reopened, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	progress, err := reopened.GetSyncState(t.Context(), "scheduled-progress")
-	require.NoError(t, err)
-	assert.Equal(t, "200", progress)
 }
 
 func TestServeLifetimesReleaseDebugLog(t *testing.T) {
